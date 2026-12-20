@@ -570,3 +570,17 @@ be the answer for hot paths that today need raw pointers. Not started.
   is rejected inside a `@nogc` function like any other code. Per-file and per-class `@nogc` are not planned: write it on
   the functions that need it.
 
+## `own[T]` inside enums, `Result` and `Option` (implemented)
+
+- An enum may now hold an `own[T]` (so `Result[own[Config], str]`, `Option[own[T]]`). Such an enum is *move-only*, like
+  `own[T]` itself: `let b = a` moves it, a function parameter of that type is owned by the callee, assigning a new
+  value makes a moved variable usable again, and a closure cannot capture it.
+- Taking the payload out is a move out of the enum: a `match` arm that binds an `own` payload, `r?` and `a ?? b`
+  consume the enum variable (reading it again is `was moved earlier`). Matching an enum held in a field or
+  element is rejected (`cannot move an own value out of this place`), because that would leave the field broken.
+  Arms that bind nothing, or bind only copyable payloads (`err(e)`), do not move anything.
+- Still not allowed: a *struct* holding an `own` (structs are copied), and a `var` parameter of move-only type.
+- Under the hood: enum values are moved with `memset`-to-zero in a `tx_move_*` helper, so the old variable holds
+  variant 0 with NULL pointers and its scope-end release frees nothing. The copy helper that C needs to
+  compile generated code aborts with "an own value was copied" if the checker ever let a copy through.
+

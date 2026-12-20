@@ -1,0 +1,51 @@
+# expect: loaded 3
+# expect: failed: bad
+# expect: via ?: 4
+# expect: err via ?: nope
+# expect: some 7
+# expect: none
+# expect: fallback 0
+# expect: kept 7
+struct Config
+  n: int
+
+fn load(good: bool): Result[own[Config], str]
+  if !good
+    return err("bad")
+  ok(box(Config(n: 3)))
+
+fn bump(good: bool): Result[int, str]
+  let c = load(good)?
+  ok(c.n + 1)
+
+fn maybe(n: int): Option[own[Config]]
+  if n > 0
+    some(box(Config(n: n)))
+  else
+    none
+
+fn main()
+  match load(true)
+    | ok(c) => print("loaded #{c.n}")
+    | err(e) => print("failed: #{e}")
+  match load(false)
+    | ok(c) => print("loaded #{c.n}")
+    | err(e) => print("failed: #{e}")
+  match bump(true)
+    | ok(v) => print("via ?: #{v}")
+    | err(e) => print("err via ?: #{e}")
+  match bump(false)
+    | ok(v) => print("via ?: #{v}")
+    | err(e) => print("err via ?: nope")
+  match maybe(7)
+    | some(c) => print("some #{c.n}")
+    | none => print("none")
+  match maybe(0)
+    | some(c) => print("some #{c.n}")
+    | none => print("none")
+  let fb = maybe(0) ?? box(Config(n: 0))
+  print("fallback #{fb.n}")
+  let kept = maybe(7)
+  match kept
+    | some(c) => print("kept #{c.n}")
+    | none => print("none")

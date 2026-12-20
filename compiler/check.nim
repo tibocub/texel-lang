@@ -143,17 +143,20 @@ proc badAt(loc: Loc, msg: string, hint = "") {.noreturn.} =
 proc takeOwn(c: Ctx, e: IExpr): IExpr =
   ## An `own[T]` has one owner, so using one as a value moves it: only a variable can be moved from,
   ## and it is not readable again until it is assigned.
-  if e.kind != ieVar:
+  # a variable, or the payload of a variable holding an enum (a `match` arm, `?`, `??` taking it out)
+  var root = e
+  if e.kind == ieVarField and e.args[0].kind == ieVar: root = e.args[0]
+  if root.kind != ieVar:
     badAt(e.loc, "cannot move an `own` value out of this place",
           "it has exactly one owner; use it where it is (`p.field`, `*p`), or assign a new value in its place")
   for i in countdown(c.scopes.high, 0):
-    if e.sval in c.scopes[i]:
-      if c.scopes[i][e.sval].captured:
+    if root.sval in c.scopes[i]:
+      if c.scopes[i][root.sval].captured:
         badAt(e.loc, "an `own` value cannot be captured by a closure", "pass what the closure needs another way")
-      if c.loops > c.scopes[i][e.sval].loopDepth:
-        badAt(e.loc, "`" & e.sval & "` is moved inside a loop, so the next iteration would use a moved value",
+      if c.loops > c.scopes[i][root.sval].loopDepth:
+        badAt(e.loc, "`" & root.sval & "` is moved inside a loop, so the next iteration would use a moved value",
               "create a new value in each iteration, or move it after the loop")
-      c.scopes[i][e.sval].moved = true
+      c.scopes[i][root.sval].moved = true
       break
   IExpr(kind: ieTake, ty: e.ty, args: @[e], loc: e.loc, owned: true)
 
@@ -172,7 +175,7 @@ proc setMoves(c: Ctx, snap: seq[(int, string)]) =
 proc own(c: Ctx, e: IExpr): IExpr =
   ## The value as something the receiver owns: a borrowed counted value gets one more reference.
   if e.owned or not needsRc(e.ty) or e.ty.kind == tyVoid: return e
-  if e.ty.kind == tyOwn: return takeOwn(c, e)
+  if movesOnly(e.ty): return takeOwn(c, e)
   IExpr(kind: ieRetain, ty: e.ty, args: @[e], loc: e.loc, owned: true)
 
 proc hoistOwned(c: Ctx, e: IExpr, tmp = ""): IExpr =
@@ -196,7 +199,7 @@ proc settle(c: Ctx, e: IExpr): IExpr =
 proc stableArg(c: Ctx, e: IExpr): IExpr =
   ## A counted argument that is not a plain variable (a field, say) could be released by the very
   ## call it is passed to; hold a reference of our own for the call.
-  if not needsRc(e.ty) or e.kind in {ieVar, ieNull} or e.ty.kind == tyOwn: return e
+  if not needsRc(e.ty) or e.kind in {ieVar, ieNull} or movesOnly(e.ty): return e
   let t = newTmpName(c)
   emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
   track(c, t, e.ty)
@@ -1016,7 +1019,7 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     if e.isNil and e0.ty.kind == tyOwn and e0.ty.elem == pt: e = deref(e0, e0.loc)
     if e.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e0.ty)
     # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
-    result.add (if pt.kind == tyOwn: own(c, e) else: stableArg(c, e))
+    result.add (if movesOnly(pt): own(c, e) else: stableArg(c, e))
 
 proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   let l = locOf(c, n)
@@ -1674,7 +1677,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     var info: VarInfo
     if lookup(c, n.text, info):
       if info.moved: bad(n, "`" & n.text & "` was moved earlier and has no value now", "assign it a new value first")
-      if info.captured and info.ty.kind == tyOwn:
+      if info.captured and movesOnly(info.ty):
         bad(n, "an `own` value cannot be captured by a closure",
             "a closure copies what it captures and an `own` value has one owner; pass what it needs another way")
       varOf(n.text, info, l)
@@ -2160,7 +2163,7 @@ proc stmt(c: Ctx, n: Node) =
       let v0 = ownedExpr(c, n.kids[1], lhs.ty)
       v = coerce(v0, lhs.ty)
       if v.isNil: mismatch(n.kids[1], what, lhs.ty, v0.ty)
-      if t.kind == nkName and lhs.ty.kind == tyOwn:         # a moved-from variable holds a value again
+      if t.kind == nkName and movesOnly(lhs.ty):         # a moved-from variable holds a value again
         for i in countdown(c.scopes.high, 0):
           if t.text in c.scopes[i]:
             c.scopes[i][t.text].moved = false
@@ -2337,9 +2340,9 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
     if nfVar in p.flags:
       # `var p: T`: the caller's variable itself, passed as a pointer; assignments to p change it
       if n.tparams.len > 0: unsupported(p, "`var` parameters in a generic function")
-      if pty.kind in {tyVoid, tyOwn}:
+      if pty.kind == tyVoid or movesOnly(pty):
         bad(p.kids[0], "a `var` parameter cannot be " & pty.name,
-            (if pty.kind == tyOwn: "pass the `own` value itself to give it away, or its struct to change it in place" else: ""))
+            (if movesOnly(pty): "pass the `own` value itself to give it away, or its struct to change it in place" else: ""))
       sig.refs.setLen(sig.params.len)
       sig.refs.add true
       sig.params.add (p.text, ptrTo(pty))
@@ -2376,7 +2379,6 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
           for (fname, _) in fields:
             if fname == p.text: bad(p, "field `" & p.text & "` is declared twice")
           let ft = typeOf(c, p.kids[0])
-          if ft.kind == tyOwn: bad(p.kids[0], "an enum cannot hold an `own` value", "enum values are copied; hold it in a class instead")
           dep(ft)
           voids.add ft.kind == tyVoid
           if ft.kind != tyVoid: fields.add (p.text, ft)
@@ -2401,7 +2403,7 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
       for (fname, _) in fieldList(st):
         if fname == m.text: bad(m, "field `" & m.text & "` is declared twice (or already in the base class)")
       let ft = typeOf(c, m.kids[0])
-      if ft.kind == tyOwn and n.kind == nkStruct:
+      if movesOnly(ft) and n.kind == nkStruct:
         bad(m.kids[0], "a struct cannot hold an `own` value", "structs are copied; hold it in a class instead")
       dep(ft)
       if ft.kind == tyVoid: bad(m.kids[0], "a field cannot be void")
@@ -2465,7 +2467,7 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
       c.scopes[^1][pn] = VarInfo(ty: pt.elem, mut: true, byRef: true)
     else:
       c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
-      if pt.kind == tyOwn: track(c, pn, pt)        # the callee owns it and frees it at the end
+      if movesOnly(pt): track(c, pn, pt)        # the callee owns it and frees it at the end
   c.retTy = sig.ret
   c.selfTy = selfTy
   c.tmpN = 0

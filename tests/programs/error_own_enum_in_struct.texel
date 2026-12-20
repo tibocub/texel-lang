@@ -1,0 +1,9 @@
+# expect-error: a struct cannot hold an `own` value
+struct Config
+  n: int
+class Holder
+  r: Option[own[Config]] = none
+struct S
+  r: Option[own[Config]]
+fn main()
+  print("x")

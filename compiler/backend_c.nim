@@ -61,6 +61,7 @@ proc needsDispatch(sname: string, m: string): bool =
     if isSubclass(k, s) and implOf(k, m) != base: return true
   false
 
+var moveTys: seq[Ty]     ## enum types moved out of a variable (each gets a `tx_move_*` helper)
 var ownElems: seq[Ty]    ## element types of `own[T]` met so far (each gets box/take/free helpers)
 var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
@@ -115,7 +116,7 @@ proc retainText(t: Ty, e: string): string =
   case t.kind
   of tyClass, tyArray, tyClosure: "((" & cType(t) & ")tx_retain_(" & e & "))"
   of tyWeak: "((" & cType(t) & ")tx_weak_retain(" & e & "))"
-  of tyOwn: raise newException(ValueError, "an own value was copied: " & e)   # the checker only ever moves them
+  of tyOwn: "(tx_no_copy(), " & e & ")"     # never runs: the checker only lets an own value move
   of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
@@ -302,7 +303,14 @@ proc ex(e: IExpr): string =
     of bFree: "free(" & ex(e.args[0]) & ")"
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
   of ieBox: "tx_box_" & mangle(cType(e.ty.elem)) & "(" & ex(e.args[0]) & ", " & locStr(e.loc) & ")"
-  of ieTake: "tx_take_" & mangle(cType(e.ty.elem)) & "(&" & ex(e.args[0]) & ")"
+  of ieTake:
+    if e.ty.kind == tyOwn: "tx_take_" & mangle(cType(e.ty.elem)) & "(&" & ex(e.args[0]) & ")"
+    else:
+      var known = false
+      for t in moveTys:
+        if t == e.ty: known = true
+      if not known: moveTys.add e.ty
+      "tx_move_" & tagOf(e.ty) & "(&" & ex(e.args[0]) & ")"
   of ieField:
     if e.args[0].ty.kind == tyClass: ex(e.args[0]) & "->" & fpath(e.args[0].ty, e.sval)
     else: ex(e.args[0]) & "." & cName(e.sval)
@@ -484,6 +492,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   arrTypes = @[]
   classes = @[]
   ownElems = @[]
+  moveTys = @[]
   funcNames.clear()
   for st in prog.structs:
     if st.kind == tyClass: classes.add st
@@ -709,6 +718,10 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     ownDefs.add "TX_UNUSED static inline void tx_own_free_" & m & "(" & T & " *p) {\n  if (!p) return;\n"
     if needsRc(el): ownDefs.add "  " & releaseText(el, "(*p)") & ";\n"
     ownDefs.add "  free(p);\n}\n"
+  for t in moveTys:
+    let T = cType(t)
+    ownProtos.add "TX_UNUSED static inline " & T & " tx_move_" & tagOf(t) & "(" & T & " *slot);\n"
+    ownDefs.add "TX_UNUSED static inline " & T & " tx_move_" & tagOf(t) & "(" & T & " *slot) {\n  " & T & " v = *slot;\n  memset(slot, 0, sizeof *slot);\n  return v;\n}\n"
   if structDefs.len > 0: result.add structDefs & "\n"
   if ownProtos.len > 0: result.add ownProtos & "\n"
   if rcDefs.len > 0: result.add rcDefs & "\n"

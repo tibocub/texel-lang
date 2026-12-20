@@ -17,6 +17,7 @@
 struct tx_obj;
 typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
 #define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })
+static inline void tx_no_copy(void) { fputs("texel: internal error: an own value was copied\n", stderr); abort(); }
 static int tx_argc;
 static char **tx_argv;
 

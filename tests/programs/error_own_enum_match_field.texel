@@ -1,0 +1,10 @@
+# expect-error: cannot move an `own` value out of this place
+struct Config
+  n: int
+class Holder
+  r: Option[own[Config]] = none
+fn main()
+  let h = Holder.new()
+  match h.r
+    | some(c) => print("x")
+    | none => print("y")

@@ -1,0 +1,13 @@
+# expect-error: was moved earlier
+struct Config
+  n: int
+class Holder
+  r: Option[own[Config]] = none
+fn main()
+  let r: Option[own[Config]] = some(box(Config(n: 1)))
+  match r
+    | some(c) => print("x")
+    | none => print("y")
+  match r
+    | some(c) => print("x")
+    | none => print("y")

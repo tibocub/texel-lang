@@ -327,6 +327,22 @@ proc needsRc*(t: Ty): bool =
       if needsRc(ft): return true
     false
   else: false
+proc movesOnly*(t: Ty): bool =
+  ## Can a value of this type not be copied, because it holds an `own[T]` (itself, or in an enum variant)?
+  case t.kind
+  of tyOwn: true
+  of tyEnum:
+    for v in t.variants:
+      for (_, ft) in v.fields:
+        if movesOnly(ft): return true
+    false
+  of tyStruct:
+    if t.cname.len > 0: return false
+    for (_, ft) in t.fields:
+      if movesOnly(ft): return true
+    false
+  else: false
+
 proc isPlainEnum*(t: Ty): bool =
   ## An enum no variant of which stores anything: it is a bare integer in C.
   if t.kind != tyEnum: return false

@@ -1,0 +1,14 @@
+# expect: got 5
+# expect: no value
+struct Config
+  n: int
+
+fn show(r: Option[own[Config]])
+  match r
+    | some(c) => print("got #{c.n}")
+    | none => print("no value")
+
+fn main()
+  show(some(box(Config(n: 5))))
+  let r: Option[own[Config]] = none
+  show(r)
