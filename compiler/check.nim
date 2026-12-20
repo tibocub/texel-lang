@@ -54,6 +54,7 @@ type
     loopFrames: seq[int]      ## frames.len when each enclosing loop's body began
     outp: seq[IStmt]          ## statements being built
     retTy: Ty
+    selfTy: Ty                     ## the struct or class whose method is being lowered (nil in a plain function)
     tmpN: int
     loops: int
 
@@ -472,12 +473,19 @@ proc coerce(e: IExpr, want: Ty): IExpr =
     result[] = e[]
     result.ty = want
     return
+  if want.kind == tyClass and e.ty.kind == tyClass and want.sname != e.ty.sname and
+     (want.nullable or not e.ty.nullable) and isSubclass(e.ty, want):
+    # a derived class where its base class is expected: the same object, seen as the base
+    return IExpr(kind: ieCast, ty: want, args: @[e], loc: e.loc, owned: e.owned, at: e.at)
   nil
 
 proc meet(a, b: Ty): Ty =
   ## The type two branches agree on, or nil.
   if a == b: return a
-  if a.kind == tyClass and b.kind == tyClass and a.sname == b.sname: return nullableOf(a, true)
+  if a.kind == tyClass and b.kind == tyClass:
+    let anc = commonClass(a, b)
+    if anc.isNil: return nil
+    return nullableOf(anc, a.nullable or b.nullable or a.sname == b.sname)
   nil
 
 type Frame = seq[FrameItem]
@@ -1102,11 +1110,34 @@ proc genericVariant(c: Ctx, n: Node, gname: string, vname: string, args: seq[Nod
     inc stored
   variantFinish(c, n, et, vi, vals)
 
+proc findMethod(c: Ctx, t: Ty, name: string): string =
+  ## Key of the method `name` of struct or class `t`, looking in its base classes too; "" if none.
+  var cur = plainClass(t)
+  while not cur.isNil:
+    let key = cur.sname & "__" & name
+    if key in c.funcs: return key
+    cur = cur.super
+  ""
+
 proc methodCall(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
   let l = locOf(c, n)
   let objNode = callee.kids[0]
   var info: VarInfo
+  if objNode.kind == nkName and objNode.text == "super" and not lookup(c, "super", info):
+    # super.m(args): the base class's version of m, called without virtual dispatch
+    if c.selfTy.isNil or c.selfTy.kind != tyClass or c.selfTy.super.isNil:
+      bad(objNode, "`super` is only available in a method of a class that inherits from another")
+    let key = findMethod(c, c.selfTy.super, callee.text)
+    if key == "": bad(callee, "the base class " & c.selfTy.super.sname & " has no method `" & callee.text & "`")
+    let sig = c.funcs[key]
+    let me = expr(c, newNode(nkName, objNode.lo, objNode.hi, "self"))
+    var args = @[IExpr(kind: ieCast, ty: c.selfTy.super, args: @[me], loc: l)]
+    args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
+    sequenced(c, args)
+    result = call(key, sig.ret, args, l)
+    result.owned = needsRc(sig.ret)
+    return
   if objNode.kind == nkName and not lookup(c, objNode.text, info) and objNode.text in c.structs:
     unsupported(callee, "calling `" & objNode.text & "." & callee.text & "` (functions on a type)")
   var obj = expr(c, objNode)
@@ -1137,8 +1168,8 @@ proc methodCall(c: Ctx, n: Node): IExpr =
       obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
     obj = stableArg(c, obj)
   elif obj.ty.kind != tyStruct: bad(callee, "a " & obj.ty.name & " has no methods")
-  let key = obj.ty.sname & "__" & callee.text
-  if key notin c.funcs: bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
+  let key = findMethod(c, obj.ty, callee.text)
+  if key == "": bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
   let sig = c.funcs[key]
   var args: seq[IExpr]
   if sig.mutSelf:
@@ -1150,6 +1181,9 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
   sequenced(c, args)
   result = call(key, sig.ret, args, l)
+  if obj.ty.kind == tyClass:
+    result.vcls = obj.ty.sname      # a subclass may override it: the backend decides
+    result.vname = callee.text
   result.owned = needsRc(sig.ret)
 
 proc nsMember(c: Ctx, n: Node, hint: Ty): IExpr =
@@ -2200,12 +2234,22 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
     if st.variants.len == 0: bad(n, "enum " & n.text & " needs at least one variant")
     return
   var defaults: seq[Node]
+  if n.kind == nkClass and n.kids[0].kind != nkEmpty:
+    let sn = n.kids[0].text
+    if sn in c.generics: unsupported(n.kids[0], "inheriting from a generic class")
+    if sn notin c.structs or c.structs[sn].kind != tyClass:
+      bad(n.kids[0], "`" & sn & "` is not a class", "a class can only inherit from another class")
+    if sn in c.visiting or sn == n.text:
+      bad(n.kids[0], "`" & n.text & "` inherits from itself", "an inheritance chain must end at a class with no base")
+    ensureResolved(c, sn)
+    st.super = c.structs[sn]
+    defaults = c.defaults[sn]          # inherited fields come first, with their defaults
   for m in n.kids[1 .. ^1]:
     case m.kind
     of nkFieldDecl:
       if m.kids[0].kind == nkEmpty: bad(m, "field `" & m.text & "` needs a type")
-      for (fname, _) in st.fields:
-        if fname == m.text: bad(m, "field `" & m.text & "` is declared twice")
+      for (fname, _) in fieldList(st):
+        if fname == m.text: bad(m, "field `" & m.text & "` is declared twice (or already in the base class)")
       let ft = typeOf(c, m.kids[0])
       dep(ft)
       if ft.kind == tyVoid: bad(m.kids[0], "a field cannot be void")
@@ -2267,6 +2311,7 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
       c.scopes[^1][pn] = VarInfo(ty: selfTy, mut: sig.mutSelf, byRef: sig.mutSelf)
     else: c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
   c.retTy = sig.ret
+  c.selfTy = selfTy
   c.tmpN = 0
   c.loops = 0
   let body = n.kids[2]
@@ -2334,7 +2379,7 @@ proc addWrapper(c: Ctx, prog: IProgram, taken: var HashSet[string], at: Node, cn
         body = capture(c):
           var vals: seq[IExpr]
           var next = 0
-          for k, f in ctor.fields:
+          for k, f in fieldList(ctor):
             let d = c.defaults[ctor.sname][k]
             if d.isNil:
               vals.add own(c, args[next])
@@ -2359,7 +2404,7 @@ proc buildExports(c: Ctx, prog: IProgram, nodes: seq[Node]) =
       let ct = c.structs[n.text]
       let base = snakeCase(n.text)
       var ctorParams: seq[Param]
-      for k, f in ct.fields:
+      for k, f in fieldList(ct):
         if c.defaults[ct.sname][k].isNil: ctorParams.add (f.name, f.ty)
       addWrapper(c, prog, taken, n, base & "_new", ctorParams, ct, "", ctor = ct)
       for m in n.kids[1 .. ^1]:
@@ -2405,7 +2450,10 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       reserved(n, n.text)
       if n.text in typeNames or n.text in c.structNodes or n.text in c.generics:
         bad(n, "the type name `" & n.text & "` is already taken")
-      if n.kind != nkEnum and n.kids[0].kind != nkEmpty: unsupported(n.kids[0], "inheritance")
+      if n.kind == nkStruct and n.kids[0].kind != nkEmpty:
+        bad(n.kids[0], "only a class can inherit", "write `class " & n.text & " < Base` to use a class")
+      if n.kind == nkClass and n.tparams.len > 0 and n.kids[0].kind != nkEmpty:
+        unsupported(n.kids[0], "inheritance in a generic class")
       if n.tparams.len > 0:
         c.generics[n.text] = n
         continue
@@ -2448,6 +2496,23 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
         for m in n.kids[1 .. ^1]:
           if m.kind == nkFn: registerFn(c, m, n.text & "__" & m.text, c.structs[n.text])
     else: discard
+  # an override must have the signature of what it overrides
+  for n in tree.kids:
+    if n.kind != nkClass or n.tparams.len > 0 or n.kids[0].kind == nkEmpty: continue
+    let ct = c.structs[n.text]
+    for m in n.kids[1 .. ^1]:
+      if m.kind != nkFn: continue
+      let up = findMethod(c, ct.super, m.text)
+      if up == "": continue
+      let mine = c.funcs[n.text & "__" & m.text]
+      let theirs = c.funcs[up]
+      var same = mine.params.len == theirs.params.len and mine.ret == theirs.ret
+      if same:
+        for i in 1 ..< mine.params.len:
+          if not (mine.params[i].ty == theirs.params[i].ty): same = false
+      if not same:
+        bad(m, "`" & m.text & "` overrides " & up.replace("__", ".") & " with a different signature",
+            "an override must take the same parameter types and return the same type; rename it if it is a different method")
   var k = 0
   while k < c.items.len:      # lowering may instantiate more types and functions
     let it = c.items[k]

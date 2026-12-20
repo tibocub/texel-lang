@@ -1,0 +1,7 @@
+# expect-error: overrides A.f with a different signature
+class A
+  fn f(self, x: int): int = x
+class B < A
+  fn f(self, x: str): int = 1
+fn main()
+  print("x")

@@ -75,7 +75,7 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   writeFile(dir / "rt.h", rtHeader)
   let cfile = dir / (stem & ".c")
   writeFile(cfile, csrc)
-  var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Wno-unused-variable", "-Wno-unused-parameter", "-O" & o.opt, "-I", dir,
+  var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-unused-parameter", "-O" & o.opt, "-I", dir,
                cfile, "-o", exe]
   if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
   if o.lib: args.add ["-shared", "-fPIC", "-fvisibility=hidden"]

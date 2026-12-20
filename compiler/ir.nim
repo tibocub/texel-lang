@@ -74,6 +74,7 @@ type
     opaque*: bool      ## tyStruct from C whose fields texel does not know
     nullable*: bool    ## tyClass: may be NULL (`T?`)
     base*: Ty          ## tyClass, nullable form: the plain class, which owns the field list
+    super*: Ty         ## tyClass, plain form: the class it inherits from (its fields come first, embedded as `tx_base`)
     params*: seq[Ty]   ## tyFn: a pointer to a function with these parameters ...
     ret*: Ty           ## ... and this result
     variadic*: bool    ## tyFn: C's `...`
@@ -156,6 +157,8 @@ type
     tyArg*: Ty         ## ieSizeof
     args*: seq[IExpr]  ## operands; ieSelect = [cond, then, else]
     owned*: bool       ## lowering only: the value carries one reference the consumer must take
+    vcls*: string      ## ieCall of a method: the static class of args[0]; the call is virtual if a subclass overrides it
+    vname*: string     ## ... and the method's name
     at*: int           ## lowering only: statements emitted so far + 1 when this operand was lowered (0: unknown)
 
   StmtKind* = enum
@@ -271,9 +274,29 @@ proc name*(t: Ty): string =
 proc ptrTo*(t: Ty): Ty = Ty(kind: tyPtr, elem: t)
 proc isInt*(t: Ty): bool = t.kind == tyInt
 proc isPtr*(t: Ty): bool = t.kind == tyPtr
+proc plainClass*(t: Ty): Ty = (if t.kind == tyClass and not t.base.isNil: t.base else: t)
+
 proc fieldList*(t: Ty): seq[Field] =
-  ## Fields of a struct or class (the nullable form `T?` has none of its own).
-  if t.kind == tyClass and not t.base.isNil: t.base.fields else: t.fields
+  ## Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
+  let p = plainClass(t)
+  if p.kind == tyClass and not p.super.isNil: fieldList(p.super) & p.fields else: p.fields
+
+proc isSubclass*(a, b: Ty): bool =
+  ## Is class `a` the same class as `b`, or derived from it (nullability ignored)?
+  var cur = plainClass(a)
+  let want = plainClass(b)
+  while not cur.isNil:
+    if cur.sname == want.sname: return true
+    cur = cur.super
+  false
+
+proc commonClass*(a, b: Ty): Ty =
+  ## The nearest class both derive from, or nil.
+  var cur = plainClass(a)
+  while not cur.isNil:
+    if isSubclass(b, cur): return cur
+    cur = cur.super
+  nil
 
 proc nullableOf*(t: Ty, flag: bool): Ty =
   ## `T?` for a class `T` (flag = true), or `T` again from either form (flag = false).

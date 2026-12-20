@@ -1,0 +1,7 @@
+# expect-error: inherits from itself
+class A < B
+  x: int = 0
+class B < A
+  y: int = 0
+fn main()
+  print("x")

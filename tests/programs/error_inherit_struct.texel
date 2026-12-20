@@ -1,0 +1,7 @@
+# expect-error: is not a class
+struct P
+  x: int
+class A < P
+  y: int = 0
+fn main()
+  print("x")

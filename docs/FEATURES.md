@@ -15,6 +15,7 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 | `struct` | value type, copied on assignment | a C struct |
 | `class` | shared object, freed when its last reference goes | a heap struct with a reference count in its header |
 | `T?` | a class reference that may be `NULL` (`T` never is) | a pointer plus a null check at use |
+| `class B < A` | single inheritance with overriding; calls through the base type pick the version of the real class | `struct s_B { s_A tx_base; ... }`; a call becomes an `if` chain over the object's type when something overrides it |
 | `weak[T]` | reference that does not keep the object alive; `get()` gives `T?` | a pointer and a second counter; see `CYCLES.md` |
 | `enum` with data | tagged union, checked `match` | `struct { int tag; union {...} }` |
 | `T*` | raw pointer, only inside `unsafe` | the same |

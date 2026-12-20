@@ -1,0 +1,56 @@
+# expect: area = 12.57
+# expect: area = 0.00
+# expect: dog says woof, name=rex, legs=4
+# expect: animal says ..., name=thing, legs=4
+# expect: bird says tweet, name=tweety, legs=2
+# expect: hello from Dog (base: hello from Animal)
+# expect: 3 animals
+# expect: first is a Dog
+# expect: pick: woof
+# expect: pick: tweet
+
+class Shape
+  fn area(self): double = 0.0
+
+class Circle < Shape
+  r: double
+  fn area(self): double = 3.14159 * self.r * self.r
+
+class Animal
+  name: str
+  legs: int = 4
+  fn sound(self): str = "..."
+  fn describe(self): str = "#{self.sound()}, name=#{self.name}, legs=#{self.legs}"
+  fn greet(self): str = "hello from Animal"
+
+class Dog < Animal
+  fn sound(self): str = "woof"
+  fn greet(self): str = "hello from Dog (base: #{super.greet()})"
+
+class Bird < Animal
+  fn sound(self): str = "tweet"
+
+fn show(a: Animal)
+  print("#{a.sound() == "..." ? "animal" : a.sound() == "woof" ? "dog" : "bird"}")
+
+fn pick(flag: bool): Animal
+  flag ? Dog.new(name: "a") : Bird.new(name: "b")
+
+fn main()
+  let shapes: array[Shape] = [Circle.new(r: 2.0), Shape.new()]
+  for s in shapes
+    print("area = #{s.area():.2}")
+  let d = Dog.new(name: "rex")
+  print("dog says #{d.describe()}")
+  let thing = Animal.new(name: "thing")
+  print("animal says #{thing.describe()}")
+  var b = Bird.new(name: "tweety", legs: 2)
+  print("bird says #{b.describe()}")
+  print(d.greet())
+  let zoo: array[Animal] = [d, thing, b]
+  print("#{zoo.len} animals")
+  let first: Animal? = zoo[0]
+  if first != NULL
+    print("first is a #{first.sound() == "woof" ? "Dog" : "?"}")
+  print("pick: #{pick(true).sound()}")
+  print("pick: #{pick(false).sound()}")

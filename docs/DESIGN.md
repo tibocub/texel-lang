@@ -469,3 +469,24 @@ be the answer for hot paths that today need raw pointers. Not started.
   5 minutes; off by default). All pass, except that programs which
   `import c` are skipped there: the header is parsed with the host's libclang, so cross-building them
   needs a `--target`. macOS, BSD and Android need real VMs and are deferred.
+
+## Inheritance (implemented)
+
+- `class Circle < Shape`: single inheritance, classes only. Inherited fields come first in `Circle.new(...)`;
+  redeclaring one is an error. A `Circle` can be used wherever a `Shape` is expected (arrays, parameters, `?:`
+  branches, returns); the other direction needs a checked downcast, which does not exist yet.
+- **Overriding needs no keyword.** An override must have the same parameter types and result as the method it
+  replaces, otherwise it is an error (so a typo in a signature is never a silent new method). Whether to
+  require an `override` keyword anyway is still open: it would also catch a misspelled name.
+- `super.method(args)` calls the base version without dynamic dispatch.
+- **C layout:** the derived struct embeds the base as its first member (`s_Shape tx_base;`), so a `Circle *` is
+  validly a `Shape *`. Everything lives in the root class's `tx_obj` header; no vtable.
+- **Dispatch (closed world):** a call `s.area()` is compiled to a direct call unless some class derived from
+  `s`'s static class defines its own `area`. Then it goes through `tx_vc_Shape__area`, an `if` chain comparing
+  the object's drop function (unique per class) and calling the right version. Cost: a compare per overriding class;
+  fine for small hierarchies, wrong for large ones. A class-id switch or a vtable pointer is the upgrade;
+  it needs one more header word, which is the reason it is not there yet. Separately compiled libraries that
+  add subclasses are impossible with this scheme, which is acceptable while the whole program is one unit.
+- Not done: abstract methods/classes, interfaces/traits, downcasts (`x as Circle?`), `is` tests, generic classes
+  that inherit or are inherited from, inheritance across `@export` (exported classes are opaque handles).
+

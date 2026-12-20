@@ -1,0 +1,7 @@
+# expect-error: already in the base class
+class A
+  x: int = 0
+class B < A
+  x: int = 1
+fn main()
+  print("x")

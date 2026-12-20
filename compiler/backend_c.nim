@@ -25,6 +25,42 @@ proc cName(name: string): string =
 
 proc cFn(name: string): string = "u_" & name
 
+var classes: seq[Ty]     ## every class of the program, base classes before the classes derived from them
+var funcNames: HashSet[string]   ## texel function names, to find which classes define a method
+
+proc fpath(cls: Ty, fname: string): string =
+  ## C member path of field `fname` in class `cls`: each step up the inheritance chain is `tx_base.`
+  var cur = plainClass(cls)
+  var path = ""
+  while not cur.isNil:
+    for f in cur.fields:
+      if f.name == fname: return path & cName(fname)
+    path.add "tx_base."
+    cur = cur.super
+  cName(fname)
+
+proc implOf(k: Ty, m: string): string =
+  ## Name of the function that runs method `m` for an object of class `k` ("" if there is none).
+  var cur = plainClass(k)
+  while not cur.isNil:
+    if (cur.sname & "__" & m) in funcNames: return cur.sname & "__" & m
+    cur = cur.super
+  ""
+
+proc classNamed(name: string): Ty =
+  for k in classes:
+    if k.sname == name: return k
+  nil
+
+proc needsDispatch(sname: string, m: string): bool =
+  ## Does some class derived from `sname` run a different function for `m` than `sname` does?
+  let s = classNamed(sname)
+  if s.isNil: return false
+  let base = implOf(s, m)
+  for k in classes:
+    if isSubclass(k, s) and implOf(k, m) != base: return true
+  false
+
 var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
 
@@ -217,6 +253,10 @@ proc ex(e: IExpr): string =
   of ieCall:
     var parts: seq[string]
     for a in e.args: parts.add ex(a)
+    if e.vcls.len > 0:
+      if needsDispatch(e.vcls, e.vname): return "tx_vc_" & e.vcls & "__" & e.vname & "(" & parts.join(", ") & ")"
+      # not overridden below: call the one version, with the object seen as the class that defines it
+      parts[0] = "((s_" & e.sval[0 ..< e.sval.len - e.vname.len - 2] & " *)" & parts[0] & ")"
     cFn(e.sval) & "(" & parts.join(", ") & ")"
   of ieBuiltin:
     case e.builtin
@@ -250,7 +290,9 @@ proc ex(e: IExpr): string =
         locStr(e.loc) & "))"
     of bFree: "free(" & ex(e.args[0]) & ")"
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
-  of ieField: ex(e.args[0]) & (if e.args[0].ty.kind == tyClass: "->" else: ".") & cName(e.sval)
+  of ieField:
+    if e.args[0].ty.kind == tyClass: ex(e.args[0]) & "->" & fpath(e.args[0].ty, e.sval)
+    else: ex(e.args[0]) & "." & cName(e.sval)
   of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
   of ieVariantNew:
     let v = e.ty.variants[int(e.ival)]
@@ -427,6 +469,11 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   ## C11 source text for the whole program.
   fnTypes = @[]
   arrTypes = @[]
+  classes = @[]
+  funcNames.clear()
+  for st in prog.structs:
+    if st.kind == tyClass: classes.add st
+  for f in prog.funcs: funcNames.incl f.name
   var em = Em(lines: lineDirectives)
   proc sig(f: IFunc): string =
     var ps: seq[string]
@@ -436,6 +483,44 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   # sections are built first because printing types discovers the function-pointer typedefs
   var protos = ""
   for f in prog.funcs: protos.add sig(f) & ";\n"
+  # virtual calls: for each class and method that a derived class overrides, one function that picks
+  # the version by the object's drop function (which is unique to its class). Closed world: every class is known.
+  var vcProtos = ""
+  var vcBodies = ""
+  for s in classes:
+    var seen: HashSet[string]
+    var anc = s
+    while not anc.isNil:
+      let pre = anc.sname & "__"
+      for f in prog.funcs:
+        if not f.name.startsWith(pre): continue
+        let m = f.name[pre.len .. ^1]
+        if m in seen or not needsDispatch(s.sname, m): continue
+        seen.incl m
+        let base = implOf(s, m)
+        var info: IFunc
+        for g in prog.funcs:
+          if g.name == base: info = g
+        var ps: seq[string] = @[tagOf(s) & " *self"]
+        var rest: seq[string]
+        for i in 1 ..< info.params.len:
+          ps.add cType(info.params[i].ty) & " a" & $i
+          rest.add "a" & $i
+        let head = "TX_UNUSED static inline " & cType(info.ret) & " tx_vc_" & s.sname & "__" & m & "(" & ps.join(", ") & ")"
+        vcProtos.add head & ";\n"
+        proc callOf(impl: string): string =
+          let owner = impl[0 ..< impl.len - m.len - 2]
+          cFn(impl) & "(" & (@["(s_" & owner & " *)self"] & rest).join(", ") & ")"
+        let isVoid = info.ret.kind == tyVoid
+        vcBodies.add head & " {\n"
+        for k in classes:
+          if not isSubclass(k, s) or implOf(k, m) == base: continue
+          let c = callOf(implOf(k, m))
+          vcBodies.add "  if (((tx_obj *)self)->drop == tx_drop_" & tagOf(k) & ") " &
+            (if isVoid: "{ " & c & "; return; }\n" else: "return " & c & ";\n")
+        let last = callOf(base)
+        vcBodies.add (if isVoid: "  " & last & ";\n}\n\n" else: "  return " & last & ";\n}\n\n")
+      anc = anc.super
   var structDefs = ""
   for st in prog.structs:
     if st.kind == tyEnum:
@@ -452,7 +537,8 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       structDefs.add "  } u;\n};\n"
       continue
     structDefs.add "struct " & tagOf(st) & " {\n"
-    if st.kind == tyClass: structDefs.add "  tx_obj tx_hdr;\n"
+    if st.kind == tyClass:
+      structDefs.add (if st.super.isNil: "  tx_obj tx_hdr;\n" else: "  " & tagOf(st.super) & " tx_base;\n")
     for (fname, ft) in st.fields: structDefs.add "  " & cType(ft) & " " & cName(fname) & ";\n"
     structDefs.add "};\n"
   # retain/release helpers for structs that hold counted references, then the class machinery
@@ -494,15 +580,15 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     if st.kind == tyClass:
       let tag = tagOf(st)
       var ps: seq[string]
-      for (fname, ft) in st.fields: ps.add cType(ft) & " " & cName(fname)
+      for (fname, ft) in fieldList(st): ps.add cType(ft) & " " & cName(fname)
       ps.add "const char *loc"
       rcDefs.add "TX_UNUSED static inline void tx_drop_" & tag & "(void *p);\n"
       rcDefs.add "TX_UNUSED static inline " & tag & " *tx_new_" & tag & "(" & ps.join(", ") & ") {\n"
       rcDefs.add "  " & tag & " *o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_" & tag & ", loc);\n"
-      for (fname, _) in st.fields: rcDefs.add "  o->" & cName(fname) & " = " & cName(fname) & ";\n"
+      for (fname, _) in fieldList(st): rcDefs.add "  o->" & fpath(st, fname) & " = " & cName(fname) & ";\n"
       rcDefs.add "  return o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
-      for (fname, ft) in st.fields:
-        if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & cName(fname)) & ";\n"
+      for (fname, ft) in fieldList(st):
+        if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & fpath(st, fname)) & ";\n"
       rcDefs.add "}\n"
   var envDefs = ""
   for i, cl in prog.closures:
@@ -585,8 +671,10 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   if rcDefs.len > 0: result.add rcDefs & "\n"
   if arrDefs.len > 0: result.add arrDefs & "\n"
   result.add protos & "\n"
+  if vcProtos.len > 0: result.add vcProtos & "\n"
   if envDefs.len > 0: result.add envDefs & "\n"
   result.add bodies
+  result.add vcBodies
   for f in prog.funcs:
     if f.name == "main" and not lib:
       result.add "int main(void) {\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n"
