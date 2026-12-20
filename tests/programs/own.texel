@@ -1,0 +1,62 @@
+# expect: 3.0 4.0
+# expect: dist 5.0
+# expect: moved: 7
+# expect: bumped: 4.0
+# expect: made 1.5
+# expect: sum 10
+# expect: kept 9.0
+# expect: branch a
+# expect: copy 3.0
+struct Point
+  x: double
+  y: double
+  fn len(self): double = sqrt(self.x * self.x + self.y * self.y)
+  fn bump(var self)
+    self.x += 1.0
+
+import std/math
+
+class Holder
+  p: own[Point]
+  note: str = "held"
+
+fn consume(p: own[Point]): int
+  (p.x + p.y) as int
+
+fn make(x: double): own[Point]
+  let p = box(Point(x: x, y: 0.0))
+  p
+
+fn pick(flag: bool, p: own[Point], q: own[Point]): double
+  if flag
+    consume(p)
+    1.0
+  else
+    consume(q)
+    2.0
+
+fn main()
+  var p = box(Point(x: 3.0, y: 4.0))
+  print("#{p.x:.1} #{p.y:.1}")
+  print("dist #{p.len():.1}")
+  var q = p
+  print("moved: #{consume(q)}")
+  var r = box(Point(x: 3.0, y: 0.0))
+  r.bump()
+  print("bumped: #{r.x:.1}")
+  let m = make(1.5)
+  print("made #{m.x:.1}")
+  var arr: array[own[Point]] = []
+  arr.push(box(Point(x: 1.0, y: 0.0)))
+  arr.push(box(Point(x: 2.0, y: 0.0)))
+  arr.push(box(Point(x: 3.0, y: 0.0)))
+  arr.push(box(Point(x: 4.0, y: 0.0)))
+  var total = 0.0
+  for i in 0..arr.len
+    total += arr[i as int64_t].x
+  print("sum #{total as int}")
+  let h = Holder.new(p: box(Point(x: 9.0, y: 0.0)))
+  print("kept #{h.p.x:.1}")
+  print("branch " + (pick(true, box(Point(x: 1.0, y: 1.0)), box(Point(x: 1.0, y: 1.0))) == 1.0 ? "a" : "b"))
+  let c = *m
+  print("copy #{(c.x * 2.0):.1}")

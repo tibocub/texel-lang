@@ -50,7 +50,7 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure, tyWeak
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure, tyWeak, tyOwn
   Field* = tuple[name: string, ty: Ty]
   Variant* = tuple[name: string, fields: seq[Field], voids: seq[bool]]
     ## `fields` holds only what is stored; `voids` has one entry per DECLARED field (true = type void)
@@ -144,6 +144,8 @@ type
     ieNullCheck    ## args[0] is a nullable class value: abort "null reference" if NULL, else yield it
     ieCStr         ## a C string literal: sval = bytes; ty is c.char*
     ieCVar         ## a global variable declared by an included header: sval = its C name
+    ieBox          ## args[0] is a value: move it into a new heap block; yields an owned `own[T]`
+    ieTake         ## args[0] is an `own[T]` variable: yield its pointer (owned) and leave NULL in the variable
 
   IExpr* = ref object
     kind*: ExprKind
@@ -224,7 +226,7 @@ proc `==`*(a, b: Ty): bool =
   of tyStruct: a.sname == b.sname and a.cname == b.cname
   of tyEnum: a.sname == b.sname
   of tyClass: a.sname == b.sname and a.nullable == b.nullable
-  of tyPtr, tyArray, tyWeak: a.elem == b.elem
+  of tyPtr, tyArray, tyWeak, tyOwn: a.elem == b.elem
   of tyClosure:
     if a.params.len != b.params.len or not (a.ret == b.ret): return false
     for i in 0 ..< a.params.len:
@@ -249,6 +251,7 @@ proc name*(t: Ty): string =
   of tyEnum: (if t.shown.len > 0: t.shown else: t.sname)
   of tyArray: "array[" & t.elem.name & "]"
   of tyWeak: "weak[" & t.elem.name & "]"
+  of tyOwn: "own[" & t.elem.name & "]"
   of tyClosure:
     var ps: seq[string]
     for p in t.params: ps.add p.name
@@ -310,7 +313,7 @@ proc needsRc*(t: Ty): bool =
   ## releases)? Classes do; so does a texel struct holding one, at any depth. A `str` does too:
   ## it may own a heap buffer (a literal owns nothing).
   case t.kind
-  of tyClass, tyStr, tyArray, tyClosure, tyWeak: true
+  of tyClass, tyStr, tyArray, tyClosure, tyWeak, tyOwn: true
   of tyEnum:
     for v in t.variants:
       for (_, ft) in v.fields:
@@ -429,6 +432,8 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "interp(" & parts.join("; ") & ")"
   of ieCVar: "c:" & e.sval
+  of ieBox: "box(" & show(e.args[0]) & ")"
+  of ieTake: "take(" & show(e.args[0]) & ")"
   of ieSizeof: "sizeof(" & e.tyArg.name & ")"
   of ieCall, ieBuiltin:
     var parts: seq[string]

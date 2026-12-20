@@ -509,3 +509,26 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Uniform call syntax:** when `x` has no method `f`, `x.f(args)` means `f(x, args)` if a function `f` exists
   (`parts.join(", ")`). Methods always win. This is the same idea as Nim's; say if you would rather not have it.
 
+## `own[T]`: a unique owner (implemented, first version)
+
+- **What:** `own[T]` is a pointer to one heap block holding a `T` (a struct or enum), with exactly one owner, no
+  count and no cycles possible. `box(value)` makes one. It is freed when its owner goes out of scope, runs the
+  value's own cleanup first (so a struct with `str` or `array` fields is fine). Spelled like `weak[T]` and
+  `array[T]`, not `own T`; easy to change.
+- **Moves:** using an `own` variable as a value moves it: `let q = p`, `f(p)` where `f` takes `own[T]`,
+  `return p`, `arr.push(p)`, `Holder.new(p: p)`. The variable holds NULL afterwards, so freeing at scope end is
+  correct even when the move happened in only one branch. The checker also rejects reading a moved variable
+  (`was moved earlier`), a move inside a loop of a variable declared outside it, and moving out of a field or
+  element (an owner has to stay where it is). Assigning a new value makes the variable usable again.
+- **Using one in place:** `p.field`, `p.method()` and `*p` (a copy of the struct) work without moving and need no
+  `unsafe`; mutation needs `var`. `own[T]` parameters are *owned* by the callee (it frees them), unlike every other
+  parameter, which is borrowed.
+- **Branches:** the two arms of `if`/`?:`/`match` each start from the same moved-state and the result is the union,
+  so `if c: consume(p) else: other(p)` is fine.
+- **Not allowed (yet):** `own[T]` inside a struct or enum (those are copied), captured by a closure, as a generic
+  argument (`Option[own[T]]`), and no way to hand a *borrowed* `own` to a function: a function that only reads a
+  value takes the struct (a copy) or a raw pointer in `unsafe`. A `ref`/`borrow` parameter mode is the natural
+  next step and is the main gap.
+- **Cost:** one `malloc`/`free` per box, nothing else; `box`, move and free are inlined helpers
+  (`tx_box_*`, `tx_take_*`, `tx_own_free_*`). A `@nogc` function may use `own[T]` freely.
+

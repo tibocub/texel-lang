@@ -1,0 +1,11 @@
+# expect-error: a struct cannot hold an `own` value
+struct P
+  x: double
+class H
+  p: own[P]
+  n: int = 0
+fn eat(p: own[P]): int = 1
+struct S
+  p: own[P]
+fn main()
+  print("x")

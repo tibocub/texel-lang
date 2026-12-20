@@ -61,6 +61,7 @@ proc needsDispatch(sname: string, m: string): bool =
     if isSubclass(k, s) and implOf(k, m) != base: return true
   false
 
+var ownElems: seq[Ty]    ## element types of `own[T]` met so far (each gets box/take/free helpers)
 var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
 
@@ -86,6 +87,12 @@ proc cType(t: Ty): string =
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: "s_" & t.sname & "*"
   of tyWeak: "s_" & t.elem.sname & "*"
+  of tyOwn:
+    var known = false
+    for o in ownElems:
+      if o == t.elem: known = true
+    if not known: ownElems.add t.elem
+    cType(t.elem) & "*"
   of tyClosure: "tx_clo*"
   of tyEnum: (if isPlainEnum(t): "int32_t" else: "s_" & t.sname)
   of tyPtr: (if t.cname.len > 0: t.cname else: cType(t.elem) & "*")
@@ -108,6 +115,7 @@ proc retainText(t: Ty, e: string): string =
   case t.kind
   of tyClass, tyArray, tyClosure: "((" & cType(t) & ")tx_retain_(" & e & "))"
   of tyWeak: "((" & cType(t) & ")tx_weak_retain(" & e & "))"
+  of tyOwn: raise newException(ValueError, "an own value was copied: " & e)   # the checker only ever moves them
   of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
@@ -115,6 +123,7 @@ proc releaseText(t: Ty, e: string): string =
   case t.kind
   of tyClass, tyArray, tyClosure: "tx_release_(" & e & ")"
   of tyWeak: "tx_weak_release(" & e & ")"
+  of tyOwn: "tx_own_free_" & mangle(cType(t.elem)) & "(" & e & ")"
   of tyStr: "tx_release_str(" & e & ")"
   else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
@@ -290,6 +299,8 @@ proc ex(e: IExpr): string =
         locStr(e.loc) & "))"
     of bFree: "free(" & ex(e.args[0]) & ")"
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
+  of ieBox: "tx_box_" & mangle(cType(e.ty.elem)) & "(" & ex(e.args[0]) & ", " & locStr(e.loc) & ")"
+  of ieTake: "tx_take_" & mangle(cType(e.ty.elem)) & "(&" & ex(e.args[0]) & ")"
   of ieField:
     if e.args[0].ty.kind == tyClass: ex(e.args[0]) & "->" & fpath(e.args[0].ty, e.sval)
     else: ex(e.args[0]) & "." & cName(e.sval)
@@ -400,7 +411,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
     if s.a.isNil:
       if (s.ty.kind in {tyStruct, tyEnum} and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
-      elif s.ty.kind in {tyClass, tyArray, tyClosure, tyWeak}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
+      elif s.ty.kind in {tyClass, tyArray, tyClosure, tyWeak, tyOwn}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
@@ -470,6 +481,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   fnTypes = @[]
   arrTypes = @[]
   classes = @[]
+  ownElems = @[]
   funcNames.clear()
   for st in prog.structs:
     if st.kind == tyClass: classes.add st
@@ -677,9 +689,29 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   for el in arrTypes: result.add "typedef struct " & arrTag(el) & " " & arrTag(el) & ";\n"
   if prog.structs.len > 0 or arrTypes.len > 0: result.add "\n"
   if fnDefs.len > 0: result.add fnDefs & "\n"
+  # `own[T]`: one block per value, freed by its single owner; helpers per element type
+  var ownProtos = ""
+  var ownDefs = ""
+  var ok = 0
+  while ok < ownElems.len:          # freeing an element may involve another own type
+    let el = ownElems[ok]
+    inc ok
+    let T = cType(el)
+    let m = mangle(T)
+    ownProtos.add "TX_UNUSED static inline " & T & " *tx_box_" & m & "(" & T & " v, const char *loc);\n"
+    ownProtos.add "TX_UNUSED static inline " & T & " *tx_take_" & m & "(" & T & " **slot);\n"
+    ownProtos.add "TX_UNUSED static inline void tx_own_free_" & m & "(" & T & " *p);\n"
+    ownDefs.add "TX_UNUSED static inline " & T & " *tx_box_" & m & "(" & T & " v, const char *loc) {\n"
+    ownDefs.add "  " & T & " *p = (" & T & " *)malloc(sizeof(" & T & "));\n  if (!p) tx_panic(\"out of memory\", loc);\n  *p = v;\n  return p;\n}\n"
+    ownDefs.add "TX_UNUSED static inline " & T & " *tx_take_" & m & "(" & T & " **slot) {\n  " & T & " *p = *slot;\n  *slot = NULL;\n  return p;\n}\n"
+    ownDefs.add "TX_UNUSED static inline void tx_own_free_" & m & "(" & T & " *p) {\n  if (!p) return;\n"
+    if needsRc(el): ownDefs.add "  " & releaseText(el, "(*p)") & ";\n"
+    ownDefs.add "  free(p);\n}\n"
   if structDefs.len > 0: result.add structDefs & "\n"
+  if ownProtos.len > 0: result.add ownProtos & "\n"
   if rcDefs.len > 0: result.add rcDefs & "\n"
   if arrDefs.len > 0: result.add arrDefs & "\n"
+  if ownDefs.len > 0: result.add ownDefs & "\n"
   result.add protos & "\n"
   if vcProtos.len > 0: result.add vcProtos & "\n"
   if envDefs.len > 0: result.add envDefs & "\n"

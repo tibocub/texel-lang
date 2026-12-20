@@ -1,0 +1,11 @@
+# expect-error: cannot move an `own` value out of this place
+struct P
+  x: double
+class H
+  p: own[P]
+  n: int = 0
+fn eat(p: own[P]): int = 1
+fn main()
+  let h = H.new(p: box(P(x: 1.0)))
+  let q = h.p
+  print("x")

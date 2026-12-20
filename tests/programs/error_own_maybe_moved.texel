@@ -1,0 +1,12 @@
+# expect-error: was moved earlier
+struct P
+  x: double
+class H
+  p: own[P]
+  n: int = 0
+fn eat(p: own[P]): int = 1
+fn main()
+  let a = box(P(x: 1.0))
+  if true
+    eat(a)
+  print("#{a.x}")

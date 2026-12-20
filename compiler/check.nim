@@ -12,6 +12,8 @@ type
     mut: bool
     byRef: bool               ## `var self`: stored as a pointer, used as the value
     captured: bool            ## a copy a closure made of an outer variable
+    moved: bool               ## an `own[T]` whose value has been handed on (reading it is an error until it is assigned again)
+    loopDepth: int            ## c.loops where it was declared
   CaptureCtx = ref object      ## a lambda being lowered
     base: int                  ## scopes.len when it began: variables below that are outside it
     caps: seq[Field]           ## outer variables it uses, in order (copied into its environment)
@@ -134,9 +136,42 @@ proc popScope(c: Ctx, loc = Loc()) =
   discard c.scopes.pop()
   c.outp.add popFrameStmts(c, loc)
 
+proc badAt(loc: Loc, msg: string, hint = "") {.noreturn.} =
+  raise newErr(msg, loc.lo, loc.hi, hint)
+
+proc takeOwn(c: Ctx, e: IExpr): IExpr =
+  ## An `own[T]` has one owner, so using one as a value moves it: only a variable can be moved from,
+  ## and it is not readable again until it is assigned.
+  if e.kind != ieVar:
+    badAt(e.loc, "cannot move an `own` value out of this place",
+          "it has exactly one owner; use it where it is (`p.field`, `*p`), or assign a new value in its place")
+  for i in countdown(c.scopes.high, 0):
+    if e.sval in c.scopes[i]:
+      if c.scopes[i][e.sval].captured:
+        badAt(e.loc, "an `own` value cannot be captured by a closure", "pass what the closure needs another way")
+      if c.loops > c.scopes[i][e.sval].loopDepth:
+        badAt(e.loc, "`" & e.sval & "` is moved inside a loop, so the next iteration would use a moved value",
+              "create a new value in each iteration, or move it after the loop")
+      c.scopes[i][e.sval].moved = true
+      break
+  IExpr(kind: ieTake, ty: e.ty, args: @[e], loc: e.loc, owned: true)
+
+proc moveSnap(c: Ctx): seq[(int, string)] =
+  ## Which `own` variables are moved right now, so the two arms of a branch can start from the same state.
+  for i, sc in c.scopes:
+    for name, info in sc:
+      if info.moved: result.add (i, name)
+
+proc setMoves(c: Ctx, snap: seq[(int, string)]) =
+  for i in 0 ..< c.scopes.len:
+    for name in toSeq(c.scopes[i].keys): c.scopes[i][name].moved = false
+  for (i, name) in snap:
+    if i < c.scopes.len and name in c.scopes[i]: c.scopes[i][name].moved = true
+
 proc own(c: Ctx, e: IExpr): IExpr =
   ## The value as something the receiver owns: a borrowed counted value gets one more reference.
   if e.owned or not needsRc(e.ty) or e.ty.kind == tyVoid: return e
+  if e.ty.kind == tyOwn: return takeOwn(c, e)
   IExpr(kind: ieRetain, ty: e.ty, args: @[e], loc: e.loc, owned: true)
 
 proc hoistOwned(c: Ctx, e: IExpr, tmp = ""): IExpr =
@@ -160,7 +195,7 @@ proc settle(c: Ctx, e: IExpr): IExpr =
 proc stableArg(c: Ctx, e: IExpr): IExpr =
   ## A counted argument that is not a plain variable (a field, say) could be released by the very
   ## call it is passed to; hold a reference of our own for the call.
-  if not needsRc(e.ty) or e.kind in {ieVar, ieNull}: return e
+  if not needsRc(e.ty) or e.kind in {ieVar, ieNull} or e.ty.kind == tyOwn: return e
   let t = newTmpName(c)
   emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
   track(c, t, e.ty)
@@ -225,7 +260,7 @@ proc declare(c: Ctx, n: Node, name: string, ty: Ty, mut: bool) =
   reserved(n, name)
   if name in c.scopes[^1]:
     bad(n, "`" & name & "` is already declared in this scope")
-  c.scopes[^1][name] = VarInfo(ty: ty, mut: mut)
+  c.scopes[^1][name] = VarInfo(ty: ty, mut: mut, loopDepth: c.loops)
 
 
 proc typeOf(c: Ctx, n: Node): Ty
@@ -248,8 +283,14 @@ proc typeOf(c: Ctx, n: Node): Ty =
       if cls.kind != tyClass or cls.nullable:
         bad(n.kids[1], "`weak[T]` needs a class, found " & cls.name, "only class objects are counted, so only they can be weakly referenced")
       return Ty(kind: tyWeak, elem: cls)
+    if n.kids[0].kind == nkName and n.kids[0].text == "own" and n.kids.len == 2:
+      let el = typeOf(c, n.kids[1])
+      if el.kind notin {tyStruct, tyEnum} or el.cname.len > 0 or el.opaque:
+        bad(n.kids[1], "`own[T]` needs a struct or enum, found " & el.name,
+            (if el.kind == tyClass: "a class is already a shared heap object: use `" & el.name & "`" else: "it puts a value on the heap with a single owner"))
+      return Ty(kind: tyOwn, elem: el)
     if n.kids[0].kind != nkName or n.kids[0].text != "array" or n.kids.len != 2:
-      unsupported(n, "generic types other than `array[T]`, `weak[T]` and your own")
+      unsupported(n, "generic types other than `array[T]`, `weak[T]`, `own[T]` and your own")
     let el = typeOf(c, n.kids[1])
     if el.kind == tyVoid: bad(n.kids[1], "an array of void makes no sense")
     return Ty(kind: tyArray, elem: el)
@@ -528,14 +569,18 @@ proc valueOf(c: Ctx, n: Node, hint: Ty): tuple[stmts: seq[IStmt], val: IExpr, it
 
 proc ifExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let cnd = cond(c, n.kids[0])
+  let m0 = moveSnap(c)
   let (tS, tV, tI) = valueOf(c, n.kids[1], hint)
+  let m1 = moveSnap(c)
   if n.kids[2].kind == nkEmpty:
     var extraItems: Frame = tI
     let extra = capture(c):
       keepEffect(c, tV)
     emit(c, stmt(isIf, cnd.loc, a = cnd, body = tS & extra & releaseStmts(extraItems, cnd.loc)))
     return voidExpr()
+  setMoves(c, m0)
   let (eS, eV, eI) = valueOf(c, n.kids[2], hint)
+  setMoves(c, m1 & moveSnap(c))
   finishSelect(c, n, cnd, tS, tV, tI, eS, eV, eI)
 
 proc hasCall(e: IExpr): bool =
@@ -755,7 +800,8 @@ proc checkMutable(c: Ctx, e: IExpr, at: Node) =
   of ieField:
     if e.args[0].ty.kind != tyClass: checkMutable(c, e.args[0], at)
   of ieDeref:
-    if e.args[0].kind == ieVar and lookup(c, e.args[0].sval, info) and info.byRef and not info.mut:
+    if e.args[0].ty.kind == tyOwn: checkMutable(c, e.args[0], at)
+    elif e.args[0].kind == ieVar and lookup(c, e.args[0].sval, info) and info.byRef and not info.mut:
       bad(at, "cannot assign to `" & e.args[0].sval & "`, which is not mutable")
   else: discard
 
@@ -784,6 +830,7 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
     return IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
   if obj.ty.kind == tyStr and n.text == "len":
     return IExpr(kind: ieBuiltin, builtin: bStrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
+  if obj.ty.kind == tyOwn: obj = deref(obj, l)
   if obj.ty.kind == tyClass:
     if obj.ty.nullable:
       obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
@@ -858,8 +905,9 @@ proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     if not isLvalue(e): bad(n, "cannot take the address of this expression")
     addrOf(e, l)
   of "*":
-    needUnsafe(c, n, "dereferencing a pointer")
     let e = expr(c, k)
+    if e.ty.kind == tyOwn: return deref(e, l)       # an owned block is never NULL or dangling: no `unsafe`
+    needUnsafe(c, n, "dereferencing a pointer")
     if not e.ty.isPtr or e.ty.elem.kind == tyVoid: bad(n, "cannot dereference a " & e.ty.name)
     deref(e, l)
   else: unsupported(n, "the prefix operator `" & n.text & "`")
@@ -918,7 +966,7 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
   of tyArray: call = IExpr(kind: ieCall, ty: tVoid, sval: arrayWriter(c, e.ty, n), args: @[e], loc: l)
-  of tyStruct, tyPtr, tyFn, tyClass, tyEnum, tyClosure, tyWeak: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass, tyEnum, tyClosure, tyWeak, tyOwn: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -953,7 +1001,8 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     let e0 = expr(c, an, pt)
     let e = coerce(e0, pt)
     if e.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e0.ty)
-    result.add stableArg(c, e)
+    # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
+    result.add (if pt.kind == tyOwn: own(c, e) else: stableArg(c, e))
 
 proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   let l = locOf(c, n)
@@ -1151,6 +1200,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   if objNode.kind == nkName and not lookup(c, objNode.text, info) and objNode.text in c.structs:
     unsupported(callee, "calling `" & objNode.text & "." & callee.text & "` (functions on a type)")
   var obj = expr(c, objNode)
+  if obj.ty.kind == tyOwn: obj = deref(obj, l)
   if obj.ty.kind == tyArray:
     case callee.text
     of "push":
@@ -1482,6 +1532,14 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     let t = typeOf(c, n.kids[1])
     if t.kind == tyVoid: bad(n.kids[1], "void has no size")
     return sizeOfTy(t, sizeTy(c.target), l)
+  of "box":
+    if n.kids.len != 2: bad(n, "`box` takes one value", "box(Point(x: 1.0, y: 2.0))")
+    let hintEl = if hint != nil and hint.kind == tyOwn: hint.elem else: nil
+    let v = ownedExpr(c, n.kids[1], hintEl)
+    if v.ty.kind notin {tyStruct, tyEnum} or v.ty.cname.len > 0 or v.ty.opaque:
+      bad(n.kids[1], "`box` needs a struct or enum value, found " & v.ty.name,
+          (if v.ty.kind == tyClass: "a class is already a shared heap object" else: ""))
+    return IExpr(kind: ieBox, ty: Ty(kind: tyOwn, elem: v.ty), args: @[v], loc: l, owned: true)
   of "alloc":
     needUnsafe(c, callee, "`alloc`")
     if n.kids.len != 3: bad(n, "`alloc` takes a type and a count", "alloc(int32_t, 100)")
@@ -1592,7 +1650,12 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     IExpr(kind: ieInterp, ty: tStr, args: calls, loc: l, owned: true)
   of nkName:
     var info: VarInfo
-    if lookup(c, n.text, info): varOf(n.text, info, l)
+    if lookup(c, n.text, info):
+      if info.moved: bad(n, "`" & n.text & "` was moved earlier and has no value now", "assign it a new value first")
+      if info.captured and info.ty.kind == tyOwn:
+        bad(n, "an `own` value cannot be captured by a closure",
+            "a closure copies what it captures and an `own` value has one owner; pass what it needs another way")
+      varOf(n.text, info, l)
     elif n.text in c.variantAlias and n.text notin c.funcs:
       let al = c.variantAlias[n.text]
       genericVariant(c, n, al.g, al.v, @[], hint)
@@ -1631,8 +1694,12 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     if n.kind == nkIf: ifExpr(c, n, hint)
     else:
       let cnd = cond(c, n.kids[0])
+      let m0 = moveSnap(c)
       let (tS, tV, tI) = valueOf(c, n.kids[1], hint)
+      let m1 = moveSnap(c)
+      setMoves(c, m0)
       let (eS, eV, eI) = valueOf(c, n.kids[2], hint)
+      setMoves(c, m1 & moveSnap(c))
       finishSelect(c, n, cnd, tS, tV, tI, eS, eV, eI)
   of nkCall: callExpr(c, n, hint)
   of nkBlock: blockValue(c, n, hint)
@@ -1707,10 +1774,14 @@ proc matchBuild(c: Ctx, m: MatchCtx, i: int): IExpr =
   if test.isNil: return matchArm(c, m, i)
   var tV, eV: IExpr
   var tI, eI: Frame
+  let m0 = moveSnap(c)
   let tS = captureOpen(c, tI):
     tV = matchArm(c, m, i)
+  let m1 = moveSnap(c)
+  setMoves(c, m0)
   let eS = captureOpen(c, eI):
     eV = matchBuild(c, m, i + 1)
+  setMoves(c, m1 & moveSnap(c))
   result = finishSelect(c, m.n, test, tS, tV, tI, eS, eV, eI)
 
 proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr =
@@ -1960,13 +2031,17 @@ proc blockValue(c: Ctx, n: Node, hint: Ty): IExpr =
 
 proc ifStmt(c: Ctx, n: Node) =
   let cnd = cond(c, n.kids[0])
+  let m0 = moveSnap(c)
   let body = blockStmts(c, n.kids[1])
+  let m1 = moveSnap(c)
+  setMoves(c, m0)
   var els: seq[IStmt]
   let e = n.kids[2]
   if e.kind == nkIf:
     els = capture(c):
       ifStmt(c, e)
   elif e.kind != nkEmpty: els = blockStmts(c, e)
+  setMoves(c, m1 & moveSnap(c))        # moved if either arm moved it
   emit(c, stmt(isIf, cnd.loc, a = cnd, body = body, els = els))
 
 proc loopBody(c: Ctx, n: Node, loopVar = "", ty: Ty = nil): seq[IStmt] =
@@ -2063,6 +2138,11 @@ proc stmt(c: Ctx, n: Node) =
       let v0 = ownedExpr(c, n.kids[1], lhs.ty)
       v = coerce(v0, lhs.ty)
       if v.isNil: mismatch(n.kids[1], what, lhs.ty, v0.ty)
+      if t.kind == nkName and lhs.ty.kind == tyOwn:         # a moved-from variable holds a value again
+        for i in countdown(c.scopes.high, 0):
+          if t.text in c.scopes[i]:
+            c.scopes[i][t.text].moved = false
+            break
       if needsRc(lhs.ty):
         # take the new value first, store it, then release what the place held before
         if not isPure(lhs):     # evaluate the target's address once
@@ -2205,7 +2285,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak", "hash", "panic", "lift"]
+const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.
@@ -2262,6 +2342,7 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
           for (fname, _) in fields:
             if fname == p.text: bad(p, "field `" & p.text & "` is declared twice")
           let ft = typeOf(c, p.kids[0])
+          if ft.kind == tyOwn: bad(p.kids[0], "an enum cannot hold an `own` value", "enum values are copied; hold it in a class instead")
           dep(ft)
           voids.add ft.kind == tyVoid
           if ft.kind != tyVoid: fields.add (p.text, ft)
@@ -2286,6 +2367,8 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
       for (fname, _) in fieldList(st):
         if fname == m.text: bad(m, "field `" & m.text & "` is declared twice (or already in the base class)")
       let ft = typeOf(c, m.kids[0])
+      if ft.kind == tyOwn and n.kind == nkStruct:
+        bad(m.kids[0], "a struct cannot hold an `own` value", "structs are copied; hold it in a class instead")
       dep(ft)
       if ft.kind == tyVoid: bad(m.kids[0], "a field cannot be void")
       st.fields.add (m.text, ft)
@@ -2344,7 +2427,9 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
   for i, (pn, pt) in sig.params:
     if i == 0 and sig.isMethod:
       c.scopes[^1][pn] = VarInfo(ty: selfTy, mut: sig.mutSelf, byRef: sig.mutSelf)
-    else: c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
+    else:
+      c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
+      if pt.kind == tyOwn: track(c, pn, pt)        # the callee owns it and frees it at the end
   c.retTy = sig.ret
   c.selfTy = selfTy
   c.tmpN = 0

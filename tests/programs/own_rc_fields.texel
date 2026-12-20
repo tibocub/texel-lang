@@ -1,0 +1,28 @@
+# expect: ana-3
+# expect: bob-5
+# expect: popped bob
+# expect: left 1
+struct Person
+  name: str
+  tags: array[str]
+
+class Registry
+  people: array[own[Person]] = []
+  fn add(self, p: own[Person])
+    self.people.push(p)
+
+fn mk(name: str, n: int): own[Person]
+  var tags: array[str] = []
+  for i in 0..n
+    tags.push("t#{i}")
+  box(Person(name: name, tags: tags))
+
+fn main()
+  let r = Registry.new()
+  r.add(mk("ana", 3))
+  r.add(mk("bob", 5))
+  for i in 0..r.people.len
+    print("#{r.people[i as int64_t].name}-#{r.people[i as int64_t].tags.len}")
+  let last = r.people.pop()
+  print("popped #{last.name}")
+  print("left #{r.people.len}")

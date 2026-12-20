@@ -88,6 +88,8 @@ a closure through it; there is no helper for that yet.
   something that does). Cheap to use in hot loops and interrupt handlers; C has no equivalent.
 - `fn drop(self)` in a class: runs when the last reference goes (C++ destructor, Python `__del__` that is reliable).
 - `Arena`: `arena.alloc(T, n)`; one block, freed all at once.
+- `own[T]` / `box(v)`: a heap value with one owner, moved instead of copied, freed at scope end (C: `malloc` + a
+  `free` you must not forget or repeat; Rust: `Box<T>`). Use-after-move is a compile error.
 - `x.f(args)` is `f(x, args)` when `x` has no method `f` (Nim's UFCS).
 
 ## Memory, in one paragraph

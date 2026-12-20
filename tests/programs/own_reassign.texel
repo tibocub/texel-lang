@@ -1,0 +1,10 @@
+# expect: 1
+# expect: 5
+struct P
+  x: double
+fn eat(p: own[P]): int = p.x as int
+fn main()
+  var a = box(P(x: 1.0))
+  print("#{eat(a)}")
+  a = box(P(x: 5.0))
+  print("#{a.x as int}")
