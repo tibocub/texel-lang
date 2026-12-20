@@ -1,5 +1,0 @@
-# expect-error: classes is not supported
-class A
-  x: int
-fn main()
-  print("x")

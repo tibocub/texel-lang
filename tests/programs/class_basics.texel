@@ -1,0 +1,42 @@
+# expect: a=15 b=15 t=16
+# expect: p=116 116
+# expect: null
+# expect: set 116
+# expect: z=1
+class Counter
+  n: int = 0
+  fn bump(self, by: int): int
+    self.n += by
+    self.n
+
+struct Pair
+  a: Counter
+  b: int
+
+fn make(k: int): Counter
+  Counter.new(n: k)
+
+fn total(c: Counter): int
+  c.bump(1)
+
+fn main()
+  let a = make(5)
+  let b = a
+  b.bump(10)
+  print("a=#{a.n} b=#{b.n} t=#{total(a)}")
+  var p = Pair(a: a, b: 3)
+  p.a.bump(100)
+  print("p=#{p.a.n} #{a.n}")
+  var i = 0
+  while i < 3
+    let t = Counter.new(n: i)
+    t.bump(i)
+    i += 1
+  var l: Counter? = NULL
+  if l == NULL
+    print("null")
+  l = a
+  if l
+    print("set #{l.n}")
+  let z = i > 2 ? make(1) : make(2)
+  print("z=#{z.n}")

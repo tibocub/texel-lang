@@ -1,0 +1,50 @@
+# expect: 1 2 3
+# expect: 7 7
+# expect: 9
+# expect: 4 5
+# expect: same
+# expect: 12
+class Box
+  v: int = 0
+  next: Box? = NULL
+  fn get(self): int
+    self.v
+
+struct Holder
+  b: Box
+  tag: int
+
+fn id(b: Box): Box
+  b
+
+fn mk(v: int): Box
+  Box.new(v: v)
+
+fn hold(v: int): Holder
+  Holder(b: mk(v), tag: 1)
+
+fn pass(h: Holder): int
+  h.b.v + h.tag
+
+fn main()
+  var a = mk(1)
+  a = a                       # self-assignment must not free the object
+  let b = mk(2)
+  let c = mk(3)
+  print("#{a.v} #{b.v} #{c.v}")
+  mk(99)                      # discarded owned result
+  let d = id(id(mk(7)))       # borrowed param returned (retained), nested owned temp
+  let e = d
+  print("#{d.v} #{e.get()}")
+  let h = hold(8)
+  let h2 = h                  # struct copy retains
+  print("#{pass(h2)}")
+  a.next = mk(4)              # field store releases the old value (NULL) and takes the new
+  a.next = mk(4)
+  let n = a.next
+  var bx = mk(5)
+  bx.next = a
+  print("#{n.get()} #{bx.v}")
+  if id(bx) == bx
+    print("same")
+  print("#{mk(5).v + mk(7).v}")

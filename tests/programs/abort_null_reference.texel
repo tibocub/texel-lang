@@ -1,0 +1,8 @@
+# expect-exit: 101
+# expect-stderr: null reference
+class Node
+  v: int = 0
+
+fn main()
+  var n: Node? = NULL
+  print("#{n.v}")

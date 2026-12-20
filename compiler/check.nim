@@ -27,6 +27,8 @@ type
     defaults: Table[string, seq[Node]]  ## struct field default expressions (nil = none)
     unsafeDepth: int
     scopes: seq[Table[string, VarInfo]]
+    frames: seq[seq[tuple[name: string, ty: Ty]]]  ## counted values to release when each scope ends
+    loopFrames: seq[int]      ## frames.len when each enclosing loop's body began
     outp: seq[IStmt]          ## statements being built
     retTy: Ty
     tmpN: int
@@ -48,19 +50,95 @@ proc lineAt(c: Ctx, pos: int): int =
 
 proc locOf(c: Ctx, n: Node): Loc = Loc(file: c.file, line: lineAt(c, n.lo))
 
+proc emit(c: Ctx, s: IStmt) = c.outp.add s
+
+proc newTmpName(c: Ctx): string =
+  inc c.tmpN
+  "tx_t" & $c.tmpN
+
+proc newTmp(c: Ctx): string = newTmpName(c)
+
+# --- ownership ------------------------------------------------------------
+# A value of a counted type (a class, or a struct holding one) is either BORROWED (a variable,
+# a field: someone else holds the reference) or OWNED (`IExpr.owned`: a call result or a `new`,
+# which carries one reference that whoever receives it must take or release). Locals and
+# temporaries that own a reference are listed in `frames` and released when their scope ends,
+# also on `return`, `break` and `continue`. Parameters are borrowed and never released by the callee.
+
+proc releaseStmts(items: seq[tuple[name: string, ty: Ty]], loc: Loc, skip = ""): seq[IStmt] =
+  for i in countdown(items.high, 0):
+    if items[i].name == skip: continue
+    result.add stmt(isRelease, loc, a = varRef(items[i].name, items[i].ty, loc))
+
+proc pushFrame(c: Ctx) = c.frames.add @[]
+
+proc popFrameStmts(c: Ctx, loc: Loc): seq[IStmt] =
+  result = releaseStmts(c.frames[^1], loc)
+  discard c.frames.pop()
+
+proc track(c: Ctx, name: string, ty: Ty) =
+  if needsRc(ty): c.frames[^1].add (name, ty)
+
 template capture(c: Ctx, body: untyped): seq[IStmt] =
+  ## Collect the statements `body` emits; temporaries it owns are released at the end of them.
   block:
     let saved = c.outp
     c.outp = @[]
+    pushFrame(c)
     body
+    let rel = popFrameStmts(c, Loc())
+    c.outp.add rel
     let captured = c.outp
     c.outp = saved
     captured
 
-proc emit(c: Ctx, s: IStmt) = c.outp.add s
+template captureOpen(c: Ctx, frameItems: untyped, body: untyped): seq[IStmt] =
+  ## Like `capture`, but the caller releases `frameItems` itself, after it has used the value
+  ## `body` computed (the value may be read from those temporaries).
+  block:
+    let saved = c.outp
+    c.outp = @[]
+    pushFrame(c)
+    body
+    frameItems = c.frames.pop()
+    let captured = c.outp
+    c.outp = saved
+    captured
 
-proc pushScope(c: Ctx) = c.scopes.add initTable[string, VarInfo]()
-proc popScope(c: Ctx) = discard c.scopes.pop()
+proc pushScope(c: Ctx) =
+  c.scopes.add initTable[string, VarInfo]()
+  pushFrame(c)
+
+proc popScope(c: Ctx, loc = Loc()) =
+  discard c.scopes.pop()
+  c.outp.add popFrameStmts(c, loc)
+
+proc own(c: Ctx, e: IExpr): IExpr =
+  ## The value as something the receiver owns: a borrowed counted value gets one more reference.
+  if e.owned or not needsRc(e.ty) or e.ty.kind == tyVoid: return e
+  IExpr(kind: ieRetain, ty: e.ty, args: @[e], loc: e.loc, owned: true)
+
+proc hoistOwned(c: Ctx, e: IExpr, tmp = ""): IExpr =
+  ## An owned value used where it is only read: park it in a temporary released with its scope.
+  if not e.owned: return e
+  let t = if tmp.len > 0: tmp else: newTmpName(c)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = e))
+  track(c, t, e.ty)
+  varRef(t, e.ty, e.loc)
+
+proc settle(c: Ctx, e: IExpr): IExpr =
+  ## Evaluate `e` now, into a temporary, before scope-end releases can invalidate what it reads.
+  ## A counted result is handed on as an owned temporary (not released with the scope).
+  if e.kind in {ieNone, ieInt, ieFloat, ieBool, ieStr, ieNull} or e.ty.kind == tyVoid: return e
+  let t = newTmpName(c)
+  let v = own(c, e)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = v))
+  result = varRef(t, e.ty, e.loc)
+  result.owned = needsRc(e.ty)
+
+proc pendingReleases(c: Ctx, fromFrame: int): bool =
+  for i in fromFrame ..< c.frames.len:
+    if c.frames[i].len > 0: return true
 
 proc lookup(c: Ctx, name: string, info: var VarInfo): bool =
   for i in countdown(c.scopes.high, 0):
@@ -79,12 +157,14 @@ proc declare(c: Ctx, n: Node, name: string, ty: Ty, mut: bool) =
     bad(n, "`" & name & "` is already declared in this scope")
   c.scopes[^1][name] = VarInfo(ty: ty, mut: mut)
 
-proc newTmp(c: Ctx): string =
-  inc c.tmpN
-  "tx_t" & $c.tmpN
 
 proc typeOf(c: Ctx, n: Node): Ty =
   if n.kind == nkTyPtr: return ptrTo(typeOf(c, n.kids[0]))
+  if n.kind == nkTyNullable:
+    let inner = typeOf(c, n.kids[0])
+    if inner.kind != tyClass: bad(n, "only classes can be nullable (`" & inner.name & "?`)",
+                                  "pointers can already be NULL; values cannot")
+    return nullableOf(inner, true)
   if n.kind == nkTyFn:
     result = Ty(kind: tyFn, ret: tVoid)
     for i in 0 ..< n.kids.high: result.params.add typeOf(c, n.kids[i])
@@ -205,6 +285,8 @@ proc floatLiteral(c: Ctx, n: Node, hint: Ty, neg: bool, whole: Node): IExpr =
 # -------------------------------------------------------------- expressions
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr
+proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr
+proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc stmt(c: Ctx, n: Node)
 
 proc isNs(c: Ctx, n: Node): bool =
@@ -222,10 +304,21 @@ proc litLike(c: Ctx, n: Node): bool =
     except CImportError: return false
 
 proc cond(c: Ctx, n: Node): IExpr =
-  let e = expr(c, n)
+  let before = c.frames[^1].len
+  var e = expr(c, n)
   let l = e.loc
+  if c.frames[^1].len > before and e.kind notin {ieInt, ieBool}:
+    # the value reads temporaries that are released with this scope: evaluate it now
+    let t = newTmpName(c)
+    emit(c, stmt(isVar, l, name = t, ty = e.ty, a = e))
+    e = varRef(t, e.ty, l)
   case e.ty.kind
   of tyBool: e
+  of tyClass:
+    if not e.ty.nullable:
+      bad(n, "a " & e.ty.name & " is never NULL, so it cannot be a condition",
+          "declare it `" & e.ty.name & "?` if it can be NULL")
+    binary(opNe, tBool, e, nullLit(e.ty, l), l)
   of tyInt: binary(opNe, tBool, e, intLit(e.ty, 0, l), l)
   of tyFloat: binary(opNe, tBool, e, floatLit(e.ty, 0.0, l), l)
   of tyPtr, tyFn: binary(opNe, tBool, e, nullLit(e.ty, l), l)
@@ -242,50 +335,82 @@ proc mismatch(n: Node, what: string, want, got: Ty) {.noreturn.} =
 
 proc keepEffect(c: Ctx, e: IExpr) =
   ## Evaluate an expression statement. Pure leaves vanish; anything else is kept
-  ## because a checked operation can abort.
+  ## because a checked operation can abort. An owned result nobody takes is released.
+  if e.owned and needsRc(e.ty):
+    emit(c, stmt(isRelease, e.loc, a = e))
+    return
   if e.kind in {ieNone, ieVar, ieInt, ieFloat, ieBool, ieStr}: return
   emit(c, stmt(isExpr, e.loc, a = e))
 
-proc finishSelect(c: Ctx, n: Node, cnd: IExpr, tS: seq[IStmt], tV: IExpr, eS: seq[IStmt],
-                  eV: IExpr): IExpr =
+proc coerce(e: IExpr, want: Ty): IExpr =
+  ## `e` as a `want`, or nil. The only conversion texel makes by itself is a class `T` to `T?`.
+  if e.ty == want: return e
+  if want.kind == tyClass and e.ty.kind == tyClass and want.sname == e.ty.sname and
+     want.nullable and not e.ty.nullable:
+    new(result)
+    result[] = e[]
+    result.ty = want
+    return
+  nil
+
+proc meet(a, b: Ty): Ty =
+  ## The type two branches agree on, or nil.
+  if a == b: return a
+  if a.kind == tyClass and b.kind == tyClass and a.sname == b.sname: return nullableOf(a, true)
+  nil
+
+type Frame = seq[tuple[name: string, ty: Ty]]
+
+proc finishSelect(c: Ctx, n: Node, cnd: IExpr, tS: seq[IStmt], tV: IExpr, tI: Frame,
+                  eS: seq[IStmt], eV: IExpr, eI: Frame): IExpr =
+  ## Join two branches. Each branch's temporaries are released after its value has been stored.
   let l = cnd.loc
+  let tRel = releaseStmts(tI, l)
+  let eRel = releaseStmts(eI, l)
   if tV.ty.kind == tyVoid or eV.ty.kind == tyVoid:
     if tV.ty.kind != eV.ty.kind:
       bad(n, "one branch has a value and the other does not")
-    emit(c, stmt(isIf, l, a = cnd, body = tS, els = eS))
+    emit(c, stmt(isIf, l, a = cnd, body = tS & tRel, els = eS & eRel))
     return voidExpr()
-  if not (tV.ty == eV.ty):
+  let rt = meet(tV.ty, eV.ty)
+  if rt.isNil:
     bad(n, "the branches have different types: " & tV.ty.name & " and " & eV.ty.name,
         (if tV.ty.isNumeric and eV.ty.isNumeric: "convert one with `as`" else: ""))
-  if tS.len == 0 and eS.len == 0: return select(tV.ty, cnd, tV, eV, l)
-  let tmp = newTmp(c)
-  emit(c, stmt(isVar, l, name = tmp, ty = tV.ty))
+  let a = coerce(tV, rt)
+  let b = coerce(eV, rt)
+  if tS.len == 0 and eS.len == 0 and tRel.len == 0 and eRel.len == 0 and not a.owned and not b.owned:
+    return select(rt, cnd, a, b, l)
+  let tmp = newTmpName(c)
+  emit(c, stmt(isVar, l, name = tmp, ty = rt))
   emit(c, stmt(isIf, l, a = cnd,
-               body = tS & assignTo(tmp, tV.ty, tV, l),
-               els = eS & assignTo(tmp, tV.ty, eV, l)))
-  varRef(tmp, tV.ty, l)
+               body = tS & assignTo(tmp, rt, own(c, a), l) & tRel,
+               els = eS & assignTo(tmp, rt, own(c, b), l) & eRel))
+  result = varRef(tmp, rt, l)
+  result.owned = needsRc(rt)        # the temporary's reference goes to whoever uses the value
 
 proc blockValue(c: Ctx, n: Node, hint: Ty): IExpr
 
-proc valueOf(c: Ctx, n: Node, hint: Ty): tuple[stmts: seq[IStmt], val: IExpr] =
+proc valueOf(c: Ctx, n: Node, hint: Ty): tuple[stmts: seq[IStmt], val: IExpr, items: Frame] =
   var v: IExpr
-  let s = capture(c):
-    v = (if n.kind == nkBlock: blockValue(c, n, hint) else: expr(c, n, hint))
-  (s, v)
+  var items: Frame
+  let s = captureOpen(c, items):
+    v = (if n.kind == nkBlock: blockValue(c, n, hint) else: exprRaw(c, n, hint))
+  (s, v, items)
 
 proc ifExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let cnd = cond(c, n.kids[0])
-  let (tS, tV) = valueOf(c, n.kids[1], hint)
+  let (tS, tV, tI) = valueOf(c, n.kids[1], hint)
   if n.kids[2].kind == nkEmpty:
+    var extraItems: Frame = tI
     let extra = capture(c):
       keepEffect(c, tV)
-    emit(c, stmt(isIf, cnd.loc, a = cnd, body = tS & extra))
+    emit(c, stmt(isIf, cnd.loc, a = cnd, body = tS & extra & releaseStmts(extraItems, cnd.loc)))
     return voidExpr()
-  let (eS, eV) = valueOf(c, n.kids[2], hint)
-  finishSelect(c, n, cnd, tS, tV, eS, eV)
+  let (eS, eV, eI) = valueOf(c, n.kids[2], hint)
+  finishSelect(c, n, cnd, tS, tV, tI, eS, eV, eI)
 
 proc hasCall(e: IExpr): bool =
-  if e.kind in {ieCall, ieBuiltin}: return true
+  if e.kind in {ieCall, ieBuiltin, ieCCall, ieCallPtr, ieNew}: return true
   for a in e.args:
     if hasCall(a): return true
 
@@ -301,7 +426,9 @@ proc sequenced(c: Ctx, es: var seq[IExpr]) =
     if e.kind notin {ieInt, ieFloat, ieBool, ieStr, ieNull}:
       let t = newTmp(c)
       emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = e))
+      let wasOwned = e.owned          # the temporary now carries the reference to whoever uses it
       e = varRef(t, e.ty, e.loc)
+      e.owned = wasOwned
 
 proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   ## Type-check `a <op> b` for already lowered operands and build the IR node.
@@ -313,6 +440,12 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   if op notin table: unsupported(n, "the operator `" & op & "`")
   let o = table[op]
   let isShift = o in {opShl, opShr}
+  var a = a
+  var b = b
+  if a.ty.kind == tyClass and b.ty.kind == tyClass and a.ty.sname == b.ty.sname and
+     a.ty.nullable != b.ty.nullable:
+    a = coerce(a, nullableOf(a.ty, true))
+    b = coerce(b, nullableOf(b.ty, true))
   if not isShift and not (a.ty == b.ty):
     bad(n, "mismatched types for `" & op & "`: " & a.ty.name & " and " & b.ty.name,
         (if a.ty.isNumeric and b.ty.isNumeric: "texel does no implicit conversions; use `as`" else: ""))
@@ -322,7 +455,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
   of opMod, opWAdd, opWSub, opWMul, opAnd, opOr, opXor: okTypes = t.isInt
   of opShl, opShr: okTypes = t.isInt and b.ty.isInt
-  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn
+  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn or t.kind == tyClass
   of opLt, opLe, opGt, opGe: okTypes = t.isNumeric
   else: discard
   if not okTypes:
@@ -335,14 +468,15 @@ proc logical(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
   let a = cond(c, n.kids[0])
   var rv: IExpr
-  let rs = capture(c):
+  var items: Frame
+  let rs = captureOpen(c, items):
     rv = cond(c, n.kids[1])
-  if rs.len == 0: return binary((if isAnd: opLAnd else: opLOr), tBool, a, rv, l)
-  let tmp = newTmp(c)
+  if rs.len == 0 and items.len == 0: return binary((if isAnd: opLAnd else: opLOr), tBool, a, rv, l)
+  let tmp = newTmpName(c)
   emit(c, stmt(isVar, l, name = tmp, ty = tBool, a = a))
   let tv = varRef(tmp, tBool, l)
   emit(c, stmt(isIf, l, a = (if isAnd: tv else: unary(uoNot, tBool, tv, l)),
-               body = rs & assignTo(tmp, tBool, rv, l)))
+               body = rs & assignTo(tmp, tBool, rv, l) & releaseStmts(items, l)))
   tv
 
 proc binaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
@@ -372,7 +506,7 @@ proc needUnsafe(c: Ctx, n: Node, what: string) =
 proc isLvalue(e: IExpr): bool =
   case e.kind
   of ieVar, ieDeref, ieIndex: true
-  of ieField: isLvalue(e.args[0])
+  of ieField: e.args[0].ty.kind == tyClass or isLvalue(e.args[0])
   else: false
 
 proc isPure(e: IExpr): bool =
@@ -383,28 +517,38 @@ proc isPure(e: IExpr): bool =
   of ieIndex: isPure(e.args[0]) and isPure(e.args[1])
   else: false
 
-proc checkMutable(c: Ctx, t: Node) =
-  case t.kind
-  of nkName:
-    var info: VarInfo
-    if lookup(c, t.text, info) and not info.mut:
-      bad(t, "cannot assign to `" & t.text & "`, which is not mutable",
-          (if t.text == "self": "write `var self` to let this method change the struct" else: "declare it with `var`"))
-  of nkField: checkMutable(c, t.kids[0])
-  else: discard    # through a pointer or an index: the pointee is the target
+proc checkMutable(c: Ctx, e: IExpr, at: Node) =
+  ## May the place `e` be changed? Variables must be `var`; a struct inside is as mutable as its
+  ## owner; anything reached through a class reference or a raw pointer is always mutable.
+  var info: VarInfo
+  case e.kind
+  of ieVar:
+    if lookup(c, e.sval, info) and not info.mut:
+      bad(at, "cannot assign to `" & e.sval & "`, which is not mutable",
+          (if e.sval == "self": "write `var self` to let this method change the struct" else: "declare it with `var`"))
+  of ieField:
+    if e.args[0].ty.kind != tyClass: checkMutable(c, e.args[0], at)
+  of ieDeref:
+    if e.args[0].kind == ieVar and lookup(c, e.args[0].sval, info) and info.byRef and not info.mut:
+      bad(at, "cannot assign to `" & e.args[0].sval & "`, which is not mutable")
+  else: discard
 
 proc fieldExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
   var obj = expr(c, n.kids[0])
   if n.kind == nkArrow:
+    if obj.ty.kind == tyClass: bad(n, "`->` is for raw pointers; use `.` on a class")
     if not (obj.ty.isPtr and obj.ty.elem.kind == tyStruct):
       bad(n, "`->` needs a pointer to a struct, found " & obj.ty.name, "use `.` on a struct value")
     needUnsafe(c, n, "following a pointer")
     obj = deref(obj, l)
   elif obj.ty.isPtr:
     bad(n, "this is a " & obj.ty.name & "; use `->` to reach its fields")
-  if obj.ty.kind != tyStruct: bad(n, "a " & obj.ty.name & " has no fields")
-  for (fname, fty) in obj.ty.fields:
+  if obj.ty.kind == tyClass:
+    if obj.ty.nullable:
+      obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
+  elif obj.ty.kind != tyStruct: bad(n, "a " & obj.ty.name & " has no fields")
+  for (fname, fty) in fieldList(obj.ty):
     if fname == n.text: return field(obj, fname, fty, l)
   bad(n, obj.ty.name & " has no field `" & n.text & "`")
 
@@ -476,7 +620,7 @@ proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr, tyFn: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass: bad(n, "a " & e.ty.name & " cannot be printed yet")
   emit(c, stmt(isExpr, l, a = call))
 
 proc printCall(c: Ctx, n: Node): IExpr =
@@ -494,6 +638,15 @@ proc printCall(c: Ctx, n: Node): IExpr =
   emit(c, stmt(isExpr, l, a = builtinCall(bNewline, @[], l)))
   voidExpr()
 
+proc stableArg(c: Ctx, e: IExpr): IExpr =
+  ## A counted argument that is not a plain variable (a field, say) could be released by the very
+  ## call it is passed to; hold a reference of our own for the call.
+  if not needsRc(e.ty) or e.kind in {ieVar, ieNull}: return e
+  let t = newTmpName(c)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
+  track(c, t, e.ty)
+  varRef(t, e.ty, e.loc)
+
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
                fromArg: int): seq[IExpr] =
   ## Lower and type-check call arguments n.kids[fromArg..] against params[first..].
@@ -505,43 +658,50 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     let an = n.kids[fromArg + i]
     if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
     let pt = params[first + i].ty
-    let e = expr(c, an, pt)
-    if not (e.ty == pt): mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e.ty)
-    result.add e
+    let e0 = expr(c, an, pt)
+    let e = coerce(e0, pt)
+    if e.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e0.ty)
+    result.add stableArg(c, e)
 
 proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   let l = locOf(c, n)
   var vals: seq[IExpr]          # in source order, defaults last
   var idx: seq[int]             # field index of each entry of vals
-  var seen = newSeq[bool](st.fields.len)
+  var seen = newSeq[bool](fieldList(st).len)
   for i in 1 ..< n.kids.len:
     let a = n.kids[i]
     if a.kind != nkNamedArg:
       bad(a, "struct fields are written `name: value`", "e.g. " & st.sname & "(" &
           (if st.fields.len > 0: st.fields[0].name else: "x") & ": ...)")
     var f = -1
-    for k, fl in st.fields:
+    for k, fl in fieldList(st):
       if fl.name == a.text: f = k
     if f < 0: bad(a, st.sname & " has no field `" & a.text & "`")
     if seen[f]: bad(a, "field `" & a.text & "` is given twice")
     seen[f] = true
-    let v = expr(c, a.kids[0], st.fields[f].ty)
-    if not (v.ty == st.fields[f].ty): mismatch(a.kids[0], "field `" & a.text & "`", st.fields[f].ty, v.ty)
+    let want = fieldList(st)[f].ty
+    let v0 = ownedExpr(c, a.kids[0], want)
+    let v = coerce(v0, want)
+    if v.isNil: mismatch(a.kids[0], "field `" & a.text & "`", want, v0.ty)
     vals.add v
     idx.add f
-  for f, fl in st.fields:
+  for f, fl in fieldList(st):
     if seen[f]: continue
     if st.cname.len > 0: continue          # a C struct: fields left out are zero, as in C
     let d = c.defaults[st.sname][f]
     if d.isNil: bad(n, "missing field `" & fl.name & "` of " & st.sname)
-    let v = expr(c, d, fl.ty)
-    if not (v.ty == fl.ty): mismatch(d, "default of field `" & fl.name & "`", fl.ty, v.ty)
+    let v0 = ownedExpr(c, d, fl.ty)
+    let v = coerce(v0, fl.ty)
+    if v.isNil: mismatch(d, "default of field `" & fl.name & "`", fl.ty, v0.ty)
     vals.add v
     idx.add f
   sequenced(c, vals)
-  var byField = newSeq[IExpr](st.fields.len)
+  var byField = newSeq[IExpr](fieldList(st).len)
   for k, f in idx: byField[f] = vals[k]
-  structLit(st, byField, l)
+  if st.kind == tyClass:
+    return IExpr(kind: ieNew, ty: nullableOf(st, false), args: byField, loc: l, owned: true)
+  result = structLit(st, byField, l)
+  result.owned = needsRc(st)
 
 proc methodCall(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
@@ -550,10 +710,14 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   var info: VarInfo
   if objNode.kind == nkName and not lookup(c, objNode.text, info) and objNode.text in c.structs:
     unsupported(callee, "calling `" & objNode.text & "." & callee.text & "` (functions on a type)")
-  let obj = expr(c, objNode)
+  var obj = expr(c, objNode)
   if obj.ty.isPtr and obj.ty.elem.kind == tyStruct:
     bad(callee, "this is a " & obj.ty.name & "; methods are called on struct values", "use `(*p)." & callee.text & "(...)`")
-  if obj.ty.kind != tyStruct: bad(callee, "a " & obj.ty.name & " has no methods")
+  if obj.ty.kind == tyClass:
+    if obj.ty.nullable:
+      obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
+    obj = stableArg(c, obj)
+  elif obj.ty.kind != tyStruct: bad(callee, "a " & obj.ty.name & " has no methods")
   let key = obj.ty.sname & "__" & callee.text
   if key notin c.funcs: bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
   let sig = c.funcs[key]
@@ -561,12 +725,13 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   if sig.mutSelf:
     if not isLvalue(obj):
       bad(objNode, "`" & callee.text & "` changes its receiver, which must be a variable or a field")
-    checkMutable(c, objNode)
+    checkMutable(c, obj, objNode)
     args.add addrOf(obj, l)
   else: args.add obj
   args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
   sequenced(c, args)
-  call(key, sig.ret, args, l)
+  result = call(key, sig.ret, args, l)
+  result.owned = needsRc(sig.ret)
 
 proc nsMember(c: Ctx, n: Node, hint: Ty): IExpr =
   ## `ns.NAME` where ns is an imported header: a constant or a global variable.
@@ -657,6 +822,11 @@ proc callExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
   if callee.kind == nkField:
     if isNs(c, callee.kids[0]): return cCall(c, n)
+    let tn = callee.kids[0]
+    if callee.text == "new" and tn.kind == nkName and tn.text in c.structs and
+       c.structs[tn.text].kind == tyClass:
+      var shadow: VarInfo
+      if not lookup(c, tn.text, shadow): return structLiteral(c, n, c.structs[tn.text])
     return methodCall(c, n)
   if callee.kind != nkName: unsupported(callee, "calling this kind of expression")
   block localFnPointer:
@@ -687,15 +857,18 @@ proc callExpr(c: Ctx, n: Node): IExpr =
     return builtinCall(bFree, @[p], l)
   else: discard
   if callee.text in c.structs:
+    if c.structs[callee.text].kind == tyClass:
+      bad(callee, callee.text & " is a class: construct it with `" & callee.text & ".new(...)`")
     return structLiteral(c, n, c.structs[callee.text])
   if callee.text notin c.funcs:
     bad(callee, "unknown function `" & callee.text & "`")
   let sig = c.funcs[callee.text]
   var args = checkArgs(c, n, callee.text, sig.params, 0, 1)
   sequenced(c, args)
-  call(callee.text, sig.ret, args, l)
+  result = call(callee.text, sig.ret, args, l)
+  result.owned = needsRc(sig.ret)
 
-proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
+proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   let l = locOf(c, n)
   case n.kind
   of nkInt: intLiteral(c, n, hint, false, n)
@@ -732,13 +905,15 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     if n.kind == nkIf: ifExpr(c, n, hint)
     else:
       let cnd = cond(c, n.kids[0])
-      let (tS, tV) = valueOf(c, n.kids[1], hint)
-      let (eS, eV) = valueOf(c, n.kids[2], hint)
-      finishSelect(c, n, cnd, tS, tV, eS, eV)
+      let (tS, tV, tI) = valueOf(c, n.kids[1], hint)
+      let (eS, eV, eI) = valueOf(c, n.kids[2], hint)
+      finishSelect(c, n, cnd, tS, tV, tI, eS, eV, eI)
   of nkCall: callExpr(c, n)
   of nkBlock: blockValue(c, n, hint)
   of nkNull:
-    if hint == nil or hint.kind notin {tyPtr, tyFn}:
+    if hint != nil and hint.kind == tyClass and not hint.nullable:
+      bad(n, "a " & hint.name & " is never NULL", "declare it `" & hint.name & "?` if it can be NULL")
+    if hint == nil or hint.kind notin {tyPtr, tyFn} and not (hint.kind == tyClass and hint.nullable):
       bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`")
     nullLit(hint, l)
   of nkField:
@@ -753,6 +928,14 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   else: unsupported(n, "`" & kindName(n.kind) & "`")
 
 # --------------------------------------------------------------- statements
+
+proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
+  ## The value of `n` for reading: an owned temporary is parked in a variable so that it is
+  ## released at the end of the scope. Use `ownedExpr` where the value is taken over.
+  hoistOwned(c, exprRaw(c, n, hint))
+
+proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
+  own(c, exprRaw(c, n, hint))
 
 proc blockStmts(c: Ctx, n: Node): seq[IStmt] =
   ## Lower a block whose value is discarded.
@@ -772,7 +955,9 @@ proc blockValue(c: Ctx, n: Node, hint: Ty): IExpr =
     if i < n.kids.high: stmt(c, s)
     elif s.kind in {nkLet, nkVar, nkConst, nkWhile, nkFor, nkAssign, nkReturn, nkBreak,
                     nkContinue, nkDefer}: stmt(c, s)
-    else: result = expr(c, s, hint)
+    else: result = exprRaw(c, s, hint)
+  # the value may read locals this block is about to release: evaluate it first
+  if c.frames[^1].len > 0 and result.ty.kind != tyVoid: result = settle(c, result)
   popScope(c)
 
 proc ifStmt(c: Ctx, n: Node) =
@@ -788,12 +973,37 @@ proc ifStmt(c: Ctx, n: Node) =
 
 proc loopBody(c: Ctx, n: Node, loopVar = "", ty: Ty = nil): seq[IStmt] =
   inc c.loops
+  c.loopFrames.add c.frames.len
   result = capture(c):
     pushScope(c)
     if loopVar.len > 0: c.scopes[^1][loopVar] = VarInfo(ty: ty, mut: false)
     for s in n.kids: stmt(c, s)
     popScope(c)
+  discard c.loopFrames.pop()
   dec c.loops
+
+proc emitReturn(c: Ctx, l: Loc, v: IExpr) =
+  ## Return `v` (nil: nothing). The value is evaluated first, then every counted local of every
+  ## open scope is released, then the function returns. `return x` of a counted local hands its
+  ## reference over instead of retaining a second one.
+  var skip = ""
+  var rv = v
+  if not v.isNil:
+    if v.kind == ieVar and needsRc(v.ty) and not v.owned:
+      for f in c.frames:
+        for it in f:
+          if it.name == v.sval: skip = it.name
+    if skip.len == 0: rv = own(c, v)
+  var pending = false
+  for f in c.frames:
+    for it in f:
+      if it.name != skip: pending = true
+  if not v.isNil and pending and rv.kind notin {ieInt, ieFloat, ieBool, ieStr, ieNull}:
+    let t = newTmpName(c)
+    emit(c, stmt(isVar, l, name = t, ty = rv.ty, a = rv))
+    rv = varRef(t, rv.ty, l)
+  for i in countdown(c.frames.high, 0): c.outp.add releaseStmts(c.frames[i], l, skip)
+  emit(c, stmt(isReturn, l, a = rv))
 
 proc stmt(c: Ctx, n: Node) =
   let l = locOf(c, n)
@@ -804,11 +1014,15 @@ proc stmt(c: Ctx, n: Node) =
     if n.kids[1].kind != nkEmpty: ann = typeOf(c, n.kids[1])
     if n.kids[2].kind == nkEmpty:
       bad(n, "`" & nameNode.text & "` needs an initial value for now")
-    let v = expr(c, n.kids[2], ann)
+    var v = ownedExpr(c, n.kids[2], ann)
     if v.ty.kind == tyVoid: bad(n.kids[2], "this expression has no value")
-    if ann != nil and not (v.ty == ann): mismatch(n.kids[2], "initializer of `" & nameNode.text & "`", ann, v.ty)
+    if ann != nil:
+      let cv = coerce(v, ann)
+      if cv.isNil: mismatch(n.kids[2], "initializer of `" & nameNode.text & "`", ann, v.ty)
+      v = cv
     declare(c, nameNode, nameNode.text, v.ty, n.kind == nkVar)
     emit(c, stmt(isVar, l, name = nameNode.text, ty = v.ty, a = v))
+    track(c, nameNode.text, v.ty)
   of nkAssign:
     let t = n.kids[0]
     var lhs: IExpr
@@ -816,21 +1030,30 @@ proc stmt(c: Ctx, n: Node) =
     of nkName:
       var info: VarInfo
       if not lookup(c, t.text, info): bad(t, "unknown name `" & t.text & "`")
-      checkMutable(c, t)
       lhs = varOf(t.text, info, locOf(c, t))
-    of nkField, nkArrow:
-      checkMutable(c, t)
-      lhs = fieldExpr(c, t)
+    of nkField, nkArrow: lhs = fieldExpr(c, t)
     of nkIndex: lhs = indexExpr(c, t)
     of nkUnary:
       if t.text != "*": bad(t, "cannot assign to this expression")
       lhs = expr(c, t)
     else: bad(t, "cannot assign to this expression")
     if not isLvalue(lhs): bad(t, "cannot assign to this expression")
+    checkMutable(c, lhs, t)
     let what = if t.kind == nkName: "assignment to `" & t.text & "`" else: "assignment"
     var v: IExpr
     if n.text == "=":
-      v = expr(c, n.kids[1], lhs.ty)
+      let v0 = ownedExpr(c, n.kids[1], lhs.ty)
+      v = coerce(v0, lhs.ty)
+      if v.isNil: mismatch(n.kids[1], what, lhs.ty, v0.ty)
+      if needsRc(lhs.ty):
+        # take the new value first, store it, then release what the place held before
+        let tn = newTmpName(c)
+        let to = newTmpName(c)
+        emit(c, stmt(isVar, l, name = tn, ty = lhs.ty, a = v))
+        emit(c, stmt(isVar, l, name = to, ty = lhs.ty, a = lhs))
+        emit(c, stmt(isAssign, l, a = lhs, b = varRef(tn, lhs.ty, l)))
+        emit(c, stmt(isRelease, l, a = varRef(to, lhs.ty, l)))
+        return
     else:
       var target = lhs
       if not isPure(lhs):     # evaluate the target's address once
@@ -840,7 +1063,7 @@ proc stmt(c: Ctx, n: Node) =
       let rhs = expr(c, n.kids[1], lhs.ty)
       v = binPair(c, n, n.text[0 .. ^2], target, rhs)
       lhs = target
-    if not (v.ty == lhs.ty): mismatch(n.kids[1], what, lhs.ty, v.ty)
+      if not (v.ty == lhs.ty): mismatch(n.kids[1], what, lhs.ty, v.ty)
     emit(c, stmt(isAssign, l, a = lhs, b = v))
   of nkIf: ifStmt(c, n)
   of nkWhile:
@@ -874,22 +1097,25 @@ proc stmt(c: Ctx, n: Node) =
     let v = n.kids[0]
     if c.retTy.kind == tyVoid:
       if v.kind != nkEmpty: bad(v, "this function returns nothing")
-      emit(c, stmt(isReturn, l))
+      emitReturn(c, l, nil)
     else:
       if v.kind == nkEmpty: bad(n, "this function must return a " & c.retTy.name)
-      let e = expr(c, v, c.retTy)
-      if not (e.ty == c.retTy): mismatch(v, "returned value", c.retTy, e.ty)
-      emit(c, stmt(isReturn, l, a = e))
+      let e0 = exprRaw(c, v, c.retTy)
+      let e = coerce(e0, c.retTy)
+      if e.isNil: mismatch(v, "returned value", c.retTy, e0.ty)
+      emitReturn(c, l, e)
   of nkBreak:
     if c.loops == 0: bad(n, "`break` outside of a loop")
+    for i in countdown(c.frames.high, c.loopFrames[^1]): c.outp.add releaseStmts(c.frames[i], l)
     emit(c, stmt(isBreak, l))
   of nkContinue:
     if c.loops == 0: bad(n, "`continue` outside of a loop")
+    for i in countdown(c.frames.high, c.loopFrames[^1]): c.outp.add releaseStmts(c.frames[i], l)
     emit(c, stmt(isContinue, l))
   of nkBlock: emit(c, stmt(isBlock, l, body = blockStmts(c, n)))
   of nkFn, nkStruct, nkClass, nkMacro, nkImport, nkImportC, nkAnnotated:
     bad(n, "declarations of this kind are only allowed at the top level")
-  else: keepEffect(c, expr(c, n))
+  else: keepEffect(c, exprRaw(c, n))
 
 # ---------------------------------------------------------------- functions
 
@@ -904,6 +1130,8 @@ proc divergent(n: Node): bool =
 proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty): IFunc =
   let sig = c.funcs[key]
   c.scopes = @[]
+  c.frames = @[]
+  c.loopFrames = @[]
   pushScope(c)
   c.unsafeDepth = 0
   for i, (pn, pt) in sig.params:
@@ -920,16 +1148,17 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty): IFunc =
         pushScope(c)
         for s in body.kids: stmt(c, s)
         popScope(c)
-      else: keepEffect(c, expr(c, body))
+      else: keepEffect(c, exprRaw(c, body))
     else:
-      let v = (if body.kind == nkBlock: blockValue(c, body, sig.ret) else: expr(c, body, sig.ret))
+      let v = (if body.kind == nkBlock: blockValue(c, body, sig.ret) else: exprRaw(c, body, sig.ret))
       if v.ty.kind == tyVoid:
         if not divergent(body):
           bad(n, "function `" & n.text & "` must end with a value of type " & sig.ret.name,
               "make its last line an expression, or `return` a value")
       else:
-        if not (v.ty == sig.ret): mismatch(body, "the value of `" & n.text & "`", sig.ret, v.ty)
-        emit(c, stmt(isReturn, v.loc, a = v))
+        let cv = coerce(v, sig.ret)
+        if cv.isNil: mismatch(body, "the value of `" & n.text & "`", sig.ret, v.ty)
+        emitReturn(c, v.loc, cv)
   IFunc(name: key, params: sig.params, ret: sig.ret, body: stmts, loc: locOf(c, n))
 
 proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
@@ -947,14 +1176,13 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
   var structNodes: Table[string, Node]
   for n in tree.kids:
     case n.kind
-    of nkStruct:
+    of nkStruct, nkClass:
       reserved(n, n.text)
       if n.text in typeNames or n.text in structNodes:
         bad(n, "the type name `" & n.text & "` is already taken")
       if n.kids[0].kind != nkEmpty: unsupported(n.kids[0], "inheritance")
       structNodes[n.text] = n
-      c.structs[n.text] = Ty(kind: tyStruct, sname: n.text)
-    of nkClass: unsupported(n, "classes")
+      c.structs[n.text] = Ty(kind: (if n.kind == nkClass: tyClass else: tyStruct), sname: n.text)
     of nkFn: discard
     of nkImportC:
       var alias = n.text.splitFile.name
@@ -993,13 +1221,13 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
         defaults.add (if m.kids[1].kind == nkEmpty: nil else: m.kids[1])
       of nkFn: discard
       else: unsupported(m, "`" & kindName(m.kind) & "` inside a struct")
-    if st.fields.len == 0: bad(n, "struct " & name & " needs at least one field")
+    if st.fields.len == 0 and st.kind == tyStruct: bad(n, "struct " & name & " needs at least one field")
     c.defaults[name] = defaults
     visiting.excl name
     done.incl name
     prog.structs.add st
   for n in tree.kids:
-    if n.kind == nkStruct: resolve(n.text)
+    if n.kind in {nkStruct, nkClass}: resolve(n.text)
   # 3. function and method signatures
   type Item = tuple[node: Node, key: string, selfTy: Ty]
   var items: seq[Item]
@@ -1013,6 +1241,9 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
                                   "functions on a type itself are not supported yet")
         sig.isMethod = true
         sig.mutSelf = nfVar in p.flags
+        if sig.mutSelf and selfTy.kind == tyClass:
+          bad(p, "`var self` is for structs; a class method can already change its object",
+              "write `self`")
         if p.kids[0].kind != nkEmpty: bad(p, "`self` takes its type from the struct; remove the annotation")
         sig.params.add ("self", (if sig.mutSelf: ptrTo(selfTy) else: selfTy))
         continue
@@ -1036,7 +1267,7 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
       if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")
       if n.text in c.structs: bad(n, "`" & n.text & "` is already a struct")
       register(n, n.text, nil)
-    of nkStruct:
+    of nkStruct, nkClass:
       for m in n.kids[1 .. ^1]:
         if m.kind == nkFn: register(m, n.text & "__" & m.text, c.structs[n.text])
     else: discard

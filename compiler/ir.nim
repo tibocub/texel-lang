@@ -25,6 +25,17 @@
 ##         expression in any order). Which of two aborting operations in one
 ##         expression fires first is NOT defined.
 ##       - a struct is a value: assignment, argument passing and return copy it.
+##       - a class is a reference to a counted heap object. A value of a counted type
+##         (a class, or a struct holding one: `needsRc`) is BORROWED (a variable, a
+##         field) or OWNED (`IExpr.owned`: a call result, `ieNew`, `ieRetain`). Whoever
+##         receives an owned value must store it or `isRelease` it; a variable is
+##         initialised from an owned value, so the front end inserts `ieRetain` where
+##         it copies a borrowed one. Function parameters are borrowed. The front end
+##         releases every counted local at scope end, `return`, `break` and `continue`,
+##         so a backend only executes `ieRetain`/`isRelease` faithfully: the same program
+##         therefore destroys the same objects at the same points on every backend.
+##         `ieNullCheck` aborts with "null reference". An object's destructor releases
+##         its counted fields; freeing a long chain must not recurse.
 ##       - pointers: `ieDeref`, `ieIndex` and `ieField` through a pointer are
 ##         UNCHECKED (the program is in `unsafe`); `alloc` returns zeroed memory
 ##         (`alloc(T, 0)` is a valid pointer) and aborts with "out of memory" when
@@ -39,7 +50,7 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass
   Field* = tuple[name: string, ty: Ty]
   Ty* = ref object
     kind*: TyKind
@@ -55,6 +66,8 @@ type
                        ## and is ignored when comparing; tyPtr: an exact spelling used when casting for a
                        ## C call (never compared); "" for texel's own
     opaque*: bool      ## tyStruct from C whose fields texel does not know
+    nullable*: bool    ## tyClass: may be NULL (`T?`)
+    base*: Ty          ## tyClass, nullable form: the plain class, which owns the field list
     params*: seq[Ty]   ## tyFn: a pointer to a function with these parameters ...
     ret*: Ty           ## ... and this result
     variadic*: bool    ## tyFn: C's `...`
@@ -95,6 +108,10 @@ type
     ieCCall        ## call of a C function: sval = its C name, args; declared by an included header
     ieCallPtr      ## call through a function pointer: args[0] is the pointer, the rest are arguments
     ieFnRef        ## a texel function as a value: sval = function name; ty is tyFn
+    ieRetain       ## args[0] is a needsRc value: count one more reference to it, yield it
+    ieNew          ## allocate a class instance of type ty: args = every field value, in order, each
+                   ## moved in (the object owns them); the result is owned (count 1)
+    ieNullCheck    ## args[0] is a nullable class value: abort "null reference" if NULL, else yield it
     ieCStr         ## a C string literal: sval = bytes; ty is c.char*
     ieCVar         ## a global variable declared by an included header: sval = its C name
 
@@ -110,6 +127,7 @@ type
     builtin*: Builtin
     tyArg*: Ty         ## ieSizeof
     args*: seq[IExpr]  ## operands; ieSelect = [cond, then, else]
+    owned*: bool       ## lowering only: the value carries one reference the consumer must take
 
   StmtKind* = enum
     isVar          ## declare `name: ty`; a = initializer (nil: declared, assigned later)
@@ -120,6 +138,7 @@ type
     isBreak, isContinue
     isReturn       ## a may be nil
     isExpr         ## evaluate a for its effects
+    isRelease      ## a is a value of a needsRc type; release the references it owns
     isBlock        ## body in its own scope
 
   IStmt* = ref object
@@ -161,6 +180,7 @@ proc `==`*(a, b: Ty): bool =
   if a.kind != b.kind: return false
   case a.kind
   of tyStruct: a.sname == b.sname and a.cname == b.cname
+  of tyClass: a.sname == b.sname and a.nullable == b.nullable
   of tyPtr: a.elem == b.elem
   of tyFn:
     if a.params.len != b.params.len or a.variadic != b.variadic or not (a.ret == b.ret): return false
@@ -176,6 +196,7 @@ proc name*(t: Ty): string =
   of tyStr: "str"
   of tyFloat: (if t.bits == 64: "double" else: "float")
   of tyStruct: (if t.cname.len > 0: "c." & t.sname else: t.sname)
+  of tyClass: t.sname & (if t.nullable: "?" else: "")
   of tyPtr: t.elem.name & "*"
   of tyFn:
     var ps: seq[string]
@@ -199,6 +220,27 @@ proc name*(t: Ty): string =
 proc ptrTo*(t: Ty): Ty = Ty(kind: tyPtr, elem: t)
 proc isInt*(t: Ty): bool = t.kind == tyInt
 proc isPtr*(t: Ty): bool = t.kind == tyPtr
+proc fieldList*(t: Ty): seq[Field] =
+  ## Fields of a struct or class (the nullable form `T?` has none of its own).
+  if t.kind == tyClass and not t.base.isNil: t.base.fields else: t.fields
+
+proc nullableOf*(t: Ty, flag: bool): Ty =
+  ## `T?` for a class `T` (flag = true), or `T` again from either form (flag = false).
+  let plain = if t.base.isNil: t else: t.base
+  if not flag: return plain
+  Ty(kind: tyClass, sname: plain.sname, nullable: true, base: plain)
+
+proc needsRc*(t: Ty): bool =
+  ## Does a value of this type own counted references (so copying it retains and dropping it
+  ## releases)? Classes do; so does a texel struct holding one, at any depth.
+  case t.kind
+  of tyClass: true
+  of tyStruct:
+    if t.cname.len > 0: return false
+    for (_, ft) in t.fields:
+      if needsRc(ft): return true
+    false
+  else: false
 proc isFloat*(t: Ty): bool = t.kind == tyFloat
 proc isNumeric*(t: Ty): bool = t.kind in {tyInt, tyFloat}
 
@@ -269,6 +311,12 @@ proc show*(e: IExpr): string =
      else: "(*" & parts[0] & ")(" & parts[1 .. ^1].join(", ") & ")")
   of ieFnRef: "&" & e.sval
   of ieCStr: "c\"" & e.sval & "\""
+  of ieRetain: "retain(" & show(e.args[0]) & ")"
+  of ieNew:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    "new " & e.ty.sname & "(" & parts.join(", ") & ")"
+  of ieNullCheck: "nonnull(" & show(e.args[0]) & ")"
   of ieCVar: "c:" & e.sval
   of ieSizeof: "sizeof(" & e.tyArg.name & ")"
   of ieCall, ieBuiltin:
@@ -298,6 +346,7 @@ proc showStmt(s: IStmt, ind: string, o: var string) =
   of isContinue: o.add ind & "continue\n"
   of isReturn: o.add ind & "return " & show(s.a) & "\n"
   of isExpr: o.add ind & show(s.a) & "\n"
+  of isRelease: o.add ind & "release " & show(s.a) & "\n"
   of isBlock:
     o.add ind & "block\n"
     showStmts(s.body, ind & "  ", o)

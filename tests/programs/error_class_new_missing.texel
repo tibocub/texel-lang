@@ -1,0 +1,5 @@
+# expect-error: is a class: construct it with
+class A
+  x: int = 0
+fn main()
+  let a = A(x: 1)

@@ -1,0 +1,8 @@
+# expect-error: expected A, found A?
+class A
+  x: int = 0
+fn take(a: A)
+  print("x")
+fn main()
+  var n: A? = NULL
+  take(n)

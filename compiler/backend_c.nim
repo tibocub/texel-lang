@@ -31,6 +31,7 @@ proc cType(t: Ty): string =
   case t.kind
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
+  of tyClass: "s_" & t.sname & "*"
   of tyPtr: (if t.cname.len > 0: t.cname else: cType(t.elem) & "*")
   of tyFn:
     if t.cname.len > 0 and not t.cname.contains('('): return t.cname   # a typedef name from C
@@ -43,6 +44,19 @@ proc cType(t: Ty): string =
     "tx_fn_" & $idx
   of tyInt: (if t.cname.len > 0: t.cname else: t.name)
   else: t.name
+
+proc tagOf(t: Ty): string = "s_" & t.sname     ## the C struct name of a texel struct or class
+
+proc retainText(t: Ty, e: string): string =
+  ## C text that counts one more reference to every reference the value `e` owns, and yields it.
+  case t.kind
+  of tyClass: "((" & cType(t) & ")tx_retain_(" & e & "))"
+  else: "tx_retain_" & tagOf(t) & "(" & e & ")"
+
+proc releaseText(t: Ty, e: string): string =
+  case t.kind
+  of tyClass: "tx_release_(" & e & ")"
+  else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
 proc cStrBytes(s: string): string =
   for ch in s:
@@ -193,7 +207,14 @@ proc ex(e: IExpr): string =
         locStr(e.loc) & "))"
     of bFree: "free(" & ex(e.args[0]) & ")"
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
-  of ieField: ex(e.args[0]) & "." & cName(e.sval)
+  of ieField: ex(e.args[0]) & (if e.args[0].ty.kind == tyClass: "->" else: ".") & cName(e.sval)
+  of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
+  of ieNullCheck: "((" & cType(e.ty) & ")tx_nn(" & ex(e.args[0]) & ", " & locStr(e.loc) & "))"
+  of ieNew:
+    var parts: seq[string]
+    for a in e.args: parts.add ex(a)
+    parts.add locStr(e.loc)
+    "tx_new_" & tagOf(e.ty) & "(" & parts.join(", ") & ")"
   of ieStructLit:
     var parts: seq[string]
     for k, a in e.args:
@@ -251,9 +272,14 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
   if directive: lineDirective(em, s.loc)
   case s.kind
   of isVar:
-    if s.a.isNil: em.put cType(s.ty) & " " & cName(s.name) & ";"
+    if s.a.isNil:
+      if s.ty.kind == tyStruct and needsRc(s.ty):
+        em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
+      elif s.ty.kind == tyClass: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
+      else: em.put cType(s.ty) & " " & cName(s.name) & ";"
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
+  of isRelease: em.put releaseText(s.a.ty, ex(s.a)) & ";"
   of isIf:
     em.put "if (" & condText(s.a) & ") {"
     inc em.ind
@@ -327,9 +353,36 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
   for f in prog.funcs: protos.add sig(f) & ";\n"
   var structDefs = ""
   for st in prog.structs:
-    structDefs.add "struct " & cType(st) & " {\n"
+    structDefs.add "struct " & tagOf(st) & " {\n"
+    if st.kind == tyClass: structDefs.add "  tx_obj tx_hdr;\n"
     for (fname, ft) in st.fields: structDefs.add "  " & cType(ft) & " " & cName(fname) & ";\n"
     structDefs.add "};\n"
+  # retain/release helpers for structs that hold counted references, then the class machinery
+  var rcDefs = ""
+  for st in prog.structs:
+    if st.kind == tyStruct and needsRc(st):
+      let t = cType(st)
+      rcDefs.add "TX_UNUSED static inline " & t & " tx_retain_" & tagOf(st) & "(" & t & " v) {\n"
+      for (fname, ft) in st.fields:
+        if needsRc(ft): rcDefs.add "  (void)" & retainText(ft, "v." & cName(fname)) & ";\n"
+      rcDefs.add "  return v;\n}\nTX_UNUSED static inline void tx_release_" & tagOf(st) & "(" & t & " v) {\n"
+      for (fname, ft) in st.fields:
+        if needsRc(ft): rcDefs.add "  " & releaseText(ft, "v." & cName(fname)) & ";\n"
+      rcDefs.add "}\n"
+  for st in prog.structs:
+    if st.kind == tyClass:
+      let tag = tagOf(st)
+      var ps: seq[string]
+      for (fname, ft) in st.fields: ps.add cType(ft) & " " & cName(fname)
+      ps.add "const char *loc"
+      rcDefs.add "TX_UNUSED static inline void tx_drop_" & tag & "(void *p);\n"
+      rcDefs.add "TX_UNUSED static inline " & tag & " *tx_new_" & tag & "(" & ps.join(", ") & ") {\n"
+      rcDefs.add "  " & tag & " *o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_" & tag & ", loc);\n"
+      for (fname, _) in st.fields: rcDefs.add "  o->" & cName(fname) & " = " & cName(fname) & ";\n"
+      rcDefs.add "  return o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
+      for (fname, ft) in st.fields:
+        if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & cName(fname)) & ";\n"
+      rcDefs.add "  tx_free_obj(o);\n}\n"
   var bodies = ""
   for f in prog.funcs:
     em.lastLine = 0
@@ -354,14 +407,15 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
   for inc in prog.includes:
     result.add "#include " & (if inc.quoted: "\"" & inc.name & "\"" else: "<" & inc.name & ">") & "\n"
   result.add "#include \"rt.h\"\n\n"
-  for st in prog.structs: result.add "typedef struct " & cType(st) & " " & cType(st) & ";\n"
+  for st in prog.structs: result.add "typedef struct " & tagOf(st) & " " & tagOf(st) & ";\n"
   if prog.structs.len > 0: result.add "\n"
   if fnDefs.len > 0: result.add fnDefs & "\n"
   if structDefs.len > 0: result.add structDefs & "\n"
+  if rcDefs.len > 0: result.add rcDefs & "\n"
   result.add protos & "\n" & bodies
   for f in prog.funcs:
     if f.name == "main":
-      result.add "int main(void) {\n"
+      result.add "int main(void) {\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n"
       if f.ret.kind == tyVoid: result.add "  " & cFn("main") & "();\n  return 0;\n"
       else: result.add "  return " & cFn("main") & "();\n"
       result.add "}\n"

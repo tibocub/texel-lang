@@ -11,8 +11,8 @@ type Config = tuple[name, cc: string, flags: seq[string]]
 
 let texel = getAppDir() / "texel"
 var configs: seq[Config] = @[
-  ("gcc -O0 +ubsan/asan", "gcc", @["-O", "0", "--sanitize", "--werror"]),
-  ("gcc -O2 portable", "gcc", @["-O", "2", "-D", "TX_PORTABLE", "--werror"]),
+  ("gcc -O0 +ubsan/asan +leakcheck", "gcc", @["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"]),
+  ("gcc -O2 portable +leakcheck", "gcc", @["-O", "2", "-D", "TX_PORTABLE", "--werror", "-D", "TX_LEAKCHECK"]),
 ]
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])

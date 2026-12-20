@@ -245,6 +245,23 @@ rule for user-defined continuations (`catch`, ...); open.
 - **Not done yet:** classes (reference counting), arrays, `Result`, `str` building, `T?`, macros,
   `import`, `@nogc`, `Arena`. The compiler rejects each with "is not supported by the compiler yet".
 
+- **Reference-counted classes (Milestone 4a):** `class` is a counted reference type;
+  `Name.new(field: value, ...)` builds one (every field needs a value or a default, `Name(...)`
+  is an error). `Name?` is the nullable form: `NULL` converts only to it, a plain `Name` converts
+  to `Name?` but not back, fields and methods reached through a `Name?` abort with
+  "null reference", and `if p` / `p == NULL` test it. Class methods take `self` (no `var self`:
+  the object is already shared and mutable). The front end owns the retain/release placement
+  (see the IR header); the runtime is about 70 lines in `rt.h` (`tx_obj` header with count and
+  destructor, a pending queue so freeing a long chain does not recurse, `-D TX_LEAKCHECK` makes
+  the program fail with status 102 if objects remain at exit). Tests run with the leak check on.
+  **Not done yet:** weak references (cycles leak, and the leak check reports them), `own T`,
+  `unmanaged`/`managed`, classes holding `str`/`array`, inheritance, class-typed globals.
+- **Later: swappable memory profiles.** Retain/release/alloc stay explicit IR instructions
+  behind `rt.h`, so a profile (plain counting, counting plus a cycle collector, arena-only,
+  no-heap for `@nogc` firmware) can be chosen per build, as Nim offers several collectors.
+  Ideas to borrow when we get there: allocators as values (Zig, Odin), `defer`/`errdefer`, a
+  leak-reporting test allocator, arenas, Pony-style reference capabilities for isolated workers.
+
 ## Memory model: what Lua's collector taught us (2026-12-20)
 
 Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.

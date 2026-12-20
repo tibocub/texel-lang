@@ -10,11 +10,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef struct { const char *p; size_t n; } tx_str;
 #define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1 })
 
+static int tx_panicking = 0;
 static inline _Noreturn void tx_panic(const char *what, const char *loc) {
+  tx_panicking = 1;
   fflush(stdout);
   fprintf(stderr, "texel: %s at %s\n", what, loc);
   exit(101);
@@ -80,6 +83,13 @@ TX_SIGNED_COMMON(i32, int32_t, INT32_MIN, INT32_MAX, 32)
 TX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)
 
 /* ---- int64_t add/sub/mul: built-ins when available, portable checks otherwise ---- */
+/* Generated helpers a program may not use; only a warning-silencer, never behaviour. */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)
+#define TX_UNUSED __attribute__((unused))
+#else
+#define TX_UNUSED
+#endif
+
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)
 static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) {
   int64_t r; if (__builtin_add_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
@@ -146,5 +156,56 @@ static inline void tx_write_f64(double v, int digits) {
   if (digits >= 0) printf("%.*f", digits, v); else printf("%g", v); }
 static inline void tx_write_bool(bool b) { fputs(b ? "true" : "false", stdout); }
 static inline void tx_newline(void) { putchar('\n'); }
+
+/* ---- counted objects (classes). Naive, non-atomic reference counting.
+ * An object starts with count 1 (owned by whoever received it). tx_release_ frees it at 0 by
+ * calling its drop function, which releases the object's own references and frees it.
+ * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */
+typedef struct tx_obj { int32_t rc; void (*drop)(void *); } tx_obj;
+
+static long tx_live = 0;                 /* objects alive now; checked at exit with -DTX_LEAKCHECK */
+static void **tx_pending = NULL;
+static size_t tx_npending = 0, tx_cappending = 0;
+static int tx_in_drop = 0;
+
+static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
+  tx_obj *o = (tx_obj *)calloc(1, size);
+  if (!o) tx_panic("out of memory", loc);
+  o->rc = 1;
+  o->drop = drop;
+  tx_live++;
+  return o;
+}
+static inline void tx_free_obj(void *p) { tx_live--; free(p); }
+static inline void *tx_retain_(void *p) { if (p) ((tx_obj *)p)->rc++; return p; }
+static inline void tx_release_(void *p) {
+  if (!p || --((tx_obj *)p)->rc != 0) return;
+  if (tx_in_drop) {
+    if (tx_npending == tx_cappending) {
+      tx_cappending = tx_cappending ? tx_cappending * 2 : 64;
+      tx_pending = (void **)realloc(tx_pending, tx_cappending * sizeof(void *));
+      if (!tx_pending) { fputs("texel: out of memory\n", stderr); exit(101); }
+    }
+    tx_pending[tx_npending++] = p;
+    return;
+  }
+  tx_in_drop = 1;
+  ((tx_obj *)p)->drop(p);
+  while (tx_npending) { void *q = tx_pending[--tx_npending]; ((tx_obj *)q)->drop(q); }
+  tx_in_drop = 0;
+}
+static inline void *tx_nn(void *p, const char *loc) {
+  if (!p) tx_panic("null reference", loc);
+  return p;
+}
+#ifdef TX_LEAKCHECK
+static void tx_leakcheck(void) {
+  if (tx_live != 0 && !tx_panicking) {
+    fflush(stdout);
+    fprintf(stderr, "texel: leak: %ld object(s) never released\n", tx_live);
+    _Exit(102);
+  }
+}
+#endif
 
 #endif
