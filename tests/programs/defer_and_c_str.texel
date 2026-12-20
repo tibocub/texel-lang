@@ -1,0 +1,44 @@
+# expect: early: 2 1 7
+# expect: normal: body 2 1 8
+# expect: loop 3
+# expect: len 5 first 104
+# expect: [1, 2, 3] [[1], [2, 3]]
+# expect: done
+class Log
+  items: array[str] = []
+
+fn run(log: Log, early: bool): int
+  defer log.items.push("1")
+  defer log.items.push("2")
+  if early
+    return 7
+  log.items.push("body")
+  8
+
+fn show(log: Log): str
+  var s = ""
+  for x in log.items
+    s = s + x + " "
+  s
+
+fn main()
+  defer print("done")
+  let a = Log.new()
+  let r = run(a, true)
+  print("early: #{show(a)}#{r}")
+  let b = Log.new()
+  let r2 = run(b, false)
+  print("normal: #{show(b)}#{r2}")
+  let c = Log.new()
+  var i = 0
+  while i < 3
+    defer c.items.push("x")
+    if i == 5
+      break
+    i += 1
+  print("loop #{c.items.len}")
+  let s = "hello"
+  unsafe
+    let p = c_str(s)
+    print("len #{s.len} first #{p[0] as int}")
+  print("#{[1, 2, 3]} #{[[1], [2, 3]]}")

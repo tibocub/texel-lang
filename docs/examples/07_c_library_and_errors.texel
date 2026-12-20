@@ -1,5 +1,6 @@
 # 07: a real C library (sqlite3) and error handling
 #
+# flags: -l sqlite3
 # expect: rows: 3
 # expect: cannot open /nonexistent/dir/x.db
 

@@ -227,6 +227,8 @@ proc ex(e: IExpr): string =
     of bStrLen: "(" & ex(e.args[0]) & ").n"
     of bStrAt: "tx_str_at(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & ")"
     of bArrLen: "(" & ex(e.args[0]) & ")->len"
+    of bArrPtr: "(" & ex(e.args[0]) & ")->data"
+    of bStrCStr: "((char *)(" & ex(e.args[0]) & ").p)"
     of bArrPush:
       "tx_arr_push_" & mangle(cType(e.args[0].ty.elem)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " &
         locStr(e.loc) & ")"

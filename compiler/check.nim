@@ -6,6 +6,7 @@ import std/[sequtils, tables, strutils, unicode, sets, os]
 import ast, diag, ir, cimport, parser
 
 type
+  FrameItem = tuple[name: string, ty: Ty, code: seq[IStmt]]  ## code non-empty: a `defer`
   VarInfo = object
     ty: Ty
     mut: bool
@@ -47,7 +48,7 @@ type
     defaults: Table[string, seq[Node]]  ## struct field default expressions (nil = none)
     unsafeDepth: int
     scopes: seq[Table[string, VarInfo]]
-    frames: seq[seq[tuple[name: string, ty: Ty]]]  ## counted values to release when each scope ends
+    frames: seq[seq[FrameItem]]    ## what runs when each scope ends: releases of counted values, and `defer`red code
     loopFrames: seq[int]      ## frames.len when each enclosing loop's body began
     outp: seq[IStmt]          ## statements being built
     retTy: Ty
@@ -85,8 +86,11 @@ proc newTmp(c: Ctx): string = newTmpName(c)
 # temporaries that own a reference are listed in `frames` and released when their scope ends,
 # also on `return`, `break` and `continue`. Parameters are borrowed and never released by the callee.
 
-proc releaseStmts(items: seq[tuple[name: string, ty: Ty]], loc: Loc, skip = ""): seq[IStmt] =
+proc releaseStmts(items: seq[FrameItem], loc: Loc, skip = ""): seq[IStmt] =
   for i in countdown(items.high, 0):
+    if items[i].code.len > 0:
+      result.add stmt(isBlock, loc, body = items[i].code)
+      continue
     if items[i].name == skip: continue
     result.add stmt(isRelease, loc, a = varRef(items[i].name, items[i].ty, loc))
 
@@ -97,7 +101,7 @@ proc popFrameStmts(c: Ctx, loc: Loc): seq[IStmt] =
   discard c.frames.pop()
 
 proc track(c: Ctx, name: string, ty: Ty) =
-  if needsRc(ty): c.frames[^1].add (name, ty)
+  if needsRc(ty): c.frames[^1].add (name, ty, newSeq[IStmt]())
 
 template capture(c: Ctx, body: untyped): seq[IStmt] =
   ## Collect the statements `body` emits; temporaries it owns are released at the end of them.
@@ -208,7 +212,7 @@ proc lookup(c: Ctx, name: string, info: var VarInfo): bool =
           cx.envRefs.add env
           cx.entry.add stmt(isVar, Loc(), name = name, ty = v,
                             a = (if needsRc(v): IExpr(kind: ieRetain, ty: v, args: @[env], owned: true) else: env))
-          if needsRc(v): c.frames[cx.frame].add (name, v)
+          if needsRc(v): c.frames[cx.frame].add (name, v, newSeq[IStmt]())
           info = VarInfo(ty: v, mut: false, captured: true)
           c.scopes[cx.base][name] = info
           at = cx.base
@@ -446,8 +450,15 @@ proc keepEffect(c: Ctx, e: IExpr) =
   emit(c, stmt(isExpr, e.loc, a = e))
 
 proc coerce(e: IExpr, want: Ty): IExpr =
-  ## `e` as a `want`, or nil. The only conversion texel makes by itself is a class `T` to `T?`.
+  ## `e` as a `want`, or nil. The only conversions texel makes by itself are a class `T` to `T?`
+  ## and, as in C, a pointer to `void*`.
   if e.ty == want: return e
+  if want.kind == tyPtr and want.elem.kind == tyVoid and e.ty.kind == tyPtr:
+    # as in C, any object pointer converts to `void*` by itself
+    new(result)
+    result[] = e[]
+    result.ty = want
+    return
   if want.kind == tyClass and e.ty.kind == tyClass and want.sname == e.ty.sname and
      want.nullable and not e.ty.nullable:
     new(result)
@@ -462,7 +473,7 @@ proc meet(a, b: Ty): Ty =
   if a.kind == tyClass and b.kind == tyClass and a.sname == b.sname: return nullableOf(a, true)
   nil
 
-type Frame = seq[tuple[name: string, ty: Ty]]
+type Frame = seq[FrameItem]
 
 proc finishSelect(c: Ctx, n: Node, cnd: IExpr, tS: seq[IStmt], tV: IExpr, tI: Frame,
                   eS: seq[IStmt], eV: IExpr, eI: Frame): IExpr =
@@ -735,6 +746,9 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
     obj = deref(obj, l)
   elif obj.ty.isPtr:
     bad(n, "this is a " & obj.ty.name & "; use `->` to reach its fields")
+  if obj.ty.kind == tyArray and n.text == "ptr":
+    needUnsafe(c, n, "taking the address of an array's elements")
+    return IExpr(kind: ieBuiltin, builtin: bArrPtr, ty: ptrTo(obj.ty.elem), args: @[obj], loc: l)
   if obj.ty.kind == tyArray and n.text == "len":
     return IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
   if obj.ty.kind == tyStr and n.text == "len":
@@ -807,6 +821,32 @@ proc castExpr(c: Ctx, n: Node): IExpr =
   if not ok: bad(n, "cannot convert " & e.ty.name & " to " & target.name)
   if e.ty == target: e else: castTo(target, e, locOf(c, n))
 
+proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr
+
+proc arrayWriter(c: Ctx, ty: Ty, n: Node): string =
+  ## The name of a generated function that prints an array of this type as `[a, b, c]`.
+  var m = ""
+  for ch in ty.name:
+    m.add (if ch.isAlphaNumeric: ch else: '_')
+  result = "tx_wr_" & m
+  for f in c.lambdas:
+    if f.name == result: return
+  let l = Loc(file: c.file, line: 1)
+  let v = varRef("v", ty, l)
+  c.lambdas.add IFunc(name: result, params: @[("v", ty)], ret: tVoid, loc: l)   # registered first: element types may recurse
+  let fn = c.lambdas[^1]
+  let sz = sizeTy(c.target)
+  let i = varRef("i", sz, l)
+  let elem = IExpr(kind: ieArrAt, ty: ty.elem, loc: l, args: @[v, castTo(intTy(64, true), i, l)])
+  let sepStmt = stmt(isIf, l, a = binary(opGt, tBool, i, intLit(sz, 0, l), l),
+                     body = @[stmt(isExpr, l, a = builtinCall(bWriteStr, @[strLit(", ", l)], l))])
+  let loop = stmt(isWhile, l, a = binary(opLt, tBool, i, IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sz, args: @[v], loc: l), l),
+                  body = @[sepStmt, stmt(isExpr, l, a = writeCall(c, elem, "", n)),
+                           stmt(isAssign, l, a = i, b = binary(opAdd, sz, i, intLit(sz, 1, l), l))])
+  fn.body = @[stmt(isExpr, l, a = builtinCall(bWriteStr, @[strLit("[", l)], l)),
+              stmt(isVar, l, name = "i", ty = sz, a = intLit(sz, 0, l)), loop,
+              stmt(isExpr, l, a = builtinCall(bWriteStr, @[strLit("]", l)], l))]
+
 proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   let l = e.loc
   var digits = -1
@@ -825,7 +865,8 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyArray: call = IExpr(kind: ieCall, ty: tVoid, sval: arrayWriter(c, e.ty, n), args: @[e], loc: l)
+  of tyStruct, tyPtr, tyFn, tyClass, tyEnum, tyClosure: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -1114,7 +1155,9 @@ proc cCall(c: Ctx, n: Node): IExpr =
     if i < ft.params.len:
       var e = expr(c, an, ft.params[i])
       if not (e.ty == ft.params[i]):
-        mismatch(an, "argument " & $(i + 1) & " of `" & callee.text & "`", ft.params[i], e.ty)
+        let cv = coerce(e, ft.params[i])         # a pointer to void*, as in C
+        if cv.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & callee.text & "`", ft.params[i], e.ty)
+        e = cv
       # C declares the callback with its own spelling (`const void *`); cast to exactly that
       if ft.params[i].kind == tyFn and ft.params[i].cname.len > 0 and e.kind == ieFnRef:
         e = castTo(ft.params[i], e, e.loc)
@@ -1282,6 +1325,12 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
+  of "c_str":
+    needUnsafe(c, callee, "`c_str`")
+    if n.kids.len != 2: bad(n, "`c_str` takes one str")
+    let s = expr(c, n.kids[1])
+    if s.ty.kind != tyStr: bad(n.kids[1], "`c_str` needs a str, found " & s.ty.name)
+    return IExpr(kind: ieBuiltin, builtin: bStrCStr, ty: ptrTo(cTypeNamed(c.target, "char")), args: @[s], loc: l)
   of "sizeof":
     if n.kids.len != 2: bad(n, "`sizeof` takes one type")
     let t = typeOf(c, n.kids[1])
@@ -1719,6 +1768,11 @@ proc loopBody(c: Ctx, n: Node, loopVar = "", ty: Ty = nil): seq[IStmt] =
 proc stmt(c: Ctx, n: Node) =
   let l = locOf(c, n)
   case n.kind
+  of nkDefer:
+    # runs when the enclosing scope ends, on every way out (end, return, break, continue)
+    let code = capture(c):
+      stmt(c, n.kids[0])
+    c.frames[^1].add ("", nil, code)
   of nkLet, nkVar, nkConst:
     let nameNode = n.kids[0]
     var ann: Ty = nil
@@ -1895,7 +1949,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "free"]
+const builtinNames = ["print", "sizeof", "alloc", "free", "c_str"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.

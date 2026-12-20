@@ -102,6 +102,8 @@ type
     bStrAt         ## (str, int64) -> uint8_t; aborts "index out of bounds" unless 0 <= i < len
     bStrCat        ## (str, str) -> str, a new owned string
     bArrLen        ## (array) -> size_t
+    bArrPtr        ## (array) -> T*: the elements, valid until the array grows or dies (NULL when empty)
+    bStrCStr       ## (str) -> c.char*: the NUL-terminated bytes, valid while the str lives
     bArrPush       ## (array, owned element): appends, moving the element in
     bArrPop        ## (array) -> owned element; aborts "pop from an empty array"
     bAlloc         ## (count: size_t) -> T*; aborts if count * sizeof(T) overflows or memory runs out
