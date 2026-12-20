@@ -1,0 +1,7 @@
+fn _secret(x: int): int = x * 100
+
+fn visible(x: int): int = _secret(x) + 1
+
+const _LIMIT = 7
+
+fn limit(): int = _LIMIT

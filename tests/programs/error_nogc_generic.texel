@@ -1,0 +1,11 @@
+# expect-error: is @nogc but copies a counted reference
+class Item
+  v: int
+
+@nogc
+fn pick[T](a: array[T]): T = a[0]
+
+fn main()
+  let xs: array[Item] = [Item.new(v: 1)]
+  let it = pick(xs)
+  print("#{it.v}")

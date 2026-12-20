@@ -1,0 +1,5 @@
+# expect-error: module `std/math.texel` has no `nope`
+import std/math
+
+fn main()
+  print("#{math.nope(1.0)}")

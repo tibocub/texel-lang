@@ -556,3 +556,17 @@ be the answer for hot paths that today need raw pointers. Not started.
   pkg-config substitution is POSIX shell), named arguments like `test_all(sanitize: true)`.
 - Found on the way: a lambda whose body was a call returning nothing (`fn() app.run()`) silently did nothing.
 
+## Modules, v2 and `@nogc` everywhere (implemented)
+
+- `import std/math as m` / `import lib/shapes as s` and `m.sqrt(x)`, `s.Vec2(...)`, `m.Color.Red`: the compiler rewrites
+  `alias.name` to `name` and reports `module X has no name`. Without `as` the alias is the last path segment
+  (`math.sqrt`). The namespace underneath is still flat: two modules cannot define the same public name, so
+  the qualification is for readability and a check, not for resolving clashes. A variable with the same name as an alias
+  wins (the alias is then not rewritten in that file); use `as` to avoid the clash.
+- **Privacy:** a top-level name starting with `_` is private to its file; mentioning it in another module is an error.
+  Private names are still unique program-wide (no renaming), so two modules cannot both have a `_helper`.
+- `@nogc` now works on methods (`@nogc` on the line before the `fn` inside a class or struct) and on generic
+  functions (it applies to every copy made for a type). A lambda that copies a counted reference or builds a closure
+  is rejected inside a `@nogc` function like any other code. Per-file and per-class `@nogc` are not planned: write it on
+  the functions that need it.
+

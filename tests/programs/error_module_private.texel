@@ -1,0 +1,5 @@
+# expect-error: `_secret` is private to module
+import lib/private_helpers
+
+fn main()
+  print("#{_secret(1)}")

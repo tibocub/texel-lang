@@ -1,0 +1,9 @@
+# expect-error: `Node__next_of` is @nogc but copies a counted reference
+class Node
+  value: int
+  next: Node? = NULL
+  @nogc
+  fn next_of(self): Node? = self.next
+
+fn main()
+  print("x")

@@ -1,0 +1,14 @@
+# expect: 5.0
+# expect: 301
+# expect: 7
+# expect: 3
+import std/math as m
+import lib/private_helpers as ph
+import lib/shapes
+
+fn main()
+  print("#{m.sqrt(25.0):.1}")
+  print("#{ph.visible(3)}")
+  print("#{ph.limit()}")
+  let v = shapes.Vec2(x: 1.0, y: 2.0)
+  print("#{m.max(1, 3)}")

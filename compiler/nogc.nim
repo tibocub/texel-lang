@@ -9,7 +9,7 @@ type Why = tuple[loc: Loc, msg: string]
 
 proc ownerOf(name, vname: string): string = name[0 ..< name.len - vname.len - 2]
 
-proc checkNoGc*(prog: IProgram, marked: HashSet[string]) =
+proc checkNoGc*(prog: IProgram, marked, markedGeneric: HashSet[string]) =
   ## Raises TexelError at the first marked function that is not free of counted-reference traffic.
   var why = initTable[string, Why]()
   var calls = initTable[string, seq[tuple[callee: string, loc: Loc]]]()
@@ -77,7 +77,10 @@ proc checkNoGc*(prog: IProgram, marked: HashSet[string]) =
           changed = true
           break
   for f in prog.funcs:
-    if f.name in marked and f.name in why:
+    var isMarked = f.name in marked
+    for g in markedGeneric:
+      if f.name.startsWith(g & "__"): isMarked = true
+    if isMarked and f.name in why:
       let w = why[f.name]
       let (lo, hi) = if w.loc.lo == 0 and w.loc.hi == 0: (f.loc.lo, f.loc.hi) else: (w.loc.lo, w.loc.hi)
       raise newErr("`" & f.name & "` is @nogc but " & w.msg, lo, hi,

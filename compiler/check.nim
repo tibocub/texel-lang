@@ -2577,7 +2577,8 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   var prog = IProgram(file: file, target: target)
   var tree = tree
   var exportedNodes: seq[Node]      # `@export` declarations, in source order
-  var nogcFns: HashSet[string]      # `@nogc` functions
+  var nogcFns: HashSet[string]      # `@nogc` functions and methods (`Class__method`)
+  var nogcGeneric: HashSet[string]  # `@nogc` generic functions: all their instances
   block unwrap:                     # attributes: `@export` is recorded, `@cabi` is a no-op for now
     var decls: seq[Node]
     for n in tree.kids:
@@ -2593,11 +2594,24 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
           exportedNodes.add d
         of "cabi": discard
         of "nogc":
-          if d.kind != nkFn: bad(a, "@nogc applies to a function")
-          if d.tparams.len > 0: bad(a, "a generic function cannot be @nogc yet")
-          nogcFns.incl d.text
+          if d.kind != nkFn: bad(a, "@nogc applies to a function or a method")
+          if d.tparams.len > 0: nogcGeneric.incl d.text      # every copy made for a type
+          else: nogcFns.incl d.text
         else: unsupported(a, "the attribute @" & a.text)
       decls.add d
+    # attributes on methods: `@nogc` before a `fn` inside a class
+    for d in decls:
+      if d.kind notin {nkClass, nkStruct}: continue
+      for i in 1 ..< d.kids.len:
+        let m = d.kids[i]
+        if m.kind != nkAnnotated: continue
+        let fnNode = m.kids[^1]
+        if fnNode.kind != nkFn: unsupported(m, "attributes on this member")
+        for a in m.kids[0 ..< ^1]:
+          if a.text != "nogc": bad(a, "only @nogc can be written on a method", "@export goes on the whole class")
+          if d.tparams.len > 0: unsupported(a, "@nogc in a generic class")
+          nogcFns.incl d.text & "__" & fnNode.text
+        d.kids[i] = fnNode
     tree = Node(kind: tree.kind, kids: decls, lo: tree.lo, hi: tree.hi)
   for (nm, g, v) in [("ok", "Result", "ok"), ("err", "Result", "err"),   # from std/prelude
                      ("some", "Option", "some"), ("none", "Option", "none")]:
@@ -2682,6 +2696,6 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   prog.structs = c.outStructs
   prog.funcs.add c.lambdas
   prog.closures = c.closures
-  checkNoGc(prog, nogcFns)
+  checkNoGc(prog, nogcFns, nogcGeneric)
   buildExports(c, prog, exportedNodes)
   prog

@@ -1,0 +1,23 @@
+# expect: 2
+# expect: 7
+class Node
+  value: int
+  @nogc
+  fn get(self): int = self.value
+
+struct Acc
+  total: int
+  @nogc
+  fn add(var self, x: int)
+    self.total += x
+
+@nogc
+fn biggest[T](a: array[T], fallback: T): T
+  a.len > 0 ? a[0] : fallback
+
+fn main()
+  print("#{Node.new(value: 2).get()}")
+  var acc = Acc(total: 0)
+  acc.add(3)
+  acc.add(4)
+  print("#{acc.total}")
