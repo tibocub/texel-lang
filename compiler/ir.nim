@@ -152,6 +152,7 @@ type
     tyArg*: Ty         ## ieSizeof
     args*: seq[IExpr]  ## operands; ieSelect = [cond, then, else]
     owned*: bool       ## lowering only: the value carries one reference the consumer must take
+    at*: int           ## lowering only: statements emitted so far + 1 when this operand was lowered (0: unknown)
 
   StmtKind* = enum
     isVar          ## declare `name: ty`; a = initializer (nil: declared, assigned later)

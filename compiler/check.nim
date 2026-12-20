@@ -161,7 +161,8 @@ proc stableArg(c: Ctx, e: IExpr): IExpr =
   let t = newTmpName(c)
   emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
   track(c, t, e.ty)
-  varRef(t, e.ty, e.loc)
+  result = varRef(t, e.ty, e.loc)
+  result.at = c.outp.len + 1
 
 proc emitReturn(c: Ctx, l: Loc, v: IExpr) =
   ## Return `v` (nil: nothing). The value is evaluated first, then every counted local of every
@@ -522,21 +523,37 @@ proc hasCall(e: IExpr): bool =
   for a in e.args:
     if hasCall(a): return true
 
-proc sequenced(c: Ctx, es: var seq[IExpr]) =
+proc sequenced(c: Ctx, es: var seq[IExpr], ordered = false) =
+  ## `ordered`: the C expression built from these already evaluates them in order (a comma
+  ## expression), so only statements emitted by later operands matter.
   ## C leaves the order of evaluation of operands and arguments unspecified; texel
   ## defines it as left to right. When two or more operands contain a call, move
   ## every non-constant operand into a temporary, in order.
+  ## A later operand may also have emitted statements of its own (a ternary, an interpolation);
+  ## an earlier operand's temporary goes where that operand was finished, before them.
   var calls = 0
+  var maxAt = 0
+  var allKnown = true
   for e in es:
     if hasCall(e): inc calls
-  if calls < 2: return
-  for e in es.mitems:
-    if e.kind notin {ieInt, ieFloat, ieBool, ieStr, ieNull}:
-      let t = newTmp(c)
-      emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = e))
-      let wasOwned = e.owned          # the temporary now carries the reference to whoever uses it
-      e = varRef(t, e.ty, e.loc)
-      e.owned = wasOwned
+    if e.at == 0: allKnown = false
+    maxAt = max(maxAt, e.at)
+  const consts = {ieInt, ieFloat, ieBool, ieStr, ieNull}
+  var need = newSeq[bool](es.len)
+  var any = false
+  for i, e in es:
+    need[i] = e.kind notin consts and ((calls >= 2 and not ordered) or (allKnown and e.at < maxAt and e.kind != ieVar))
+    any = any or need[i]
+  if not any: return
+  for i in countdown(es.high, 0):
+    if not need[i]: continue
+    let e = es[i]
+    let t = newTmp(c)
+    let s = stmt(isVar, e.loc, name = t, ty = e.ty, a = e)
+    if allKnown: c.outp.insert(s, min(e.at - 1, c.outp.len)) else: emit(c, s)
+    let wasOwned = e.owned            # the temporary now carries the reference to whoever uses it
+    es[i] = varRef(t, e.ty, e.loc)
+    es[i].owned = wasOwned
 
 proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   ## Type-check `a <op> b` for already lowered operands and build the IR node.
@@ -1376,11 +1393,17 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   of nkCStr: IExpr(kind: ieCStr, ty: ptrTo(cTypeNamed(c.target, "char")), sval: n.text, loc: l)
   of nkInterp:
     var calls: seq[IExpr]
+    var vals: seq[IExpr]
+    for part in n.kids:
+      if part.kind != nkStr: vals.add expr(c, part.kids[0])
+    sequenced(c, vals, ordered = true)
+    var next = 0
     for part in n.kids:
       if part.kind == nkStr:
         if part.text.len > 0: calls.add writeCall(c, strLit(part.text, l), "", part)
       else:
-        calls.add writeCall(c, expr(c, part.kids[0]), part.text, part)
+        calls.add writeCall(c, vals[next], part.text, part)
+        inc next
     IExpr(kind: ieInterp, ty: tStr, args: calls, loc: l, owned: true)
   of nkName:
     var info: VarInfo
@@ -1709,10 +1732,12 @@ proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   ## The value of `n` for reading: an owned temporary is parked in a variable so that it is
   ## released at the end of the scope. Use `ownedExpr` where the value is taken over.
-  hoistOwned(c, exprRaw(c, n, hint))
+  result = hoistOwned(c, exprRaw(c, n, hint))
+  result.at = c.outp.len + 1
 
 proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
-  own(c, exprRaw(c, n, hint))
+  result = own(c, exprRaw(c, n, hint))
+  result.at = c.outp.len + 1
 
 proc blockStmts(c: Ctx, n: Node): seq[IStmt] =
   ## Lower a block whose value is discarded.

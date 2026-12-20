@@ -1,34 +1,39 @@
-# expect: a
-# expect: b
-# expect: c
-# expect: 6
-# expect: a
-# expect: b
-# expect: 5
-# expect: b
-# expect: a
-# expect: 1 2
-# expect: a
-# expect: b
-# expect: 2
-fn t(s: int): int
-  if s == 1
-    print("a")
-  else if s == 2
-    print("b")
-  else
-    print("c")
-  s
-
-fn two(a: int, b: int, c: int): int = a + b + c
+# expect: abc 123
+# expect: pqrs 1-3-4
+# expect: abce 7
+# expect: abc [1, 2, 3]
+# expect: ab true
+# expect: abc 1 2
+# Operands run left to right, even when a later one needs statements of its own (a ternary).
+class Tr
+  s: str = ""
 
 struct P
   x: int
   y: int
 
+fn t(tr: Tr, tag: str, v: int): int
+  tr.s = tr.s + tag
+  v
+
+fn add3(a: int, b: int, c: int): int = a * 100 + b * 10 + c
+
 fn main()
-  print("#{two(t(1), t(2), t(3))}")
-  print("#{(t(1) + t(2)) * 1 + 2}")
-  let p = P(y: t(2), x: t(1))
-  print("#{p.x} #{p.y}")
-  print("#{t(1) - t(2) + 3}")
+  let tr = Tr.new()
+  let r = add3(t(tr, "a", 1), true ? t(tr, "b", 2) : t(tr, "x", 0), t(tr, "c", 3))
+  print("#{tr.s} #{r}")
+  tr.s = ""
+  let s = "#{t(tr, "p", 1)}-#{(t(tr, "q", 2) > 1 ? t(tr, "r", 3) : 0)}-#{t(tr, "s", 4)}"
+  print("#{tr.s} #{s}")
+  tr.s = ""
+  let q = t(tr, "a", 1) + (t(tr, "b", 1) > 0 ? t(tr, "c", 2) : t(tr, "d", 3)) + t(tr, "e", 4)
+  print("#{tr.s} #{q}")
+  tr.s = ""
+  let a = [t(tr, "a", 1), false ? 0 : t(tr, "b", 2), t(tr, "c", 3)]
+  print("#{tr.s} #{a}")
+  tr.s = ""
+  let z = (t(tr, "a", 1) == 1 && t(tr, "b", 2) == 2) || t(tr, "c", 3) == 3
+  print("#{tr.s} #{z}")
+  tr.s = ""
+  let p = P(x: t(tr, "a", 1), y: t(tr, "b", 5) > 3 ? t(tr, "c", 2) : 0)
+  print("#{tr.s} #{p.x} #{p.y}")

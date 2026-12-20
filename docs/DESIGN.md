@@ -405,3 +405,8 @@ be the answer for hot paths that today need raw pointers. Not started.
   can span files. `std/math` wraps libm through a C import, so it needs libclang at build time.
   Open: qualified access and privacy (a leading `_`?), top-level `const`, `link "lib"` so a module
   can say what it must be linked with, a package manager and lockfile.
+
+- **Evaluation order (fixed):** operands and arguments run left to right even when a later one
+  needs statements of its own (ternary, interpolation). Each lowered operand records where its
+  statements ended (`IExpr.at`), and `sequenced` puts earlier operands' temporaries there.
+  Still not covered: a plain local read followed by a block expression that assigns it.
