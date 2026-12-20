@@ -4,6 +4,13 @@ import std/strutils
 import ../compiler/[ast, diag, parser, printer]
 
 const cases: seq[(string, string)] = @[
+  # enums and type parameters
+  ("enum Color\n  Red\n  Green\n", ""),
+  ("enum Shape\n  Circle(r: double)\n  Rect(w: double, h: double)\n  Empty\n", ""),
+  ("enum Result[T, E]\n  ok(value: T)\n  err(error: E)\n", ""),
+  ("struct Box[T]\n  v: T\n", ""),
+  ("fn first[T](a: array[T]): T\n  a[0]\n", ""),
+  ("enum Empty\n", "needs its variants"),
   # operator-mix rule: C's precedence, but ambiguous mixes need parentheses
   ("x = a & 1 == 0\n", "needs parentheses"),
   ("x = (a & 1) == 0\n", ""),

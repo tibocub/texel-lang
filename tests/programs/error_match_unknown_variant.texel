@@ -1,0 +1,8 @@
+# expect-error: has no variant `Purple`
+enum Color
+  Red
+fn main()
+  let c = Color.Red
+  let s = match c
+    | Purple => 1
+    | _ => 2

@@ -42,6 +42,9 @@ proc pBody(w: var W, n: Node) =
     w.put " "
     pExpr(w, n)
 
+proc tparamText(n: Node): string =
+  if n.tparams.len > 0: "[" & n.tparams.join(", ") & "]" else: ""
+
 proc pParams(w: var W, n: Node) =
   w.put "("
   for i, p in n.kids:
@@ -286,7 +289,7 @@ proc pStmt(w: var W, n: Node) =
     w.put "defer "
     pExpr(w, n.kids[0])
   of nkFn:
-    w.put "fn " & n.text
+    w.put "fn " & n.text & tparamText(n)
     pParams(w, n.kids[0])
     if n.kids[1].kind != nkEmpty:
       w.put ": "
@@ -296,8 +299,16 @@ proc pStmt(w: var W, n: Node) =
     elif body.kind != nkEmpty:
       w.put " = "
       pExpr(w, body)
+  of nkEnum:
+    w.put "enum " & n.text & tparamText(n)
+    w.ind += 2
+    for v in n.kids:
+      w.nl
+      w.put v.text
+      if v.kids[0].kind != nkEmpty: pParams(w, v.kids[0])
+    w.ind -= 2
   of nkStruct, nkClass:
-    w.put (if n.kind == nkStruct: "struct " else: "class ") & n.text
+    w.put (if n.kind == nkStruct: "struct " else: "class ") & n.text & tparamText(n)
     if n.kids[0].kind != nkEmpty: w.put " < " & n.kids[0].text
     w.ind += 2
     for i in 1 ..< n.kids.len:

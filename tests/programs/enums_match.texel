@@ -1,0 +1,57 @@
+# expect: green 2
+# expect: area 12.56 6 0
+# expect: big
+# expect: other
+# expect: yes no
+# expect: leaf 7 pair 3
+enum Color
+  Red
+  Green
+  Blue
+
+enum Shape
+  Circle(r: double)
+  Rect(w: double, h: double)
+  Empty
+
+enum Tree
+  Leaf(v: int)
+  Pair(a: str, n: int)
+
+fn name(c: Color): str
+  match c
+    | Red => "red"
+    | Green => "green"
+    | Blue => "blue"
+
+fn area(s: Shape): double
+  match s
+    | Circle(r) => 3.14 * r * r
+    | Rect(w, h) => w * h
+    | Empty => 0.0
+
+fn size(n: int): str
+  match n
+    | 0 => "zero"
+    | 1 => "one"
+    | _ => n > 100 ? "big" : "other"
+
+fn describe(t: Tree): str
+  match t
+    | Leaf(v) => "leaf #{v}"
+    | Pair(a, n) => "pair #{n}"
+
+fn main()
+  let c = Color.Green
+  print("#{name(c)} #{(c == Color.Green) ? 2 : 3}")
+  print("area #{area(Shape.Circle(r: 2.0)):.2} #{area(Shape.Rect(2.0, 3.0)):.0} #{area(Shape.Empty):.0}")
+  print(size(500))
+  print(size(5))
+  let yes = match c
+    | Green => "yes"
+    | _ => "no"
+  let no = match Color.Red
+    | Green => "yes"
+    | _ => "no"
+  print("#{yes} #{no}")
+  print("#{describe(Tree.Leaf(7))} #{describe(Tree.Pair("x" + "y", 3))}")

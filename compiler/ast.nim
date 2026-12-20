@@ -69,6 +69,8 @@ type
     nkParam        ## text = name; kids = [type|empty, default|empty]
     nkStruct       ## text = name; kids = [super|empty, member...]
     nkClass        ## same shape as nkStruct
+    nkEnum         ## text = name; kids = [nkVariant...]
+    nkVariant      ## text = name; kids = [nkParams|empty]   (payload fields as `name: Type`)
     nkFieldDecl    ## text = name; kids = [type, default|empty]
     nkMacro        ## text = name; kids = [params, body]
     nkAnnotated    ## kids = [nkAttr..., declaration]
@@ -87,6 +89,7 @@ type
     kids*: seq[Node]
     lo*, hi*: int          ## source span, byte offsets
     flags*: set[NodeFlag]
+    tparams*: seq[string]  ## nkFn, nkStruct, nkClass, nkEnum: type parameters `[T, E]`
 
 proc newNode*(kind: NodeKind, lo, hi: int, text = "", kids: seq[Node] = @[]): Node =
   Node(kind: kind, text: text, kids: kids, lo: lo, hi: hi)
@@ -121,6 +124,7 @@ proc dump*(n: Node): string =
   of nkStr, nkCStr, nkChar: parts.add "\"" & escapeStr(n.text) & "\""
   else:
     if n.text.len > 0: parts.add n.text
+  if n.tparams.len > 0: parts.add "<" & n.tparams.join(",") & ">"
   for k in n.kids: parts.add dump(k)
   result = kindName(n.kind)
   if nfWide in n.flags: result.add "U"

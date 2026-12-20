@@ -27,7 +27,7 @@ type
 const
   keywords* = ["let", "var", "const", "fn", "if", "else", "while", "for", "in", "match",
                "return", "break", "continue", "defer", "unsafe", "comp", "quote", "macro",
-               "struct", "class", "import", "as", "true", "false", "NULL"]
+               "struct", "class", "enum", "import", "as", "true", "false", "NULL"]
   ops3 = ["..=", "<<=", ">>="]
   ops2 = ["|>", "=>", "->", "??", "?:", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>",
           "+%", "-%", "*%", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".."]

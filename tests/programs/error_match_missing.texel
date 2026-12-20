@@ -1,0 +1,10 @@
+# expect-error: does not cover Blue
+enum Color
+  Red
+  Green
+  Blue
+fn main()
+  let c = Color.Red
+  let s = match c
+    | Red => 1
+    | Green => 2

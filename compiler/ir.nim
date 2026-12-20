@@ -50,14 +50,17 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum
   Field* = tuple[name: string, ty: Ty]
+  Variant* = tuple[name: string, fields: seq[Field]]
   Ty* = ref object
     kind*: TyKind
     bits*: int         ## tyInt: 8/16/32/64; tyFloat: 32/64
     signed*: bool
     sizeT*: bool       ## spelled `size_t`; bits = Target.ptrBits
-    sname*: string     ## tyStruct: the type's name
+    sname*: string     ## tyStruct, tyClass, tyEnum: the type's name (a C identifier)
+    shown*: string     ## how error messages spell it, when that differs from `sname` (`Result[int, str]`)
+    variants*: seq[Variant] ## tyEnum: in declaration order; a field of type void is not stored
     fields*: seq[Field] ## tyStruct, in declaration order (a value type: copied on assignment)
     elem*: Ty          ## tyPtr: the pointee (tVoid for `void*`)
     cname*: string     ## tyInt: C's spelling for a `c.*` type ("unsigned long"); tyStruct: the
@@ -108,6 +111,9 @@ type
     ieInterp       ## args = void write calls (bWrite*), run in order; yields a new owned str
     ieArrayLit     ## [args...]: a new owned array of ty, elements moved in (an empty one has no args)
     ieArrAt        ## args[0][args[1]] (int64 index): an lvalue; aborts "index out of bounds"
+    ieVariantNew   ## a new value of enum ty: variant number ival, args = its stored fields (moved in)
+    ieTagOf        ## args[0] is an enum value; yields its variant number as int32_t
+    ieVarField     ## field sval of variant ival of the enum value args[0] (unchecked: test the tag first)
     ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
     ieStructLit    ## ty{ args... } in field order; a nil entry (C structs only) leaves the field zero
     ieAddr         ## &args[0]  (args[0] is an lvalue)
@@ -190,6 +196,7 @@ proc `==`*(a, b: Ty): bool =
   if a.kind != b.kind: return false
   case a.kind
   of tyStruct: a.sname == b.sname and a.cname == b.cname
+  of tyEnum: a.sname == b.sname
   of tyClass: a.sname == b.sname and a.nullable == b.nullable
   of tyPtr, tyArray: a.elem == b.elem
   of tyFn:
@@ -208,6 +215,7 @@ proc name*(t: Ty): string =
   of tyStruct: (if t.cname.len > 0: "c." & t.sname else: t.sname)
   of tyClass: t.sname & (if t.nullable: "?" else: "")
   of tyPtr: t.elem.name & "*"
+  of tyEnum: (if t.shown.len > 0: t.shown else: t.sname)
   of tyArray: "array[" & t.elem.name & "]"
   of tyFn:
     var ps: seq[string]
@@ -247,12 +255,23 @@ proc needsRc*(t: Ty): bool =
   ## it may own a heap buffer (a literal owns nothing).
   case t.kind
   of tyClass, tyStr, tyArray: true
+  of tyEnum:
+    for v in t.variants:
+      for (_, ft) in v.fields:
+        if needsRc(ft): return true
+    false
   of tyStruct:
     if t.cname.len > 0: return false
     for (_, ft) in t.fields:
       if needsRc(ft): return true
     false
   else: false
+proc isPlainEnum*(t: Ty): bool =
+  ## An enum no variant of which stores anything: it is a bare integer in C.
+  if t.kind != tyEnum: return false
+  for v in t.variants:
+    if v.fields.len > 0: return false
+  true
 proc isFloat*(t: Ty): bool = t.kind == tyFloat
 proc isNumeric*(t: Ty): bool = t.kind in {tyInt, tyFloat}
 
@@ -334,6 +353,12 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "[" & parts.join(", ") & "]"
   of ieArrAt: show(e.args[0]) & "[" & show(e.args[1]) & "]"
+  of ieVariantNew:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    e.ty.name & "." & e.ty.variants[int(e.ival)].name & "(" & parts.join(", ") & ")"
+  of ieTagOf: "tag(" & show(e.args[0]) & ")"
+  of ieVarField: show(e.args[0]) & "." & e.args[0].ty.variants[int(e.ival)].name & "::" & e.sval
   of ieInterp:
     var parts: seq[string]
     for a in e.args: parts.add show(a)
@@ -373,7 +398,8 @@ proc showStmt(s: IStmt, ind: string, o: var string) =
     showStmts(s.body, ind & "  ", o)
 
 proc showStmts(s: seq[IStmt], ind: string, o: var string) =
-  for x in s: showStmt(x, ind, o)
+  for x in s:
+    if x.isNil: o.add ind & "<NIL STMT>\n" else: showStmt(x, ind, o)
 
 proc dump*(p: IProgram): string =
   for i in p.includes: result.add "include " & i.name & "\n"

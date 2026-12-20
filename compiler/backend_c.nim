@@ -49,6 +49,7 @@ proc cType(t: Ty): string =
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: "s_" & t.sname & "*"
+  of tyEnum: (if isPlainEnum(t): "int32_t" else: "s_" & t.sname)
   of tyPtr: (if t.cname.len > 0: t.cname else: cType(t.elem) & "*")
   of tyFn:
     if t.cname.len > 0 and not t.cname.contains('('): return t.cname   # a typedef name from C
@@ -238,6 +239,19 @@ proc ex(e: IExpr): string =
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
   of ieField: ex(e.args[0]) & (if e.args[0].ty.kind == tyClass: "->" else: ".") & cName(e.sval)
   of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
+  of ieVariantNew:
+    let v = e.ty.variants[int(e.ival)]
+    let tagc = "s_" & e.ty.sname & "_" & cName(v.name)
+    if isPlainEnum(e.ty): tagc
+    elif v.fields.len == 0: "((" & cType(e.ty) & "){ .tag = " & tagc & " })"
+    else:
+      var parts: seq[string]
+      for a in e.args: parts.add ex(a)
+      "((" & cType(e.ty) & "){ .tag = " & tagc & ", .u.v_" & cName(v.name) & " = { " & parts.join(", ") & " } })"
+  of ieTagOf:
+    if isPlainEnum(e.args[0].ty): "(" & ex(e.args[0]) & ")" else: "(" & ex(e.args[0]) & ").tag"
+  of ieVarField:
+    "(" & ex(e.args[0]) & ").u.v_" & cName(e.args[0].ty.variants[int(e.ival)].name) & "." & cName(e.sval)
   of ieArrAt:
     "(*tx_arr_at_" & mangle(cType(e.ty)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & "))"
   of ieArrayLit:
@@ -317,7 +331,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
   case s.kind
   of isVar:
     if s.a.isNil:
-      if (s.ty.kind == tyStruct and needsRc(s.ty)) or s.ty.kind == tyStr:
+      if (s.ty.kind in {tyStruct, tyEnum} and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
       elif s.ty.kind in {tyClass, tyArray}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"
@@ -398,6 +412,19 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
   for f in prog.funcs: protos.add sig(f) & ";\n"
   var structDefs = ""
   for st in prog.structs:
+    if st.kind == tyEnum:
+      var names: seq[string]
+      for v in st.variants: names.add tagOf(st) & "_" & cName(v.name)
+      structDefs.add "enum { " & names.join(", ") & " };\n"
+      if isPlainEnum(st): continue
+      structDefs.add "struct " & tagOf(st) & " {\n  int32_t tag;\n  union {\n"
+      for v in st.variants:
+        if v.fields.len == 0: continue
+        structDefs.add "    struct {"
+        for (fname, ft) in v.fields: structDefs.add " " & cType(ft) & " " & cName(fname) & ";"
+        structDefs.add " } v_" & cName(v.name) & ";\n"
+      structDefs.add "  } u;\n};\n"
+      continue
     structDefs.add "struct " & tagOf(st) & " {\n"
     if st.kind == tyClass: structDefs.add "  tx_obj tx_hdr;\n"
     for (fname, ft) in st.fields: structDefs.add "  " & cType(ft) & " " & cName(fname) & ";\n"
@@ -405,6 +432,29 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
   # retain/release helpers for structs that hold counted references, then the class machinery
   var rcDefs = ""
   for st in prog.structs:
+    if st.kind == tyEnum and needsRc(st):
+      let t = cType(st)
+      let tg = tagOf(st)
+      rcDefs.add "TX_UNUSED static inline " & t & " tx_retain_" & tg & "(" & t & " v) {\n  switch (v.tag) {\n"
+      for v in st.variants:
+        var any = false
+        for (fname, ft) in v.fields:
+          if needsRc(ft):
+            if not any: rcDefs.add "  case " & tg & "_" & cName(v.name) & ":\n"
+            any = true
+            rcDefs.add "    (void)" & retainText(ft, "v.u.v_" & cName(v.name) & "." & cName(fname)) & ";\n"
+        if any: rcDefs.add "    break;\n"
+      rcDefs.add "  default: break;\n  }\n  return v;\n}\n"
+      rcDefs.add "TX_UNUSED static inline void tx_release_" & tg & "(" & t & " v) {\n  switch (v.tag) {\n"
+      for v in st.variants:
+        var any = false
+        for (fname, ft) in v.fields:
+          if needsRc(ft):
+            if not any: rcDefs.add "  case " & tg & "_" & cName(v.name) & ":\n"
+            any = true
+            rcDefs.add "    " & releaseText(ft, "v.u.v_" & cName(v.name) & "." & cName(fname)) & ";\n"
+        if any: rcDefs.add "    break;\n"
+      rcDefs.add "  default: break;\n  }\n}\n"
     if st.kind == tyStruct and needsRc(st):
       let t = cType(st)
       rcDefs.add "TX_UNUSED static inline " & t & " tx_retain_" & tagOf(st) & "(" & t & " v) {\n"
@@ -480,7 +530,9 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
   for inc in prog.includes:
     result.add "#include " & (if inc.quoted: "\"" & inc.name & "\"" else: "<" & inc.name & ">") & "\n"
   result.add "#include \"rt.h\"\n\n"
-  for st in prog.structs: result.add "typedef struct " & tagOf(st) & " " & tagOf(st) & ";\n"
+  for st in prog.structs:
+    if st.kind == tyEnum and isPlainEnum(st): continue
+    result.add "typedef struct " & tagOf(st) & " " & tagOf(st) & ";\n"
   for el in arrTypes: result.add "typedef struct " & arrTag(el) & " " & arrTag(el) & ";\n"
   if prog.structs.len > 0 or arrTypes.len > 0: result.add "\n"
   if fnDefs.len > 0: result.add fnDefs & "\n"

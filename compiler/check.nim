@@ -2,7 +2,7 @@
 ## One pass. Everything that is an expression in the language (`if`, ternary,
 ## blocks, `&&` with side effects) is lowered here into statements plus pure
 ## expressions, so that no backend has to know about it.
-import std/[tables, strutils, unicode, sets, os]
+import std/[sequtils, tables, strutils, unicode, sets, os]
 import ast, diag, ir, cimport
 
 type
@@ -301,8 +301,21 @@ proc floatLiteral(c: Ctx, n: Node, hint: Ty, neg: bool, whole: Node): IExpr =
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr
+proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr
 proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc stmt(c: Ctx, n: Node)
+
+proc variantIndex(t: Ty, name: string): int =
+  for i, v in t.variants:
+    if v.name == name: return i
+  -1
+
+proc isEnumName(c: Ctx, n: Node): bool =
+  ## Is `n` the name of an enum type (not shadowed by a variable)?
+  if n.kind != nkName or n.text notin c.structs or c.structs[n.text].kind != tyEnum: return false
+  for sc in c.scopes:
+    if n.text in sc: return false
+  true
 
 proc isNs(c: Ctx, n: Node): bool =
   ## Is `n` the name of an imported header (and not shadowed by a variable)?
@@ -477,7 +490,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
   of opMod, opWAdd, opWSub, opWMul, opAnd, opOr, opXor: okTypes = t.isInt
   of opShl, opShr: okTypes = t.isInt and b.ty.isInt
-  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn or t.kind == tyClass
+  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn or t.kind == tyClass or isPlainEnum(t)
   of opLt, opLe, opGt, opGe: okTypes = t.isNumeric
   else: discard
   if not okTypes:
@@ -557,6 +570,13 @@ proc checkMutable(c: Ctx, e: IExpr, at: Node) =
 
 proc fieldExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
+  if n.kind == nkField and isEnumName(c, n.kids[0]):
+    let et = c.structs[n.kids[0].text]
+    let vi = variantIndex(et, n.text)
+    if vi < 0: bad(n, et.name & " has no variant `" & n.text & "`", "variants: " & et.variants.mapIt(it.name).join(", "))
+    if et.variants[vi].fields.len > 0:
+      bad(n, et.name & "." & n.text & " carries values: write " & et.name & "." & n.text & "(...)")
+    return IExpr(kind: ieVariantNew, ty: et, ival: int64(vi), loc: l)
   var obj = expr(c, n.kids[0])
   if n.kind == nkArrow:
     if obj.ty.kind == tyClass: bad(n, "`->` is for raw pointers; use `.` on a class")
@@ -656,7 +676,7 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr, tyFn, tyClass, tyArray: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -732,6 +752,32 @@ proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
     return IExpr(kind: ieNew, ty: nullableOf(st, false), args: byField, loc: l, owned: true)
   result = structLit(st, byField, l)
   result.owned = needsRc(st)
+
+proc variantValue(c: Ctx, n: Node, et: Ty, vi: int, args: seq[Node]): IExpr =
+  ## Build `Enum.Variant(args)`; `args` are the argument nodes (positional or `name: value`).
+  let l = locOf(c, n)
+  let v = et.variants[vi]
+  if args.len != v.fields.len:
+    bad(n, et.name & "." & v.name & " takes " & $v.fields.len & " value(s), found " & $args.len,
+        (if v.fields.len > 0: "its fields: " & v.fields.mapIt(it.name & ": " & it.ty.name).join(", ") else: ""))
+  var vals: seq[IExpr]
+  for i, a in args:
+    var node = a
+    var k = i
+    if a.kind == nkNamedArg:
+      k = -1
+      for j, f in v.fields:
+        if f.name == a.text: k = j
+      if k < 0: bad(a, et.name & "." & v.name & " has no field `" & a.text & "`")
+      node = a.kids[0]
+    let want = v.fields[k].ty
+    let v0 = ownedExpr(c, node, want)
+    let cv = coerce(v0, want)
+    if cv.isNil: mismatch(node, "field `" & v.fields[k].name & "` of " & et.name & "." & v.name, want, v0.ty)
+    vals.add cv
+  sequenced(c, vals)
+  result = IExpr(kind: ieVariantNew, ty: et, ival: int64(vi), args: vals, loc: l)
+  result.owned = needsRc(et)
 
 proc methodCall(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
@@ -869,6 +915,12 @@ proc callExpr(c: Ctx, n: Node): IExpr =
   if callee.kind == nkField:
     if isNs(c, callee.kids[0]): return cCall(c, n)
     let tn = callee.kids[0]
+    if isEnumName(c, tn):
+      let et = c.structs[tn.text]
+      let vi = variantIndex(et, callee.text)
+      if vi < 0: bad(callee, et.name & " has no variant `" & callee.text & "`",
+                     "variants: " & et.variants.mapIt(it.name).join(", "))
+      return variantValue(c, n, et, vi, n.kids[1 .. ^1])
     if callee.text == "new" and tn.kind == nkName and tn.text in c.structs and
        c.structs[tn.text].kind == tyClass:
       var shadow: VarInfo
@@ -992,9 +1044,137 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     let v = (if n.kids[0].kind == nkBlock: blockValue(c, n.kids[0], hint) else: expr(c, n.kids[0], hint))
     dec c.unsafeDepth
     v
+  of nkMatch: matchExpr(c, n, hint)
   else: unsupported(n, "`" & kindName(n.kind) & "`")
 
 # --------------------------------------------------------------- statements
+
+type
+  ArmShape = tuple[kind: int, bindings: seq[Node], lit: Node]
+  MatchCtx = ref object
+    n: Node
+    hint: Ty
+    sc: IExpr
+    st: Ty
+    shapes: seq[ArmShape]
+    arms: seq[Node]
+    catchAll: bool
+    loc: Loc
+
+proc matchBuild(c: Ctx, m: MatchCtx, i: int): IExpr
+
+proc matchArm(c: Ctx, m: MatchCtx, i: int): IExpr =
+  ## Bindings, then the arm's body; the value is settled before the arm's locals are released.
+  let arm = m.arms[i]
+  let l = m.loc
+  pushScope(c)
+  let sh = m.shapes[i]
+  if sh.kind >= 0:
+    var k = 0
+    for a in sh.bindings:
+      let f = m.st.variants[sh.kind].fields[k]
+      inc k
+      if a.text == "_": continue
+      reserved(a, a.text)
+      declare(c, a, a.text, f.ty, false)
+      let fe = IExpr(kind: ieVarField, ty: f.ty, ival: int64(sh.kind), sval: f.name, args: @[m.sc], loc: l)
+      emit(c, stmt(isVar, l, name = a.text, ty = f.ty, a = own(c, fe)))
+      track(c, a.text, f.ty)
+  let body = arm.kids[2]
+  result = (if body.kind == nkBlock: blockValue(c, body, m.hint) else: exprRaw(c, body, m.hint))
+  if c.frames[^1].len > 0 and result.ty.kind != tyVoid: result = settle(c, result)
+  popScope(c)
+
+proc matchBuild(c: Ctx, m: MatchCtx, i: int): IExpr =
+  let sh = m.shapes[i]
+  let l = m.loc
+  var test: IExpr = nil
+  if sh.kind >= 0 and not (i == m.shapes.high and not m.catchAll and m.st.kind == tyEnum):
+    test = binary(opEq, tBool, IExpr(kind: ieTagOf, ty: intTy(32, true), args: @[m.sc], loc: l),
+                  intLit(intTy(32, true), int64(sh.kind), l), l)
+  elif sh.kind == -1:
+    let pv = expr(c, sh.lit, m.st)
+    test = binPair(c, sh.lit, "==", m.sc, pv)
+  if test.isNil: return matchArm(c, m, i)
+  var tV, eV: IExpr
+  var tI, eI: Frame
+  let tS = captureOpen(c, tI):
+    tV = matchArm(c, m, i)
+  let eS = captureOpen(c, eI):
+    eV = matchBuild(c, m, i + 1)
+  result = finishSelect(c, m.n, test, tS, tV, tI, eS, eV, eI)
+
+proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr =
+  let l = locOf(c, n)
+  let arms = n.kids[1 .. ^1]
+  var sc = exprRaw(c, n.kids[0])
+  if sc.ty.kind == tyVoid: bad(n.kids[0], "this expression has no value to match on")
+  if sc.kind != ieVar:                     # look at the value once, in a variable of our own
+    let t = newTmpName(c)
+    emit(c, stmt(isVar, l, name = t, ty = sc.ty, a = own(c, sc)))
+    track(c, t, sc.ty)
+    sc = varRef(t, sc.ty, l)
+  let st = sc.ty
+  # what each arm tests: -2 = matches everything, -1 = a literal/value, >= 0 = that variant
+  var shapes: seq[ArmShape]
+  var covered = newSeq[bool](st.variants.len)
+  var catchAll = false
+  for arm in arms:
+    if arm.kids[1].kind != nkEmpty: unsupported(arm.kids[1], "guards in `match` arms")
+    let pat = arm.kids[0]
+    var sh: ArmShape = (-1, @[], pat)
+    if pat.kind == nkName and pat.text == "_":
+      sh.kind = -2
+    elif st.kind == tyEnum:
+      var vname = ""
+      var args: seq[Node]
+      case pat.kind
+      of nkName: vname = pat.text
+      of nkField:
+        if isEnumName(c, pat.kids[0]) and pat.kids[0].text == st.sname: vname = pat.text
+        else: bad(pat, "this pattern is not a variant of " & st.name)
+      of nkCall:
+        let cal = pat.kids[0]
+        if cal.kind == nkName: vname = cal.text
+        elif cal.kind == nkField and isEnumName(c, cal.kids[0]) and cal.kids[0].text == st.sname: vname = cal.text
+        else: bad(pat, "this pattern is not a variant of " & st.name)
+        args = pat.kids[1 .. ^1]
+      else: bad(pat, "this pattern is not a variant of " & st.name, "write `Variant`, `Variant(a, b)` or `_`")
+      let vi = variantIndex(st, vname)
+      if vi < 0: bad(pat, st.name & " has no variant `" & vname & "`",
+                     "variants: " & st.variants.mapIt(it.name).join(", ") & "; use `_` to match anything")
+      let nf = st.variants[vi].fields.len
+      if not (args.len == nf or (nf == 0 and args.len == 1 and args[0].kind == nkName and args[0].text == "_")):
+        bad(pat, st.name & "." & vname & " has " & $nf & " value(s), the pattern names " & $args.len)
+      for a in args:
+        if a.kind != nkName: unsupported(a, "this kind of sub-pattern (use a name or `_`)")
+      if covered[vi]: bad(pat, "variant `" & vname & "` is already matched by an earlier arm")
+      covered[vi] = true
+      sh.kind = vi
+      sh.bindings = (if nf == 0: @[] else: args)
+    else:
+      if pat.kind == nkName and pat.text != "true" and pat.text != "false" and litKind(pat) == lkNone:
+        bad(pat, "only `_` and literal values can be matched in a " & st.name,
+            "to name the value, write `_` and use the matched expression")
+    if sh.kind == -2: catchAll = true
+    shapes.add sh
+  if not catchAll:
+    if st.kind == tyEnum:
+      var missing: seq[string]
+      for i, cv in covered:
+        if not cv: missing.add st.variants[i].name
+      if missing.len > 0:
+        bad(n, "this `match` does not cover " & missing.join(", "), "add the missing arms, or `| _ => ...`")
+    elif st.kind == tyBool:
+      var t, f = false
+      for sh in shapes:
+        if sh.lit.kind == nkBool: (if sh.lit.text == "true": t = true else: f = true)
+      if not (t and f): bad(n, "this `match` on a bool must cover both true and false, or end with `| _ => ...`")
+    else:
+      bad(n, "this `match` on " & (if st.kind == tyStr: "a str" else: "a " & st.name) & " needs a final `| _ => ...` arm")
+
+  var mc = MatchCtx(n: n, hint: hint, sc: sc, st: st, shapes: shapes, arms: arms, catchAll: catchAll, loc: l)
+  matchBuild(c, mc, 0)
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   ## The value of `n` for reading: an owned temporary is parked in a variable so that it is
@@ -1293,13 +1473,17 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
   var structNodes: Table[string, Node]
   for n in tree.kids:
     case n.kind
-    of nkStruct, nkClass:
+    of nkStruct, nkClass, nkEnum:
       reserved(n, n.text)
       if n.text in typeNames or n.text in structNodes:
         bad(n, "the type name `" & n.text & "` is already taken")
-      if n.kids[0].kind != nkEmpty: unsupported(n.kids[0], "inheritance")
+      if n.kind != nkEnum and n.kids[0].kind != nkEmpty: unsupported(n.kids[0], "inheritance")
+      if n.tparams.len > 0: unsupported(n, "type parameters")
       structNodes[n.text] = n
-      c.structs[n.text] = Ty(kind: (if n.kind == nkClass: tyClass else: tyStruct), sname: n.text)
+      c.structs[n.text] = Ty(kind: (case n.kind
+                                    of nkClass: tyClass
+                                    of nkEnum: tyEnum
+                                    else: tyStruct), sname: n.text)
     of nkFn: discard
     of nkImportC:
       var alias = n.text.splitFile.name
@@ -1324,6 +1508,27 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     if name in visiting: bad(n, "struct " & name & " contains itself", "hold a pointer instead: " & name & "*")
     visiting.incl name
     let st = c.structs[name]
+    if n.kind == nkEnum:
+      for v in n.kids:
+        reserved(v, v.text)
+        for (vn, _) in st.variants:
+          if vn == v.text: bad(v, "variant `" & v.text & "` is declared twice")
+        var fields: seq[Field]
+        if v.kids[0].kind == nkParams:
+          for p in v.kids[0].kids:
+            if p.kids[0].kind == nkEmpty: bad(p, "field `" & p.text & "` needs a type")
+            if p.kids[1].kind != nkEmpty: unsupported(p, "default values for enum fields")
+            for (fname, _) in fields:
+              if fname == p.text: bad(p, "field `" & p.text & "` is declared twice")
+            let ft = typeOf(c, p.kids[0])
+            if ft.kind in {tyStruct, tyEnum} and ft.cname.len == 0: resolve(ft.sname)
+            if ft.kind != tyVoid: fields.add (p.text, ft)
+        st.variants.add (v.text, fields)
+      if st.variants.len == 0: bad(n, "enum " & name & " needs at least one variant")
+      visiting.excl name
+      done.incl name
+      prog.structs.add st
+      return
     var defaults: seq[Node]
     for m in n.kids[1 .. ^1]:
       case m.kind
@@ -1332,7 +1537,7 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
         for (fname, _) in st.fields:
           if fname == m.text: bad(m, "field `" & m.text & "` is declared twice")
         let ft = typeOf(c, m.kids[0])
-        if ft.kind == tyStruct: resolve(ft.sname)
+        if ft.kind in {tyStruct, tyEnum} and ft.cname.len == 0: resolve(ft.sname)
         if ft.kind == tyVoid: bad(m.kids[0], "a field cannot be void")
         st.fields.add (m.text, ft)
         defaults.add (if m.kids[1].kind == nkEmpty: nil else: m.kids[1])
@@ -1344,7 +1549,7 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     done.incl name
     prog.structs.add st
   for n in tree.kids:
-    if n.kind in {nkStruct, nkClass}: resolve(n.text)
+    if n.kind in {nkStruct, nkClass, nkEnum}: resolve(n.text)
   # 3. function and method signatures
   type Item = tuple[node: Node, key: string, selfTy: Ty]
   var items: seq[Item]

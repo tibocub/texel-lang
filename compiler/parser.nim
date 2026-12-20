@@ -524,9 +524,19 @@ proc parseLet(p: var Parser): Node =
     else: nkConst
   mk(p, kind, kw.lo, "", @[newNode(nkName, n.lo, n.hi, n.text), ty, init])
 
+proc parseTypeParams(p: var Parser): seq[string] =
+  ## Optional `[T, E]` right after a declaration's name.
+  if p.tk.isOp("[") and not p.tk.spaceBefore:
+    discard next(p)
+    while not p.tk.isOp("]"):
+      result.add expectIdent(p, "a type parameter name").text
+      if p.tk.isOp(","): discard next(p) else: break
+    discard expectOp(p, "]")
+
 proc parseFnDecl(p: var Parser): Node =
   let kw = next(p)
   let name = expectIdent(p, "a function name")
+  let tps = parseTypeParams(p)
   let params = parseParams(p)
   var ret = empty(prevHi(p))
   if p.tk.isOp(":"):
@@ -541,13 +551,15 @@ proc parseFnDecl(p: var Parser): Node =
   else:
     fail(p.tk, "function `" & name.text & "` has no body",
          "write `= expression` or an indented block")
-  mk(p, nkFn, kw.lo, name.text, @[params, ret, body])
+  result = mk(p, nkFn, kw.lo, name.text, @[params, ret, body])
+  result.tparams = tps
 
 proc parseMember(p: var Parser): Node
 
 proc parseTypeDecl(p: var Parser): Node =
   let kw = next(p)
   let name = expectIdent(p, "a type name")
+  let tps = parseTypeParams(p)
   var super = empty(name.hi)
   if p.tk.isOp("<"):
     discard next(p)
@@ -556,7 +568,23 @@ proc parseTypeDecl(p: var Parser): Node =
   var kids = @[super]
   if p.tk.firstOnLine and p.tk.col > kw.indent:
     kids.add parseBlockOf(p, parseMember)
-  mk(p, (if kw.text == "struct": nkStruct else: nkClass), kw.lo, name.text, kids)
+  result = mk(p, (if kw.text == "struct": nkStruct else: nkClass), kw.lo, name.text, kids)
+  result.tparams = tps
+
+proc parseVariant(p: var Parser): Node =
+  let name = expectIdent(p, "a variant name")
+  var fields = empty(name.hi)
+  if p.tk.isOp("(") and not p.tk.spaceBefore: fields = parseParams(p)
+  mk(p, nkVariant, name.lo, name.text, @[fields])
+
+proc parseEnumDecl(p: var Parser): Node =
+  let kw = next(p)
+  let name = expectIdent(p, "an enum name")
+  let tps = parseTypeParams(p)
+  if not (p.tk.firstOnLine and p.tk.col > kw.indent):
+    fail(p.tk, "enum `" & name.text & "` needs its variants on the following indented lines")
+  result = mk(p, nkEnum, kw.lo, name.text, parseBlockOf(p, parseVariant))
+  result.tparams = tps
 
 proc parseAttrs(p: var Parser, decl: proc(p: var Parser): Node {.nimcall.}): Node =
   let lo = p.tk.lo
@@ -656,6 +684,7 @@ proc parseStmt(p: var Parser): Node =
     of "fn":
       if peek(p).kind == tkIdent: return parseFnDecl(p)
     of "struct", "class": return parseTypeDecl(p)
+    of "enum": return parseEnumDecl(p)
     of "macro":
       discard next(p)
       let name = expectIdent(p, "a macro name")
