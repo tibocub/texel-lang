@@ -1,0 +1,7 @@
+# expect-error: is @nogc but builds a string here
+@nogc
+fn label(x: int): str
+  "n = #{x}"
+
+fn main()
+  print("x")

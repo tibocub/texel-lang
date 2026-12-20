@@ -83,6 +83,7 @@ type
   Loc* = object
     file*: string
     line*: int
+    lo*, hi*: int      ## the source span (offsets into the whole program text); 0, 0 when made up
 
   Op* = enum
     opAdd, opSub, opMul, opDiv, opMod,

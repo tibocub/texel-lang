@@ -3,7 +3,7 @@
 ## blocks, `&&` with side effects) is lowered here into statements plus pure
 ## expressions, so that no backend has to know about it.
 import std/[sequtils, tables, strutils, unicode, sets, os]
-import ast, diag, ir, cimport, parser
+import ast, diag, ir, cimport, parser, nogc
 
 type
   FrameItem = tuple[name: string, ty: Ty, code: seq[IStmt]]  ## code non-empty: a `defer`
@@ -66,7 +66,7 @@ proc unsupported(n: Node, what: string) {.noreturn.} =
 
 proc locOf(c: Ctx, n: Node): Loc =
   let (file, line) = c.sm.lineAt(n.lo)
-  Loc(file: file, line: line)
+  Loc(file: file, line: line, lo: n.lo, hi: n.hi)
 
 proc emit(c: Ctx, s: IStmt) = c.outp.add s
 
@@ -1119,6 +1119,16 @@ proc findMethod(c: Ctx, t: Ty, name: string): string =
     cur = cur.super
   ""
 
+proc ufcs(c: Ctx, n: Node, obj: IExpr): IExpr =
+  ## `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`
+  ## (nil when there is no such function). `x` is evaluated once, before the other arguments.
+  let callee = n.kids[0]
+  if callee.text notin c.funcs and callee.text notin c.genericFns: return nil
+  let me = parkName(c, obj, callee.kids[0].lo, callee.kids[0].hi)
+  var kids = @[newNode(nkName, callee.lo, callee.hi, callee.text), me]
+  for k in n.kids[1 .. ^1]: kids.add k
+  expr(c, Node(kind: nkCall, lo: n.lo, hi: n.hi, kids: kids))
+
 proc methodCall(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
   let l = locOf(c, n)
@@ -1156,7 +1166,10 @@ proc methodCall(c: Ctx, n: Node): IExpr =
       result = IExpr(kind: ieBuiltin, builtin: bArrPop, ty: obj.ty.elem, args: @[stableArg(c, obj)],
                      loc: l, owned: true)
       return
-    else: bad(callee, "an " & obj.ty.name & " has no method `" & callee.text & "`", "arrays have `push`, `pop` and `len`")
+    else:
+      let u = ufcs(c, n, obj)
+      if u != nil: return u
+      bad(callee, "an " & obj.ty.name & " has no method `" & callee.text & "`", "arrays have `push`, `pop` and `len`")
   if obj.ty.kind == tyWeak:
     if callee.text != "get": bad(callee, "a " & obj.ty.name & " has no method `" & callee.text & "`", "it has `get()`")
     if n.kids.len != 1: bad(n, "`get` takes no arguments")
@@ -1167,9 +1180,27 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     if obj.ty.nullable:
       obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
     obj = stableArg(c, obj)
-  elif obj.ty.kind != tyStruct: bad(callee, "a " & obj.ty.name & " has no methods")
+  elif obj.ty.kind != tyStruct:
+    let u = ufcs(c, n, obj)
+    if u != nil: return u
+    bad(callee, "a " & obj.ty.name & " has no methods")
+  if obj.ty.kind == tyClass and obj.ty.sname == "Arena" and callee.text == "alloc":
+    # arena.alloc(T, n): room for n values of type T, as a T*; lives until the arena goes (std/arena.texel)
+    needUnsafe(c, callee, "`alloc` on an Arena")
+    if n.kids.len != 3: bad(n, "`alloc` takes a type and a count", "arena.alloc(Point, 3)")
+    let t = typeOf(c, n.kids[1])
+    if t.kind == tyVoid: bad(n.kids[1], "cannot allocate void")
+    let cnt = expr(c, n.kids[2], sizeTy(c.target))
+    if not (cnt.ty == sizeTy(c.target)):
+      mismatch(n.kids[2], "the count of `alloc`", sizeTy(c.target), cnt.ty)
+    var args = @[obj, IExpr(kind: ieSizeof, ty: sizeTy(c.target), tyArg: t, loc: l), cnt]
+    sequenced(c, args)
+    return castTo(ptrTo(t), call("Arena__take", ptrTo(intTy(8, false)), args, l), l)
   let key = findMethod(c, obj.ty, callee.text)
-  if key == "": bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
+  if key == "":
+    let u = ufcs(c, n, obj)
+    if u != nil: return u
+    bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
   let sig = c.funcs[key]
   var args: seq[IExpr]
   if sig.mutSelf:
@@ -2180,6 +2211,10 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.
   reserved(n, n.text)
   if key in c.funcs: bad(n, "`" & n.text & "` is declared twice")
+  if selfTy != nil and n.text == "drop":
+    if selfTy.kind != tyClass: bad(n, "`drop` is for classes", "a struct is copied, so it has no single moment of destruction")
+    if n.kids[0].kids.len != 1 or n.kids[1].kind != nkEmpty:
+      bad(n, "`drop` takes only `self` and returns nothing", "it runs when the last reference to the object goes away")
   var sig = Sig(ret: tVoid)
   for i, p in n.kids[0].kids:
     if i == 0 and selfTy != nil:
@@ -2421,6 +2456,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   var prog = IProgram(file: file, target: target)
   var tree = tree
   var exportedNodes: seq[Node]      # `@export` declarations, in source order
+  var nogcFns: HashSet[string]      # `@nogc` functions
   block unwrap:                     # attributes: `@export` is recorded, `@cabi` is a no-op for now
     var decls: seq[Node]
     for n in tree.kids:
@@ -2435,6 +2471,10 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
           if d.tparams.len > 0: bad(a, "a generic declaration cannot be exported", "export a version for one type")
           exportedNodes.add d
         of "cabi": discard
+        of "nogc":
+          if d.kind != nkFn: bad(a, "@nogc applies to a function")
+          if d.tparams.len > 0: bad(a, "a generic function cannot be @nogc yet")
+          nogcFns.incl d.text
         else: unsupported(a, "the attribute @" & a.text)
       decls.add d
     tree = Node(kind: tree.kind, kids: decls, lo: tree.lo, hi: tree.hi)
@@ -2521,5 +2561,6 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   prog.structs = c.outStructs
   prog.funcs.add c.lambdas
   prog.closures = c.closures
+  checkNoGc(prog, nogcFns)
   buildExports(c, prog, exportedNodes)
   prog

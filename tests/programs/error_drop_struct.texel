@@ -1,0 +1,7 @@
+# expect-error: `drop` is for classes
+struct A
+  x: int
+  fn drop(self)
+    print("x")
+fn main()
+  print("x")

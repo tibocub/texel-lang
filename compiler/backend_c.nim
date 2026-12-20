@@ -583,10 +583,20 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       for (fname, ft) in fieldList(st): ps.add cType(ft) & " " & cName(fname)
       ps.add "const char *loc"
       rcDefs.add "TX_UNUSED static inline void tx_drop_" & tag & "(void *p);\n"
+      if (st.sname & "__drop") in funcNames: rcDefs.add "void " & cFn(st.sname & "__drop") & "(" & tag & " *self);\n"
       rcDefs.add "TX_UNUSED static inline " & tag & " *tx_new_" & tag & "(" & ps.join(", ") & ") {\n"
       rcDefs.add "  " & tag & " *o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_" & tag & ", loc);\n"
       for (fname, _) in fieldList(st): rcDefs.add "  o->" & fpath(st, fname) & " = " & cName(fname) & ";\n"
       rcDefs.add "  return o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
+      # user `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run
+      var hooks: seq[string]
+      var anc = st
+      while not anc.isNil:
+        if (anc.sname & "__drop") in funcNames: hooks.add "  " & cFn(anc.sname & "__drop") & "((s_" & anc.sname & " *)o);\n"
+        anc = anc.super
+      if hooks.len > 0:
+        rcDefs.add "  ((tx_obj *)o)->rc = 1;\n" & hooks.join("") &
+          "  if (((tx_obj *)o)->rc != 1) tx_panic(\"an object was kept alive by its drop method\", \"drop\");\n  ((tx_obj *)o)->rc = 0;\n"
       for (fname, ft) in fieldList(st):
         if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & fpath(st, fname)) & ";\n"
       rcDefs.add "}\n"

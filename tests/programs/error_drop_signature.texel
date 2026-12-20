@@ -1,0 +1,6 @@
+# expect-error: `drop` takes only `self` and returns nothing
+class A
+  fn drop(self, x: int)
+    print("x")
+fn main()
+  print("x")

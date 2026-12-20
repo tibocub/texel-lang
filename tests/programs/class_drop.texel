@@ -1,0 +1,40 @@
+# expect: made a
+# expect: made b
+# expect: using a
+# expect: closing b
+# expect: made c
+# expect: closing c
+# expect: done
+# expect: closing d
+# expect: closing base
+# expect: closing c2
+# expect: closing a
+class File
+  name: str
+  fn drop(self)
+    print("closing #{self.name}")
+
+class Base
+  fn drop(self)
+    print("closing base")
+
+class Derived < Base
+  fn drop(self)
+    print("closing d")
+
+fn use(f: File)
+  print("using #{f.name}")
+
+fn main()
+  let a = File.new(name: "a")
+  print("made a")
+  do
+    let b = File.new(name: "b")
+    print("made b")
+    use(a)
+  # b went out of scope here
+  var c = File.new(name: "c")
+  print("made c")
+  c = File.new(name: "c2")
+  let d = Derived.new()
+  print("done")

@@ -1,0 +1,11 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: arena out of memory
+import std/arena
+
+fn main()
+  print("ok")
+  var arena = Arena.new(cap: 64)
+  unsafe
+    let p = arena.alloc(int64_t, 100)
+    p[0] = 1

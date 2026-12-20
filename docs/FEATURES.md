@@ -82,6 +82,14 @@ a closure through it; there is no helper for that yet.
   compiler). One flat namespace for now; the prelude (`Result`, `Option`, `Map`, `map`, `filter`...)
   is imported by every program, and a declaration of yours replaces a prelude one.
 
+## Memory tools
+
+- `@nogc fn f(...)`: the compiler rejects the function if it copies, creates or drops counted references (or calls
+  something that does). Cheap to use in hot loops and interrupt handlers; C has no equivalent.
+- `fn drop(self)` in a class: runs when the last reference goes (C++ destructor, Python `__del__` that is reliable).
+- `Arena`: `arena.alloc(T, n)`; one block, freed all at once.
+- `x.f(args)` is `f(x, args)` when `x` has no method `f` (Nim's UFCS).
+
 ## Memory, in one paragraph
 
 Classes, strings, arrays and closures are reference counted (not atomic; no threads yet). Values

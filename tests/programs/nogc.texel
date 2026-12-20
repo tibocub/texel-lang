@@ -1,0 +1,33 @@
+# expect: 3
+# expect: 45
+class Node
+  value: int
+  next: Node? = NULL
+
+@nogc
+fn value_of(n: Node): int
+  n.value
+
+@nogc
+fn sum(data: int32_t*, n: size_t): int64_t
+  unsafe
+    var total: int64_t = 0
+    for i in 0..n
+      total += data[i] as int64_t
+    total
+
+# not marked, but it does not count references either, so a @nogc function may call it
+fn twice(x: int): int = x * 2
+
+@nogc
+fn calls_twice(x: int): int
+  twice(x) + 0
+
+fn main()
+  print("#{value_of(Node.new(value: 3))}")
+  unsafe
+    let buf = alloc(int32_t, 10)
+    for i in 0..10
+      buf[i] = i as int32_t
+    print("#{sum(buf, 10)}")
+    free(buf)

@@ -139,3 +139,12 @@ class Map[K, V]
       self.alive[e] = false
       self.count -= 1
     e >= 0
+
+# `parts.join(", ")`: the strings of an array, with `sep` between them
+fn join(parts: array[str], sep: str): str
+  var acc = ""
+  for i in 0..parts.len
+    if i > 0
+      acc = acc + sep
+    acc = acc + parts[i as int64_t]
+  acc

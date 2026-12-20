@@ -12,6 +12,7 @@ const stdSources = {
   "prelude": staticRead("../std/prelude.texel"),
   "math": staticRead("../std/math.texel"),
   "ast": staticRead("../std/ast.texel"),
+  "arena": staticRead("../std/arena.texel"),
 }.toTable
 
 proc shift(n: Node, by: int) =

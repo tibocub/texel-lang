@@ -1,0 +1,16 @@
+# expect: a-b-c
+# expect: 12
+# expect: 7
+fn add(x: int, y: int): int = x + y
+
+struct P
+  v: int
+
+fn double_it(p: P): int = p.v * 2
+
+fn main()
+  let parts = ["a", "b", "c"]
+  print(parts.join("-"))
+  let six = 6
+  print("#{double_it(P(v: six))}")
+  print("#{3.add(4)}")

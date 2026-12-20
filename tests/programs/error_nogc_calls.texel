@@ -1,0 +1,12 @@
+# expect-error: is @nogc but calls `make`
+class Node
+  value: int
+
+fn make(): Node = Node.new(value: 1)
+
+@nogc
+fn run(): int
+  make().value
+
+fn main()
+  print("x")

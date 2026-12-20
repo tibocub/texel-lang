@@ -1,0 +1,29 @@
+# expect: xs = 6.0
+# expect: ints = 4950
+# expect: after reset: 1
+import std/arena
+
+struct Point
+  x: double
+  y: double
+
+fn main()
+  var arena = Arena.new(cap: 4096)
+  unsafe
+    let pts = arena.alloc(Point, 3)
+    for i in 0..3
+      pts[i] = Point(x: (i + 1) as double, y: 0.0)
+    var xs = 0.0
+    for i in 0..3
+      xs += pts[i].x
+    print("xs = #{xs:.1}")
+    let nums = arena.alloc(int32_t, 100)
+    var total = 0
+    for i in 0..100
+      nums[i] = i as int32_t
+      total += nums[i] as int
+    print("ints = #{total}")
+    arena.reset()
+    let again = arena.alloc(int32_t, 1)
+    again[0] = 1
+    print("after reset: #{again[0]}")

@@ -490,3 +490,22 @@ be the answer for hot paths that today need raw pointers. Not started.
 - Not done: abstract methods/classes, interfaces/traits, downcasts (`x as Circle?`), `is` tests, generic classes
   that inherit or are inherited from, inheritance across `@export` (exported classes are opaque handles).
 
+## @nogc, class `drop`, arenas, `x.f()` for any function (implemented)
+
+- **`@nogc`** (on a top-level `fn`): a check over the typed IR (`compiler/nogc.nim`). The function must not copy
+  (retain), create, drop or return a counted reference (class, str, array, closure, weak), build a string, grow an
+  array, create a closure, or call a closure. It may read the objects it is given, use raw pointers, `alloc`/`free`,
+  and call C. Whether a *callee* counts references is inferred (fixpoint over the call graph, virtual calls
+  included), so helpers need no mark; the error names the callee and what it does. Per-file `@nogc`, `@nogc` on
+  methods and on generic functions: not done.
+- **`fn drop(self)` in a class** runs when the last reference goes, before the fields are released; a base
+  class's `drop` runs after the derived one. The object counts as alive (rc 1) while it runs; if the hook leaves
+  a reference behind the program aborts ("kept alive by its drop method"). Structs cannot have one (copies).
+  This is what makes RAII wrappers around C handles possible.
+- **`Arena`** (`import std/arena`, written in texel): a fixed-capacity bump allocator. `arena.alloc(T, n)` gives
+  a `T*` (16-byte aligned, not zeroed; `unsafe` only); `reset()` reuses the space; the block is freed by `drop`.
+  Running out aborts rather than growing, because growing would move memory that pointers already point into.
+  `Arena.alloc` is the one method the compiler special-cases (a type as its first argument).
+- **Uniform call syntax:** when `x` has no method `f`, `x.f(args)` means `f(x, args)` if a function `f` exists
+  (`parts.join(", ")`). Methods always win. This is the same idea as Nim's; say if you would rather not have it.
+
