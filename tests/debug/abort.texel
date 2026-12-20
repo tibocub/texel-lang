@@ -1,0 +1,9 @@
+fn divide(a: int, b: int): int
+  a / b
+
+fn main()
+  let xs = [10, 5, 0]
+  var sum = 0
+  for x in xs
+    sum += divide(100, x)
+  print("#{sum}")

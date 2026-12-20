@@ -11,12 +11,18 @@
 ## What is not here: line editing, history, completion (use `rlwrap texel repl`), and C calls
 ## (the interpreter cannot call C yet).
 import std/[os, strutils, sequtils, terminal, sets]
-import ast, diag, parser, printer, ir, check, modules, macros, interp
+import ast, diag, parser, printer, ir, check, modules, macros, interp, dbg
 
 type Repl = ref object
   decls: seq[tuple[name, text: string]]   ## kept declarations, in order
   vars: seq[tuple[name: string, ty: Ty, mut: bool]]
   frame: ReplFrame
+  dbg: Debugger                           ## breakpoints of the session (nil until `:break` or `:debug on`)
+  env: DbgEnv
+  inDebug: bool                           ## evaluating inside a stopped program: nothing is kept
+  showName: string                        ## while debugging: the variable whose value `shown` takes
+  shown: string
+  lastSrc: string                         ## the program text built last: what `<repl>:LINE` refers to
 
 proc macroRunner(): Runner =
   ## Macros run in the interpreter here: no C compiler needed, and no start-up cost.
@@ -68,6 +74,7 @@ type Outcome = enum oOk, oError, oAborted
 
 proc attempt(r: Repl, newDecls, stmts: seq[Node], quietErrors: bool): Outcome =
   let src = program(r, newDecls, stmts)
+  if not r.inDebug: r.lastSrc = src
   let sm = SourceMap()
   var prog: IProgram
   let info = ReplInfo(vars: r.vars)
@@ -78,9 +85,17 @@ proc attempt(r: Repl, newDecls, stmts: seq[Node], quietErrors: bool): Outcome =
   except TexelError as e:
     if not quietErrors:
       # the position would be in the session's combined source, which the user never wrote: leave it out
-      stderr.writeLine renderMap(sm, e).splitLines.filterIt(not it.startsWith(" --> ")).join("\n")
+      stderr.writeLine renderMap(sm, e).splitLines.filterIt(not it.strip.startsWith("--> ")).join("\n")
     return oError
-  if stmts.len > 0 and not runRepl(r.frame, prog): return oAborted
+  if stmts.len > 0:
+    var ok: bool
+    if r.inDebug:
+      let res = runReplIn(r.frame, prog, r.showName)
+      ok = res.ok
+      r.shown = res.shown
+    else: ok = runRepl(r.frame, prog, r.dbg)
+    if not ok: return oAborted
+  if r.inDebug: return oOk
   # it worked: the declarations and variables are kept
   var kept: seq[tuple[name, text: string]]
   var replaced: seq[string]
@@ -108,6 +123,63 @@ proc handle(r: Repl, src: string) =
     if attempt(r, decls, withEcho, quietErrors = true) != oError: return
   discard attempt(r, decls, stmts, quietErrors = false)
 
+proc evalInFrame(r: Repl, sel: int, src: string) =
+  ## The debugger's `print`: run `src` inside frame `sel` of the stopped program, which is not changed otherwise.
+  let savedFrame = r.frame
+  let savedVars = r.vars
+  r.frame = dbgHandle(sel)
+  r.vars = dbgLocalTypes(sel).mapIt((name: it.name, ty: it.ty, mut: true))
+  r.inDebug = true
+  try:
+    # an expression is shown the way the debugger shows values (structs, arrays and enums included)
+    var tree: Node
+    try: tree = parseModule("let _dbg_value = " & src)
+    except TexelError: tree = nil
+    var done = false
+    if tree != nil and tree.kids.len == 1 and tree.kids[0].kind == nkLet:
+      r.showName = "_dbg_value"
+      r.shown = ""
+      if attempt(r, @[], tree.kids, quietErrors = true) == oOk and r.shown.len > 0:
+        echo r.shown
+        done = true
+      r.showName = ""
+    if not done: r.handle(src)
+  finally:
+    r.inDebug = false
+    r.frame = savedFrame
+    r.vars = savedVars
+
+proc ensureDbg(r: Repl) =
+  if r.dbg != nil: return
+  r.dbg = Debugger(mode: dmRun)
+  r.env = DbgEnv(d: r.dbg, mainFile: "<repl>",
+                 evalIn: proc (sel: int, src: string) = r.evalInFrame(sel, src),
+                 sourceLine: proc (file: string, line: int): string =
+                   let ls = r.lastSrc.splitLines
+                   if file == "<repl>" and line >= 1 and line <= ls.len: ls[line - 1] else: "")
+  installStop(r.env)
+
+proc debugMain*(tree: Node, prog: IProgram, sm: SourceMap, path: string, args: seq[string]): int =
+  ## `texel dbg FILE`: the program, run by the interpreter under a debugger prompt.
+  let r = Repl(frame: newReplFrame())
+  for n in tree.kids:
+    if n.kind in declKinds: r.decls.add (declName(n), text(n))
+  let d = Debugger(mode: dmRun, stopAtAbort: true)
+  r.dbg = d
+  r.env = DbgEnv(d: d, prog: prog, mainFile: extractFilename(path),
+                 evalIn: proc (sel: int, src: string) = r.evalInFrame(sel, src),
+                 sourceLine: proc (file: string, line: int): string =
+                   for f in sm.files:
+                     if extractFilename(f.name) == extractFilename(file) or extractFilename(f.shown) == extractFilename(file):
+                       let ls = f.src.splitLines
+                       if line >= 1 and line <= ls.len: return ls[line - 1]
+                   "")
+  installStop(r.env)
+  echo "texel debugger: `help` lists the commands; `run` starts the program, `start` stops at the first line of main"
+  if not commandLoop(r.env, "", running = false): return 0
+  result = runMain(prog, @[path] & args, dbg = d).code
+  if not d.quit: echo "[the program exited with status " & $result & "]"
+
 proc opensBlock(src: string): bool =
   ## Does the first line start something that normally has an indented body (`class P`, `for ...`)?
   ## Such an input is complete only at an empty line, because the header alone also parses.
@@ -124,7 +196,7 @@ proc incomplete(src: string): bool =
   except TexelError as e:
     e.lo >= src.strip(leading = false).len - 1 or e.msg.startsWith("expected an indented block")
 
-const help = """commands:  :help  :vars  :reset  :quit
+const help = """commands:  :help  :vars  :reset  :quit  :break NAME  :breaks  :delete  :debug on|off
 Enter statements, declarations or expressions. A block continues on the following lines;
 an empty line ends it. `x` and `y` declared with let/var stay available in later inputs."""
 
@@ -150,11 +222,29 @@ proc replMain*() =
         r.vars = @[]
         r.frame = newReplFrame()
         continue
+      of ":breaks", ":delete":
+        if r.dbg == nil: echo "no breakpoints"
+        elif line.strip == ":delete":
+          r.dbg.fnBreaks.setLen(0)
+          echo "all breakpoints removed"
+        else:
+          for f in r.dbg.fnBreaks: echo "entering " & f
+          if r.dbg.fnBreaks.len == 0: echo "no breakpoints"
+        continue
+      of ":debug on", ":debug off":
+        r.ensureDbg()
+        r.dbg.stopAtAbort = line.strip.endsWith("on")
+        echo "stopping at aborts: " & (if r.dbg.stopAtAbort: "on" else: "off")
+        continue
       of ":vars":
         for v in r.vars: echo v.name & ": " & v.ty.name & (if v.mut: "" else: "  (let)")
         continue
       of "": continue
-      else: discard
+      else:
+        if line.strip.startsWith(":break "):
+          r.ensureDbg()
+          echo breakSpec(r.env, line.strip[7 .. ^1].strip)
+          continue
     buf.add line & "\n"
     # a blank line ends a block; otherwise keep reading while the input is cut off
     if line.strip.len > 0 and (opensBlock(buf) or incomplete(buf)): continue

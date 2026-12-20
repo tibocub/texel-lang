@@ -8,6 +8,8 @@
 ##   texel build FILE       compile to an executable (-o NAME)
 ##   texel run FILE         build into a temp dir and run (--interp: run it in the interpreter instead)
 ##   texel repl             interactive session, run by the interpreter
+##   texel dbg FILE         run FILE in the interpreter under a debugger (break, step, next, print, bt, ...)
+##   texel debug FILE       build with debug info and start gdb on it (pretty-printers for str and arrays)
 ##   texel same FILE        run FILE compiled and interpreted; exit 1 if stdout, stderr or the exit status differ
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
@@ -15,6 +17,7 @@ import std/[strtabs, os, osproc, strutils, sequtils, sets]
 import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi
 
 const rtHeader = staticRead("../runtime/rt.h")
+const gdbPrinters = staticRead("../runtime/texel-gdb.py")
 
 proc die(msg: string, code = 2) =
   stderr.writeLine "texel: " & msg
@@ -38,7 +41,7 @@ proc parseOnly(path: string): Node =
 
 type Opts = object
   cc: string
-  sanitize, keepC, noLine, werror, lib: bool
+  sanitize, keepC, noLine, werror, lib, debugInfo: bool
   interp, interpMacros: bool   ## run with the interpreter; run macros with it too
   incDirs, libs, libDirs: seq[string]
   opt: string
@@ -107,6 +110,7 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Wno-unused-variable", "-Wno-unused-but-set-variable", "-Wno-unused-parameter", "-O" & o.opt, "-I", dir,
                cfile, "-o", exe]
   if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
+  if o.debugInfo: args.add ["-g", "-fno-omit-frame-pointer"]
   if o.lib: args.add ["-shared", "-fPIC", "-fvisibility=hidden"]
   if o.werror: args.add "-Werror"
   for d in o.incDirs: args.add ["-I", d]
@@ -182,7 +186,7 @@ when isMainModule:
     quit 0
   if args.len < 1: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
   var cmd = args[0]
-  let o = parseOpts(args[1 ..< args.len])
+  var o = parseOpts(args[1 ..< args.len])
   # `texel build` or `texel build STEP` (no source file): run this directory's build.texel
   var scriptArgs: seq[string]
   let isScript = cmd == "build" and (o.rest.len == 0 or (o.rest.len == 1 and o.rest[0] notin ["build.texel"] and
@@ -228,6 +232,11 @@ when isMainModule:
     if c1 != c2: echo "  exit status: compiled " & $c1 & " / interpreted " & $c2
     if l1[^1] != l2[^1]: echo "  stderr: compiled " & l1[^1].escape & " / interpreted " & l2[^1].escape
     quit 1
+  of "dbg":
+    # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
+    let r = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o))
+    loadLibs(o.libs, o.libDirs)
+    quit debugMain(r.tree, r.prog, r.sm, path, scriptArgs)
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
   of "print": stdout.write printNode(parseOnly(path))
@@ -241,7 +250,7 @@ when isMainModule:
   of "emit-c":
     let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog, not o.noLine)
     if o.output.len > 0: writeFile(o.output, c) else: stdout.write c
-  of "build", "run":
+  of "build", "run", "debug":
     let prog = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog
     var hasMain = false
     var exports = 0
@@ -259,11 +268,28 @@ when isMainModule:
     let c = emitC(prog, not o.noLine, o.lib)
     let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"
     let winExe = if "mingw" in o.cc or o.cc.endsWith(".exe"): ".exe" else: ""
-    let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId() & winExe)
+    let exe = if cmd in ["run", "debug"]: getTempDir() / ("texel-run-" & $getCurrentProcessId() & winExe)
               elif o.output.len > 0: o.output
               elif o.lib: "lib" & stem & ext
               else: stem
+    if cmd == "debug":
+      o.debugInfo = true
+      o.opt = "0"
     if not compileC(c, stem, o, exe): quit 3
+    if cmd == "debug":
+      # gdb on the compiled program: its source is your .texel file (the generated C carries `#line`), and str and
+      # array values are printed as text and lists (runtime/texel-gdb.py)
+      let dir = getTempDir() / ("texel-gdb-" & $getCurrentProcessId())
+      createDir(dir)
+      writeFile(dir / "texel-gdb.py", gdbPrinters)
+      let p = startProcess("gdb", args = @["-q", "-ex", "source " & dir / "texel-gdb.py", "-ex", "directory " & parentDir(absolutePath(path)),
+                                           "-ex", "set breakpoint pending on", "-ex", "set debuginfod enabled off", "-ex", "tbreak u_main", "-ex", "run", "--args", exe] & scriptArgs,
+                           options = {poParentStreams, poUsePath})
+      let code = p.waitForExit()
+      p.close()
+      removeFile(exe)
+      removeDir(dir)
+      quit code
     if o.lib:
       let header = parentDir(absolutePath(exe)) / (stem & ".h")
       writeFile(header, emitHeader(prog, stem))

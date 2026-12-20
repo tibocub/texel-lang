@@ -1,0 +1,17 @@
+struct P
+  x: int = 0
+  y: int = 0
+
+fn fib(n: int): int
+  if n < 2
+    return n
+  let a = fib(n - 1)
+  let b = fib(n - 2)
+  a + b
+
+fn main()
+  let p = P(x: 3, y: 4)
+  var total = 0
+  for i in 0..3
+    total += fib(i + 3)
+  print("total #{total} #{p.x}")

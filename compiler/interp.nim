@@ -63,11 +63,29 @@ type
 
   Frame = ref object
     cells: Cells
-    names: seq[tuple[n: string, i: int]]
+    names: seq[tuple[n: string, i: int, ty: Ty]]
     ret: Val
+    fnName: string                ## for the debugger
+    file: string
+    line: int                     ## the statement it is running
   Flow = enum fNext, fBreak, fCont, fRet
 
   Pending = tuple[v: Val, t: Ty]
+
+  DbgMode* = enum dmRun, dmStep, dmNext, dmFinish
+  Debugger* = ref object
+    ## A debugging session: where to stop, and what to call when stopped (see compiler/dbg.nim for the prompt).
+    breaks*: seq[tuple[file: string, line: int]]
+    fnBreaks*: seq[string]        ## stop at the first statement of these functions
+    mode*: DbgMode
+    depth*: int                   ## the call depth `next` and `finish` count from
+    stopNext: bool
+    sel*: int                     ## the frame the user looks at: 0 is the innermost
+    inStop: bool
+    stopAtAbort*: bool            ## stop (to look around) when the program aborts
+    quit*: bool                   ## the user ended the session from a stop
+    onStop*: proc (why: string): bool    ## false: end the program
+  TxQuit* = object of CatchableError
 
   Session* = ref object
     ## What outlives one run: the program, the output sinks and the leak count. The REPL keeps one
@@ -84,6 +102,8 @@ type
     captured*: string
     frame: Frame
     depth: int
+    stack: seq[Frame]             ## the calls in progress, outermost first
+    dbg: Debugger
 
 var S: Session
 
@@ -95,7 +115,10 @@ proc nullObj(): Val = Val(k: vkObj, o: nil)
 
 proc locText(l: Loc): string = l.file & ":" & $l.line
 
+proc dbgAbort(msg: string, l: Loc)
+
 proc panic(msg: string, l: Loc) {.noreturn.} =
+  dbgAbort(msg, l)
   raise (ref TxPanic)(msg: msg, where: locText(l))
 
 proc panicAt(msg, where: string) {.noreturn.} =
@@ -495,6 +518,7 @@ proc eval(f: Frame, e: IExpr): Val
 proc place(f: Frame, e: IExpr): tuple[c: Cells, i: int]
 proc rawPlace(a: uint, t: Ty, l: Loc): tuple[c: Cells, i: int]
 proc execBody(f: Frame, body: seq[IStmt]): Flow
+proc dbgStep(f: Frame, s: IStmt)
 
 proc lookup(f: Frame, name: string): int =
   var k = f.names.len - 1
@@ -503,8 +527,8 @@ proc lookup(f: Frame, name: string): int =
     dec k
   raise newException(ValueError, "interpreter: unknown variable " & name)
 
-proc declare(f: Frame, name: string, v: Val) =
-  f.names.add (name, f.cells.d.len)
+proc declare(f: Frame, name: string, v: Val, ty: Ty = nil) =
+  f.names.add (name, f.cells.d.len, ty)
   f.cells.d.add v
 
 proc asObj(v: Val, l: Loc): Obj =
@@ -1089,10 +1113,11 @@ proc scoped(f: Frame, body: seq[IStmt]): Flow =
   f.cells.d.setLen(nc)
 
 proc exec(f: Frame, s: IStmt): Flow =
+  if S.dbg != nil: dbgStep(f, s)
   case s.kind
   of isVar:
-    if s.a.isNil: declare(f, s.name, zeroOf(s.ty))
-    else: declare(f, s.name, eval(f, s.a))
+    if s.a.isNil: declare(f, s.name, zeroOf(s.ty), s.ty)
+    else: declare(f, s.name, eval(f, s.a), s.ty)
     fNext
   of isAssign:
     let v = eval(f, s.b)
@@ -1102,6 +1127,7 @@ proc exec(f: Frame, s: IStmt): Flow =
     if eval(f, s.a).i != 0: scoped(f, s.body) else: scoped(f, s.els)
   of isWhile:
     while eval(f, s.a).i != 0:
+      if S.dbg != nil: f.line = 0           # each pass through the body is a new line for the debugger
       case scoped(f, s.body)
       of fBreak: break
       of fRet: return fRet
@@ -1113,13 +1139,14 @@ proc exec(f: Frame, s: IStmt): Flow =
     let t = s.ty
     let nm = f.names.len
     let nc = f.cells.d.len
-    declare(f, s.name, vi(lo))
+    declare(f, s.name, vi(lo), s.ty)
     let slot = f.cells.d.len - 1
     var done = (if s.inclusive: cmpInts(opGt, lo, hi, t) else: not cmpInts(opLt, lo, hi, t))
     var cur = lo
     var outFlow = fNext
     while not done:
       f.cells.d[slot] = vi(cur)
+      if S.dbg != nil: f.line = 0
       case scoped(f, s.body)
       of fBreak: break
       of fRet:
@@ -1159,10 +1186,13 @@ proc callFn(fn: IFunc, args: seq[Val]): Val =
   if fn.abstract: raise newException(ValueError, "interpreter: call of an interface method " & fn.name)
   inc S.depth
   if S.depth > 5000: panicAt("stack overflow (the interpreter allows 5000 nested calls)", locText(fn.loc))
-  let f = Frame(cells: Cells(d: args))
-  for i, p in fn.params: f.names.add (p.name, i)
+  let f = Frame(cells: Cells(d: args), fnName: fn.name, file: fn.loc.file, line: 0)
+  for i, p in fn.params: f.names.add (p.name, i, p.ty)
   f.ret = zeroOf(fn.ret)
+  S.stack.add f
+  if S.dbg != nil and fn.name in S.dbg.fnBreaks: S.dbg.stopNext = true
   discard execBody(f, fn.body)
+  S.stack.setLen(S.stack.len - 1)
   dec S.depth
   f.ret
 
@@ -1178,21 +1208,190 @@ proc flushOut() =
   if S.capture: return
   stdout.flushFile
 
+# ------------------------------------------------------------------ debugging
+
+proc sameFile(a, b: string): bool = extractFilename(a) == extractFilename(b)
+
+proc dbgStop(why: string) =
+  let d = S.dbg
+  if d.inStop: return                # a `print` evaluated at a stop must not stop again
+  d.inStop = true
+  d.sel = 0
+  d.stopNext = false
+  flushOut()
+  let go = d.onStop(why)
+  d.inStop = false
+  if not go:
+    d.quit = true
+    raise (ref TxQuit)(msg: "quit")
+
+proc dbgStep(f: Frame, s: IStmt) =
+  let d = S.dbg
+  if d.inStop or s.loc.line == 0: return
+  # one stop per line and call: several statements on a line (or a loop on one line) do not stop each time
+  let fresh = not (f.line == s.loc.line and f.file == s.loc.file)
+  f.file = s.loc.file
+  f.line = s.loc.line
+  if not fresh and not d.stopNext: return
+  var why = ""
+  if d.stopNext: why = "function breakpoint"
+  else:
+    for b in d.breaks:
+      if b.line == s.loc.line and sameFile(b.file, s.loc.file): why = "breakpoint"
+    if why == "":
+      case d.mode
+      of dmStep: why = "step"
+      of dmNext:
+        if S.stack.len <= d.depth: why = "next"
+      of dmFinish:
+        if S.stack.len < d.depth: why = "finish"
+      of dmRun: discard
+  if why != "": dbgStop(why)
+
+proc dbgAbort(msg: string, l: Loc) =
+  if S == nil or S.dbg == nil or not S.dbg.stopAtAbort or S.dbg.inStop: return
+  if S.stack.len > 0:
+    S.stack[^1].file = l.file
+    S.stack[^1].line = l.line
+  dbgStop("the program aborted: " & msg)
+
+proc fmtVal*(v: Val, t: Ty, depth = 0): string =
+  ## A value as the debugger shows it.
+  case t.kind
+  of tyInt:
+    if t.signed or t.bits < 64: $v.i else: $cast[uint64](v.i)
+  of tyBool: (if v.i != 0: "true" else: "false")
+  of tyFloat: cFormat(-1, v.f)
+  of tyStr:
+    var q = "\""
+    for ch in v.s[0 ..< min(v.s.len, 60)]:
+      q.add (case ch
+             of '"': "\\\""
+             of '\n': "\\n"
+             of '\\': "\\\\"
+             else: $ch)
+    if v.s.len > 60: q.add "..."
+    q & "\""
+  of tyStruct:
+    var parts: seq[string]
+    for k, f in t.fields:
+      parts.add f.name & ": " & (if v.k == vkAgg and k < v.g.d.len: fmtVal(v.g.d[k], f.ty, depth + 1) else: "?")
+    t.sname & "(" & parts.join(", ") & ")"
+  of tyClass, tyWeak:
+    if v.k != vkObj or v.o == nil: "NULL"
+    elif depth >= 2: v.o.cls.sname & "{...}"
+    else:
+      var parts: seq[string]
+      for k, f in fieldList(v.o.cls):
+        parts.add f.name & ": " & (if k < v.o.cells.d.len: fmtVal(v.o.cells.d[k], f.ty, depth + 1) else: "?")
+      v.o.cls.sname & "{" & parts.join(", ") & "}"
+  of tyArray:
+    if v.k != vkArr or v.a == nil: "NULL"
+    else:
+      var parts: seq[string]
+      for x in v.a.cells.d[0 ..< min(v.a.cells.d.len, 12)]: parts.add fmtVal(x, t.elem, depth + 1)
+      "[" & parts.join(", ") & (if v.a.cells.d.len > 12: ", ... (" & $v.a.cells.d.len & " items)" else: "") & "]"
+  of tyEnum:
+    if isPlainEnum(t): (if int(v.i) in 0 ..< t.variants.len: t.variants[int(v.i)].name else: $v.i)
+    elif v.k == vkAgg and v.g.d.len > 0:
+      let vi = int(v.g.d[0].i)
+      if vi notin 0 ..< t.variants.len: "?"
+      else:
+        let vr = t.variants[vi]
+        var parts: seq[string]
+        for k, f in vr.fields: parts.add (if k + 1 < v.g.d.len: fmtVal(v.g.d[k + 1], f.ty, depth + 1) else: "?")
+        vr.name & (if parts.len > 0: "(" & parts.join(", ") & ")" else: "")
+    else: "?"
+  of tyPtr:
+    if v.p == nil and v.raw == 0: "NULL"
+    elif v.p == nil: "0x" & toHex(v.raw, 12).strip(chars = {'0'}, trailing = false)
+    else: "&cell[" & $v.off & "]"
+  of tyOwn:
+    if v.k == vkPtr and v.p != nil and v.off < v.p.d.len: "own(" & fmtVal(v.p.d[v.off], t.elem, depth + 1) & ")" else: "own(NULL)"
+  of tyClosure: "<closure>"
+  of tyFn: "<fn " & v.fn & ">"
+  of tyVoid: "void"
+
+type
+  FrameInfo* = object
+    fn*, file*: string
+    line*: int
+    locals*: seq[tuple[name, ty, text: string]]   ## parameters and variables in scope, newest binding of a name last
+
+proc dbgFrames*(): seq[FrameInfo] =
+  ## The calls in progress, innermost first.
+  for k in countdown(S.stack.high, 0):
+    let f = S.stack[k]
+    var fi = FrameInfo(fn: f.fnName, file: f.file, line: f.line)
+    for (n, i, ty) in f.names:
+      if ty != nil and i < f.cells.d.len and not n.startsWith("tx_"):
+        fi.locals.add (n, ty.name, fmtVal(f.cells.d[i], ty))
+    result.add fi
+
+
 type ReplFrame* = ref object
   frame: Frame
 
 proc newReplFrame*(): ReplFrame = ReplFrame(frame: Frame(cells: Cells()))
 
-proc runRepl*(rf: ReplFrame, prog: IProgram): bool =
+proc dbgHandle*(i: int): ReplFrame =
+  ## The i-th frame (0 = innermost) as something an expression can be evaluated in.
+  ReplFrame(frame: S.stack[S.stack.high - i])
+
+proc dbgLocalTypes*(i: int): seq[tuple[name: string, ty: Ty]] =
+  ## The variables of frame i with their types, for the checker to resolve names against.
+  let f = S.stack[S.stack.high - i]
+  for (n, _, ty) in f.names:
+    if ty != nil and not n.startsWith("tx_"): result.add (n, ty)
+
+proc runReplIn*(rf: ReplFrame, prog: IProgram, show = ""): tuple[ok: bool, shown: string] =
+  ## Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the
+  ## new program's functions are added, and an expression that makes a closure is refused (closure numbers would clash).
+  if prog.closures.len != S.prog.closures.len:
+    stderr.writeLine "texel: while debugging, an expression cannot create a closure"
+    return (false, "")
+  for fn in prog.funcs:           # the running program keeps its own functions (their source positions are the user's)
+    if fn.name == "repl_input" or fn.name notin S.funcs: S.funcs[fn.name] = fn
+  for c in prog.structs:
+    if c.kind == tyClass and c.sname notin S.classes: S.classes[c.sname] = c
+  let f = rf.frame
+  let nm = f.names.len
+  let nc = f.cells.d.len
+  result = (true, "")
+  try:
+    discard execBody(f, S.funcs["repl_input"].body)
+    flushOut()
+    if show.len > 0:                       # the value of the variable the caller made, as the debugger shows values
+      for k in countdown(f.names.high, 0):
+        if f.names[k].n == show and f.names[k].ty != nil:
+          result.shown = fmtVal(f.cells.d[f.names[k].i], f.names[k].ty)
+          break
+  except TxPanic as e:
+    flushOut()
+    stderr.writeLine "texel: " & e.msg & " at " & e.where
+    result.ok = false
+  except TxUnsupported as e:
+    flushOut()
+    stderr.writeLine "texel: " & e.msg
+    result.ok = false
+  f.names.setLen(nm)
+  f.cells.d.setLen(nc)
+
+proc runRepl*(rf: ReplFrame, prog: IProgram, dbg: Debugger = nil): bool =
   ## Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
   S = newSession(prog, @["repl"])
+  S.dbg = dbg
   let f = rf.frame
+  f.fnName = "repl_input"
+  S.stack.add f
   let nm = f.names.len
   let nc = f.cells.d.len
   try:
     discard execBody(f, S.funcs["repl_input"].body)
     flushOut()
     return true
+  except TxQuit:
+    flushOut()
   except TxPanic as e:
     flushOut()
     stderr.writeLine "texel: " & e.msg & " at " & e.where
@@ -1203,11 +1402,13 @@ proc runRepl*(rf: ReplFrame, prog: IProgram): bool =
   f.cells.d.setLen(nc)
   false
 
-proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = false): tuple[code: int, output: string] =
+proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = false, dbg: Debugger = nil): tuple[code: int, output: string] =
   ## Run `main`. Output goes to stdout (or into `output` when `capture`); aborts print the same
   ## `texel: message at file:line` as the compiled program and give exit status 101.
+  let outer = S                    # a macro run while a program is being debugged must not replace its session
   S = newSession(prog, args)
   S.capture = capture
+  S.dbg = dbg
   var code = 0
   try:
     if "main" notin S.funcs: raise newException(ValueError, "this program has no `main`")
@@ -1217,6 +1418,9 @@ proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = fa
       flushOut()
       stderr.writeLine "texel: leak: " & $S.live & " object(s) never released"
       code = 102
+  except TxQuit:
+    flushOut()
+    code = 0
   except TxPanic as e:
     flushOut()
     stderr.writeLine "texel: " & e.msg & " at " & e.where
@@ -1226,4 +1430,5 @@ proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = fa
     stderr.writeLine "texel: " & e.msg
     code = 3
   flushOut()
-  (code, S.captured)
+  result = (code, S.captured)
+  if outer != nil: S = outer

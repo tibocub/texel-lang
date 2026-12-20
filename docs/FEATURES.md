@@ -108,6 +108,10 @@ a closure through it; there is no helper for that yet.
 - `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
   compiled program (`texel same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 
+- `texel dbg FILE`: the interpreter under a debugger (break on lines or function entry, `step`, `next`, `finish`,
+  `bt`, `locals`, `print EXPR`, post-mortem at aborts); also `:break` / `:debug on` in the REPL. `texel debug FILE`: gdb on
+  the compiled program with texel's source lines and printers for `str`/`array`. See `DEBUGGING.md`.
+
 ## Building
 
 - `build.texel` is a texel program using `std/build`; `texel build [step]` runs it. No make/cmake language.

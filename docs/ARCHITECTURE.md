@@ -106,3 +106,13 @@ with an empty line; `:vars`, `:reset`, `:help`, `:quit`. Positions in error mess
 combined source, so only the line excerpt is shown. A redefined variable's old value is not released (a small leak
 for the length of the session).
 
+## Debugging hooks in the interpreter
+
+`exec` calls `dbgStep` before every statement when a `Debugger` is attached (`Session.dbg`); `panic` calls `dbgAbort` first. They
+decide to stop (breakpoint, `step`/`next`/`finish`, function entry, abort) and call `Debugger.onStop`, which is the prompt in
+`compiler/dbg.nim`. Frames record their function, line and typed variable names (`Frame.names` carries each variable's type), which
+is all `bt`, `locals` and the value formatter (`fmtVal`) need. `print EXPR` is the REPL machinery run inside a stopped frame:
+`repl.nim` re-checks the program's declarations plus `let _dbg_value = EXPR` with the frame's variables seeded as REPL variables,
+and `runReplIn` runs it in that frame without replacing the session. Because `exec` is the only hook, a backend added later
+gets stepping by calling the same two functions; the C build uses gdb instead (`runtime/texel-gdb.py`).
+

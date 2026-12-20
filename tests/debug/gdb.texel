@@ -1,0 +1,11 @@
+struct P
+  x: int = 1
+
+fn work(n: int): int
+  let name = "texel"
+  let xs = [1, 2, 3]
+  let p = P(x: n)
+  n * (xs.len as int) + (name.len as int) + p.x
+
+fn main()
+  print("#{work(4)}")

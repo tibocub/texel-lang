@@ -11,6 +11,7 @@ tests/layering.sh
 ./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel
 tests/export.sh
 tests/repl.sh
+tests/debug.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py
 tests/build_script.sh
