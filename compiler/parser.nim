@@ -513,9 +513,14 @@ proc parseBlock(p: var Parser): Node =
 
 proc parseLet(p: var Parser): Node =
   let kw = next(p)
-  let n = expectIdent(p)
-  var ty = empty(n.hi)
-  var init = empty(n.hi)
+  var target: Node
+  if p.tk.isOp("$"):                        # `let $name = ...` in quoted code: the name is spliced in
+    target = parseUnary(p)
+  else:
+    let n = expectIdent(p)
+    target = newNode(nkName, n.lo, n.hi, n.text)
+  var ty = empty(target.hi)
+  var init = empty(target.hi)
   if p.tk.isOp(":"):
     discard next(p)
     ty = parseType(p)
@@ -526,7 +531,7 @@ proc parseLet(p: var Parser): Node =
     of "let": nkLet
     of "var": nkVar
     else: nkConst
-  mk(p, kind, kw.lo, "", @[newNode(nkName, n.lo, n.hi, n.text), ty, init])
+  mk(p, kind, kw.lo, "", @[target, ty, init])
 
 proc parseTypeParams(p: var Parser): seq[string] =
   ## Optional `[T, E]` right after a declaration's name.

@@ -16,6 +16,10 @@ class Ast
 fn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast
   Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)
 
+# `ident("it")`: a name node. Quoted code renames the locals it introduces so they cannot capture the
+# caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.
+fn ident(s: str): Ast = node("Name", 0, 0, 0, s, "", "", [])
+
 # `source(a)`: what the programmer wrote for this argument
 fn source(a: Ast): str = a.src
 

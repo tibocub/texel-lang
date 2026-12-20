@@ -454,7 +454,14 @@ be the answer for hot paths that today need raw pointers. Not started.
     scope as `do` plus an indented block (new statement), so `texel expand FILE` prints valid
     source after expansion.
   - Because macros work on trees, `twice(1 + 2) * 2` is right: there is no textual precedence trap.
-  - **Not done:** hygiene (a name a macro introduces can capture the caller's), macros calling
+  - **Hygiene (done):** a local the quoted code introduces itself (`let`, `var`, `for`/lambda variable, `match` arm
+    binding, parameter) is renamed per expansion (`tmp` -> `tmp__h0_3`) everywhere the quote uses it, and
+    code passed in with `$x` is never renamed, so `swap(tmp, other)` works. To introduce a name on purpose:
+    `let it = ident("it")` in the macro, then `let $it = $value` in the quote. Names the quote only uses
+    (functions, the caller's variables) are resolved where the expansion lands, so a quote cannot
+    refer to a function the caller has shadowed. Limits: a quote like `let x = x + 1` (shadowing the caller's
+    `x` from inside the quote) renames both; `texel expand` shows the renamed names.
+  - **Not done:** macros calling
     functions of the program being compiled, a macro defined in an imported module, type-aware
     macros (they see syntax only), user-defined clauses like `try ... catch`, caching driver
     builds, and mapping errors inside a macro body back to the macro's source (they show the

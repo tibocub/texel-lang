@@ -9,10 +9,17 @@
 ## itself (`print(...)`) goes to the compiler's output. Invocations are expanded outermost
 ## first, and what a macro returns is scanned again, so macros may expand to macro calls.
 ##
-## Not done yet: hygiene (names a macro introduces can capture the caller's), macros calling
-## functions of the program being compiled, and macros defined in one module for another
-## (the macro must be in the program; imports work).
-import std/[strutils, tables]
+## Hygiene: a local variable that the quoted code itself introduces (`let`, `var`, a `for` or lambda
+## variable, a `match` arm binding, a parameter) gets a name that is unique to this one expansion
+## (`tmp` becomes `tmp__h0_3`), in every place the quote uses it. Code the caller passes in with `$x`
+## is never renamed, so the two cannot capture each other. To introduce a name the caller's code
+## can see on purpose, build it with `ident("it")` and splice it in with `$`.
+## Names the quote only *uses* (functions, types, the caller's variables) are left alone: they are
+## looked up where the expansion lands, as before.
+##
+## Not done yet: macros calling functions of the program being compiled, and macros defined in one
+## module for another (the macro must be in the program; imports work).
+import std/[strutils, tables, sets]
 import ast, diag, printer
 
 type
@@ -39,7 +46,27 @@ proc nodeCall(n: Node, sm: SourceMap): Node =
   call("node", @[str(kindName(n.kind)), num(n.lo), num(n.hi), num(if nfWide in n.flags: 1 else: 0),
                  str(n.text), str(n.tparams.join(",")), str(src), newNode(nkArray, 0, 0, "", kids)])
 
-proc buildQuote(q: Node): Node =
+proc patternNames(p: Node, into: var HashSet[string]) =
+  ## The names a pattern binds: `x`, `a, b`, or the arguments of `ok(v)`.
+  case p.kind
+  of nkName: into.incl p.text
+  of nkTuple: (for k in p.kids: patternNames(k, into))
+  of nkCall: (for k in p.kids[1 .. ^1]: patternNames(k, into))   # the callee is a variant, not a binding
+  else: discard
+
+proc binders(q: Node, into: var HashSet[string]) =
+  ## The local names the quoted code introduces itself (not through `$`).
+  case q.kind
+  of nkUnquote: return
+  of nkLet, nkVar: patternNames(q.kids[0], into)
+  of nkFor: patternNames(q.kids[0], into)
+  of nkArm:                                   # `ok(v)` binds v; a bare name (`none`) is a variant
+    if q.kids[0].kind == nkCall: patternNames(q.kids[0], into)
+  of nkParam: into.incl q.text
+  else: discard
+  for k in q.kids: binders(k, into)
+
+proc buildQuote(q: Node, hyg: HashSet[string]): Node =
   ## texel code that builds the quoted syntax; `$x` becomes `lift(x)`
   if q.kind == nkUnquote: return call("lift", @[q.kids[0]])
   # a block holding only `$x` is x itself, as a block (so `$body` does not nest a scope in a scope)
@@ -49,11 +76,14 @@ proc buildQuote(q: Node): Node =
   for k in q.kids:
     if q.kind == nkBlock and k.kind == nkUnquote:      # `$x` as a statement: x's statements join this block
       kids.add call("splice", @[call("lift", @[k.kids[0]])])
-    else: kids.add buildQuote(k)
+    else: kids.add buildQuote(k, hyg)
   var arr = newNode(nkArray, 0, 0, "", kids)
   if q.kind == nkBlock: arr = call("flat", @[arr])
+  var text = str(q.text)
+  if q.kind in {nkName, nkParam} and q.text in hyg:
+    text = newNode(nkBinary, 0, 0, "+", @[text, name("hyg_sfx")])
   call("node", @[str(kindName(q.kind)), num(0), num(0), num(if nfWide in q.flags: 1 else: 0),
-                 str(q.text), str(q.tparams.join(",")), str(""), arr])
+                 text, str(q.tparams.join(",")), str(""), arr])
 
 proc expandQuotes(n: Node) =
   for i in 0 ..< n.kids.len:
@@ -61,7 +91,11 @@ proc expandQuotes(n: Node) =
     if k.kind == nkQuote:
       var body = k.kids[0]
       if body.kind == nkBlock and body.kids.len == 1: body = body.kids[0]
-      n.kids[i] = buildQuote(body)
+      var hyg: HashSet[string]
+      binders(body, hyg)
+      hyg.excl "_"
+      hyg.excl "self"
+      n.kids[i] = buildQuote(body, hyg)
     else:
       expandQuotes(k)
 
@@ -123,7 +157,7 @@ proc expandMacros*(sm: SourceMap, tree: Node, run: Runner): Node =
     else: rest.add d
   let root = Node(kind: tree.kind, kids: rest, lo: tree.lo, hi: tree.hi)
   if macros.len == 0 and not hasComp(root): return root
-  for _ in 0 ..< 32:
+  for round in 0 ..< 32:
     var sites: seq[Site]
     findSites(root, macros, sites)
     if sites.len == 0: return root
@@ -146,6 +180,7 @@ proc expandMacros*(sm: SourceMap, tree: Node, run: Runner): Node =
         if m.text notin used:
           used.add m.text
           var params = newNode(nkParams, 0, 0)
+          params.kids.add newNode(nkParam, 0, 0, "hyg_sfx", @[name("str"), newNode(nkEmpty, 0, 0)])
           for p in m.kids[0].kids:
             params.kids.add newNode(nkParam, 0, 0, p.text, @[name("Ast"), newNode(nkEmpty, 0, 0)])
           let body = Node(kind: nkBlock, kids: m.kids[1].kids)
@@ -153,7 +188,7 @@ proc expandMacros*(sm: SourceMap, tree: Node, run: Runner): Node =
           fns.add newNode(nkFn, 0, 0, "macro_" & m.text, @[params, name("Ast"), body])
         var cargs: seq[Node]
         for a in args: cargs.add nodeCall(a, sm)
-        call = Node(kind: nkCall, kids: @[name("macro_" & m.text)] & cargs)
+        call = Node(kind: nkCall, kids: @[name("macro_" & m.text), str("__h" & $round & "_" & $i)] & cargs)
       stmts.add Node(kind: nkCall, kids: @[name("print"), newNode(nkBinary, 0, 0, "+",
                      @[str("@@R" & $i & " "), Node(kind: nkCall, kids: @[name("ast_write"), call])])])
     let main = newNode(nkFn, 0, 0, "main", @[newNode(nkParams, 0, 0), newNode(nkEmpty, 0, 0), newNode(nkBlock, 0, 0, "", stmts)])

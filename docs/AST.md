@@ -59,7 +59,6 @@ re-insert parentheses, so any tree prints to code that parses back to the same t
 
 ## Not decided yet
 
-- Macro hygiene (whether names introduced by `quote` can capture the caller's names) and the
-  exact `quote`/`$` splicing rules: the parser accepts them, nothing expands them yet.
+- Macro hygiene is decided: locals the quote introduces are renamed per expansion (see DESIGN.md, macros).
 - User-defined continuation clauses for block macros (`try` ... `catch`).
 - Comments are not kept in the tree; `texel print` drops them, so it is not a formatter yet.
