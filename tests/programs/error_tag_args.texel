@@ -1,0 +1,6 @@
+# expect-error: takes no arguments
+@linux(x)
+fn f(): int = 1
+
+fn main()
+  print("#{f()}")

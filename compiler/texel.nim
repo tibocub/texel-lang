@@ -11,7 +11,7 @@
 ##   texel same FILE        run FILE compiled and interpreted; exit 1 if stdout, stderr or the exit status differ
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
-import std/[strtabs, os, osproc, strutils, sequtils]
+import std/[strtabs, os, osproc, strutils, sequtils, sets]
 import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi
 
 const rtHeader = staticRead("../runtime/rt.h")
@@ -42,7 +42,7 @@ type Opts = object
   interp, interpMacros: bool   ## run with the interpreter; run macros with it too
   incDirs, libs, libDirs: seq[string]
   opt: string
-  defines: seq[string]
+  defines, tags: seq[string]
   output: string
   runner: string        ## `run` starts the program through this command (e.g. wine)
   rest: seq[string]
@@ -68,6 +68,7 @@ proc parseOpts(args: seq[string]): Opts =
     of "--no-line": result.noLine = true
     of "-O": result.opt = value()
     of "-D": result.defines.add value()
+    of "--tag": result.tags.add value()
     of "-I": result.incDirs.add value()
     of "-l": result.libs.add value()
     of "-o": result.output = value()
@@ -195,6 +196,7 @@ when isMainModule:
   let path = if isScript: "build.texel" else: o.rest[0]
   let stem = splitFile(path).name
   useInterpMacros = o.interpMacros or o.interp
+  activeTags = (hostTags(o.cc, o.interp) & o.tags).toHashSet
   case cmd
   of "same":
     # the two backends must agree: the same program through the C compiler and through the interpreter

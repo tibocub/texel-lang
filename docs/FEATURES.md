@@ -79,6 +79,13 @@ a closure through it; there is no helper for that yet.
 - Macros are hygienic about the locals they introduce: `let tmp` inside a `quote` becomes `tmp__h0_3`, so it
   cannot capture or be captured by the caller's `tmp`. `let it = ident("it")` then `let $it = ...` makes a
   name on purpose.
+- **Tags** choose code at compile time, in place of `#ifdef`: `@linux` (or `@!windows`, `@any(linux, macos)`,
+  `@all(bits64, !wasm)`) in front of a top-level declaration, a method or a statement keeps it only when the tag holds.
+  Built-in tags: the OS (`linux windows macos bsd freebsd openbsd netbsd android ios wasm`, and `posix`), the CPU
+  (`x86_64 x86 aarch64 arm riscv64`), `bits32`/`bits64`, and the backend (`compiled`/`interp`). Your own tags need no
+  declaration: write `@gpu` and switch it on with `--tag gpu`. A name within one edit of a built-in tag (`@linx`) is an
+  error, because silently turning code off would be worse. The same function may be defined once per tag. In C:
+  `#if defined(__linux__)`; here the compiler drops the other versions before checking, so they need not even compile.
 - `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
 - `const NAME = literal` is written out at every use; there are no global variables.
 

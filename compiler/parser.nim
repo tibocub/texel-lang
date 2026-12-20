@@ -612,7 +612,10 @@ proc parseAttrs(p: var Parser, decl: proc(p: var Parser): Node {.nimcall.}): Nod
   var kids: seq[Node]
   while p.tk.isOp("@"):
     let at = next(p)
-    let name = expectIdent(p, "an attribute name")
+    let negated = p.tk.isOp("!") and not p.tk.spaceBefore      # `@!windows`
+    if negated: discard next(p)
+    var name = expectIdent(p, "an attribute name")
+    if negated: name.text = "!" & name.text
     var args: seq[Node]
     if p.tk.isOp("(") and not p.tk.spaceBefore:
       discard next(p)

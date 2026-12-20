@@ -10,7 +10,7 @@
 ##
 ## What is not here: line editing, history, completion (use `rlwrap texel repl`), and C calls
 ## (the interpreter cannot call C yet).
-import std/[os, strutils, sequtils, terminal]
+import std/[os, strutils, sequtils, terminal, sets]
 import ast, diag, parser, printer, ir, check, modules, macros, interp
 
 type Repl = ref object
@@ -129,6 +129,7 @@ Enter statements, declarations or expressions. A block continues on the followin
 an empty line ends it. `x` and `y` declared with let/var stay available in later inputs."""
 
 proc replMain*() =
+  activeTags = hostTags("cc", true).toHashSet
   let tty = isatty(stdin)
   let r = Repl(frame: newReplFrame())
   if tty: echo "texel repl (interpreter). :help for help, :quit or Ctrl-D to leave."

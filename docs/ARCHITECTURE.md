@@ -36,7 +36,7 @@ passes all of them. Today there is one backend, so the matrix is C compilers.
 |---|---|
 | C (done) | none: the IR was shaped for it; the runtime is `runtime/rt.h` |
 | C++ | mostly the C emitter with `<cstdint>` spellings; interop with C++ headers is a separate, larger topic |
-| interpreter (done, `compiler/interp.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (not done, see below) |
+| interpreter (done, `compiler/interp.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (done, see below) |
 | JavaScript | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
 
 ## C headers

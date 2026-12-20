@@ -1,0 +1,49 @@
+# flags: --tag fancy
+# expect: sep 1
+# expect: known os
+# expect: which 3
+# expect: fancy mode
+# expect: fast
+# expect: all ok
+# Tags choose declarations and statements at compile time, in place of #ifdef. Built-in: the OS (linux, windows, macos,
+# bsd...), the CPU (x86_64, aarch64...), bits32/bits64, interp or compiled. Your own are switched on with --tag NAME.
+@windows
+fn sep(): str = "\\"
+
+@!windows
+fn sep(): str = "/"
+
+@fancy
+fn mode(): str = "fancy mode"
+
+@!fancy
+fn mode(): str = "plain mode"
+
+@any(linux, windows, macos, bsd)
+fn known(): str = "known os"
+
+@all(bits64, !wasm)
+fn wide(): bool = true
+
+@all(bits32, !wasm)
+fn wide(): bool = false
+
+struct Counter
+  n: int = 0
+  @posix
+  fn speed(self): str = "fast"
+  @!posix
+  fn speed(self): str = "slow"
+
+fn main()
+  print("sep #{sep().len}")
+  print(known())
+  var which = ""
+  @windows
+  which = "win"
+  @!windows
+  which = "nix"
+  print("which #{which.len}")
+  print(mode())
+  print(Counter().speed())
+  print(wide() || !wide() ? "all ok" : "?")

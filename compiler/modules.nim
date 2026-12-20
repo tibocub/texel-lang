@@ -18,6 +18,93 @@ const stdSources = {
   "arena": staticRead("../std/arena.texel"),
 }.toTable
 
+# ------------------------------------------------------------------ tags
+
+var activeTags*: HashSet[string]   ## set by the driver before loading: what `@linux`, `@!windows`, `@any(a, b)` test
+
+const builtinTags = ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
+                     "x86_64", "x86", "aarch64", "arm", "riscv64", "bits32", "bits64", "interp", "compiled"]
+const realAttrs = ["export", "cabi", "nogc"]    ## attributes that are not tags
+
+proc hostTags*(cc: string, interp: bool): seq[string] =
+  ## The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.
+  var os: string
+  var arch = ""
+  if "mingw" in cc or cc.endsWith(".exe"): (os = "windows"; arch = "x86_64")
+  elif "emcc" in cc: (os = "wasm"; arch = "wasm")
+  elif "android" in cc: os = "android"
+  else:
+    os = case hostOS
+         of "linux": "linux"
+         of "macosx": "macos"
+         of "windows": "windows"
+         of "freebsd": "freebsd"
+         of "openbsd": "openbsd"
+         of "netbsd": "netbsd"
+         else: hostOS
+  result.add os
+  if os in ["freebsd", "openbsd", "netbsd"]: result.add "bsd"
+  if os notin ["windows", "wasm"]: result.add "posix"
+  if arch == "": arch = (case hostCPU
+                          of "amd64": "x86_64"
+                          of "arm64": "aarch64"
+                          of "i386": "x86"
+                          else: hostCPU)
+  result.add arch
+  result.add (if arch in ["x86", "arm", "wasm32"]: "bits32" else: "bits64")
+  result.add (if interp: "interp" else: "compiled")
+
+proc editDistance(a, b: string): int =
+  var prev = toSeq(0 .. b.len)
+  for i in 1 .. a.len:
+    var cur = @[i]
+    for j in 1 .. b.len:
+      cur.add min(min(prev[j] + 1, cur[j - 1] + 1), prev[j - 1] + (if a[i - 1] == b[j - 1]: 0 else: 1))
+    prev = cur
+  prev[b.len]
+
+proc tagHolds(n: Node): bool =
+  ## Does the tag test `n` (an attribute `@x`, `@!x`, `@any(..)`, `@all(..)`, or an argument of those) hold?
+  proc nameHolds(name: string, at: Node): bool =
+    if name notin activeTags:
+      for b in builtinTags:        # a typo of a built-in tag would silently disable the code: refuse it
+        if name != b and name.len > 2 and editDistance(name, b) <= 1:
+          raise newErr("unknown tag `" & name & "`", at.lo, at.hi,
+                       "did you mean `" & b & "`? (a tag of your own is switched on with --tag " & name & ")")
+    name in activeTags
+  proc test(a: Node): bool =
+    case a.kind
+    of nkName: nameHolds(a.text, a)
+    of nkUnary:
+      if a.text != "!": raise newErr("only `!` can be used inside a tag test", a.lo, a.hi)
+      not test(a.kids[0])
+    else: raise newErr("a tag test names tags, like `linux` or `!windows`", a.lo, a.hi)
+  case n.text
+  of "any": n.kids.anyIt(test(it))
+  of "all": n.kids.allIt(test(it))
+  else:
+    if n.kids.len > 0: raise newErr("tag `@" & n.text & "` takes no arguments", n.lo, n.hi, "use `@any(a, b)` or `@all(a, b)` to combine tags")
+    if n.text.startsWith("!"): not nameHolds(n.text[1 .. ^1], n) else: nameHolds(n.text, n)
+
+proc filterTags(n: Node) =
+  ## Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
+  var keep: seq[Node]
+  for k in n.kids:
+    if k.kind == nkAnnotated:
+      var holds = true
+      var real: seq[Node]
+      for a in k.kids[0 ..< ^1]:
+        if a.text in realAttrs: real.add a
+        elif not tagHolds(a): holds = false
+      if not holds: continue
+      if real.len == 0: keep.add k.kids[^1]
+      else:
+        k.kids = real & @[k.kids[^1]]
+        keep.add k
+    else: keep.add k
+  n.kids = keep
+  for k in n.kids: filterTags(k)
+
 proc shift(n: Node, by: int) =
   if by == 0: return
   n.lo += by
@@ -54,6 +141,9 @@ proc visit(l: Loader, key, name, shown, src, dir: string) =
     e.hi += base
     raise
   shift(tree, base)
+  try: filterTags(tree)
+  except TexelError as e:
+    raise
   l.active.add key
   l.shownAs[key] = name
   var aliases = initTable[string, string]()

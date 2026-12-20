@@ -640,7 +640,7 @@ could share objects (also what mixed-mode debugging and live code replacement wo
 ## Ideas from Rift (`~/Code/Rift`, a small C-like language that transpiles to C; read, not run)
 
 Worth taking, in this order:
-- **Tags instead of `#ifdef`:** `@linux` / `@windows` (and `!tag` for "not") in front of a declaration; only the matching
+- **Tags instead of `#ifdef`** (implemented, see FEATURES.md): `@linux` / `@windows` (and `!tag` for "not") in front of a declaration; only the matching
   one exists. This is the per-target selection we want for libraries (a package's supported targets could be derived
   from the tags it uses, as discussed earlier). Cheap: a filter on declarations before checking.
 - **Flag enums:** `flagenum State` where members get bit values (`1 << n`, with `A | B` combinations) and checked
