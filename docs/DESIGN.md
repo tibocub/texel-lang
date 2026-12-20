@@ -245,6 +245,42 @@ rule for user-defined continuations (`catch`, ...); open.
 - **Not done yet:** classes (reference counting), arrays, `Result`, `str` building, `T?`, macros,
   `import`, `@nogc`, `Arena`. The compiler rejects each with "is not supported by the compiler yet".
 
+## Memory model: what Lua's collector taught us (2026-12-20)
+
+Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.
+
+- **Lua:** precise tri-colour mark and sweep, incremental by default (`GCpause` 250%, `GCmul` 200%,
+  paced by allocation debt), optional generational mode (ages new/survival/old/touched), write
+  barriers on stores into black objects, roots = thread stacks + registry + global metatables,
+  `__gc` finalizers with resurrection, weak tables and ephemerons resolved in the atomic phase,
+  an emergency full collection when `malloc` fails. Header 16 bytes per object, `TValue` 16 bytes.
+- **Measured here (one run each):** binary-trees depth 16: Lua incremental 1.98 s / 65 MB,
+  generational 2.00 s / 64 MB, collector stopped 2.01 s / 662 MB. The same workload in C:
+  hand-managed 0.39 s, reference counting with moves 0.39 s, naive retain/release 0.40 s (0.46 /
+  0.51 / 0.54 s at -O0, so it was not optimised away). Pointer chasing over a 1000-node list:
+  borrowed pointers 0.27 s, naive retain+release on every step 0.41 s (+52%), Lua 7.65 s.
+  So reference counting costs little when allocation dominates and noticeably when traversing;
+  neither comes near the cost of interpretation itself.
+- **Decision: one memory model for every backend, and it is reference counting.** A tracing
+  collector in the interpreter next to counting in compiled C would make programs observably
+  different (when destructors run, whether cycles are freed), which breaks the rule that every
+  test runs on every backend. Tracing also needs the roots: compiled C has no stack maps (it
+  would need a shadow stack or a conservative scan), and a C caller holding a texel object would
+  be invisible to it (Lua solves that with its stack-based API and `luaL_ref`). With counting,
+  a C caller just holds a counted reference.
+- **Retain and release are explicit IR instructions** inserted by lowering, never a backend's own
+  business. The interpreter executes the same instructions, so destruction order is identical by
+  construction, and its cost hides behind instruction dispatch.
+- **To borrow from Lua:** intern short strings (Lua: up to 40 bytes) for cheap equality and map
+  keys; pace nothing (counting has no pacing) but free large graphs iteratively, not recursively,
+  to avoid deep recursion and long pauses; no resurrection (retaining an object while its
+  destructor runs is an error); abort with "out of memory" instead of an emergency collection.
+- **Not borrowed:** `TValue` tags. texel is statically typed, so interpreter slots can be raw
+  8-byte values; that is only workable because counting needs no per-slot type map.
+- **Weak spot to plan for:** cycles. Weak references first; a trial-deletion cycle collector over
+  candidate roots (Python, Nim's ORC) later, in the shared runtime so both backends behave alike.
+  Heavily cyclic structures (scene graphs, DOMs) are where a tracing collector would win.
+
 ## Lessons from Revo (read from its repo, December 2026)
 
 - Bodies are single expressions; `do ... end` only groups several. Indentation is
