@@ -5,7 +5,7 @@ import c "stdlib.h" as libc
 fn add(a: c.int, b: c.int): c.int = a + b
 fn mul(a: c.int, b: c.int): c.int = a * b
 
-fn apply(f: fn(c.int, c.int): c.int, x: c.int, y: c.int): c.int = f(x, y)
+fn apply(f: fnptr(c.int, c.int): c.int, x: c.int, y: c.int): c.int = f(x, y)
 
 fn main()
   print("#{apply(add, 2, 3)}")

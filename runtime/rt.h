@@ -246,6 +246,10 @@ static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
   return ncap;
 }
 
+/* ---- closures: a counted object whose second member is the function to call.
+ * Each lambda gets its own environment struct (generated) that starts with this. */
+typedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;
+
 /* ---- strings: counted buffers behind a tx_str ---- */
 static void tx_drop_plain(void *p) { tx_free_obj(p); }
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }

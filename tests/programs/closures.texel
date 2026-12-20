@@ -1,0 +1,41 @@
+# expect: 10 11
+# expect: 6 15
+# expect: 3 12
+# expect: 9 3
+# expect: hello world
+class Counter
+  n: int = 0
+
+fn apply(f: fn(int): int, x: int): int
+  f(x)
+
+fn make_adder(k: int): fn(int): int
+  fn(x: int) x + k
+
+fn compose(f: fn(int): int, g: fn(int): int): fn(int): int
+  fn(x: int) g(f(x))
+
+fn double_it(x: int): int
+  x * 2
+
+fn twice(f: fn(int): int): fn(int): int
+  fn(x: int) f(f(x))
+
+fn main()
+  let base = 10
+  let add_base = fn(x: int) x + base
+  print("#{add_base(0)} #{add_base(1)}")
+  let add5 = make_adder(5)
+  print("#{apply(add5, 1)} #{apply(make_adder(10), 5)}")
+  let c = compose(double_it, add5)           # 2x + 5, a named fn as a closure
+  print("#{apply(c, 3) - 8} #{apply(twice(double_it), 3)}")
+  let ctr = Counter.new(n: 0)
+  let bump = fn(by: int)
+    ctr.n += by
+  bump(4)
+  bump(5)
+  let nested = fn(x: int) apply(fn(y: int) y + x, 1)
+  print("#{ctr.n} #{nested(2)}")
+  let msg = "hello" + " world"
+  let say = fn() print(msg)
+  say()

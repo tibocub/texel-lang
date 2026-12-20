@@ -1,0 +1,5 @@
+# expect-error: cannot assign to `n`, which is not mutable
+fn main()
+  var n = 0
+  let f = fn()
+    n += 1

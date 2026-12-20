@@ -49,6 +49,7 @@ proc cType(t: Ty): string =
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: "s_" & t.sname & "*"
+  of tyClosure: "tx_clo*"
   of tyEnum: (if isPlainEnum(t): "int32_t" else: "s_" & t.sname)
   of tyPtr: (if t.cname.len > 0: t.cname else: cType(t.elem) & "*")
   of tyFn:
@@ -68,13 +69,13 @@ proc tagOf(t: Ty): string = "s_" & t.sname     ## the C struct name of a texel s
 proc retainText(t: Ty, e: string): string =
   ## C text that counts one more reference to every reference the value `e` owns, and yields it.
   case t.kind
-  of tyClass, tyArray: "((" & cType(t) & ")tx_retain_(" & e & "))"
+  of tyClass, tyArray, tyClosure: "((" & cType(t) & ")tx_retain_(" & e & "))"
   of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
 proc releaseText(t: Ty, e: string): string =
   case t.kind
-  of tyClass, tyArray: "tx_release_(" & e & ")"
+  of tyClass, tyArray, tyClosure: "tx_release_(" & e & ")"
   of tyStr: "tx_release_str(" & e & ")"
   else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
@@ -252,6 +253,18 @@ proc ex(e: IExpr): string =
     if isPlainEnum(e.args[0].ty): "(" & ex(e.args[0]) & ")" else: "(" & ex(e.args[0]) & ").tag"
   of ieVarField:
     "(" & ex(e.args[0]) & ").u.v_" & cName(e.args[0].ty.variants[int(e.ival)].name) & "." & cName(e.sval)
+  of ieClosure: "tx_mk_env_" & $e.ival & "(" & (block:
+      var parts: seq[string]
+      for a in e.args: parts.add ex(a)
+      parts.add locStr(e.loc)
+      parts.join(", ")) & ")"
+  of ieCallClosure:
+    var ps = @["tx_clo*"]
+    for a in e.args[1 .. ^1]: ps.add cType(a.ty)
+    var args = @[ex(e.args[0])]
+    for a in e.args[1 .. ^1]: args.add ex(a)
+    "((" & cType(e.ty) & " (*)(" & ps.join(", ") & "))(" & ex(e.args[0]) & ")->fn)(" & args.join(", ") & ")"
+  of ieEnvField: "((tx_env_" & $e.ival & " *)tx_env)->c" & $e.sval
   of ieArrAt:
     "(*tx_arr_at_" & mangle(cType(e.ty)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & "))"
   of ieArrayLit:
@@ -333,7 +346,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
     if s.a.isNil:
       if (s.ty.kind in {tyStruct, tyEnum} and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
-      elif s.ty.kind in {tyClass, tyArray}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
+      elif s.ty.kind in {tyClass, tyArray, tyClosure}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
@@ -479,6 +492,25 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       for (fname, ft) in st.fields:
         if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & cName(fname)) & ";\n"
       rcDefs.add "  tx_free_obj(o);\n}\n"
+  var envDefs = ""
+  for i, cl in prog.closures:
+    let id = $(i + 1)
+    let tag = "tx_env_" & id
+    envDefs.add "typedef struct " & tag & " { tx_clo base;"
+    for k, f in cl.captures: envDefs.add " " & cType(f.ty) & " c" & $k & ";"
+    envDefs.add " } " & tag & ";\n"
+    envDefs.add "TX_UNUSED static void tx_drop_env_" & id & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
+    for k, f in cl.captures:
+      if needsRc(f.ty): envDefs.add "  " & releaseText(f.ty, "o->c" & $k) & ";\n"
+    envDefs.add "  tx_free_obj(o);\n}\n"
+    var ps: seq[string]
+    for k, f in cl.captures: ps.add cType(f.ty) & " c" & $k
+    ps.add "const char *loc"
+    envDefs.add "TX_UNUSED static tx_clo *tx_mk_env_" & id & "(" & ps.join(", ") & ") {\n"
+    envDefs.add "  " & tag & " *o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_env_" & id & ", loc);\n"
+    envDefs.add "  o->base.fn = (void (*)(void))" & cFn(cl.lambda) & ";\n"
+    for k, f in cl.captures: envDefs.add "  o->c" & $k & " = c" & $k & ";\n"
+    envDefs.add "  return &o->base;\n}\n"
   var bodies = ""
   for f in prog.funcs:
     em.lastLine = 0
@@ -540,7 +572,9 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   if structDefs.len > 0: result.add structDefs & "\n"
   if rcDefs.len > 0: result.add rcDefs & "\n"
   if arrDefs.len > 0: result.add arrDefs & "\n"
-  result.add protos & "\n" & bodies
+  result.add protos & "\n"
+  if envDefs.len > 0: result.add envDefs & "\n"
+  result.add bodies
   for f in prog.funcs:
     if f.name == "main" and not lib:
       result.add "int main(void) {\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n"

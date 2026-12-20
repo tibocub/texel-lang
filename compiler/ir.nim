@@ -50,7 +50,7 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure
   Field* = tuple[name: string, ty: Ty]
   Variant* = tuple[name: string, fields: seq[Field], voids: seq[bool]]
     ## `fields` holds only what is stored; `voids` has one entry per DECLARED field (true = type void)
@@ -117,6 +117,9 @@ type
     ieVariantNew   ## a new value of enum ty: variant number ival, args = its stored fields (moved in)
     ieTagOf        ## args[0] is an enum value; yields its variant number as int32_t
     ieVarField     ## field sval of variant ival of the enum value args[0] (unchecked: test the tag first)
+    ieClosure      ## a new owned closure: ival = closure id (see IProgram.closures), args = captured values (moved in)
+    ieCallClosure  ## args[0](args[1..]) where args[0] is a closure VARIABLE (it is used twice)
+    ieEnvField     ## inside a lambda body: captured value number ival of its own closure (borrowed)
     ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
     ieStructLit    ## ty{ args... } in field order; a nil entry (C structs only) leaves the field zero
     ieAddr         ## &args[0]  (args[0] is an lvalue)
@@ -172,11 +175,18 @@ type
   Param* = tuple[name: string, ty: Ty]
   IFunc* = ref object
     name*: string
+    env*: int          ## a lambda body: the closure id whose environment its first parameter `tx_env` is; 0 otherwise
     cname*: string     ## an exported function: its public C symbol (name is then only a label)
     params*: seq[Param]
     ret*: Ty
     body*: seq[IStmt]
     loc*: Loc
+
+  IClosure* = ref object
+    lambda*: string        ## the IFunc that runs it
+    captures*: seq[Field]  ## values copied into its environment when it is created
+    params*: seq[Param]    ## what a call passes (after the environment)
+    ret*: Ty
 
   IProgram* = ref object
     file*: string
@@ -184,6 +194,7 @@ type
     structs*: seq[Ty]  ## struct types in dependency order (a struct only holds earlier ones)
     includes*: seq[tuple[name: string, quoted: bool]]  ## C headers to include, in order
     funcs*: seq[IFunc]
+    closures*: seq[IClosure]  ## closure id n is closures[n - 1]
 
 let
   tVoid* = Ty(kind: tyVoid)
@@ -203,6 +214,11 @@ proc `==`*(a, b: Ty): bool =
   of tyEnum: a.sname == b.sname
   of tyClass: a.sname == b.sname and a.nullable == b.nullable
   of tyPtr, tyArray: a.elem == b.elem
+  of tyClosure:
+    if a.params.len != b.params.len or not (a.ret == b.ret): return false
+    for i in 0 ..< a.params.len:
+      if not (a.params[i] == b.params[i]): return false
+    true
   of tyFn:
     if a.params.len != b.params.len or a.variadic != b.variadic or not (a.ret == b.ret): return false
     for i in 0 ..< a.params.len:
@@ -221,11 +237,15 @@ proc name*(t: Ty): string =
   of tyPtr: t.elem.name & "*"
   of tyEnum: (if t.shown.len > 0: t.shown else: t.sname)
   of tyArray: "array[" & t.elem.name & "]"
+  of tyClosure:
+    var ps: seq[string]
+    for p in t.params: ps.add p.name
+    "fn(" & ps.join(", ") & ")" & (if t.ret.kind == tyVoid: "" else: ": " & t.ret.name)
   of tyFn:
     var ps: seq[string]
     for p in t.params: ps.add p.name
     if t.variadic: ps.add "..."
-    "fn(" & ps.join(", ") & "): " & t.ret.name
+    "fnptr(" & ps.join(", ") & "): " & t.ret.name
   of tyInt:
     if t.cname.len > 0:
       "c." & (case t.cname
@@ -258,7 +278,7 @@ proc needsRc*(t: Ty): bool =
   ## releases)? Classes do; so does a texel struct holding one, at any depth. A `str` does too:
   ## it may own a heap buffer (a literal owns nothing).
   case t.kind
-  of tyClass, tyStr, tyArray: true
+  of tyClass, tyStr, tyArray, tyClosure: true
   of tyEnum:
     for v in t.variants:
       for (_, ft) in v.fields:
@@ -357,6 +377,15 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "[" & parts.join(", ") & "]"
   of ieArrAt: show(e.args[0]) & "[" & show(e.args[1]) & "]"
+  of ieClosure:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    "closure#" & $e.ival & "(" & parts.join(", ") & ")"
+  of ieCallClosure:
+    var parts: seq[string]
+    for a in e.args[1 .. ^1]: parts.add show(a)
+    show(e.args[0]) & ".call(" & parts.join(", ") & ")"
+  of ieEnvField: "env#" & $e.ival
   of ieVariantNew:
     var parts: seq[string]
     for a in e.args: parts.add show(a)

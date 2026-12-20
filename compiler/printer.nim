@@ -194,7 +194,7 @@ proc pExpr(w: var W, n: Node, minPrec = 0) =
     pExpr(w, n.kids[0])
     w.put "*"
   of nkTyFn:
-    w.put "fn("
+    w.put (if n.text == "fnptr": "fnptr(" else: "fn(")
     for i in 0 ..< n.kids.high:
       if i > 0: w.put ", "
       pExpr(w, n.kids[i])

@@ -10,6 +10,13 @@ type
     ty: Ty
     mut: bool
     byRef: bool               ## `var self`: stored as a pointer, used as the value
+    captured: bool            ## a copy a closure made of an outer variable
+  CaptureCtx = ref object      ## a lambda being lowered
+    base: int                  ## scopes.len when it began: variables below that are outside it
+    caps: seq[Field]           ## outer variables it uses, in order (copied into its environment)
+    entry: seq[IStmt]          ## statements that load them at the top of its body
+    frame: int                 ## index of its outermost ownership frame
+    envRefs: seq[IExpr]        ## the `ieEnvField` nodes above, patched with the closure id once known
   Sig = object
     params: seq[Param]
     ret: Ty
@@ -18,6 +25,10 @@ type
   Item = tuple[node: Node, key: string, selfTy: Ty, tp: Table[string, Ty]]
   Ctx = ref object
     structNodes: Table[string, Node]   ## declarations of plain (non-generic) types
+    captures: seq[CaptureCtx]      ## lambdas being lowered, outermost first
+    closures: seq[IClosure]
+    lambdas: seq[IFunc]
+    lamN: int
     visiting, done: HashSet[string]
     outStructs: seq[Ty]            ## every struct/class/enum, dependencies first
     items: seq[Item]               ## functions and methods still to lower
@@ -185,6 +196,22 @@ proc lookup(c: Ctx, name: string, info: var VarInfo): bool =
   for i in countdown(c.scopes.high, 0):
     if name in c.scopes[i]:
       info = c.scopes[i][name]
+      var at = i
+      # a lambda that uses a variable from outside it takes a copy: record it, and make the
+      # name resolve to that copy inside (outermost lambda first, so nesting works)
+      for cx in c.captures:
+        if at < cx.base:
+          let v = info.ty
+          let k = cx.caps.len
+          cx.caps.add (name, v)
+          let env = IExpr(kind: ieEnvField, ty: v, sval: $k, loc: Loc())
+          cx.envRefs.add env
+          cx.entry.add stmt(isVar, Loc(), name = name, ty = v,
+                            a = (if needsRc(v): IExpr(kind: ieRetain, ty: v, args: @[env], owned: true) else: env))
+          if needsRc(v): c.frames[cx.frame].add (name, v)
+          info = VarInfo(ty: v, mut: false, captured: true)
+          c.scopes[cx.base][name] = info
+          at = cx.base
       return true
   false
 
@@ -220,7 +247,7 @@ proc typeOf(c: Ctx, n: Node): Ty =
     if el.kind == tyVoid: bad(n.kids[1], "an array of void makes no sense")
     return Ty(kind: tyArray, elem: el)
   if n.kind == nkTyFn:
-    result = Ty(kind: tyFn, ret: tVoid)
+    result = Ty(kind: (if n.text == "fnptr": tyFn else: tyClosure), ret: tVoid)
     for i in 0 ..< n.kids.high: result.params.add typeOf(c, n.kids[i])
     if n.kids[^1].kind != nkEmpty: result.ret = typeOf(c, n.kids[^1])
     return
@@ -345,6 +372,8 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr
 proc propagateExpr(c: Ctx, n: Node): IExpr
+proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr
+proc fnRefClosure(c: Ctx, n: Node, name: string, want: Ty): IExpr
 proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc stmt(c: Ctx, n: Node)
 
@@ -646,7 +675,9 @@ proc checkMutable(c: Ctx, e: IExpr, at: Node) =
   of ieVar:
     if lookup(c, e.sval, info) and not info.mut:
       bad(at, "cannot assign to `" & e.sval & "`, which is not mutable",
-          (if e.sval == "self": "write `var self` to let this method change the struct" else: "declare it with `var`"))
+          (if e.sval == "self": "write `var self` to let this method change the struct"
+           elif info.captured: "a closure works on a copy of what it captures; share state through a class or an array"
+           else: "declare it with `var`"))
   of ieField:
     if e.args[0].ty.kind != tyClass: checkMutable(c, e.args[0], at)
   of ieDeref:
@@ -762,7 +793,7 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -1079,6 +1110,21 @@ proc ptrCall(c: Ctx, n: Node, fnExpr: IExpr): IExpr =
   sequenced(c, args)
   IExpr(kind: ieCallPtr, ty: ft.ret, args: args, loc: locOf(c, n))
 
+proc closureCall(c: Ctx, n: Node, f: IExpr): IExpr =
+  let ft = f.ty
+  if n.kids.len - 1 != ft.params.len:
+    bad(n, "this " & ft.name & " takes " & $ft.params.len & " argument(s), found " & $(n.kids.len - 1))
+  var args = @[f]
+  for i in 0 ..< ft.params.len:
+    let an = n.kids[i + 1]
+    let e0 = expr(c, an, ft.params[i])
+    let e = coerce(e0, ft.params[i])
+    if e.isNil: mismatch(an, "argument " & $(i + 1), ft.params[i], e0.ty)
+    args.add stableArg(c, e)
+  sequenced(c, args)
+  result = IExpr(kind: ieCallClosure, ty: ft.ret, args: args, loc: locOf(c, n))
+  result.owned = needsRc(ft.ret)
+
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty)
 proc mangleTy(t: Ty): string
 
@@ -1170,6 +1216,8 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     var info: VarInfo
     if lookup(c, callee.text, info) and info.ty.kind == tyFn:
       return ptrCall(c, n, varOf(callee.text, info, l))
+    if lookup(c, callee.text, info) and info.ty.kind == tyClosure:
+      return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
   of "sizeof":
@@ -1235,6 +1283,8 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     elif n.text in c.variantAlias and n.text notin c.funcs:
       let al = c.variantAlias[n.text]
       genericVariant(c, n, al.g, al.v, @[], hint)
+    elif n.text in c.funcs and hint != nil and hint.kind == tyClosure:
+      fnRefClosure(c, n, n.text, hint)
     elif n.text in c.funcs:
       let sig = c.funcs[n.text]
       if sig.isMethod: bad(n, "`" & n.text & "` is a method; call it as `value." & n.text & "(...)`")
@@ -1287,6 +1337,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     dec c.unsafeDepth
     v
   of nkMatch: matchExpr(c, n, hint)
+  of nkLambda: lambdaExpr(c, n, hint)
   of nkPropagate: propagateExpr(c, n)
   else: unsupported(n, "`" & kindName(n.kind) & "`")
 
@@ -1453,6 +1504,102 @@ proc propagateExpr(c: Ctx, n: Node): IExpr =
                a = own(c, IExpr(kind: ieVarField, ty: f.ty, ival: int64(okI), sval: f.name, args: @[r], loc: l))))
   track(c, t, f.ty)
   varRef(t, f.ty, l)
+
+proc closureHandle(): Ty = Ty(kind: tyClosure, ret: tVoid)
+
+proc addClosure(c: Ctx, lamName: string, caps: seq[Field], params: seq[Param], ret: Ty,
+                body: seq[IStmt], loc: Loc): int =
+  ## Register a lambda function and its environment layout; returns the closure id.
+  c.closures.add IClosure(lambda: lamName, captures: caps, params: params, ret: ret)
+  result = c.closures.len
+  var ps = @[("tx_env", closureHandle())]
+  ps.add params
+  c.lambdas.add IFunc(name: lamName, env: result, params: ps, ret: ret, body: body, loc: loc)
+
+proc fnRefClosure(c: Ctx, n: Node, name: string, want: Ty): IExpr =
+  ## A named function used where a closure is expected: a closure with nothing captured.
+  let l = locOf(c, n)
+  let sig = c.funcs[name]
+  if sig.isMethod: bad(n, "`" & name & "` is a method; call it as `value." & name & "(...)`")
+  if sig.params.len != want.params.len:
+    bad(n, "`" & name & "` takes " & $sig.params.len & " argument(s), a " & want.name & " takes " & $want.params.len)
+  for i, p in sig.params:
+    if not (p.ty == want.params[i]): mismatch(n, "parameter " & $(i + 1) & " of `" & name & "`", want.params[i], p.ty)
+  if not want.ret.isNil and not (sig.ret == want.ret): mismatch(n, "the result of `" & name & "`", want.ret, sig.ret)
+  inc c.lamN
+  var args: seq[IExpr]
+  for p in sig.params: args.add varRef(p.name, p.ty, l)
+  let callE = call(name, sig.ret, args, l)
+  let body = (if sig.ret.kind == tyVoid: @[stmt(isExpr, l, a = callE)] else: @[stmt(isReturn, l, a = callE)])
+  let id = addClosure(c, "tx_lam" & $c.lamN, @[], sig.params, sig.ret, body, l)
+  var cl = Ty(kind: tyClosure, ret: sig.ret)
+  for p in sig.params: cl.params.add p.ty
+  IExpr(kind: ieClosure, ty: cl, ival: int64(id), args: @[], loc: l, owned: true)
+
+proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
+  let l = locOf(c, n)
+  let params = n.kids[0].kids
+  var want: Ty = nil
+  if hint != nil and hint.kind == tyClosure: want = hint
+  if want != nil and want.params.len != params.len:
+    bad(n, "this function takes " & $params.len & " parameter(s), but " & want.name & " is expected")
+  var ptypes: seq[Param]
+  for i, p in params:
+    var t: Ty
+    if p.kids[0].kind != nkEmpty: t = typeOf(c, p.kids[0])
+    elif want != nil: t = want.params[i]
+    else: bad(p, "the type of parameter `" & p.text & "` is unknown here",
+              "write it (`fn(" & p.text & ": int) ...`) or pass the function where its type is known")
+    if want != nil and not (t == want.params[i]): mismatch(p, "parameter `" & p.text & "`", want.params[i], t)
+    ptypes.add (p.text, t)
+  # lower the body as a function of its own
+  let saved = (c.outp, c.frames, c.loopFrames, c.retTy, c.loops, c.tmpN, c.unsafeDepth)
+  let cx = CaptureCtx(base: c.scopes.len)
+  c.captures.add cx
+  c.outp = @[]
+  c.frames = @[]
+  c.loopFrames = @[]
+  c.loops = 0
+  c.tmpN = 0
+  c.unsafeDepth = 0
+  var ret: Ty = (if want != nil: want.ret else: nil)
+  c.retTy = (if ret.isNil: tVoid else: ret)
+  pushScope(c)
+  cx.frame = 0
+  for (pn, pt) in ptypes:
+    reserved(n, pn)
+    if pn in c.scopes[^1]: bad(n, "parameter `" & pn & "` is declared twice")
+    c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
+  let body = n.kids[1]
+  var stmts: seq[IStmt]
+  let wantRet = ret
+  stmts = capture(c):
+    let v = (if body.kind == nkBlock: blockValue(c, body, wantRet) else: exprRaw(c, body, wantRet))
+    if v.ty.kind == tyVoid or (not wantRet.isNil and wantRet.kind == tyVoid):
+      if v.ty.kind != tyVoid: keepEffect(c, v)
+      if ret.isNil: ret = tVoid
+    else:
+      let cv = (if wantRet.isNil: v else: coerce(v, wantRet))
+      if cv.isNil: mismatch(body, "the value of this function", wantRet, v.ty)
+      if ret.isNil: ret = v.ty
+      emitReturn(c, v.loc, cv)
+  if ret.kind == tyVoid: stmts.add releaseStmts(c.frames[0], l)
+  let caps = cx.caps
+  let entry = cx.entry
+  c.scopes.setLen(cx.base)
+  discard c.captures.pop()
+  (c.outp, c.frames, c.loopFrames, c.retTy, c.loops, c.tmpN, c.unsafeDepth) = saved
+  inc c.lamN
+  let id = addClosure(c, "tx_lam" & $c.lamN, caps, ptypes, ret, entry & stmts, l)
+  for e in cx.envRefs: e.ival = int64(id)
+  var cl = Ty(kind: tyClosure, ret: ret)
+  for p in ptypes: cl.params.add p.ty
+  var vals: seq[IExpr]
+  for f in caps:
+    var info: VarInfo
+    discard lookup(c, f.name, info)
+    vals.add own(c, varOf(f.name, info, l))
+  IExpr(kind: ieClosure, ty: cl, ival: int64(id), args: vals, loc: l, owned: true)
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   ## The value of `n` for reading: an owned temporary is parked in a variable so that it is
@@ -2009,5 +2156,7 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     inc k
     prog.funcs.add lowerFn(c, it.node, it.key, it.selfTy, it.tp)
   prog.structs = c.outStructs
+  prog.funcs.add c.lambdas
+  prog.closures = c.closures
   buildExports(c, prog, exportedNodes)
   prog

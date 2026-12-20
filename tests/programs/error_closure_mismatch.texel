@@ -1,0 +1,5 @@
+# expect-error: parameter 1 of `wrong`: expected int32_t, found double
+fn wrong(a: double): int = 1
+fn apply(f: fn(int): int, x: int): int = f(x)
+fn main()
+  print("#{apply(wrong, 1)}")
