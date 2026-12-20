@@ -1,0 +1,14 @@
+# A module for tests/programs/modules.texel
+import std/math
+
+struct Vec2
+  x: double
+  y: double
+  fn len(self): double
+    sqrt(self.x * self.x + self.y * self.y)
+
+fn origin_distance(v: Vec2): double
+  v.len()
+
+fn scale(v: Vec2, k: double): Vec2
+  Vec2(x: v.x * k, y: v.y * k)

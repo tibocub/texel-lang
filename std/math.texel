@@ -1,0 +1,31 @@
+# Math functions. They call the C library, so programs importing this need libclang at
+# build time (to read math.h) and link with -lm (done automatically).
+import c "math.h" as libm
+
+fn sqrt(x: double): double
+  unsafe
+    libm.sqrt(x)
+
+fn pow(x: double, y: double): double
+  unsafe
+    libm.pow(x, y)
+
+fn sin(x: double): double
+  unsafe
+    libm.sin(x)
+
+fn cos(x: double): double
+  unsafe
+    libm.cos(x)
+
+fn floor(x: double): double
+  unsafe
+    libm.floor(x)
+
+fn ceil(x: double): double
+  unsafe
+    libm.ceil(x)
+
+fn min[T](a: T, b: T): T = a < b ? a : b
+fn max[T](a: T, b: T): T = a > b ? a : b
+fn abs[T](a: T): T = a < (0 as T) ? -a : a

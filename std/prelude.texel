@@ -1,0 +1,47 @@
+# Always imported. Result and Option are ordinary generic enums; the array helpers
+# are ordinary generic functions, so they can be read, copied and replaced.
+
+enum Result[T, E]
+  ok(value: T)
+  err(error: E)
+
+enum Option[T]
+  some(value: T)
+  none
+
+fn map[T, U](a: array[T], f: fn(T): U): array[U]
+  var res: array[U] = []
+  for x in a
+    res.push(f(x))
+  res
+
+fn filter[T](a: array[T], f: fn(T): bool): array[T]
+  var res: array[T] = []
+  for x in a
+    if f(x)
+      res.push(x)
+  res
+
+fn each[T](a: array[T], f: fn(T))
+  for x in a
+    f(x)
+
+fn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A
+  var acc = init
+  for x in a
+    acc = f(acc, x)
+  acc
+
+fn sum[T](a: array[T]): T
+  var s = 0 as T
+  for x in a
+    s += x
+  s
+
+fn take[T](a: array[T], n: int): array[T]
+  var res: array[T] = []
+  for i, x in a
+    if i >= n as size_t
+      break
+    res.push(x)
+  res

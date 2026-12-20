@@ -37,3 +37,35 @@ proc render*(file, src: string, e: ref TexelError): string =
            $line & " | " & text & "\n" &
            " ".repeat(gutter + 1) & "| " & " ".repeat(col - 1) & "^".repeat(width)
   if e.hint.len > 0: result.add " " & e.hint
+
+# ---- several source files in one address space ----
+# Every node's byte offsets are global: file k covers [base, base + len]. This lets a tree built from
+# several modules keep one plain integer per position, and lets any error find its own file.
+
+type
+  SourceFile* = object
+    name*: string        ## short name, used in `#line` and abort messages
+    shown*: string       ## path shown in diagnostics
+    src*: string
+    base*: int
+  SourceMap* = ref object
+    files*: seq[SourceFile]
+
+proc add*(sm: SourceMap, name, shown, src: string): int =
+  ## Register a file; returns its base offset.
+  result = (if sm.files.len == 0: 0 else: sm.files[^1].base + sm.files[^1].src.len + 1)
+  sm.files.add SourceFile(name: name, shown: shown, src: src, base: result)
+
+proc fileAt*(sm: SourceMap, pos: int): int =
+  for i in countdown(sm.files.high, 0):
+    if pos >= sm.files[i].base: return i
+  0
+
+proc lineAt*(sm: SourceMap, pos: int): tuple[file: string, line: int] =
+  let f = sm.files[sm.fileAt(pos)]
+  (f.name, lineCol(f.src, pos - f.base).line)
+
+proc renderMap*(sm: SourceMap, e: ref TexelError): string =
+  let f = sm.files[sm.fileAt(e.lo)]
+  let local = newErr(e.msg, e.lo - f.base, e.hi - f.base, e.hint)
+  render(f.shown, f.src, local)

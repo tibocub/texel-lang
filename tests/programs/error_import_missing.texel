@@ -1,0 +1,4 @@
+# expect-error: cannot find module `lib/nope`
+import lib/nope
+fn main()
+  print("x")

@@ -9,7 +9,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils]
-import ast, diag, parser, printer, ir, check, backend_c
+import ast, diag, parser, printer, ir, check, backend_c, modules
 
 const rtHeader = staticRead("../runtime/rt.h")
 
@@ -22,10 +22,19 @@ proc readSource(path: string): string =
   except IOError: die("cannot read " & path)
 
 proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram] =
-  let src = readSource(path)
+  if not fileExists(path): die("cannot read " & path)
+  let sm = SourceMap()
   try:
-    result.tree = parseModule(src)
-    if wantIr: result.prog = lowerModule(extractFilename(path), src, result.tree, includeDirs = dirs, cflags = cflags)
+    result.tree = loadProgram(sm, path)
+    if wantIr: result.prog = lowerModule(sm, extractFilename(path), result.tree, includeDirs = dirs, cflags = cflags)
+  except TexelError as e:
+    stderr.writeLine renderMap(sm, e)
+    quit 1
+
+proc parseOnly(path: string): Node =
+  ## Just this file's own syntax tree: no imports, no prelude.
+  let src = readSource(path)
+  try: parseModule(src)
   except TexelError as e:
     stderr.writeLine render(path, src, e)
     quit 1
@@ -78,6 +87,7 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   if o.werror: args.add "-Werror"
   for d in o.incDirs: args.add ["-I", d]
   for l in o.libs: args.add "-l" & l
+  when not defined(windows): args.add "-lm"        # std/math; harmless otherwise
   for d in o.defines: args.add "-D" & d
   let p = startProcess(o.cc, args = args, options = {poUsePath, poParentStreams})
   let code = p.waitForExit()
@@ -98,8 +108,8 @@ when isMainModule:
   let stem = splitFile(path).name
   case cmd
   of "dump":
-    for s in frontEnd(path, false).tree.kids: echo ast.dump(s)
-  of "print": stdout.write printNode(frontEnd(path, false).tree)
+    for s in parseOnly(path).kids: echo ast.dump(s)
+  of "print": stdout.write printNode(parseOnly(path))
   of "ir": stdout.write ir.dump(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog)
   of "emit-c":
     let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog, not o.noLine)

@@ -50,3 +50,5 @@ planned in DESIGN.md).
 
 User functions become `u_<name>`; locals keep their name unless C would misread it; compiler
 temporaries and runtime symbols start with `tx_`, a prefix texel code may not use.
+
+`compiler/modules.nim` sits in front of the checker: it finds, parses and merges every imported file (and the embedded `std/`) into one tree, using the global offsets of `SourceMap` in `diag.nim`. Backends never see it.

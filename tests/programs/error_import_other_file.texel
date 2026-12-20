@@ -1,0 +1,4 @@
+# expect-error: lib/bad_type.texel:2:
+import lib/bad_type
+fn main()
+  print("#{broken()}")

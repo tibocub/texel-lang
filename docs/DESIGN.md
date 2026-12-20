@@ -392,3 +392,16 @@ be the answer for hot paths that today need raw pointers. Not started.
    (latency, same-file use); libclang import of one real header; reference-count
    codegen for one class.
 5. Interpreter once the IR is stable.
+
+- **Modules (PROVISIONAL, implemented in `compiler/modules.nim`):** `import a/b` reads `a/b.texel`
+  relative to the importing file; `import std/x` reads texel's own library from `std/`, which is
+  embedded in the compiler (add a file to `std/` and to the table in `modules.nim`). Each module is
+  parsed once, imports first, and all declarations merge into **one flat namespace**: no `mod.name`
+  qualification, no privacy, no `import x as y` yet. Two modules defining the same name is an error
+  (it names both files); your own declaration silently replaces one from `std/prelude`, which every
+  program imports implicitly (Result, Option, map, filter, fold, sum, take...). Import cycles are
+  an error. All positions are global offsets in one `SourceMap` (`diag.nim`), so errors, `#line`
+  directives and abort messages name the right file. `@export` works in any module, so a library
+  can span files. `std/math` wraps libm through a C import, so it needs libclang at build time.
+  Open: qualified access and privacy (a leading `_`?), top-level `const`, `link "lib"` so a module
+  can say what it must be linked with, a package manager and lockfile.

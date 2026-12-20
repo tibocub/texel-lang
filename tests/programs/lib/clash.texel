@@ -1,0 +1,1 @@
+fn scale(v: double): double = v

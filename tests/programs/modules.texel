@@ -1,0 +1,15 @@
+# expect: 5 10 3
+# expect: 2 3 4
+# expect: 7 1.5
+import lib/shapes
+import lib/shapes          # a module loads once, however often it is imported
+import std/math
+
+fn map(a: int): int = a + 100      # your declaration replaces the prelude's `map`
+
+fn main()
+  let v = Vec2(x: 3.0, y: 4.0)
+  let w = scale(v, 2.0)
+  print("#{origin_distance(v):.0} #{w.len():.0} #{sqrt(9.0):.0}")
+  print("#{min(2, 3)} #{max(2, 3)} #{abs(-4)}")
+  print("#{map(-93)} #{floor(1.5 + 0.4) + 0.5}")

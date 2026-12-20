@@ -37,8 +37,8 @@ type
     generics: Table[string, Node]  ## generic type declarations
     genericFns: Table[string, Node]
     variantAlias: Table[string, tuple[g, v: string]]  ## `ok`, `err`, `some`, `none`
+    sm: SourceMap
     file: string
-    lineStarts: seq[int]
     target: Target
     funcs: Table[string, Sig]     ## free functions by name, methods as "Type.name"
     structs: Table[string, Ty]
@@ -61,15 +61,9 @@ proc bad(n: Node, msg: string, hint = "") {.noreturn.} =
 proc unsupported(n: Node, what: string) {.noreturn.} =
   bad(n, what & " is not supported by the compiler yet")
 
-proc lineAt(c: Ctx, pos: int): int =
-  var lo = 0
-  var hi = c.lineStarts.high
-  while lo < hi:
-    let mid = (lo + hi + 1) div 2
-    if c.lineStarts[mid] <= pos: lo = mid else: hi = mid - 1
-  lo + 1
-
-proc locOf(c: Ctx, n: Node): Loc = Loc(file: c.file, line: lineAt(c, n.lo))
+proc locOf(c: Ctx, n: Node): Loc =
+  let (file, line) = c.sm.lineAt(n.lo)
+  Loc(file: file, line: line)
 
 proc emit(c: Ctx, s: IStmt) = c.outp.add s
 
@@ -2177,60 +2171,11 @@ proc buildExports(c: Ctx, prog: IProgram, nodes: seq[Node]) =
         addWrapper(c, prog, taken, m, base & "_" & m.text, sig.params, sig.ret, n.text & "__" & m.text)
       addWrapper(c, prog, taken, n, base & "_release", @[("self", ct)], tVoid, "", release = true)
 
-const preludeSrc = """
-enum Result[T, E]
-  ok(value: T)
-  err(error: E)
-
-enum Option[T]
-  some(value: T)
-  none
-
-fn map[T, U](a: array[T], f: fn(T): U): array[U]
-  var res: array[U] = []
-  for x in a
-    res.push(f(x))
-  res
-
-fn filter[T](a: array[T], f: fn(T): bool): array[T]
-  var res: array[T] = []
-  for x in a
-    if f(x)
-      res.push(x)
-  res
-
-fn each[T](a: array[T], f: fn(T))
-  for x in a
-    f(x)
-
-fn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A
-  var acc = init
-  for x in a
-    acc = f(acc, x)
-  acc
-
-fn sum[T](a: array[T]): T
-  var s = 0 as T
-  for x in a
-    s += x
-  s
-
-fn take[T](a: array[T], n: int): array[T]
-  var res: array[T] = []
-  for i, x in a
-    if i >= n as size_t
-      break
-    res.push(x)
-  res
-"""
-
-proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
+proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBits: 64),
                   includeDirs: seq[string] = @[], cflags: seq[string] = @[]): IProgram =
-  ## Check a parsed file and lower it. Raises TexelError on the first problem.
-  var c = Ctx(file: file, target: target, includeDirs: includeDirs, cflags: cflags)
-  c.lineStarts = @[0]
-  for i, ch in src:
-    if ch == '\n': c.lineStarts.add i + 1
+  ## Check a parsed program (all its modules already merged) and lower it.
+  ## Raises TexelError on the first problem.
+  var c = Ctx(sm: sm, file: file, target: target, includeDirs: includeDirs, cflags: cflags)
   var prog = IProgram(file: file, target: target)
   var tree = tree
   var exportedNodes: seq[Node]      # `@export` declarations, in source order
@@ -2251,17 +2196,9 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
         else: unsupported(a, "the attribute @" & a.text)
       decls.add d
     tree = Node(kind: tree.kind, kids: decls, lo: tree.lo, hi: tree.hi)
-  block prelude:                # Result and Option are ordinary generic enums
-    let pre = parseModule(preludeSrc)
-    var mine: HashSet[string]
-    for n in tree.kids: mine.incl n.text
-    var keep: seq[Node]
-    for n in pre.kids:
-      if n.kind != nkFn or n.text notin mine: keep.add n     # your own `map` replaces ours
-    tree = Node(kind: tree.kind, kids: keep & tree.kids, lo: tree.lo, hi: tree.hi)
-    for (nm, g, v) in [("ok", "Result", "ok"), ("err", "Result", "err"),
-                       ("some", "Option", "some"), ("none", "Option", "none")]:
-      c.variantAlias[nm] = (g, v)
+  for (nm, g, v) in [("ok", "Result", "ok"), ("err", "Result", "err"),   # from std/prelude
+                     ("some", "Option", "some"), ("none", "Option", "none")]:
+    c.variantAlias[nm] = (g, v)
   const typeNames = ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
                      "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
   # 1. type names, so fields and signatures can refer to any of them
