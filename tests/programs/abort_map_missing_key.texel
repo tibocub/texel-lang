@@ -1,0 +1,5 @@
+# expect-exit: 101
+# expect-stderr: key not found in map
+fn main()
+  var m: Map[str, int] = {"a": 1}
+  print("#{m["b"]}")

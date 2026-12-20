@@ -265,7 +265,7 @@ proc parseIf(p: var Parser): Node =
   var els = empty(prevHi(p))
   if p.tk.isKw("else") and p.tk.firstOnLine and p.tk.col == kw.indent:
     discard next(p)
-    if p.tk.isKw("if"): els = parseIf(p)
+    if p.tk.isKw("if") and not p.tk.firstOnLine: els = parseIf(p)   # `else if`, not an `if` on the next line
     else: els = parseBlock(p)
   mk(p, nkIf, kw.lo, "", @[cond, then, els])
 

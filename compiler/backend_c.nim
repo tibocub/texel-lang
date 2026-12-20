@@ -232,6 +232,9 @@ proc ex(e: IExpr): string =
     of bArrLen: "(" & ex(e.args[0]) & ")->len"
     of bArrPtr: "(" & ex(e.args[0]) & ")->data"
     of bStrCStr: "((char *)(" & ex(e.args[0]) & ").p)"
+    of bHash:
+      (if e.args[0].ty.kind == tyStr: "tx_hash_str(" & ex(e.args[0]) & ")" else: "tx_hash_u64((uint64_t)(" & ex(e.args[0]) & "))")
+    of bPanic: "tx_panic(\"" & cStrBytes(e.sval) & "\", " & locStr(e.loc) & ")"
     of bWeakNew: "((" & cType(e.ty) & ")tx_weak_retain(" & ex(e.args[0]) & "))"
     of bWeakGet: "((" & cType(e.ty) & ")tx_weak_get(" & ex(e.args[0]) & "))"
     of bArrPush:

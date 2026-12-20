@@ -425,3 +425,13 @@ be the answer for hot paths that today need raw pointers. Not started.
   every use, so a constant has no storage, no address and no initialization order. Without a type it
   takes the one its use needs (`let b: uint8_t = N`). Top-level `var` (global mutable state) is
   deliberately not there: it needs a threading story first.
+
+- **Maps (implemented, PROVISIONAL):** `Map[K, V]` is an ordinary generic class in `std/prelude.texel`
+  (open addressing, written in texel): iteration is **insertion order, defined, on every target**. Keys
+  are integers, bool or str (what the `hash` builtin accepts: splitmix64 / FNV-1a). Methods: `set`,
+  `at` (aborts if missing), `get` (an `Option`), `has`, `remove`, field `count`. Sugar, all rewritten
+  to those methods by the checker: `{k: v}` (types from the context or the first pair; `{}` needs a
+  type), `m[k]`, `m[k] = v`, `m[k] += v`, `for k, v in m` / `for k in m`. Do not add keys to a map
+  while looping over it (growth replaces its arrays; entries could be skipped or repeated). Removed
+  entries leave a hole until the next growth. New builtins: `hash(x)` and `panic("literal")`.
+- **Parser fix:** an `if` on the line after `else` is a nested statement, not `else if`.

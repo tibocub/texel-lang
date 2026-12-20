@@ -255,6 +255,17 @@ static inline void *tx_weak_get(void *p) {
   o->rc++;
   return o;
 }
+/* ---- hashing (std Map): splitmix64 finalizer for integers, FNV-1a for strings */
+static inline uint64_t tx_hash_u64(uint64_t x) {
+  x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
+  x ^= x >> 27; x *= 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+static inline uint64_t tx_hash_str(tx_str s) {
+  uint64_t h = 1469598103934665603ULL;
+  for (size_t i = 0; i < s.n; i++) { h ^= (unsigned char)s.p[i]; h *= 1099511628211ULL; }
+  return h;
+}
 /* ---- arrays: the backend generates one struct and a few functions per element type
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
 static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {

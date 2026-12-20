@@ -786,9 +786,28 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
     if fname == n.text: return field(obj, fname, fty, l)
   bad(n, obj.ty.name & " has no field `" & n.text & "`")
 
-proc indexExpr(c: Ctx, n: Node): IExpr =
+proc isMap(t: Ty): bool = t.kind == tyClass and not t.nullable and t.gname == "Map"
+
+proc parkName(c: Ctx, e: IExpr, lo, hi: int): Node =
+  ## A name for a lowered value, so synthesized syntax can mention it: the variable itself, or a
+  ## temporary that lives to the end of the scope.
+  if e.kind == ieVar: return newNode(nkName, lo, hi, e.sval)
+  let t = newTmpName(c)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
+  track(c, t, e.ty)
+  c.scopes[^1][t] = VarInfo(ty: e.ty, mut: false)
+  newNode(nkName, lo, hi, t)
+
+proc methodNode(obj: Node, meth: string, args: seq[Node], at: Node): Node =
+  newNode(nkCall, at.lo, at.hi, "", @[newNode(nkField, at.lo, at.hi, meth, @[obj])] & args)
+
+proc indexExpr(c: Ctx, n: Node, pre: IExpr = nil): IExpr =
   let l = locOf(c, n)
-  let base = expr(c, n.kids[0])
+  let base = (if pre.isNil: expr(c, n.kids[0]) else: pre)
+  if isMap(base.ty):                     # m[k] is m.at(k)
+    let key = expr(c, n.kids[1], base.ty.targs[0])
+    let nm = parkName(c, base, n.kids[0].lo, n.kids[0].hi)
+    return exprRaw(c, methodNode(nm, "at", @[parkName(c, key, n.kids[1].lo, n.kids[1].hi)], n))
   if base.ty.kind == tyArray:
     let i = expr(c, n.kids[1])
     if not i.ty.isInt: bad(n.kids[1], "an index must be an integer, found " & i.ty.name)
@@ -1354,6 +1373,15 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
+  of "hash":
+    if n.kids.len != 2: bad(n, "`hash` takes one value")
+    let h = expr(c, n.kids[1])
+    if not (h.ty.isInt or h.ty.kind in {tyBool, tyStr}):
+      bad(n.kids[1], "a " & h.ty.name & " cannot be hashed", "integers, bool and str can")
+    return IExpr(kind: ieBuiltin, builtin: bHash, ty: intTy(64, false), args: @[h], loc: l)
+  of "panic":
+    if n.kids.len != 2 or n.kids[1].kind != nkStr: bad(n, "`panic` takes one string literal", "panic(\"what went wrong\")")
+    return IExpr(kind: ieBuiltin, builtin: bPanic, ty: tVoid, sval: n.kids[1].text, loc: l)
   of "weak":
     if n.kids.len != 2: bad(n, "`weak` takes one object")
     let o = expr(c, n.kids[1])
@@ -1416,6 +1444,39 @@ proc constExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     bad(d.kids[2], "a top-level constant must be a number, bool or string literal", "its value is copied into every use")
   v
 
+proc mapLiteral(c: Ctx, n: Node, hint: Ty): IExpr =
+  let l = locOf(c, n)
+  var kt, vt: Ty
+  if hint != nil and isMap(hint):
+    kt = hint.targs[0]
+    vt = hint.targs[1]
+  elif n.kids.len > 0:
+    # the types come from the first pair, lowered into a buffer that is thrown away
+    let saved = c.outp
+    let nf = c.frames[^1].len
+    c.outp = @[]
+    let k0 = expr(c, n.kids[0].kids[0])
+    let v0 = expr(c, n.kids[0].kids[1])
+    c.outp = saved
+    c.frames[^1].setLen(nf)
+    kt = k0.ty
+    vt = v0.ty
+  else:
+    bad(n, "an empty map needs a type", "write `let m: Map[str, int] = {}`")
+  let savedTp = c.tp
+  c.tp["map_k__"] = kt
+  c.tp["map_v__"] = vt
+  let mk = newNode(nkIndex, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "Map"),
+                   newNode(nkName, n.lo, n.hi, "map_k__"), newNode(nkName, n.lo, n.hi, "map_v__")])
+  let made = exprRaw(c, newNode(nkCall, n.lo, n.hi, "", @[newNode(nkField, n.lo, n.hi, "new", @[mk])]))
+  c.tp = savedTp
+  let nm = parkName(c, made, n.lo, n.hi)
+  for pair in n.kids:
+    stmt(c, methodNode(nm, "set", @[pair.kids[0], pair.kids[1]], pair))
+  var info: VarInfo
+  discard lookup(c, nm.text, info)
+  own(c, varOf(nm.text, info, l))
+
 proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   let l = locOf(c, n)
   case n.kind
@@ -1477,6 +1538,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       bad(n, "an empty array needs a type", "write `let a: array[int] = []`")
     sequenced(c, vals)
     IExpr(kind: ieArrayLit, ty: Ty(kind: tyArray, elem: want), args: vals, loc: l, owned: true)
+  of nkMap: mapLiteral(c, n, hint)
   of nkTuple:
     if n.kids.len == 0: voidExpr() else: unsupported(n, "tuples")
   of nkUnary: unaryExpr(c, n, hint)
@@ -1826,6 +1888,33 @@ proc loopBody(c: Ctx, n: Node, loopVar = "", ty: Ty = nil): seq[IStmt] =
   discard c.loopFrames.pop()
   dec c.loops
 
+proc mapFor(c: Ctx, n: Node, m: IExpr) =
+  ## `for k, v in m` (or `for k in m`) walks the entries in insertion order; it is a loop over
+  ## the key array that skips removed entries.
+  let pat = n.kids[0]
+  var kName, vName: Node
+  if pat.kind == nkName: kName = pat
+  elif pat.kind == nkTuple and pat.kids.len == 2 and pat.kids[0].kind == nkName and pat.kids[1].kind == nkName:
+    kName = pat.kids[0]
+    vName = pat.kids[1]
+  else: unsupported(pat, "this loop pattern over a map (`k` or `k, v`)")
+  pushScope(c)
+  let it = n.kids[1]
+  let nm = parkName(c, m, it.lo, it.hi)
+  let idx = newNode(nkName, it.lo, it.hi, "i__map")
+  let fld = proc (f: string): Node = newNode(nkField, it.lo, it.hi, f, @[nm])
+  var body: seq[Node]
+  if vName != nil:
+    body.add newNode(nkLet, vName.lo, vName.hi, "", @[vName, newNode(nkEmpty, vName.lo, vName.lo),
+                     newNode(nkIndex, vName.lo, vName.hi, "", @[fld("vals"), idx])])
+  body.add n.kids[2].kids
+  let live = newNode(nkIf, n.lo, n.hi, "", @[newNode(nkIndex, it.lo, it.hi, "", @[fld("alive"), idx]),
+                     newNode(nkBlock, n.kids[2].lo, n.kids[2].hi, "", body), newNode(nkEmpty, n.hi, n.hi)])
+  let loop = newNode(nkFor, n.lo, n.hi, "", @[newNode(nkTuple, pat.lo, pat.hi, "", @[idx, kName]), fld("keys"),
+                     newNode(nkBlock, n.kids[2].lo, n.kids[2].hi, "", @[live])])
+  stmt(c, loop)
+  popScope(c)
+
 proc stmt(c: Ctx, n: Node) =
   let l = locOf(c, n)
   case n.kind
@@ -1858,7 +1947,18 @@ proc stmt(c: Ctx, n: Node) =
       if not lookup(c, t.text, info): bad(t, "unknown name `" & t.text & "`")
       lhs = varOf(t.text, info, locOf(c, t))
     of nkField, nkArrow: lhs = fieldExpr(c, t)
-    of nkIndex: lhs = indexExpr(c, t)
+    of nkIndex:
+      let b = expr(c, t.kids[0])
+      if isMap(b.ty):                   # m[k] = v is m.set(k, v); m[k] += v is m.set(k, m.at(k) + v)
+        let key = expr(c, t.kids[1], b.ty.targs[0])
+        let nm = parkName(c, b, t.kids[0].lo, t.kids[0].hi)
+        let kn = parkName(c, key, t.kids[1].lo, t.kids[1].hi)
+        var val = n.kids[1]
+        if n.text != "=":
+          val = newNode(nkBinary, n.lo, n.hi, n.text[0 .. ^2], @[methodNode(nm, "at", @[kn], t), n.kids[1]])
+        stmt(c, methodNode(nm, "set", @[kn, val], n))
+        return
+      lhs = indexExpr(c, t, b)
     of nkUnary:
       if t.text != "*": bad(t, "cannot assign to this expression")
       lhs = expr(c, t)
@@ -1909,6 +2009,9 @@ proc stmt(c: Ctx, n: Node) =
     let it = n.kids[1]
     if it.kind != nkRange:
       var arr = expr(c, it)
+      if isMap(arr.ty):
+        mapFor(c, n, arr)
+        return
       if arr.ty.kind != tyArray: unsupported(it, "looping over a " & arr.ty.name & " (arrays and ranges `a..b` for now)")
       let pat = n.kids[0]
       var idxName = ""
@@ -2010,7 +2113,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak"]
+const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak", "hash", "panic"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.

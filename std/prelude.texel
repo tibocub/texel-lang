@@ -45,3 +45,97 @@ fn take[T](a: array[T], n: int): array[T]
       break
     res.push(x)
   res
+
+# An insertion-ordered hash map: iteration visits keys in the order they were first added, on
+# every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over
+# `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.
+class Map[K, V]
+  keys: array[K] = []
+  vals: array[V] = []
+  alive: array[bool] = []
+  slots: array[int] = []
+  count: int = 0
+
+  fn find(self, k: K): int
+    let n = self.slots.len as uint64_t
+    var found = -1
+    if n > 0
+      let mask = n - 1
+      var i = hash(k) & mask
+      var done = false
+      while !done
+        let s = self.slots[i]
+        if s == 0
+          done = true
+        else
+          let e = s - 1
+          if self.alive[e] && self.keys[e] == k
+            found = e
+            done = true
+          else
+            i = (i + 1) & mask
+    found
+
+  fn place(self, e: int, k: K)
+    let mask = (self.slots.len as uint64_t) - 1
+    var i = hash(k) & mask
+    while self.slots[i] != 0
+      i = (i + 1) & mask
+    self.slots[i] = e + 1
+
+  fn grow(self)
+    var nk: array[K] = []
+    var nv: array[V] = []
+    for i, k in self.keys
+      if self.alive[i]
+        nk.push(k)
+        nv.push(self.vals[i])
+    var size = 8
+    while size < (nk.len as int + 1) * 4
+      size *= 2
+    var slots: array[int] = []
+    var na: array[bool] = []
+    for i in 0..size
+      slots.push(0)
+    for k in nk
+      na.push(true)
+    self.keys = nk
+    self.vals = nv
+    self.alive = na
+    self.slots = slots
+    for i, k in self.keys
+      self.place(i as int, k)
+
+  fn set(self, k: K, v: V)
+    let e = self.find(k)
+    if e >= 0
+      self.vals[e] = v
+    else
+      if (self.keys.len as int + 1) * 2 > self.slots.len as int
+        self.grow()
+      self.keys.push(k)
+      self.vals.push(v)
+      self.alive.push(true)
+      self.count += 1
+      self.place(self.keys.len as int - 1, k)
+
+  fn at(self, k: K): V
+    let e = self.find(k)
+    if e < 0
+      panic("key not found in map")
+    self.vals[e]
+
+  fn get(self, k: K): Option[V]
+    let e = self.find(k)
+    if e < 0
+      return none
+    some(self.vals[e])
+
+  fn has(self, k: K): bool = self.find(k) >= 0
+
+  fn remove(self, k: K): bool
+    let e = self.find(k)
+    if e >= 0
+      self.alive[e] = false
+      self.count -= 1
+    e >= 0
