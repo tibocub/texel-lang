@@ -281,6 +281,38 @@ Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h
   candidate roots (Python, Nim's ORC) later, in the shared runtime so both backends behave alike.
   Heavily cyclic structures (scene graphs, DOMs) are where a tracing collector would win.
 
+## Reference counting next to manual memory: the boundary rules (2026-12-20)
+
+Counting is the collector that coexists best with manual memory (Swift, Nim ARC, Objective-C ARC,
+Rust `Rc`): it never scans memory, so raw memory needs no registration with it. A tracing
+collector would have to scan raw memory or forbid references in it. The cost is four explicit
+rules at the border, all checked by the compiler:
+
+1. **A class reference becomes a raw pointer only by `unmanaged(x)`**, which transfers one count to
+   the raw side; `managed(p)` adopts it back. Nothing converts implicitly in either direction.
+   This is also how a class instance goes through C's `void *userdata`.
+2. **`alloc(T, n)` and `Arena` take only plain types**: no class, `str` or `array` inside (a
+   "trivial" type). `free` could not run the destructors, and a count stored in raw memory is
+   never released. Rejected with a message that names the offending field.
+3. **`free` accepts only pointers from `alloc`**, never a class instance. There is no way to
+   destroy a counted object early; a variable gives its count up by going out of scope or by
+   `drop x`.
+4. **Raw pointers into counted objects** (`&obj.field`) are legal in `unsafe` and may dangle.
+   The sanitizers are what catch it; the compiler does not.
+
+`@nogc` stays a plain check on the IR: since retain and release are explicit instructions, a
+function containing none (and calling only such functions) passes. Borrowed parameters mean a
+`@nogc` function may still receive class references and read through them; copying one out
+(`let n = obj.next`) is a retain and is rejected.
+
+Deterministic destruction is what makes the manual tier pleasant rather than hazardous: files,
+locks and C handles wrapped in a struct with a destructor are released exactly when they go out of
+scope, in both backends.
+
+Open: a **unique owner** type (`own T`: one owner, moves, freed at scope end, no count at all) as
+a safe middle between counted and raw. Move checking is far simpler than borrow checking; it would
+be the answer for hot paths that today need raw pointers. Not started.
+
 ## Lessons from Revo (read from its repo, December 2026)
 
 - Bodies are single expressions; `do ... end` only groups several. Indentation is
