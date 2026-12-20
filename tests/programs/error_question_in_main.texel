@@ -1,0 +1,5 @@
+# expect-error: can only be used in a function that returns a Result
+fn f(): Result[int, str]
+  ok(1)
+fn main()
+  let x = f()?

@@ -1,0 +1,23 @@
+# expect: 10 b
+# expect: 2 3
+# expect: 7
+# expect: x y
+fn first[T](a: array[T]): T
+  a[0]
+
+fn larger[T](a: T, b: T): T
+  a > b ? a : b
+
+fn count_of[T](a: array[T]): size_t
+  a.len
+
+fn both[A, B](a: A, b: B): str
+  "#{a} #{b}"
+
+fn main()
+  let nums = [10, 20, 30]
+  let words = ["b", "c"]
+  print("#{first(nums)} #{first(words)}")
+  print("#{count_of(words)} #{count_of(nums)}")
+  print("#{larger(3, 7)}")
+  print(both("x", "y"))

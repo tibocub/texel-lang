@@ -1,0 +1,3 @@
+# expect-error: cannot tell what `E` is
+fn main()
+  let r = ok(5)

@@ -1079,6 +1079,49 @@ proc ptrCall(c: Ctx, n: Node, fnExpr: IExpr): IExpr =
   sequenced(c, args)
   IExpr(kind: ieCallPtr, ty: ft.ret, args: args, loc: locOf(c, n))
 
+proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty)
+proc mangleTy(t: Ty): string
+
+proc genericCall(c: Ctx, n: Node, hint: Ty): IExpr =
+  ## `first(xs)` where `fn first[T](a: array[T]): T`: work out T from the arguments (and the
+  ## expected result), make a copy of the function for those types, and call it.
+  let decl = c.genericFns[n.kids[0].text]
+  let l = locOf(c, n)
+  let params = decl.kids[0].kids
+  if n.kids.len - 1 != params.len:
+    bad(n, "`" & decl.text & "` takes " & $params.len & " argument(s), found " & $(n.kids.len - 1))
+  var binding = initTable[string, Ty]()
+  var pre: seq[IExpr]
+  for i, p in params:
+    if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
+    let a = n.kids[i + 1]
+    if a.kind == nkNamedArg: unsupported(a, "named arguments for generic functions")
+    let e = expr(c, a)
+    pre.add e
+    unify(c, p.kids[0], e.ty, binding, decl.tparams)
+  if hint != nil and decl.kids[1].kind != nkEmpty: unify(c, decl.kids[1], hint, binding, decl.tparams)
+  var targs: seq[Ty]
+  var key = decl.text
+  for tn in decl.tparams:
+    if tn notin binding:
+      bad(n, "cannot tell what `" & tn & "` is in " & decl.text, "give the expected type of the result")
+    targs.add binding[tn]
+    key.add "__" & mangleTy(binding[tn])
+  if key notin c.funcs:
+    let saved = c.tp
+    c.tp = binding
+    registerFn(c, decl, key, nil)
+    c.tp = saved
+  let sig = c.funcs[key]
+  var args: seq[IExpr]
+  for i, e in pre:
+    let cv = coerce(e, sig.params[i].ty)
+    if cv.isNil: mismatch(n.kids[i + 1], "argument " & $(i + 1) & " of `" & decl.text & "`", sig.params[i].ty, e.ty)
+    args.add stableArg(c, cv)
+  sequenced(c, args)
+  result = call(key, sig.ret, args, l)
+  result.owned = needsRc(sig.ret)
+
 proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   let callee = n.kids[0]
   let l = locOf(c, n)
@@ -1115,6 +1158,9 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       if not lookup(c, tn.text, shadow): return structLiteral(c, n, c.structs[tn.text])
     return methodCall(c, n)
   if callee.kind != nkName: unsupported(callee, "calling this kind of expression")
+  if callee.text in c.genericFns:
+    var shadow: VarInfo
+    if not lookup(c, callee.text, shadow): return genericCall(c, n, hint)
   if callee.text in c.variantAlias and callee.text notin c.funcs:
     var shadow: VarInfo
     if not lookup(c, callee.text, shadow):

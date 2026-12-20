@@ -1,0 +1,5 @@
+# expect-error: cannot tell what `T` is
+fn make[T](): array[T]
+  []
+fn main()
+  let a = make()
