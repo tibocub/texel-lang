@@ -630,3 +630,23 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Not done:** interface inheritance, default method bodies, `weak[Interface]`, exporting interface-typed
   functions with `@export`, abstract classes (an interface plus a base class covers it), and the `override` keyword.
 
+## Interpreter and REPL (implemented)
+
+See `docs/ARCHITECTURE.md` ("The interpreter, and keeping it the same as the C backend" and "The REPL") for what runs,
+what does not (calling C beyond libm, reinterpreting memory, `fnptr` to C) and the four rules that keep it in step
+with the C backend. Next for it: libffi for C calls, and a C-compatible memory layout so compiled and interpreted code
+could share objects (also what mixed-mode debugging and live code replacement would need).
+
+## Ideas from Rift (`~/Code/Rift`, a small C-like language that transpiles to C; read, not run)
+
+Worth taking, in this order:
+- **Tags instead of `#ifdef`:** `@linux` / `@windows` (and `!tag` for "not") in front of a declaration; only the matching
+  one exists. This is the per-target selection we want for libraries (a package's supported targets could be derived
+  from the tags it uses, as discussed earlier). Cheap: a filter on declarations before checking.
+- **Flag enums:** `flagenum State` where members get bit values (`1 << n`, with `A | B` combinations) and checked
+  `|`, `&`, `~`. Fits C interop, where flags are everywhere; our `enum` has no values yet.
+- **Operator overloading** on structs (`Vec2 + Vec2`), spelled as ordinary functions with a reserved name. Useful for math types;
+  decide it together with how generics and interfaces should interact.
+Not taking: function overloading (it clashes with C interop and inference; UFCS and defaults cover most of it), `native`
+declarations (our header import is stronger), C++-style namespaces (modules with `as` already do the job).
+
