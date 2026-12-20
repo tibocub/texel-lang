@@ -286,6 +286,17 @@ rule for user-defined continuations (`catch`, ...); open.
   payload takes no storage: `Result[void, str]`, `ok(void)` or `ok()`.
   Not yet: methods on enums, nested patterns, guards, `Option` through `?`, `?` on `T?`.
 
+- **Exporting a library (Milestone 7).** `@export` on a function or class, then
+  `texel build --lib x.texel` writes `libx.so` (`.dylib`/`.dll` on macOS/Windows; only the Linux
+  path is tested) and `x.h`. Everything not exported stays hidden (`-fvisibility=hidden`). A function
+  is exported under its own name. A class becomes an opaque handle with `snake_name_new(fields
+  without defaults)`, one `snake_name_<method>(self, ...)` per method (a method starting with `_`
+  is private) and `snake_name_release(self)`, which drops the caller's reference. Only C-shaped types
+  cross: integers, floats, bool, pointers, plain enums and classes; `str`, arrays, enums with values
+  and structs by value are rejected with the reason (they need a C-visible layout first). A runtime
+  abort (overflow, bad index) still ends the host process with status 101. Tested from Python
+  (`ctypes`) and from a plain C program using the generated header: `tests/export.sh`.
+
 ## Memory model: what Lua's collector taught us (2026-12-20)
 
 Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.

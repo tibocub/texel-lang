@@ -1,0 +1,48 @@
+# 08: a library other languages can call
+#
+# `texel build --lib` produces libvec.so + vec.h (C ABI). Nothing else is needed
+# for Python (ctypes), Java (Panama), .NET (P/Invoke) and similar; Node gets a
+# generated addon.
+#
+# Generated vec.h (sketch):
+#   double dot(const double *a, const double *b, int32_t n);
+#   typedef struct Accumulator Accumulator;
+#   Accumulator *accumulator_new(void);
+#   void   accumulator_add(Accumulator *self, double x);
+#   double accumulator_total(const Accumulator *self);
+#   void   accumulator_release(Accumulator *self);   /* drops the caller's reference */
+#
+# Python:
+#   import ctypes
+#   lib = ctypes.CDLL("./libvec.so")
+#   lib.dot.restype = ctypes.c_double
+#   a = (ctypes.c_double * 3)(1, 2, 3); b = (ctypes.c_double * 3)(4, 5, 6)
+#   print(lib.dot(a, b, 3))           # 32.0
+#   lib.accumulator_new.restype = ctypes.c_void_p
+#   lib.accumulator_total.restype = ctypes.c_double
+#   lib.accumulator_total.argtypes = [ctypes.c_void_p]
+#   lib.accumulator_add.argtypes = [ctypes.c_void_p, ctypes.c_double]
+#   acc = lib.accumulator_new()
+#   lib.accumulator_add(acc, 1.5); lib.accumulator_add(acc, 2.0)
+#   print(lib.accumulator_total(acc))   # 3.5
+#   lib.accumulator_release(acc)
+#
+# expect (python): 32.0
+# expect (python): 3.5
+
+@export
+fn dot(a: double*, b: double*, n: int): double
+  unsafe
+    var s = 0.0
+    for i in 0..n
+      s += a[i] * b[i]
+    s
+
+# An exported class is handed out as an opaque pointer. The caller owns one
+# reference and must call `<name>_release`.                              # ?
+@export
+class Accumulator
+  sum: double = 0.0
+  fn add(self, x: double)
+    self.sum += x
+  fn total(self): double = self.sum

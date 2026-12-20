@@ -32,7 +32,7 @@ proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[s
 
 type Opts = object
   cc: string
-  sanitize, keepC, noLine, werror: bool
+  sanitize, keepC, noLine, werror, lib: bool
   incDirs, libs: seq[string]
   opt: string
   defines: seq[string]
@@ -52,6 +52,7 @@ proc parseOpts(args: seq[string]): Opts =
     case a
     of "--cc": result.cc = value()
     of "--sanitize": result.sanitize = true
+    of "--lib": result.lib = true
     of "--werror": result.werror = true
     of "--keep-c": result.keepC = true
     of "--no-line": result.noLine = true
@@ -73,6 +74,7 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Wno-unused-variable", "-Wno-unused-parameter", "-O" & o.opt, "-I", dir,
                cfile, "-o", exe]
   if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
+  if o.lib: args.add ["-shared", "-fPIC", "-fvisibility=hidden"]
   if o.werror: args.add "-Werror"
   for d in o.incDirs: args.add ["-I", d]
   for l in o.libs: args.add "-l" & l
@@ -105,13 +107,25 @@ when isMainModule:
   of "build", "run":
     let prog = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog
     var hasMain = false
+    var exports = 0
     for f in prog.funcs:
       if f.name == "main": hasMain = true
-    if not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
-    let c = emitC(prog, not o.noLine)
+      if f.cname.len > 0: inc exports
+    if o.lib:
+      if cmd == "run": die("error: --lib builds a library; use `build --lib`")
+      if exports == 0: die("error: " & path & " exports nothing: mark functions or classes with `@export`")
+    elif not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
+    let c = emitC(prog, not o.noLine, o.lib)
+    let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"
     let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId())
-              else: (if o.output.len > 0: o.output else: stem)
+              elif o.output.len > 0: o.output
+              elif o.lib: "lib" & stem & ext
+              else: stem
     if not compileC(c, stem, o, exe): quit 3
+    if o.lib:
+      let header = parentDir(absolutePath(exe)) / (stem & ".h")
+      writeFile(header, emitHeader(prog, stem))
+      stderr.writeLine "texel: wrote " & exe & " and " & header
     if cmd == "run":
       # under ASan a huge allocation would abort the process; let alloc see NULL and report it
       let env = if o.sanitize: newStringTable(modeCaseSensitive) else: nil

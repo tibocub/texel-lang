@@ -172,6 +172,7 @@ type
   Param* = tuple[name: string, ty: Ty]
   IFunc* = ref object
     name*: string
+    cname*: string     ## an exported function: its public C symbol (name is then only a label)
     params*: seq[Param]
     ret*: Ty
     body*: seq[IStmt]

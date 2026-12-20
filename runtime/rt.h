@@ -86,6 +86,15 @@ TX_SIGNED_COMMON(i32, int32_t, INT32_MIN, INT32_MAX, 32)
 TX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)
 
 /* ---- int64_t add/sub/mul: built-ins when available, portable checks otherwise ---- */
+/* Functions a library exports to other languages (see `texel build --lib`). */
+#if defined(_WIN32)
+#define TX_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
+#define TX_EXPORT __attribute__((visibility("default")))
+#else
+#define TX_EXPORT
+#endif
+
 /* Generated helpers a program may not use; only a warning-silencer, never behaviour. */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)
 #define TX_UNUSED __attribute__((unused))

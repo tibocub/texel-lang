@@ -1,0 +1,4 @@
+# expect-error: str is not a C type yet
+@export
+fn greet(name: str): int
+  1

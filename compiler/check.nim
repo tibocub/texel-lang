@@ -1835,6 +1835,85 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
         emitReturn(c, v.loc, cv)
   IFunc(name: key, params: sig.params, ret: sig.ret, body: stmts, loc: locOf(c, n))
 
+proc snakeCase(s: string): string =
+  for i, ch in s:
+    if ch.isUpperAscii:
+      if i > 0 and (s[i - 1].isLowerAscii or s[i - 1].isDigit): result.add '_'
+      result.add ch.toLowerAscii
+    else: result.add ch
+
+proc exportable(t: Ty, isRet: bool): string =
+  ## "" when `t` can cross the C ABI as it is, else why not.
+  case t.kind
+  of tyInt, tyFloat, tyBool: ""
+  of tyVoid: (if isRet: "" else: "void is only a return type")
+  of tyClass: ""
+  of tyEnum: (if isPlainEnum(t): "" else: "an enum with values cannot cross the C ABI yet")
+  of tyPtr: (if t.elem.kind == tyVoid: "" else: exportable(t.elem, false))
+  of tyStr: "str is not a C type yet; pass a `c.char*` (or bytes and a length)"
+  of tyArray: "arrays are not C types; pass a pointer and a length"
+  of tyStruct: (if t.cname.len > 0: "" else: "a struct passed by value cannot cross the C ABI yet; pass a pointer")
+  else: "this type cannot cross the C ABI"
+
+proc addWrapper(c: Ctx, prog: IProgram, taken: var HashSet[string], at: Node, cname: string,
+                params: seq[Param], ret: Ty, target: string, release = false, ctor: Ty = nil) =
+  ## (a top-level proc: closures and the `capture` template do not mix)
+  let l = Loc(file: prog.file, line: 1)
+  block wrapper:
+      if cname in taken: bad(at, "the exported name `" & cname & "` is used twice")
+      taken.incl cname
+      for (pn, pt) in params:
+        let why = exportable(pt, false)
+        if why.len > 0: bad(at, "`" & cname & "`: parameter `" & pn & "` cannot be exported: " & why)
+      let why = exportable(ret, true)
+      if why.len > 0: bad(at, "`" & cname & "` cannot be exported: its result " & why)
+      var args: seq[IExpr]
+      for (pn, pt) in params: args.add varRef(pn, pt, l)
+      var body: seq[IStmt]
+      if release: body.add stmt(isRelease, l, a = args[0])
+      elif not ctor.isNil:
+        # fields without a default are parameters; the others take their default value
+        c.scopes = @[initTable[string, VarInfo]()]
+        c.frames = @[@[]]
+        c.loopFrames = @[]
+        c.tp = initTable[string, Ty]()
+        body = capture(c):
+          var vals: seq[IExpr]
+          var next = 0
+          for k, f in ctor.fields:
+            let d = c.defaults[ctor.sname][k]
+            if d.isNil:
+              vals.add own(c, args[next])
+              inc next
+            else: vals.add ownedExpr(c, d, f.ty)
+          emit(c, stmt(isReturn, l, a = IExpr(kind: ieNew, ty: ctor, args: vals, loc: l, owned: true)))
+      else:
+        let call = call(target, ret, args, l)
+        if ret.kind == tyVoid: body.add stmt(isExpr, l, a = call)
+        else: body.add stmt(isReturn, l, a = call)
+      prog.funcs.add IFunc(name: "export:" & cname, cname: cname, params: params, ret: ret, body: body, loc: l)
+
+proc buildExports(c: Ctx, prog: IProgram, nodes: seq[Node]) =
+  ## `@export`: public C wrappers around functions, and around classes as opaque handles
+  ## (`name_new`, `name_<method>`, `name_release`).
+  var taken: HashSet[string]
+  for n in nodes:
+    if n.kind == nkFn:
+      let sig = c.funcs[n.text]
+      addWrapper(c, prog, taken, n, n.text, sig.params, sig.ret, n.text)
+    else:
+      let ct = c.structs[n.text]
+      let base = snakeCase(n.text)
+      var ctorParams: seq[Param]
+      for k, f in ct.fields:
+        if c.defaults[ct.sname][k].isNil: ctorParams.add (f.name, f.ty)
+      addWrapper(c, prog, taken, n, base & "_new", ctorParams, ct, "", ctor = ct)
+      for m in n.kids[1 .. ^1]:
+        if m.kind != nkFn or m.text.startsWith("_"): continue
+        let sig = c.funcs[n.text & "__" & m.text]
+        addWrapper(c, prog, taken, m, base & "_" & m.text, sig.params, sig.ret, n.text & "__" & m.text)
+      addWrapper(c, prog, taken, n, base & "_release", @[("self", ct)], tVoid, "", release = true)
+
 const preludeSrc = """
 enum Result[T, E]
   ok(value: T)
@@ -1854,6 +1933,24 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     if ch == '\n': c.lineStarts.add i + 1
   var prog = IProgram(file: file, target: target)
   var tree = tree
+  var exportedNodes: seq[Node]      # `@export` declarations, in source order
+  block unwrap:                     # attributes: `@export` is recorded, `@cabi` is a no-op for now
+    var decls: seq[Node]
+    for n in tree.kids:
+      if n.kind != nkAnnotated:
+        decls.add n
+        continue
+      let d = n.kids[^1]
+      if d.kind notin {nkFn, nkClass}: unsupported(n, "attributes on this declaration")
+      for a in n.kids[0 ..< ^1]:
+        case a.text
+        of "export":
+          if d.tparams.len > 0: bad(a, "a generic declaration cannot be exported", "export a version for one type")
+          exportedNodes.add d
+        of "cabi": discard
+        else: unsupported(a, "the attribute @" & a.text)
+      decls.add d
+    tree = Node(kind: tree.kind, kids: decls, lo: tree.lo, hi: tree.hi)
   block prelude:                # Result and Option are ordinary generic enums
     let pre = parseModule(preludeSrc)
     tree = Node(kind: tree.kind, kids: pre.kids & tree.kids, lo: tree.lo, hi: tree.hi)
@@ -1890,17 +1987,12 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
       try: c.imports[alias] = openHeader(n.text, quoted, c.includeDirs, target, c.cflags)
       except CImportError as e: bad(n, e.msg)
       prog.includes.add (n.text, quoted)
-    of nkAnnotated:
-      if n.kids[^1].kind != nkFn: unsupported(n, "attributes on this declaration")
-      for a in n.kids[0 ..< ^1]:
-        if a.text != "cabi": unsupported(a, "the attribute @" & a.text)
     else: bad(n, "only functions, structs and C imports are supported at the top level for now")
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids:
     if n.kind in {nkStruct, nkClass, nkEnum} and n.tparams.len == 0: ensureResolved(c, n.text)
   # 3. function and method signatures
-  for n0 in tree.kids:
-    let n = if n0.kind == nkAnnotated and n0.kids[^1].kind == nkFn: n0.kids[^1] else: n0
+  for n in tree.kids:
     case n.kind
     of nkFn:
       if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")
@@ -1917,4 +2009,5 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     inc k
     prog.funcs.add lowerFn(c, it.node, it.key, it.selfTy, it.tp)
   prog.structs = c.outStructs
+  buildExports(c, prog, exportedNodes)
   prog

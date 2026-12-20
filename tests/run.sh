@@ -9,3 +9,4 @@ tests/layering.sh
 ./build/syntax_cases
 ./build/roundtrip docs/examples/*.texel tests/programs/*.texel | tail -1
 ./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel
+tests/export.sh
