@@ -141,7 +141,8 @@ when isMainModule:
       let env = if o.sanitize: newStringTable(modeCaseSensitive) else: nil
       if o.sanitize:
         for k, v in envPairs(): env[k] = v
-        env["ASAN_OPTIONS"] = "allocator_may_return_null=1"
+        let mine = getEnv("ASAN_OPTIONS")
+        env["ASAN_OPTIONS"] = (if mine.len > 0: mine & ":" else: "") & "allocator_may_return_null=1"
       let p = startProcess(exe, env = env, options = {poParentStreams})
       let code = p.waitForExit()
       p.close()

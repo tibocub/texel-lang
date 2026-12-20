@@ -240,8 +240,13 @@ proc typeOf(c: Ctx, n: Node): Ty =
       var args: seq[Ty]
       for k in n.kids[1 .. ^1]: args.add typeOf(c, k)
       return instantiateType(c, n, n.kids[0].text, args)
+    if n.kids[0].kind == nkName and n.kids[0].text == "weak" and n.kids.len == 2:
+      let cls = typeOf(c, n.kids[1])
+      if cls.kind != tyClass or cls.nullable:
+        bad(n.kids[1], "`weak[T]` needs a class, found " & cls.name, "only class objects are counted, so only they can be weakly referenced")
+      return Ty(kind: tyWeak, elem: cls)
     if n.kids[0].kind != nkName or n.kids[0].text != "array" or n.kids.len != 2:
-      unsupported(n, "generic types other than `array[T]` and your own")
+      unsupported(n, "generic types other than `array[T]`, `weak[T]` and your own")
     let el = typeOf(c, n.kids[1])
     if el.kind == tyVoid: bad(n.kids[1], "an array of void makes no sense")
     return Ty(kind: tyArray, elem: el)
@@ -450,6 +455,11 @@ proc coerce(e: IExpr, want: Ty): IExpr =
   if e.ty == want: return e
   if want.kind == tyPtr and want.elem.kind == tyVoid and e.ty.kind == tyPtr:
     # as in C, any object pointer converts to `void*` by itself
+    new(result)
+    result[] = e[]
+    result.ty = want
+    return
+  if want.kind == tyWeak and e.kind == ieNull:
     new(result)
     result[] = e[]
     result.ty = want
@@ -767,6 +777,8 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
   if obj.ty.kind == tyClass:
     if obj.ty.nullable:
       obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
+  elif obj.ty.kind == tyWeak:
+    bad(n, "a " & obj.ty.name & " has no fields", "call `.get()` first: it gives the object, or NULL if it is gone")
   elif obj.ty.kind != tyStruct: bad(n, "a " & obj.ty.name & " has no fields")
   for (fname, fty) in fieldList(obj.ty):
     if fname == n.text: return field(obj, fname, fty, l)
@@ -877,7 +889,7 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
   of tyArray: call = IExpr(kind: ieCall, ty: tVoid, sval: arrayWriter(c, e.ty, n), args: @[e], loc: l)
-  of tyStruct, tyPtr, tyFn, tyClass, tyEnum, tyClosure: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass, tyEnum, tyClosure, tyWeak: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -1093,6 +1105,10 @@ proc methodCall(c: Ctx, n: Node): IExpr =
                      loc: l, owned: true)
       return
     else: bad(callee, "an " & obj.ty.name & " has no method `" & callee.text & "`", "arrays have `push`, `pop` and `len`")
+  if obj.ty.kind == tyWeak:
+    if callee.text != "get": bad(callee, "a " & obj.ty.name & " has no method `" & callee.text & "`", "it has `get()`")
+    if n.kids.len != 1: bad(n, "`get` takes no arguments")
+    return IExpr(kind: ieBuiltin, builtin: bWeakGet, ty: nullableOf(obj.ty.elem, true), args: @[obj], loc: l, owned: true)
   if obj.ty.isPtr and obj.ty.elem.kind == tyStruct:
     bad(callee, "this is a " & obj.ty.name & "; methods are called on struct values", "use `(*p)." & callee.text & "(...)`")
   if obj.ty.kind == tyClass:
@@ -1336,6 +1352,12 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
+  of "weak":
+    if n.kids.len != 2: bad(n, "`weak` takes one object")
+    let o = expr(c, n.kids[1])
+    if o.ty.kind != tyClass: bad(n.kids[1], "`weak` needs a class object, found " & o.ty.name)
+    let plain = (if o.ty.nullable: o.ty.base else: o.ty)
+    return IExpr(kind: ieBuiltin, builtin: bWeakNew, ty: Ty(kind: tyWeak, elem: plain), args: @[o], loc: l, owned: true)
   of "c_str":
     needUnsafe(c, callee, "`c_str`")
     if n.kids.len != 2: bad(n, "`c_str` takes one str")
@@ -1452,7 +1474,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   of nkNull:
     if hint != nil and hint.kind == tyClass and not hint.nullable:
       bad(n, "a " & hint.name & " is never NULL", "declare it `" & hint.name & "?` if it can be NULL")
-    if hint == nil or hint.kind notin {tyPtr, tyFn} and not (hint.kind == tyClass and hint.nullable):
+    if hint == nil or hint.kind notin {tyPtr, tyFn, tyWeak} and not (hint.kind == tyClass and hint.nullable):
       bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`")
     nullLit(hint, l)
   of nkField:
@@ -1968,7 +1990,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "free", "c_str"]
+const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.

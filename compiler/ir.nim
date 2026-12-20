@@ -50,7 +50,7 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum, tyClosure, tyWeak
   Field* = tuple[name: string, ty: Ty]
   Variant* = tuple[name: string, fields: seq[Field], voids: seq[bool]]
     ## `fields` holds only what is stored; `voids` has one entry per DECLARED field (true = type void)
@@ -104,6 +104,8 @@ type
     bArrLen        ## (array) -> size_t
     bArrPtr        ## (array) -> T*: the elements, valid until the array grows or dies (NULL when empty)
     bStrCStr       ## (str) -> c.char*: the NUL-terminated bytes, valid while the str lives
+    bWeakNew       ## (class or class?) -> weak[T]: a weak reference (owned: carries one weak count)
+    bWeakGet       ## (weak[T]) -> T?: a new strong reference, or NULL if the object is gone (owned)
     bArrPush       ## (array, owned element): appends, moving the element in
     bArrPop        ## (array) -> owned element; aborts "pop from an empty array"
     bAlloc         ## (count: size_t) -> T*; aborts if count * sizeof(T) overflows or memory runs out
@@ -216,7 +218,7 @@ proc `==`*(a, b: Ty): bool =
   of tyStruct: a.sname == b.sname and a.cname == b.cname
   of tyEnum: a.sname == b.sname
   of tyClass: a.sname == b.sname and a.nullable == b.nullable
-  of tyPtr, tyArray: a.elem == b.elem
+  of tyPtr, tyArray, tyWeak: a.elem == b.elem
   of tyClosure:
     if a.params.len != b.params.len or not (a.ret == b.ret): return false
     for i in 0 ..< a.params.len:
@@ -240,6 +242,7 @@ proc name*(t: Ty): string =
   of tyPtr: t.elem.name & "*"
   of tyEnum: (if t.shown.len > 0: t.shown else: t.sname)
   of tyArray: "array[" & t.elem.name & "]"
+  of tyWeak: "weak[" & t.elem.name & "]"
   of tyClosure:
     var ps: seq[string]
     for p in t.params: ps.add p.name
@@ -281,7 +284,7 @@ proc needsRc*(t: Ty): bool =
   ## releases)? Classes do; so does a texel struct holding one, at any depth. A `str` does too:
   ## it may own a heap buffer (a literal owns nothing).
   case t.kind
-  of tyClass, tyStr, tyArray, tyClosure: true
+  of tyClass, tyStr, tyArray, tyClosure, tyWeak: true
   of tyEnum:
     for v in t.variants:
       for (_, ft) in v.fields:

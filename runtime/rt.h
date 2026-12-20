@@ -199,10 +199,12 @@ static inline void tx_write_bool(bool b) { if (b) tx_put("true", 4); else tx_put
 static inline void tx_newline(void) { tx_put("\n", 1); }
 
 /* ---- counted objects (classes). Naive, non-atomic reference counting.
- * An object starts with count 1 (owned by whoever received it). tx_release_ frees it at 0 by
- * calling its drop function, which releases the object's own references and frees it.
+ * An object starts with count 1 (owned by whoever received it). At 0, tx_release_ calls its drop
+ * function, which releases the references the object itself holds; the memory is freed once no
+ * weak reference can look at it either. `weak` counts the weak references (tx_weak_retain), plus
+ * one while the drop runs, so an object holding a weak reference to itself is safe.
  * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */
-typedef struct tx_obj { int32_t rc; void (*drop)(void *); } tx_obj;
+typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } tx_obj;
 
 static long tx_live = 0;                 /* objects alive now; checked at exit with -DTX_LEAKCHECK */
 static void **tx_pending = NULL;
@@ -217,7 +219,13 @@ static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *lo
   tx_live++;
   return o;
 }
-static inline void tx_free_obj(void *p) { tx_live--; free(p); }
+static inline void tx_free_mem(tx_obj *o) { tx_live--; free(o); }
+static inline void tx_run_drop(void *p) {
+  tx_obj *o = (tx_obj *)p;
+  o->weak++;
+  o->drop(o);
+  if (--o->weak == 0) tx_free_mem(o);
+}
 static inline void *tx_retain_(void *p) { if (p) ((tx_obj *)p)->rc++; return p; }
 static inline void tx_release_(void *p) {
   if (!p || --((tx_obj *)p)->rc != 0) return;
@@ -231,9 +239,21 @@ static inline void tx_release_(void *p) {
     return;
   }
   tx_in_drop = 1;
-  ((tx_obj *)p)->drop(p);
-  while (tx_npending) { void *q = tx_pending[--tx_npending]; ((tx_obj *)q)->drop(q); }
+  tx_run_drop(p);
+  while (tx_npending) tx_run_drop(tx_pending[--tx_npending]);
   tx_in_drop = 0;
+}
+static inline void *tx_weak_retain(void *p) { if (p) ((tx_obj *)p)->weak++; return p; }
+static inline void tx_weak_release(void *p) {
+  tx_obj *o = (tx_obj *)p;
+  if (o && --o->weak == 0 && o->rc == 0) tx_free_mem(o);
+}
+/* a new strong reference, or NULL when the object has been destroyed */
+static inline void *tx_weak_get(void *p) {
+  tx_obj *o = (tx_obj *)p;
+  if (!o || o->rc == 0) return NULL;
+  o->rc++;
+  return o;
 }
 /* ---- arrays: the backend generates one struct and a few functions per element type
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
@@ -251,7 +271,7 @@ static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
 typedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;
 
 /* ---- strings: counted buffers behind a tx_str ---- */
-static void tx_drop_plain(void *p) { tx_free_obj(p); }
+static void tx_drop_plain(void *p) { (void)p; }
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
 static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
 static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {

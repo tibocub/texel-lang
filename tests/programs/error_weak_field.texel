@@ -1,0 +1,7 @@
+# expect-error: a weak[Node] has no fields
+class Node
+  v: int
+  parent: weak[Node] = NULL
+fn main()
+  let n = Node.new(v: 1)
+  print("#{n.parent.v}")

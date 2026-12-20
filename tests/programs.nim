@@ -68,6 +68,8 @@ for path in files:
     var cmd = quoteShell(texel) & " run --cc " & cfg.cc
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
+    # a program that aborts on purpose leaves its objects alive; that is not a leak
+    if expectExit == 101: cmd = "ASAN_OPTIONS=detect_leaks=0 " & cmd
     let r = run(cmd)
     var bad = ""
     let got = r.so.splitLines()

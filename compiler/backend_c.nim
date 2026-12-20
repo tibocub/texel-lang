@@ -49,6 +49,7 @@ proc cType(t: Ty): string =
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: "s_" & t.sname & "*"
+  of tyWeak: "s_" & t.elem.sname & "*"
   of tyClosure: "tx_clo*"
   of tyEnum: (if isPlainEnum(t): "int32_t" else: "s_" & t.sname)
   of tyPtr: (if t.cname.len > 0: t.cname else: cType(t.elem) & "*")
@@ -70,12 +71,14 @@ proc retainText(t: Ty, e: string): string =
   ## C text that counts one more reference to every reference the value `e` owns, and yields it.
   case t.kind
   of tyClass, tyArray, tyClosure: "((" & cType(t) & ")tx_retain_(" & e & "))"
+  of tyWeak: "((" & cType(t) & ")tx_weak_retain(" & e & "))"
   of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
 proc releaseText(t: Ty, e: string): string =
   case t.kind
   of tyClass, tyArray, tyClosure: "tx_release_(" & e & ")"
+  of tyWeak: "tx_weak_release(" & e & ")"
   of tyStr: "tx_release_str(" & e & ")"
   else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
@@ -229,6 +232,8 @@ proc ex(e: IExpr): string =
     of bArrLen: "(" & ex(e.args[0]) & ")->len"
     of bArrPtr: "(" & ex(e.args[0]) & ")->data"
     of bStrCStr: "((char *)(" & ex(e.args[0]) & ").p)"
+    of bWeakNew: "((" & cType(e.ty) & ")tx_weak_retain(" & ex(e.args[0]) & "))"
+    of bWeakGet: "((" & cType(e.ty) & ")tx_weak_get(" & ex(e.args[0]) & "))"
     of bArrPush:
       "tx_arr_push_" & mangle(cType(e.args[0].ty.elem)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " &
         locStr(e.loc) & ")"
@@ -348,7 +353,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
     if s.a.isNil:
       if (s.ty.kind in {tyStruct, tyEnum} and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
-      elif s.ty.kind in {tyClass, tyArray, tyClosure}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
+      elif s.ty.kind in {tyClass, tyArray, tyClosure, tyWeak}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
@@ -493,7 +498,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       rcDefs.add "  return o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
       for (fname, ft) in st.fields:
         if needsRc(ft): rcDefs.add "  " & releaseText(ft, "o->" & cName(fname)) & ";\n"
-      rcDefs.add "  tx_free_obj(o);\n}\n"
+      rcDefs.add "}\n"
   var envDefs = ""
   for i, cl in prog.closures:
     let id = $(i + 1)
@@ -504,7 +509,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     envDefs.add "TX_UNUSED static void tx_drop_env_" & id & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
     for k, f in cl.captures:
       if needsRc(f.ty): envDefs.add "  " & releaseText(f.ty, "o->c" & $k) & ";\n"
-    envDefs.add "  tx_free_obj(o);\n}\n"
+    envDefs.add "}\n"
     var ps: seq[string]
     for k, f in cl.captures: ps.add cType(f.ty) & " c" & $k
     ps.add "const char *loc"
@@ -545,7 +550,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     arrDefs.add "TX_UNUSED static inline void tx_drop_arr_" & m & "(void *p) {\n  " & tag & " *a = (" & tag & " *)p;\n"
     if needsRc(el):
       arrDefs.add "  for (size_t i = 0; i < a->len; i++) " & releaseText(el, "a->data[i]") & ";\n"
-    arrDefs.add "  free(a->data);\n  tx_free_obj(a);\n}\n"
+    arrDefs.add "  free(a->data);\n}\n"
     arrDefs.add "TX_UNUSED static inline " & tag & " *tx_arr_new_" & m & "(size_t cap, const char *loc) {\n"
     arrDefs.add "  " & tag & " *a = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_arr_" & m & ", loc);\n"
     arrDefs.add "  if (cap) { if (cap > SIZE_MAX / sizeof(" & E & ")) tx_panic(\"array too large\", loc);\n"

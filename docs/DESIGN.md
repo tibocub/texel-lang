@@ -410,3 +410,12 @@ be the answer for hot paths that today need raw pointers. Not started.
   needs statements of its own (ternary, interpolation). Each lowered operand records where its
   statements ended (`IExpr.at`), and `sequenced` puts earlier operands' temporaries there.
   Still not covered: a plain local read followed by a block expression that assigns it.
+
+- **Weak references (implemented, PROVISIONAL syntax):** `weak[T]` for a class `T`. `weak(x)` makes one
+  from `T` or `T?`; `w.get()` gives a `T?` that is a new strong reference, or NULL once the object is
+  destroyed; `NULL` is a valid weak value (the usual default). A weak reference has no fields of its
+  own: you must `get()` first. This breaks cycles (`parent: weak[Node]`) without a cycle collector.
+  Runtime: each object has a strong and a weak count; at strong 0 its drop releases what it holds,
+  and the memory goes when the weak count is 0 too (as Rust's `Rc`/`Weak`). A drop holds one weak
+  count while it runs, so an object may weakly reference itself. Strong-strong cycles still leak
+  (the leak check says so); the trial-deletion collector is not built.

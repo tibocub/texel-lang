@@ -1,0 +1,7 @@
+# expect-error: `weak[T]` needs a class
+struct P
+  x: int
+class N
+  p: weak[P] = NULL
+fn main()
+  print("x")
