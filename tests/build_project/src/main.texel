@@ -1,0 +1,5 @@
+import c "sqlite3.h" as sql
+
+fn main()
+  unsafe
+    print("sqlite #{sql.sqlite3_libversion_number() > 3000000}")

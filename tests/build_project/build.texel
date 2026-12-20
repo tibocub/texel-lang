@@ -1,0 +1,10 @@
+import std/build
+
+fn main()
+  let b = builder()
+  let sqlite = b.system_lib("sqlite3")
+  let app = b.exe("app", "src/main.texel")
+  app.link(sqlite)
+  b.step("run", fn() app.run())
+  b.step("check", fn() app.check())
+  b.go()

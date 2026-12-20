@@ -76,6 +76,10 @@ a closure through it; there is no helper for that yet.
 - `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
 - `const NAME = literal` is written out at every use; there are no global variables.
 
+## Building
+
+- `build.texel` is a texel program using `std/build`; `texel build [step]` runs it. No make/cmake language.
+
 ## Programs made of several files
 
 - `import a/b` (a file next to this one) and `import std/math` (texel's own library, embedded in the
@@ -90,6 +94,7 @@ a closure through it; there is no helper for that yet.
 - `Arena`: `arena.alloc(T, n)`; one block, freed all at once.
 - `own[T]` / `box(v)`: a heap value with one owner, moved instead of copied, freed at scope end (C: `malloc` + a
   `free` you must not forget or repeat; Rust: `Box<T>`). Use-after-move is a compile error.
+- `fn f(var n: int)`: the caller's variable is passed by address and `f` can change it (C: pointer parameter, `&`/`*` implicit).
 - `x.f(args)` is `f(x, args)` when `x` has no method `f` (Nim's UFCS).
 
 ## Memory, in one paragraph

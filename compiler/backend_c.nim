@@ -281,6 +281,8 @@ proc ex(e: IExpr): string =
     of bArrLen: "(" & ex(e.args[0]) & ")->len"
     of bArrPtr: "(" & ex(e.args[0]) & ")->data"
     of bStrCStr: "((char *)(" & ex(e.args[0]) & ").p)"
+    of bArgCount: "((int32_t)tx_argc)"
+    of bArg: "tx_arg(" & ex(e.args[0]) & ", " & locStr(e.loc) & ")"
     of bHash:
       (if e.args[0].ty.kind == tyStr: "tx_hash_str(" & ex(e.args[0]) & ")" else: "tx_hash_u64((uint64_t)(" & ex(e.args[0]) & "))")
     of bPanic:
@@ -719,7 +721,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   result.add vcBodies
   for f in prog.funcs:
     if f.name == "main" and not lib:
-      result.add "int main(void) {\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n"
+      result.add "int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n"
       if f.ret.kind == tyVoid: result.add "  " & cFn("main") & "();\n  return 0;\n"
       else: result.add "  return " & cFn("main") & "();\n"
       result.add "}\n"

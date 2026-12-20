@@ -1,0 +1,112 @@
+# The build library: a build script is a texel program, `build.texel` in the project directory.
+# `texel build` runs it (building every target); `texel build STEP` runs one named step.
+#
+#   import std/build
+#   fn main()
+#     let b = builder()
+#     let app = b.exe("app", "src/main.texel")
+#     b.step("run", fn() app.run())
+#     b.go()
+#
+# It shells out to the `texel` that started it, so it works the same wherever texel does. Library
+# lookup goes through `pkg-config`, which Linux and BSD have; on Windows the substitution below is not
+# available yet (say what you want there and it can be added).
+import c "stdlib.h" as libc
+import c "stdio.h" as io
+
+fn fail(msg: str)
+  unsafe
+    io.fputs(c_str("error: " + msg + "\n"), io.stderr)
+    libc.exit(1)
+
+fn command_ok(cmd: str): bool
+  var rc: c.int = 0
+  unsafe
+    io.fflush(NULL)              # our own output first, or it would come after the command's when piped
+    rc = libc.system(c_str(cmd))
+  rc == 0
+
+fn shell(cmd: str)
+  print("  " + cmd)
+  if !command_ok(cmd)
+    fail("command failed: " + cmd)
+
+class Lib
+  pkg: str
+
+class Target
+  texel: str
+  name: str
+  src: str
+  shared: bool = false
+  flags: array[str] = []
+
+  fn link(self, lib: Lib)
+    self.flags.push("$(pkg-config --cflags --libs " + lib.pkg + ")")
+
+  fn flag(self, f: str)
+    self.flags.push(f)
+
+  fn path(self): str
+    self.shared ? "build/lib" + self.name + ".so" : "build/" + self.name
+
+  fn flag_text(self): str
+    var s = ""
+    for i in 0..self.flags.len
+      s = s + " " + self.flags[i as int64_t]
+    s
+
+  fn build(self)
+    shell("mkdir -p build")
+    shell(self.texel + " build " + self.src + " -o " + self.path() + (self.shared ? " --lib" : "") + self.flag_text())
+
+  fn run(self)
+    self.build()
+    shell(self.path())
+
+  # build with the sanitizers and run: fails loudly if the C compiler has none
+  fn check(self)
+    shell(self.texel + " run " + self.src + " --sanitize" + self.flag_text())
+
+class Builder
+  texel: str
+  targets: array[Target] = []
+  names: array[str] = []
+  actions: array[fn()] = []
+
+  fn exe(self, name: str, src: str): Target
+    let t = Target.new(texel: self.texel, name: name, src: src)
+    self.targets.push(t)
+    t
+
+  fn shared_lib(self, name: str, src: str): Target
+    let t = Target.new(texel: self.texel, name: name, src: src, shared: true)
+    self.targets.push(t)
+    t
+
+  # a library found through pkg-config; a clear error if it is missing
+  fn system_lib(self, pkg: str): Lib
+    if !command_ok("pkg-config --exists " + pkg)
+      fail("the library `" + pkg + "` was not found by pkg-config; install its development package (dnf: " +
+           pkg + "-devel, apt: lib" + pkg + "-dev)")
+    Lib.new(pkg: pkg)
+
+  fn step(self, name: str, action: fn())
+    self.names.push(name)
+    self.actions.push(action)
+
+  # run the step named on the command line; with none, build every target
+  fn go(self)
+    let want = arg_count() > 2 ? arg(2) : "build"
+    if want == "build"
+      for i in 0..self.targets.len
+        self.targets[i as int64_t].build()
+      return
+    for i in 0..self.names.len
+      if self.names[i as int64_t] == want
+        let f = self.actions[i as int64_t]
+        f()
+        return
+    fail("no build step called `" + want + "`")
+
+fn builder(): Builder = Builder.new(texel: arg(1))

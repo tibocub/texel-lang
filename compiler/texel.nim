@@ -35,7 +35,7 @@ proc parseOnly(path: string): Node =
 type Opts = object
   cc: string
   sanitize, keepC, noLine, werror, lib: bool
-  incDirs, libs: seq[string]
+  incDirs, libs, libDirs: seq[string]
   opt: string
   defines: seq[string]
   output: string
@@ -65,6 +65,12 @@ proc parseOpts(args: seq[string]): Opts =
     of "-l": result.libs.add value()
     of "-o": result.output = value()
     of "--runner": result.runner = value()
+    elif a.len > 2 and a[0] == '-' and a[1] in {'l', 'I', 'L', 'D'}:       # `-lsqlite3`, as pkg-config prints them
+      case a[1]
+      of 'l': result.libs.add a[2 .. ^1]
+      of 'I': result.incDirs.add a[2 .. ^1]
+      of 'L': result.libDirs.add a[2 .. ^1]
+      else: result.defines.add a[2 .. ^1]
     else: result.rest.add a
     inc i
 
@@ -81,6 +87,7 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   if o.lib: args.add ["-shared", "-fPIC", "-fvisibility=hidden"]
   if o.werror: args.add "-Werror"
   for d in o.incDirs: args.add ["-I", d]
+  for d in o.libDirs: args.add "-L" & d
   for l in o.libs: args.add "-l" & l
   when not defined(windows): args.add "-lm"        # std/math; harmless otherwise
   for d in o.defines: args.add "-D" & d
@@ -140,11 +147,20 @@ proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[s
 
 when isMainModule:
   let args = commandLineParams()
-  if args.len < 2: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]")
-  let cmd = args[0]
+  if args.len < 1: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
+  var cmd = args[0]
   let o = parseOpts(args[1 ..< args.len])
-  if o.rest.len != 1: die("expected exactly one source file")
-  let path = o.rest[0]
+  # `texel build` or `texel build STEP` (no source file): run this directory's build.texel
+  var scriptArgs: seq[string]
+  let isScript = cmd == "build" and (o.rest.len == 0 or (o.rest.len == 1 and o.rest[0] notin ["build.texel"] and
+                 not o.rest[0].endsWith(".texel") and not fileExists(o.rest[0])))
+  if isScript:
+    if not fileExists("build.texel"): die("error: no build.texel in " & getCurrentDir() & " (to compile a file, write `texel build FILE`)")
+    scriptArgs = @[getAppFilename()] & o.rest
+    cmd = "run"
+  elif args.len < 2: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
+  elif o.rest.len != 1: die("expected exactly one source file")
+  let path = if isScript: "build.texel" else: o.rest[0]
   let stem = splitFile(path).name
   case cmd
   of "dump":
@@ -190,8 +206,8 @@ when isMainModule:
         for k, v in envPairs(): env[k] = v
         let mine = getEnv("ASAN_OPTIONS")
         env["ASAN_OPTIONS"] = (if mine.len > 0: mine & ":" else: "") & "allocator_may_return_null=1"
-      let p = if o.runner.len > 0: startProcess(o.runner, args = [exe], env = env, options = {poParentStreams, poUsePath})
-              else: startProcess(exe, env = env, options = {poParentStreams})
+      let p = if o.runner.len > 0: startProcess(o.runner, args = @[exe] & scriptArgs, env = env, options = {poParentStreams, poUsePath})
+              else: startProcess(exe, args = scriptArgs, env = env, options = {poParentStreams})
       let code = p.waitForExit()
       p.close()
       removeFile(exe)

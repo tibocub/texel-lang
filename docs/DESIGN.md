@@ -532,3 +532,27 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Cost:** one `malloc`/`free` per box, nothing else; `box`, move and free are inlined helpers
   (`tx_box_*`, `tx_take_*`, `tx_own_free_*`). A `@nogc` function may use `own[T]` freely.
 
+## `var` parameters, and lending an `own` value (implemented)
+
+- `fn bump(var n: int)` takes the caller's variable itself (C: `int *n`, with the `&` and `*` written for you).
+  Assignments to it change the caller's variable. The argument must be a place that may change (`var`
+  variable, field, element); anything else is an error. Works for numbers, structs, enums, arrays, classes.
+  Not for `own[T]` itself or in generic functions (yet).
+- An `own[T]` can be passed where a `var T` is wanted (the block is changed in place, the owner keeps it) and where
+  a plain `T` is wanted (the callee gets a copy of the value). So a function that only reads takes the struct;
+  one that changes it takes `var`. There is no read-only no-copy reference: a plain struct parameter is copied.
+  A `ref T` mode would add that; not needed until copies of big structs show up in profiles.
+
+## Build scripts (implemented, first version)
+
+- `texel build` (no file) runs `build.texel` in the current directory; `texel build STEP` runs one step. A bare
+  word that is not an existing file is a step name; `texel build FILE.texel` still compiles a file.
+- `std/build`: `builder()`, `b.exe(name, src)`, `b.shared_lib(...)`, `b.system_lib("sqlite3")` (checked with
+  `pkg-config --exists`, a clear error naming the dnf/apt package otherwise), `target.link(lib)`, `target.flag(f)`,
+  `target.build()`, `.run()`, `.check()` (sanitizers), `b.step(name, fn() ...)`, `b.go()`. Everything shells out to the
+  same `texel` binary (the script receives its path as argument 1), so there is no second build language.
+- New builtins `arg_count()` and `arg(i)` for the command line; the driver also accepts pkg-config's joined `-lfoo -I/x -L/y -DX`.
+- Not done: `b.install`, dependency graph / incremental builds (every build recompiles), caching, Windows (the
+  pkg-config substitution is POSIX shell), named arguments like `test_all(sanitize: true)`.
+- Found on the way: a lambda whose body was a call returning nothing (`fn() app.run()`) silently did nothing.
+

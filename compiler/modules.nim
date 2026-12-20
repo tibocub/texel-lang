@@ -12,6 +12,7 @@ const stdSources = {
   "prelude": staticRead("../std/prelude.texel"),
   "math": staticRead("../std/math.texel"),
   "ast": staticRead("../std/ast.texel"),
+  "build": staticRead("../std/build.texel"),
   "arena": staticRead("../std/arena.texel"),
 }.toTable
 

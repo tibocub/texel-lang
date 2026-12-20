@@ -3,3 +3,4 @@ nimcache/
 *.o
 *.exe
 /tests/bin/
+tests/build_project/build/

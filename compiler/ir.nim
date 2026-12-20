@@ -106,6 +106,8 @@ type
     bArrLen        ## (array) -> size_t
     bArrPtr        ## (array) -> T*: the elements, valid until the array grows or dies (NULL when empty)
     bStrCStr       ## (str) -> c.char*: the NUL-terminated bytes, valid while the str lives
+    bArgCount      ## () -> int32_t: the number of command-line arguments, program name included
+    bArg           ## (int32_t) -> str: argument i (a view of the process's own memory); aborts when out of range
     bHash          ## (integer, bool or str) -> uint64_t: a well mixed hash, equal values hash equal
     bPanic         ## (sval = message) abort with `texel: message at file:line`, exit 101
     bWeakNew       ## (class or class?) -> weak[T]: a weak reference (owned: carries one weak count)

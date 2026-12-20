@@ -25,6 +25,7 @@ type
     ret: Ty
     isMethod: bool
     mutSelf: bool
+    refs: seq[bool]               ## per parameter: `var p: T`, passed as a pointer to the caller's variable
   Item = tuple[node: Node, key: string, selfTy: Ty, tp: Table[string, Ty]]
   Ctx = ref object
     structNodes: Table[string, Node]   ## declarations of plain (non-generic) types
@@ -988,7 +989,7 @@ proc printCall(c: Ctx, n: Node): IExpr =
   voidExpr()
 
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
-               fromArg: int): seq[IExpr] =
+               fromArg: int, refs: seq[bool] = @[]): seq[IExpr] =
   ## Lower and type-check call arguments n.kids[fromArg..] against params[first..].
   let want = params.len - first
   let got = n.kids.len - fromArg
@@ -998,8 +999,21 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     let an = n.kids[fromArg + i]
     if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
     let pt = params[first + i].ty
+    if first + i < refs.len and refs[first + i]:
+      # `var` parameter: the argument must be a place the callee may change; it is passed by address
+      var place = expr(c, an, pt.elem)
+      if place.ty.kind == tyOwn and not (place.ty == pt.elem): place = deref(place, place.loc)
+      if not isLvalue(place):
+        bad(an, "argument " & $(i + 1) & " of `" & what & "` is a `var` parameter",
+            "pass a variable, a field or an element that can be changed")
+      if not (place.ty == pt.elem): mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt.elem, place.ty)
+      checkMutable(c, place, an)
+      result.add addrOf(place, place.loc)
+      continue
     let e0 = expr(c, an, pt)
-    let e = coerce(e0, pt)
+    var e = coerce(e0, pt)
+    # an `own[T]` lent to a parameter of type T: the callee gets a copy of the value, the owner keeps the block
+    if e.isNil and e0.ty.kind == tyOwn and e0.ty.elem == pt: e = deref(e0, e0.loc)
     if e.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e0.ty)
     # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
     result.add (if pt.kind == tyOwn: own(c, e) else: stableArg(c, e))
@@ -1192,7 +1206,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     let sig = c.funcs[key]
     let me = expr(c, newNode(nkName, objNode.lo, objNode.hi, "self"))
     var args = @[IExpr(kind: ieCast, ty: c.selfTy.super, args: @[me], loc: l)]
-    args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
+    args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs)
     sequenced(c, args)
     result = call(key, sig.ret, args, l)
     result.owned = needsRc(sig.ret)
@@ -1259,7 +1273,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     checkMutable(c, obj, objNode)
     args.add addrOf(obj, l)
   else: args.add obj
-  args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
+  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs)
   sequenced(c, args)
   result = call(key, sig.ret, args, l)
   if obj.ty.kind == tyClass:
@@ -1502,6 +1516,14 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     else: bad(n.kids[1], "a " & v.ty.name & " cannot become syntax", "str, bool, numbers and Ast can")
     let arg = (if f == "ast_int": newNode(nkCast, nm.lo, nm.hi, "", @[nm, newNode(nkName, nm.lo, nm.hi, "int64_t")]) else: nm)
     return exprRaw(c, newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, f), arg]))
+  of "arg_count":
+    if n.kids.len != 1: bad(n, "`arg_count` takes no arguments")
+    return IExpr(kind: ieBuiltin, builtin: bArgCount, ty: intTy(32, true), loc: l)
+  of "arg":
+    if n.kids.len != 2: bad(n, "`arg` takes the number of the argument", "arg(1) is the first argument after the program name")
+    let i = expr(c, n.kids[1], intTy(32, true))
+    if not (i.ty == intTy(32, true)): mismatch(n.kids[1], "the argument number", intTy(32, true), i.ty)
+    return IExpr(kind: ieBuiltin, builtin: bArg, ty: tStr, args: @[i], loc: l)
   of "hash":
     if n.kids.len != 2: bad(n, "`hash` takes one value")
     let h = expr(c, n.kids[1])
@@ -1563,7 +1585,7 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   if callee.text notin c.funcs:
     bad(callee, "unknown function `" & callee.text & "`")
   let sig = c.funcs[callee.text]
-  var args = checkArgs(c, n, callee.text, sig.params, 0, 1)
+  var args = checkArgs(c, n, callee.text, sig.params, 0, 1, sig.refs)
   sequenced(c, args)
   result = call(callee.text, sig.ret, args, l)
   result.owned = needsRc(sig.ret)
@@ -1964,7 +1986,7 @@ proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   stmts = capture(c):
     let v = (if body.kind == nkBlock: blockValue(c, body, wantRet) else: exprRaw(c, body, wantRet))
     if v.ty.kind == tyVoid or (not wantRet.isNil and wantRet.kind == tyVoid):
-      if v.ty.kind != tyVoid: keepEffect(c, v)
+      keepEffect(c, v)           # a void call is a value too: it must still run
       if ret.isNil: ret = tVoid
     else:
       let cv = (if wantRet.isNil: v else: coerce(v, wantRet))
@@ -2285,7 +2307,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift"]
+const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.
@@ -2308,11 +2330,23 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
       if p.kids[0].kind != nkEmpty: bad(p, "`self` takes its type from the struct; remove the annotation")
       sig.params.add ("self", (if sig.mutSelf: ptrTo(selfTy) else: selfTy))
       continue
-    if nfVar in p.flags: unsupported(p, "`var` on a parameter other than `self`")
     if p.text == "self": bad(p, "`self` can only be the first parameter of a method")
     if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
     if p.kids[1].kind != nkEmpty: unsupported(p, "default parameter values")
-    sig.params.add (p.text, typeOf(c, p.kids[0]))
+    let pty = typeOf(c, p.kids[0])
+    if nfVar in p.flags:
+      # `var p: T`: the caller's variable itself, passed as a pointer; assignments to p change it
+      if n.tparams.len > 0: unsupported(p, "`var` parameters in a generic function")
+      if pty.kind in {tyVoid, tyOwn}:
+        bad(p.kids[0], "a `var` parameter cannot be " & pty.name,
+            (if pty.kind == tyOwn: "pass the `own` value itself to give it away, or its struct to change it in place" else: ""))
+      sig.refs.setLen(sig.params.len)
+      sig.refs.add true
+      sig.params.add (p.text, ptrTo(pty))
+    else:
+      sig.refs.setLen(sig.params.len)
+      sig.refs.add false
+      sig.params.add (p.text, pty)
   if n.kids[1].kind != nkEmpty: sig.ret = typeOf(c, n.kids[1])
   if n.kids[2].kind == nkEmpty: bad(n, "`" & n.text & "` has no body")
   if selfTy == nil and n.text == "main" and n.tparams.len == 0:
@@ -2427,6 +2461,8 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
   for i, (pn, pt) in sig.params:
     if i == 0 and sig.isMethod:
       c.scopes[^1][pn] = VarInfo(ty: selfTy, mut: sig.mutSelf, byRef: sig.mutSelf)
+    elif i < sig.refs.len and sig.refs[i]:
+      c.scopes[^1][pn] = VarInfo(ty: pt.elem, mut: true, byRef: true)
     else:
       c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
       if pt.kind == tyOwn: track(c, pn, pt)        # the callee owns it and frees it at the end

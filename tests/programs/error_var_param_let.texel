@@ -1,0 +1,6 @@
+# expect-error: cannot assign to `a`, which is not mutable
+fn bump(var n: int)
+  n += 1
+fn main()
+  let a = 1
+  bump(a)

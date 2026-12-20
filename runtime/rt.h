@@ -17,6 +17,8 @@
 struct tx_obj;
 typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
 #define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })
+static int tx_argc;
+static char **tx_argv;
 
 static int tx_panicking = 0;
 static inline _Noreturn void tx_panic(const char *what, const char *loc) {
@@ -313,6 +315,10 @@ static inline tx_str tx_sink_pop(const char *loc) {
   return s;
 }
 static inline bool tx_str_eq(tx_str a, tx_str b) { return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, a.n) == 0); }
+static inline tx_str tx_arg(int32_t i, const char *loc) {
+  if (i < 0 || i >= tx_argc) tx_panic("argument number out of range", loc);
+  return (tx_str){ tx_argv[i], strlen(tx_argv[i]), NULL };
+}
 static inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {
   if (i < 0 || (uint64_t)i >= s.n) tx_panic("index out of bounds", loc);
   return (uint8_t)s.p[i];

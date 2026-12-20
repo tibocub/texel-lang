@@ -1,0 +1,19 @@
+# expect: step ran
+# expect: 3
+class Job
+  n: int = 0
+  fn run(self)
+    self.n += 1
+    print("step ran")
+
+fn bump(j: Job)
+  j.n += 1
+
+fn main()
+  let j = Job.new()
+  let a = fn() j.run()
+  a()
+  let b = fn() bump(j)
+  b()
+  b()
+  print("#{j.n}")

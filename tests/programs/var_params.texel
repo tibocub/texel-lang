@@ -1,0 +1,50 @@
+# expect: 11 2
+# expect: 4
+# expect: 5.0
+# expect: 4.0 4.0
+# expect: 12
+# expect: 9.0
+struct Point
+  x: double
+  y: double
+
+class Box
+  p: own[Point]
+  n: int = 0
+
+fn bump(var n: int)
+  n += 1
+
+fn swap(var a: int, var b: int)
+  let t = a
+  a = b
+  b = t
+
+fn grow(var p: Point, by: double)
+  p.x += by
+  p.y += by
+
+fn twice(var p: Point)
+  grow(p, 1.0)
+  grow(p, 1.0)
+
+fn norm1(p: Point): double = p.x + p.y
+
+fn main()
+  var a = 10
+  bump(a)
+  var b = 2
+  print("#{a} #{b}")
+  swap(a, b)
+  bump(b)
+  print("#{b - 8}")
+  var pt = Point(x: 1.0, y: 0.0)
+  twice(pt)
+  print("#{pt.x + pt.y:.1}")
+  var o = box(Point(x: 1.0, y: 1.0))
+  grow(o, 3.0)                      # change the boxed value in place
+  print("#{o.x:.1} #{o.y:.1}")
+  print("#{norm1(o) as int + 4}")  # read-only: a copy of the value
+  let h = Box.new(p: box(Point(x: 2.0, y: 2.0)))
+  grow(h.p, 2.5)
+  print("#{h.p.x + h.p.y:.1}")

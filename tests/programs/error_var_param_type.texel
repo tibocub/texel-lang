@@ -1,0 +1,6 @@
+# expect-error: expected int32_t, found double
+fn bump(var n: int)
+  n += 1
+fn main()
+  var a = 1.0
+  bump(a)
