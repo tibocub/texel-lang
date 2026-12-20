@@ -15,6 +15,26 @@ fn map[T, U](a: array[T], f: fn(T): U): array[U]
     res.push(f(x))
   res
 
+fn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]
+  if a.len != b.len
+    panic("arrays of different lengths")
+  var res: array[T] = []
+  for i in 0..a.len
+    res.push(f(a[i], b[i]))
+  res
+
+fn array_eq[T](a: array[T], b: array[T]): bool
+  if a.len != b.len
+    return false
+  for i in 0..a.len
+    if a[i] != b[i]
+      return false
+  true
+
+fn extend[T](dst: array[T], src: array[T])
+  for x in src
+    dst.push(x)
+
 fn filter[T](a: array[T], f: fn(T): bool): array[T]
   var res: array[T] = []
   for x in a

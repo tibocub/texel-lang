@@ -38,6 +38,16 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
   but the ambiguous mixes are errors).
 - `a ? b : c`, `a ?: b` (C's, without needing GNU), `a ?? b` (the value, or `b` if it is NULL/an error).
 - Operands and arguments run left to right (C leaves this unspecified).
+- **Operators for your own types** are functions named by the operator: `fn +(a: Vec2, b: Vec2): Vec2`, `fn *(k: double, v: Vec2): Vec2`,
+  `fn -(v: Vec2): Vec2` (unary), `fn ==(a, b): bool`. They are overloaded by operand types (that is the only
+  overloading texel has), at least one operand must be a struct, class or enum of yours, and the comparisons
+  must return bool; `!=` follows from `==`, and `+=` from `+`. Literals keep their usual type, so write `v * 2.0`.
+  In C: a function `Vec2 vec2_add(Vec2, Vec2)` and a call to it that the compiler writes for you.
+- **Array arithmetic** (as in Odin): `[1, 2, 4] + [3, 2, 0]` is `[4, 4, 4]`, `xs * 2` and `2 * xs` apply the
+  operator to every element, `a == b` compares lengths and elements. Lengths must match or the program aborts.
+  Written in texel in `std/prelude.texel` (`zip_with`, `map`, `array_eq`). In C: a loop you would write by hand.
+- **Spread** `...`: `[0, ...xs, 9]` builds a new array from pieces; `P(...p, x: 7)` copies a struct and changes
+  fields (the spread goes first; later fields win). A call cannot take a spread (arrays have no fixed length).
 
 ## Control flow and errors
 

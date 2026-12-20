@@ -1,0 +1,8 @@
+# expect-error: `...` goes first
+struct P
+  x: int = 0
+  y: int = 0
+
+fn main()
+  let p = P()
+  let q = P(x: 1, ...p)

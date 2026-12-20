@@ -1,0 +1,6 @@
+# expect-exit: 101
+# expect-stderr: arrays of different lengths
+fn main()
+  let a: array[int] = [1, 2]
+  let b: array[int] = [1, 2, 3]
+  print("#{a + b}")

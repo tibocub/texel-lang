@@ -645,8 +645,20 @@ Worth taking, in this order:
   from the tags it uses, as discussed earlier). Cheap: a filter on declarations before checking.
 - **Flag enums:** `flagenum State` where members get bit values (`1 << n`, with `A | B` combinations) and checked
   `|`, `&`, `~`. Fits C interop, where flags are everywhere; our `enum` has no values yet.
-- **Operator overloading** on structs (`Vec2 + Vec2`), spelled as ordinary functions with a reserved name. Useful for math types;
-  decide it together with how generics and interfaces should interact.
+- **Operator overloading** (implemented): operators are free functions `fn +(a: Vec2, b: Vec2): Vec2`, overloaded by operand types.
 Not taking: function overloading (it clashes with C interop and inference; UFCS and defaults cover most of it), `native`
 declarations (our header import is stronger), C++-style namespaces (modules with `as` already do the job).
+
+## Function overloading: decided against, for now
+
+Operators are overloaded by operand types because they must be (`Vec2 * double` and `double * Vec2` are different
+things). Ordinary functions are not, for these costs and this gain:
+- **Literals.** An integer literal takes its type from context (`f(1)`); with `f(int32_t)` and `f(int64_t)` both
+  present the context is the thing being chosen, so every call with a literal needs a tie-breaking rule.
+- **C interop.** C has no overloading; imported functions keep one name, and texel functions exported with `@export`
+  must have a single C name anyway. Two rules (overloaded in texel, not in C) mean more to learn.
+- **Messages.** "no function `f` takes (A, B)" with a list of candidates replaces the current one-line signature error.
+- **What it buys.** Calling `show(x)` for several types. Generics (`fn show[T](x: T)`) and interfaces already do that,
+  and pipes/UFCS make `x.show()` read well.
+Revisit if real programs keep reaching for `print_int` / `print_float`-style names.
 

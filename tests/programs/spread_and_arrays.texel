@@ -1,0 +1,37 @@
+# expect: [4, 4, 4]
+# expect: true
+# expect: [2, 4, 8]
+# expect: [10, 20, 30]
+# expect: [0, 1, 2, 3, 9]
+# expect: [1, 2, 1, 2]
+# expect: (7, 2, 3)
+# expect: false true
+# expect: [1.5, 3]
+# expect: [4, 4]
+# expect: 3
+# Array arithmetic is elementwise (equal lengths, or it aborts); a scalar is applied to every element.
+# `...xs` spreads an array into an array literal; `P(...p, x: 1)` copies a struct and changes some fields.
+struct P
+  x: int = 0
+  y: int = 0
+  z: int = 0
+
+fn main()
+  let a: array[int] = [1, 2, 4]
+  let b: array[int] = [3, 2, 0]
+  print("#{a + b}")
+  print("#{a + b == [4, 4, 4]}")
+  print("#{a * 2}")
+  print("#{10 * [1, 2, 3]}")
+  let xs: array[int] = [1, 2, 3]
+  print("#{[0, ...xs, 9]}")
+  let pair: array[int] = [1, 2]
+  print("#{[...pair, ...pair]}")
+  let p = P(x: 1, y: 2, z: 3)
+  let q = P(...p, x: 7)
+  print("(#{q.x}, #{q.y}, #{q.z})")
+  print("#{a == b} #{a != b}")
+  let f: array[double] = [1.0, 2.0]
+  print("#{f * 1.5 - [0.0, 0.0] + f - f}")
+  print("#{[1, 3] + [3, 1]}")
+  print("#{(a + b).len}")

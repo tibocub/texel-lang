@@ -32,7 +32,12 @@ type
     ## earlier inputs left (`vars`, in) are visible, the ones this input leaves are reported (`vars`, out)
     ## and its own top-level variables are not released at its end.
     vars*: seq[tuple[name: string, ty: Ty, mut: bool]]
+  OpFn = object                       ## a user-defined operator: `fn +(a: Vec2, b: Vec2): Vec2`
+    key: string                       ## the function's name in the IR
+    params: seq[Ty]
+    ret: Ty
   Ctx = ref object
+    ops: Table[string, seq[OpFn]]      ## operator symbol -> its definitions (overloaded by operand types)
     structNodes: Table[string, Node]   ## declarations of plain (non-generic) types
     captures: seq[CaptureCtx]      ## lambdas being lowered, outermost first
     closures: seq[IClosure]
@@ -432,6 +437,10 @@ proc floatLiteral(c: Ctx, n: Node, hint: Ty, neg: bool, whole: Node): IExpr =
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr
+proc userOp(c: Ctx, n: Node, op: string, a: IExpr, b: IExpr = nil): IExpr
+proc isUserTy(t: Ty): bool = t.kind in {tyStruct, tyClass, tyEnum}
+proc isSpread(n: Node): bool = n.kind == nkUnary and n.text == "..."
+proc arrayOp(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr
 proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr
 proc propagateExpr(c: Ctx, n: Node): IExpr
 proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr
@@ -677,6 +686,15 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
                  "^": opXor, "==": opEq, "!=": opNe, "<": opLt, "<=": opLe, ">": opGt,
                  ">=": opGe}.toTable
   if op notin table: unsupported(n, "the operator `" & op & "`")
+  if isUserTy(a.ty) or isUserTy(b.ty):
+    let r = userOp(c, n, op, a, b)
+    if not r.isNil: return r
+    if op == "!=":                           # `a != b` is `!(a == b)` when only `==` is defined
+      let eq = userOp(c, n, "==", a, b)
+      if not eq.isNil: return unary(uoNot, tBool, eq, l)
+  if a.ty.kind == tyArray or b.ty.kind == tyArray:
+    let r = arrayOp(c, n, op, a, b)
+    if not r.isNil: return r
   let o = table[op]
   let isShift = o in {opShl, opShr}
   var a = a
@@ -687,7 +705,9 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
     b = coerce(b, nullableOf(b.ty, true))
   if not isShift and not (a.ty == b.ty):
     bad(n, "mismatched types for `" & op & "`: " & a.ty.name & " and " & b.ty.name,
-        (if a.ty.isNumeric and b.ty.isNumeric: "texel does no implicit conversions; use `as`" else: ""))
+        (if a.ty.isNumeric and b.ty.isNumeric: "texel does no implicit conversions; use `as`"
+         elif isUserTy(a.ty) or isUserTy(b.ty): "define it with `fn " & op & "(a: " & a.ty.name & ", b: " & b.ty.name & "): ...`"
+         else: ""))
   let t = a.ty
   if t.kind == tyStr:
     case o
@@ -706,7 +726,8 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   else: discard
   if not okTypes:
     bad(n, "the operator `" & op & "` cannot be applied to " & t.name &
-           (if isShift: " and " & b.ty.name else: ""))
+           (if isShift: " and " & b.ty.name else: ""),
+        (if isUserTy(t): "define it with `fn " & op & "(a: " & a.ty.name & ", b: " & b.ty.name & "): ...`" else: ""))
   binary(o, (if o in {opEq, opNe, opLt, opLe, opGt, opGe}: tBool else: t), a, b, l)
 
 proc logical(c: Ctx, n: Node): IExpr =
@@ -895,7 +916,8 @@ proc isMap(t: Ty): bool = t.kind == tyClass and not t.nullable and t.gname == "M
 proc parkName(c: Ctx, e: IExpr, lo, hi: int): Node =
   ## A name for a lowered value, so synthesized syntax can mention it: the variable itself, or a
   ## temporary that lives to the end of the scope.
-  if e.kind == ieVar: return newNode(nkName, lo, hi, e.sval)
+  var known: VarInfo
+  if e.kind == ieVar and lookup(c, e.sval, known): return newNode(nkName, lo, hi, e.sval)   # (a compiler temporary has no scope entry)
   let t = newTmpName(c)
   emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
   track(c, t, e.ty)
@@ -904,6 +926,74 @@ proc parkName(c: Ctx, e: IExpr, lo, hi: int): Node =
 
 proc methodNode(obj: Node, meth: string, args: seq[Node], at: Node): Node =
   newNode(nkCall, at.lo, at.hi, "", @[newNode(nkField, at.lo, at.hi, meth, @[obj])] & args)
+
+proc setSpan(n: Node, lo, hi: int) =
+  n.lo = lo
+  n.hi = hi
+  for k in n.kids: setSpan(k, lo, hi)
+
+proc synth(src: string, at: Node): Node =
+  ## A small piece of syntax written as text, with the position of `at` (for error messages).
+  let m = parseModule(src & "\n")
+  result = m.kids[0]
+  setSpan(result, at.lo, at.hi)
+
+proc arrayOp(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
+  ## Odin-style array arithmetic: `[1, 2] + [3, 4]` is `[4, 6]` (same length, or it aborts), `xs * 2` and
+  ## `2 * xs` apply the operator to every element, `==` compares lengths and elements. All of it is the
+  ## prelude's `zip_with`, `map` and `array_eq` with a lambda written here.
+  const elementwise = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "+%", "-%", "*%"]
+  let na = parkName(c, a, n.lo, n.hi)
+  let nb = parkName(c, b, n.lo, n.hi)
+  let both = a.ty.kind == tyArray and b.ty.kind == tyArray
+  if op in ["==", "!="]:
+    if not (both and a.ty == b.ty): return nil
+    let eq = exprRaw(c, newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "array_eq"), na, nb]))
+    return (if op == "==": eq else: unary(uoNot, tBool, eq, locOf(c, n)))
+  if op notin elementwise: return nil
+  var call: Node
+  if both:
+    if not (a.ty == b.ty): return nil
+    call = newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "zip_with"), na, nb, synth("fn(x, y) x " & op & " y", n)])
+  elif a.ty.kind == tyArray and b.ty == a.ty.elem:
+    call = newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "map"), na, synth("fn(x) x " & op & " " & nb.text, n)])
+  elif b.ty.kind == tyArray and a.ty == b.ty.elem:
+    call = newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "map"), nb, synth("fn(x) " & na.text & " " & op & " x", n)])
+  else: return nil
+  result = exprRaw(c, call)
+
+proc spreadArray(c: Ctx, n: Node, hint: Ty): IExpr =
+  ## `[a, ...xs, b]`: a new array holding a, then every element of xs, then b.
+  let l = locOf(c, n)
+  var want: Ty = nil
+  if hint != nil and hint.kind == tyArray: want = hint.elem
+  var pieces: seq[tuple[spread: bool, name: Node]]
+  for i, k in n.kids:
+    if isSpread(k):
+      let e = expr(c, k.kids[0], (if want.isNil: nil else: Ty(kind: tyArray, elem: want)))
+      if e.ty.kind != tyArray: bad(k, "`...` needs an array here, found " & e.ty.name)
+      if want.isNil: want = e.ty.elem
+      elif not (want == e.ty.elem): mismatch(k, "the spread array's elements", want, e.ty.elem)
+      pieces.add (true, parkName(c, e, k.lo, k.hi))
+    else:
+      let v0 = expr(c, k, want)
+      if want.isNil: want = v0.ty
+      if v0.ty.kind == tyVoid: bad(k, "this expression has no value")
+      let v = coerce(v0, want)
+      if v.isNil: mismatch(k, "array element " & $(i + 1), want, v0.ty)
+      pieces.add (false, parkName(c, v, k.lo, k.hi))
+  if want.isNil: bad(n, "an empty array needs a type", "write `let a: array[int] = []`")
+  let arrTy = Ty(kind: tyArray, elem: want)
+  let t = newTmpName(c)
+  emit(c, stmt(isVar, l, name = t, ty = arrTy, a = IExpr(kind: ieArrayLit, ty: arrTy, loc: l, owned: true)))
+  track(c, t, arrTy)
+  c.scopes[^1][t] = VarInfo(ty: arrTy, mut: false)
+  let res = newNode(nkName, n.lo, n.hi, t)
+  for p in pieces:
+    let call = (if p.spread: newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, "extend"), res, p.name])
+                else: methodNode(res, "push", @[p.name], n))
+    emit(c, stmt(isExpr, l, a = exprRaw(c, call)))
+  exprRaw(c, res)
 
 proc indexExpr(c: Ctx, n: Node, pre: IExpr = nil): IExpr =
   let l = locOf(c, n)
@@ -937,6 +1027,9 @@ proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     if k.kind == nkInt: return intLiteral(c, k, hint, true, n)
     if k.kind == nkFloat: return floatLiteral(c, k, hint, true, n)
     let e = expr(c, k, hint)
+    if isUserTy(e.ty):
+      let r = userOp(c, n, "-", e)
+      if not r.isNil: return r
     if not e.ty.isNumeric: bad(n, "cannot negate a " & e.ty.name)
     unary(uoNeg, e.ty, e, l)
   of "+":
@@ -944,8 +1037,13 @@ proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     if not e.ty.isNumeric: bad(n, "unary `+` needs a number")
     e
   of "!": unary(uoNot, tBool, cond(c, k), l)
+  of "...": bad(n, "`...` spreads an array inside an array literal, or a struct inside a struct literal",
+                  "e.g. `[0, ...xs, 9]` or `Point(...p, x: 5)`; a call cannot take a spread because arrays have no fixed length")
   of "~":
     let e = expr(c, k, hint)
+    if isUserTy(e.ty):
+      let r = userOp(c, n, "~", e)
+      if not r.isNil: return r
     if not e.ty.isInt: bad(n, "`~` needs an integer, found " & e.ty.name)
     unary(uoBitNot, e.ty, e, l)
   of "&":
@@ -1111,8 +1209,16 @@ proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   var vals: seq[IExpr]          # in source order, defaults last
   var idx: seq[int]             # field index of each entry of vals
   var seen = newSeq[bool](fieldList(st).len)
+  var base: Node = nil          # `Point(...p, x: 1)`: the fields not named come from p
   for i in 1 ..< n.kids.len:
     let a = n.kids[i]
+    if isSpread(a):
+      if i != 1: bad(a, "`...` goes first: later fields override what it copies")
+      if st.kind != tyStruct or st.cname.len > 0: bad(a, "`...` copies the fields of a struct written in texel")
+      let b = expr(c, a.kids[0], st)
+      if not (b.ty == st): mismatch(a.kids[0], "the struct to spread", st, b.ty)
+      base = parkName(c, b, a.lo, a.hi)
+      continue
     if a.kind != nkNamedArg:
       bad(a, "struct fields are written `name: value`", "e.g. " & st.sname & "(" &
           (if st.fields.len > 0: st.fields[0].name else: "x") & ": ...)")
@@ -1131,6 +1237,11 @@ proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   for f, fl in fieldList(st):
     if seen[f]: continue
     if st.cname.len > 0: continue          # a C struct: fields left out are zero, as in C
+    if base != nil:
+      let from0 = ownedExpr(c, newNode(nkField, n.lo, n.hi, fl.name, @[base]), fl.ty)
+      vals.add from0
+      idx.add f
+      continue
     let d = c.defaults[st.sname][f]
     if d.isNil: bad(n, "missing field `" & fl.name & "` of " & st.sname)
     let v0 = ownedExpr(c, d, fl.ty)
@@ -1781,6 +1892,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       IExpr(kind: ieFnRef, ty: ft, sval: n.text, loc: l)
     else: bad(n, "unknown name `" & n.text & "`")
   of nkArray:
+    if n.kids.anyIt(isSpread(it)): return spreadArray(c, n, hint)
     var want: Ty = nil
     if hint != nil and hint.kind == tyArray: want = hint.elem
     var vals: seq[IExpr]
@@ -1813,7 +1925,11 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       let (eS, eV, eI) = valueOf(c, n.kids[2], hint)
       setMoves(c, m1 & moveSnap(c))
       finishSelect(c, n, cnd, tS, tV, tI, eS, eV, eI)
-  of nkCall: callExpr(c, n, hint)
+  of nkCall:
+    for k in n.kids[1 .. ^1]:
+      if isSpread(k) and not (n.kids[0].kind == nkName and n.kids[0].text in c.structs):
+        bad(k, "a call cannot take a spread", "arrays have no fixed length, so they cannot become a fixed list of arguments; `...` works in array and struct literals")
+    callExpr(c, n, hint)
   of nkBlock: blockValue(c, n, hint)
   of nkNull:
     if hint != nil and hint.kind == tyClass and not hint.nullable:
@@ -2407,6 +2523,45 @@ proc mangleTy(t: Ty): string =
 
 const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg"]
 
+const opWords = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "&": "and", "|": "or", "^": "xor",
+                 "<<": "shl", ">>": "shr", "==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge",
+                 "~": "not"}.toTable
+
+proc registerOperator(c: Ctx, n: Node) =
+  ## `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand
+  ## types, so several can coexist; `binPair` and `unaryExpr` look them up in `c.ops`.
+  let op = n.text
+  let ps = n.kids[0].kids
+  if n.tparams.len > 0: unsupported(n, "generic operator functions")
+  if ps.len notin {1, 2}: bad(n, "an operator takes one or two parameters, found " & $ps.len)
+  if ps.len == 1 and op notin ["-", "~"]: bad(n, "`" & op & "` is a binary operator: it needs two parameters")
+  if ps.len == 2 and op == "~": bad(n, "`~` is a unary operator: it takes one parameter")
+  var tys: seq[Ty]
+  for p in ps:
+    if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
+    if p.text == "self": bad(p, "operators are written as functions outside the type", "fn " & op & "(a: Vec2, b: Vec2): Vec2")
+    tys.add typeOf(c, p.kids[0])
+  if not tys.anyIt(isUserTy(it)):
+    bad(n, "an operator needs at least one operand of your own type (a struct, class or enum)",
+        "texel does not let programs change what `" & op & "` means for numbers or strings")
+  let ret = (if n.kids[1].kind == nkEmpty: tVoid else: typeOf(c, n.kids[1]))
+  if op in ["==", "!=", "<", "<=", ">", ">="] and ret.kind != tyBool:
+    bad(n.kids[1], "the operator `" & op & "` must return bool, not " & ret.name)
+  var key = "op_" & opWords[op] & (if tys.len == 1: "1" else: "")
+  for t in tys: key.add "__" & mangleTy(t)
+  for o in c.ops.getOrDefault(op):
+    if o.params == tys: bad(n, "the operator `" & op & "` for " & tys.mapIt(it.name).join(" and ") & " is defined twice")
+  c.ops.mgetOrPut(op, @[]).add OpFn(key: key, params: tys, ret: ret)
+  registerFn(c, n, key, nil)
+
+proc userOp(c: Ctx, n: Node, op: string, a: IExpr, b: IExpr = nil): IExpr =
+  ## `a <op> b` (or `<op> a` when b is nil) through a user-defined operator, or nil if there is none.
+  for o in c.ops.getOrDefault(op):
+    if o.params.len == (if b.isNil: 1 else: 2) and o.params[0] == a.ty and (b.isNil or o.params[1] == b.ty):
+      let args = (if b.isNil: @[parkName(c, a, n.lo, n.hi)] else: @[parkName(c, a, n.lo, n.hi), parkName(c, b, n.lo, n.hi)])
+      return exprRaw(c, newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, o.key)] & args))
+  nil
+
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.
   reserved(n, n.text)
@@ -2791,7 +2946,8 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
     of nkFn:
       if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")
       if n.text in c.structs or n.text in c.generics: bad(n, "`" & n.text & "` is already a type")
-      if n.tparams.len == 0: registerFn(c, n, n.text, nil)
+      if n.text.len > 0 and not (n.text[0].isAlphaAscii or n.text[0] == '_'): registerOperator(c, n)
+      elif n.tparams.len == 0: registerFn(c, n, n.text, nil)
     of nkStruct, nkClass, nkInterface:
       if n.tparams.len == 0:
         for m in n.kids[1 .. ^1]:

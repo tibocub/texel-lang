@@ -1,0 +1,9 @@
+# expect-error: is defined twice
+struct P
+  x: int = 0
+
+fn +(a: P, b: P): P = a
+fn +(a: P, b: P): P = b
+
+fn main()
+  print("x")

@@ -1,0 +1,5 @@
+# expect-error: at least one operand of your own type
+fn +(a: int, b: int): int = a - b
+
+fn main()
+  print("#{1 + 2}")

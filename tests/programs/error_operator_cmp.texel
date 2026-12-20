@@ -1,0 +1,8 @@
+# expect-error: must return bool
+struct P
+  x: int = 0
+
+fn <(a: P, b: P): int = 1
+
+fn main()
+  print("x")

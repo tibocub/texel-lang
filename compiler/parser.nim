@@ -434,7 +434,7 @@ proc parseUnary(p: var Parser): Node =
   let t = p.tk
   if t.kind == tkOp:
     case t.text
-    of "!", "~", "-", "+", "*", "&":
+    of "!", "~", "-", "+", "*", "&", "...":      # `...xs` spreads inside an array or struct literal
       discard next(p)
       let operand = parseUnary(p)
       return mk(p, nkUnary, t.lo, t.text, @[operand])
@@ -545,7 +545,10 @@ proc parseTypeParams(p: var Parser): seq[string] =
 proc parseFnDecl(p: var Parser, bare = false): Node =
   ## `bare`: an interface method, which may have no body
   let kw = next(p)
-  let name = expectIdent(p, "a function name")
+  # `fn +(a: Vec2, b: Vec2): Vec2` defines an operator for your own types
+  let name = (if p.tk.kind == tkOp and p.tk.text in ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "~"] and
+                 peek(p).isOp("("): next(p)
+              else: expectIdent(p, "a function name"))
   let tps = parseTypeParams(p)
   let params = parseParams(p)
   var ret = empty(prevHi(p))
@@ -706,7 +709,7 @@ proc parseStmt(p: var Parser): Node =
     case t.text
     of "let", "var", "const": return parseLet(p)
     of "fn":
-      if peek(p).kind == tkIdent: return parseFnDecl(p)
+      if peek(p).kind == tkIdent or (peek(p).kind == tkOp and not peek(p).isOp("(")): return parseFnDecl(p)   # `fn +(a, b)` is an operator
     of "struct", "class", "interface": return parseTypeDecl(p)
     of "enum": return parseEnumDecl(p)
     of "macro":

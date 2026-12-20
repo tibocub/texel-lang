@@ -1,0 +1,8 @@
+# expect-error: define it with `fn +(a: P, b: P)
+struct P
+  x: int = 0
+
+fn main()
+  let a = P()
+  let b = P()
+  let c = a + b

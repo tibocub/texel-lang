@@ -1,0 +1,6 @@
+# expect-error: a call cannot take a spread
+fn f(a: int, b: int): int = a + b
+
+fn main()
+  let xs: array[int] = [1, 2]
+  print("#{f(...xs)}")

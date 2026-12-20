@@ -1,0 +1,60 @@
+# expect: (4.0, 6.0)
+# expect: (-2.0, -2.0)
+# expect: (2.0, 4.0)
+# expect: (6.0, 8.0)
+# expect: (-1.0, -2.0)
+# expect: true false true
+# expect: (5.0, 7.0)
+# expect: 11
+# expect: 11
+# expect: red+blue=purple
+# Operators for your own types are plain functions named by the operator. They are overloaded by operand types,
+# at least one operand must be your own type, and nothing else about `+`, `==`... changes.
+struct Vec2
+  x: double = 0.0
+  y: double = 0.0
+
+fn show(v: Vec2): str = "(#{v.x:.1}, #{v.y:.1})"
+
+fn +(a: Vec2, b: Vec2): Vec2 = Vec2(x: a.x + b.x, y: a.y + b.y)
+fn -(a: Vec2, b: Vec2): Vec2 = Vec2(x: a.x - b.x, y: a.y - b.y)
+fn -(a: Vec2): Vec2 = Vec2(x: -a.x, y: -a.y)
+fn *(a: Vec2, k: double): Vec2 = Vec2(x: a.x * k, y: a.y * k)
+fn *(k: double, a: Vec2): Vec2 = a * k
+fn *(a: Vec2, b: Vec2): double = a.x * b.x + a.y * b.y
+fn ==(a: Vec2, b: Vec2): bool = a.x == b.x && a.y == b.y
+fn <(a: Vec2, b: Vec2): bool = a.x < b.x
+
+enum Color
+  Red
+  Blue
+  Purple
+
+fn +(a: Color, b: Color): Color = Color.Purple
+
+class Counter
+  n: int = 0
+
+fn +(c: Counter, k: int): int = c.n + k
+
+fn main()
+  let a = Vec2(x: 1.0, y: 2.0)
+  let b = Vec2(x: 3.0, y: 4.0)
+  print(show(a + b))
+  print(show(a - b))
+  print(show(a * 2.0))
+  print(show(2.0 * b))
+  print(show(-a))
+  print("#{a == a} #{a == b} #{a != b}")
+  var c = a
+  c = c + b
+  c += Vec2(x: 1.0, y: 1.0)
+  print(show(c))
+  print("#{a * b}")
+  let k = Counter.new()
+  k.n = 5
+  print("#{k + 6}")
+  let col = Color.Red + Color.Blue
+  match col
+    | Purple => print("red+blue=purple")
+    | _ => print("other")
