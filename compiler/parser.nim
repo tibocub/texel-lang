@@ -55,7 +55,7 @@ proc parseBlock(p: var Parser): Node
 # ---------------------------------------------------------------- operators
 
 const infixOnly = ["|>", ".", "->", "&&", "||", "??", "?:", "==", "!=", "<=", ">=", "<",
-                   ">", "<<", ">>", "/", "%", "^", "|", "..", "..=", "+%", "-%", "*%"]
+                   ">", "<<", ">>", "/", "%", "^", "|", "..", "..=", "+%", "-%", "*%", "+|", "-|", "*|"]
 
 proc continues(p: Parser, t: Token): bool =
   ## May operator token `t` continue the expression being parsed? Inside brackets
@@ -83,8 +83,8 @@ proc binInfo(t: Token): tuple[prec: int, rassoc: bool] =
   of "==", "!=": (80, false)
   of "<", "<=", ">", ">=": (90, false)
   of "<<", ">>": (100, false)
-  of "+", "-", "+%", "-%": (110, false)
-  of "*", "/", "%", "*%": (120, false)
+  of "+", "-", "+%", "-%", "+|", "-|": (110, false)
+  of "*", "/", "%", "*%", "*|": (120, false)
   else: (-1, false)
 
 type OpClass = enum ocNone, ocLogic, ocCmp, ocBit, ocShift, ocArith, ocCoalesce
@@ -95,7 +95,7 @@ proc opClass(op: string): OpClass =
   of "==", "!=", "<", "<=", ">", ">=": ocCmp
   of "&", "|", "^": ocBit
   of "<<", ">>": ocShift
-  of "+", "-", "*", "/", "%", "+%", "-%", "*%": ocArith
+  of "+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "*|": ocArith
   of "??": ocCoalesce
   else: ocNone
 
@@ -692,7 +692,7 @@ proc parseExprStmt(p: var Parser): Node =
   else:
     e = parseExpr(p)
   if p.tk.kind == tkOp and not p.tk.firstOnLine and
-     p.tk.text in ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>="]:
+     p.tk.text in ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]:
     let op = next(p)
     let rhs = parseExpr(p)
     e = mk(p, nkAssign, e.lo, op.text, @[e, rhs])

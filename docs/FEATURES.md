@@ -32,7 +32,9 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
   `str`, struct or array is not a condition.
 - `+ - *` on **signed** types abort on overflow; `/ %` by zero, bad shifts and float-to-int overflow
   abort too. In C these are undefined behaviour. Unsigned arithmetic wraps, as in C. `+% -% *%` wrap
-  on purpose (also for signed types, where C cannot). C23's `ckd_add` etc. are the checked forms.
+  on purpose (also for signed types, where C cannot). `+| -| *|` **saturate**: the result stops at the type's
+  minimum or maximum (`200u8 +| 100u8` is 255, `-100i8 -| 100i8` is -128), as in Zig. All six have compound forms
+  (`x +|= 1`, `x +%= 1`). C23's `ckd_add` etc. are the checked forms.
 - No implicit conversions between numeric types: write `x as int64_t`.
 - Mixing `& | ^ << >>` with comparisons or `&&` with `||` needs parentheses (C's precedence is kept
   but the ambiguous mixes are errors).

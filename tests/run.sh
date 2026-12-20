@@ -12,6 +12,7 @@ tests/layering.sh
 tests/export.sh
 tests/repl.sh
 python3 tests/fuzz_arith.py 8 1
+python3 tests/sat_reference.py
 tests/build_script.sh
 # every file in std/ must be listed in the compiler, or `import std/x` cannot find it
 for f in std/*.texel; do grep -q "\"$(basename $f .texel)\"" compiler/modules.nim || { echo "std/$(basename $f) is not listed in compiler/modules.nim"; exit 1; }; done

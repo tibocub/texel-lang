@@ -216,6 +216,9 @@ proc arith(e: IExpr): string =
       let u = "uint" & $t.bits & "_t"
       "((" & ct & ")((" & u & ")" & a & " " & sym & " (" & u & ")" & b & "))"
     else: "((" & ct & ")(" & a & " " & sym & " " & b & "))"
+  of opSAdd: viaFn("sadd")
+  of opSSub: viaFn("ssub")
+  of opSMul: viaFn("smul")
   of opAnd, opOr, opXor:
     let sym = case e.op
       of opAnd: "&"

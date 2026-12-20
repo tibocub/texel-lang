@@ -682,7 +682,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   ## Type-check `a <op> b` for already lowered operands and build the IR node.
   let l = locOf(c, n)
   const table = {"+": opAdd, "-": opSub, "*": opMul, "/": opDiv, "%": opMod, "+%": opWAdd,
-                 "-%": opWSub, "*%": opWMul, "<<": opShl, ">>": opShr, "&": opAnd, "|": opOr,
+                 "-%": opWSub, "*%": opWMul, "+|": opSAdd, "-|": opSSub, "*|": opSMul, "<<": opShl, ">>": opShr, "&": opAnd, "|": opOr,
                  "^": opXor, "==": opEq, "!=": opNe, "<": opLt, "<=": opLe, ">": opGt,
                  ">=": opGe}.toTable
   if op notin table: unsupported(n, "the operator `" & op & "`")
@@ -719,7 +719,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   var okTypes = false
   case o
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
-  of opMod, opWAdd, opWSub, opWMul, opAnd, opOr, opXor: okTypes = t.isInt
+  of opMod, opWAdd, opWSub, opWMul, opSAdd, opSSub, opSMul, opAnd, opOr, opXor: okTypes = t.isInt
   of opShl, opShr: okTypes = t.isInt and b.ty.isInt
   of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn or t.kind == tyClass or isPlainEnum(t)
   of opLt, opLe, opGt, opGe: okTypes = t.isNumeric
@@ -942,7 +942,7 @@ proc arrayOp(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   ## Odin-style array arithmetic: `[1, 2] + [3, 4]` is `[4, 6]` (same length, or it aborts), `xs * 2` and
   ## `2 * xs` apply the operator to every element, `==` compares lengths and elements. All of it is the
   ## prelude's `zip_with`, `map` and `array_eq` with a lambda written here.
-  const elementwise = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "+%", "-%", "*%"]
+  const elementwise = ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "+%", "-%", "*%", "+|", "-|", "*|"]
   let na = parkName(c, a, n.lo, n.hi)
   let nb = parkName(c, b, n.lo, n.hi)
   let both = a.ty.kind == tyArray and b.ty.kind == tyArray

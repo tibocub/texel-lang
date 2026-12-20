@@ -313,6 +313,40 @@ proc f2i(x: float64, t: Ty, l: Loc): int64 =
 
 proc ovf(l: Loc) {.noreturn.} = panic("integer overflow", l)
 
+proc satInt(op: Op, a, b: int64, t: Ty): int64 =
+  ## `+|` `-|` `*|`: the result stops at the type's minimum or maximum (rt.h `tx_sadd_*` and friends)
+  if t.signed:
+    if t.bits < 64:
+      let r = (case op
+               of opSAdd: a + b
+               of opSSub: a - b
+               else: a * b)
+      return max(intMin(t), min(intMax(t), r))
+    case op
+    of opSAdd:
+      if b > 0 and a > high(int64) - b: return high(int64)
+      if b < 0 and a < low(int64) - b: return low(int64)
+      return a + b
+    of opSSub:
+      if b < 0 and a > high(int64) + b: return high(int64)
+      if b > 0 and a < low(int64) + b: return low(int64)
+      return a - b
+    else:
+      var ov: bool
+      if a > 0: ov = (if b > 0: a > high(int64) div b else: b < low(int64) div a)
+      else: ov = (if b > 0: a < low(int64) div b else: (a != 0 and b < high(int64) div a))
+      if ov: return (if (a < 0) != (b < 0): low(int64) else: high(int64))
+      return a * b
+  let ua = cast[uint64](a)
+  let ub = cast[uint64](b)
+  let mx = (if t.bits >= 64: high(uint64) else: (1'u64 shl t.bits) - 1)
+  case op
+  of opSAdd:
+    let r = ua + ub
+    cast[int64]((if r < ua or r > mx: mx else: r))
+  of opSSub: cast[int64]((if ua < ub: 0'u64 else: ua - ub))
+  else: cast[int64]((if ua != 0 and ub > mx div ua: mx else: ua * ub))
+
 proc arithInt(op: Op, a, b: int64, t: Ty, l: Loc): int64 =
   ## integer + - * / % and the shifts, with the checks of rt.h
   if t.signed:
@@ -610,6 +644,7 @@ proc evalBin(f: Frame, e: IExpr): Val =
   of opWAdd: vi(wrapInt(a.i +% b.i, t))
   of opWSub: vi(wrapInt(a.i -% b.i, t))
   of opWMul: vi(wrapInt(a.i *% b.i, t))
+  of opSAdd, opSSub, opSMul: vi(satInt(e.op, a.i, b.i, t))
   of opAnd: vi(wrapInt(a.i and b.i, t))
   of opOr: vi(wrapInt(a.i or b.i, t))
   of opXor: vi(wrapInt(a.i xor b.i, t))

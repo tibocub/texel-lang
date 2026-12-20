@@ -10,7 +10,7 @@
 ##       - integer types have exactly the stated width; `+ - * / %` on SIGNED types
 ##         abort on overflow, and every integer division/modulo aborts on a zero
 ##         divisor; on UNSIGNED types `+ - *` wrap (as in C).
-##       - `opWAdd opWSub opWMul` always wrap (two's complement).
+##       - `opWAdd opWSub opWMul` always wrap (two's complement); `opSAdd opSSub opSMul` clamp to the type's range.
 ##       - shifts abort if the count is negative or >= the width; a signed `<<`
 ##         aborts if the value is negative or the result does not fit; a signed `>>`
 ##         is arithmetic; the count may be any integer type.
@@ -92,6 +92,7 @@ type
   Op* = enum
     opAdd, opSub, opMul, opDiv, opMod,
     opWAdd, opWSub, opWMul,
+    opSAdd, opSSub, opSMul,       ## saturating: the result stops at the type's minimum or maximum
     opShl, opShr, opAnd, opOr, opXor,
     opEq, opNe, opLt, opLe, opGt, opGe,
     opLAnd, opLOr

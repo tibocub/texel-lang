@@ -151,6 +151,38 @@ TX_UNSIGNED(u16, uint16_t, 16)
 TX_UNSIGNED(u32, uint32_t, 32)
 TX_UNSIGNED(u64, uint64_t, 64)
 
+/* ---- saturating + - * (`+|` `-|` `*|`): the result stops at the type's minimum or maximum ---- */
+#define TX_SAT_SIGNED(N, T, MIN, MAX)                                                   \
+  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a + (int64_t)b; return r < (MIN) ? (T)(MIN) : r > (MAX) ? (T)(MAX) : (T)r; } \
+  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a - (int64_t)b; return r < (MIN) ? (T)(MIN) : r > (MAX) ? (T)(MAX) : (T)r; } \
+  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a * (int64_t)b; return r < (MIN) ? (T)(MIN) : r > (MAX) ? (T)(MAX) : (T)r; }
+#define TX_SAT_UNSIGNED(N, T, MAX)                                                      \
+  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { uint64_t r = (uint64_t)a + (uint64_t)b; return (r < (uint64_t)a || r > (MAX)) ? (T)(MAX) : (T)r; } \
+  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { return a < b ? (T)0 : (T)(a - b); } \
+  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { return (a != 0 && (uint64_t)b > (uint64_t)(MAX) / (uint64_t)a) ? (T)(MAX) : (T)((uint64_t)a * (uint64_t)b); }
+#define TX_UNUSED_LOC const char *loc_unused
+TX_SAT_SIGNED(i8, int8_t, INT8_MIN, INT8_MAX)
+TX_SAT_SIGNED(i16, int16_t, INT16_MIN, INT16_MAX)
+TX_SAT_SIGNED(i32, int32_t, INT32_MIN, INT32_MAX)
+TX_SAT_UNSIGNED(u8, uint8_t, UINT8_MAX)
+TX_SAT_UNSIGNED(u16, uint16_t, UINT16_MAX)
+TX_SAT_UNSIGNED(u32, uint32_t, UINT32_MAX)
+TX_SAT_UNSIGNED(u64, uint64_t, UINT64_MAX)
+static inline int64_t tx_sadd_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {
+  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;
+  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;
+  return a + b; }
+static inline int64_t tx_ssub_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {
+  if (b < 0 && a > INT64_MAX + b) return INT64_MAX;
+  if (b > 0 && a < INT64_MIN + b) return INT64_MIN;
+  return a - b; }
+static inline int64_t tx_smul_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {
+  int ov;
+  if (a > 0) ov = b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a;
+  else ov = b > 0 ? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a);
+  if (ov) return ((a < 0) != (b < 0)) ? INT64_MIN : INT64_MAX;
+  return a * b; }
+
 /* ---- float -> integer: abort on NaN or when the truncated value does not fit ---- */
 #define TX_F2I_SMALL(N, T, MIN, MAX)                                                    \
   static inline T tx_f2i_##N(double x, const char *loc) {                               \
