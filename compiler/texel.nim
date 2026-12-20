@@ -12,7 +12,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils]
-import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl
+import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi
 
 const rtHeader = staticRead("../runtime/rt.h")
 
@@ -252,6 +252,7 @@ when isMainModule:
     elif not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
     if o.interp:
       if cmd != "run": die("error: --interp is for `run`")
+      loadLibs(o.libs, o.libDirs)
       quit runMain(prog, @[path] & scriptArgs, leakcheck = "TX_LEAKCHECK" in o.defines).code
     let c = emitC(prog, not o.noLine, o.lib)
     let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"

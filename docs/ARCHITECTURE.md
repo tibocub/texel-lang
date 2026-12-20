@@ -76,11 +76,22 @@ Four rules keep the two backends from drifting apart:
 4. **The C runtime is the specification.** Behaviour is decided in `runtime/rt.h` and `docs/DESIGN.md`; when the
    two disagree the interpreter is changed, not the other way round.
 
-What the interpreter cannot do yet (it says so, and the test runner skips those programs for it):
-- call C: only a built-in table of libm functions (`sqrt`, `pow`, `sin`, ...) exists, which is what `std/math`
-  needs; everything else (`import c` of other headers, `c_str`, sqlite, build scripts' `system`) needs libffi;
-- reinterpret memory as another type (`Arena`, casting `uint8_t*` to `T*`), because its memory is typed cells, not bytes;
-- `fnptr` passed to C, for the same reason.
+C calls in the interpreter (`compiler/ffi.nim` binds libffi and `dlopen`; `interp.nim` does the marshalling):
+- `-l NAME` / `-L DIR` load libraries (`libNAME.so`, also versioned names) and the process's own symbols (libc, libm) are
+  always visible. A function with no symbol (a macro, or `static inline` in a header) says so: only the compiled
+  program, which includes the header, can use it.
+- Interpreter memory is typed cells, not bytes. A pointer to it is **copied into a C buffer for the length of one call and
+  copied back afterwards** (so `qsort` sorts the array, an out-parameter such as `&db` receives C's pointer). The element type
+  comes from the pointer's type (`Ty.origin` remembers it through a conversion to `void*`). Consequences: a pointer
+  to a plain variable or field lends only that one value; C must not keep such a pointer after the call returns.
+- Pointers that come from C stay raw addresses: they can be passed back, compared with `NULL`, and read or written one element
+  at a time (`p[i]`, `*p`). Writing a *field* through a raw struct pointer is refused (a clear error), not lost.
+- `fnptr` / lambdas passed to C become libffi closures that call into the interpreter (a texel abort inside one unwinds through
+  C's frames, which works but is not clean C).
+- `c"..."` and `s.c_str()` are NUL-terminated copies kept for the whole run. C variables (`stdout`) are read from their symbol.
+- Struct arguments and results, variadic calls (`printf`) and 8..64-bit integers, floats, bools and plain enums are handled.
+- Still unsupported: reinterpreting interpreter memory as another type (`Arena`, casting `uint8_t*` to `T*`).
+
 Other differences: it allows 5000 nested calls and then reports "stack overflow" (compiled code simply crashes
 at some larger depth), and the leak check counts objects, arrays and closures but not strings (compiled code counts strings too).
 

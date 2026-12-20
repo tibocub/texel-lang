@@ -87,7 +87,7 @@ a closure through it; there is no helper for that yet.
 - `texel repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
   interpreter. For history and line editing: `rlwrap texel repl`.
 - `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
-  compiled program (`texel same FILE` checks it); it cannot yet call C beyond `std/math` (see ARCHITECTURE.md).
+  compiled program (`texel same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 
 ## Building
 

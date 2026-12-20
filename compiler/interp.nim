@@ -11,10 +11,17 @@
 ## references see the same object die, and the leak check counts the same things. A pointer is a
 ## cell and an offset (the address of a local, a field, an element, or of memory from `alloc`).
 ##
-## Not supported (clear error when reached): calling C (`import c`), c-strings, and pointer casts
-## that reinterpret memory as another type (`Arena`). Both are listed in docs/ARCHITECTURE.md.
+## C calls go through libffi (`ffi.nim`). Memory the interpreter owns is typed cells, not bytes, so a
+## pointer to it is copied into a real C buffer for the length of one call and copied back afterwards
+## (`pinPtr`/`unpin`); a pointer that comes from C is kept as a raw address (`Val.raw`), which the
+## program can pass back to C, compare, and read or write one element at a time. Callbacks (`fnptr`
+## passed to C) become libffi closures that call back into the interpreter.
+##
+## Not supported (clear error when reached): pointer casts that reinterpret interpreter memory as
+## another type (`Arena`), writing a struct field through a raw C pointer, C memory that C keeps and
+## reads later from a pointer to interpreter memory. Listed in docs/ARCHITECTURE.md.
 import std/[tables, strutils, os, math]
-import ir
+import ir, ffi
 
 type
   TxPanic* = object of CatchableError
@@ -24,6 +31,10 @@ type
   VK = enum vkInt, vkFloat, vkStr, vkObj, vkArr, vkClo, vkAgg, vkPtr, vkFn
   Cells = ref object
     d: seq[Val]
+    homog: bool                   ## all elements have one type (from `alloc` or an array): C may see more than one
+    ro: bool                      ## a snapshot of C memory taken for a field access: writing it would be lost
+    rawAddr: uint                 ## a one-element snapshot of the C object at this address, written through on store
+    rawTy: Ty
   Obj = ref object
     rc, weak: int
     cls: Ty                       ## the plain class
@@ -47,6 +58,7 @@ type
     of vkPtr:
       p: Cells
       off: int
+      raw: uint                   ## when p is nil: an address in C memory (0 is NULL)
     of vkFn: fn: string
 
   Frame = ref object
@@ -383,7 +395,7 @@ proc sameVal(a, b: Val): bool =
   of vkArr: a.a == b.a
   of vkClo: a.c == b.c
   of vkAgg: a.g == b.g
-  of vkPtr: a.p == b.p and a.off == b.off
+  of vkPtr: a.p == b.p and a.off == b.off and a.raw == b.raw
   of vkFn: a.fn == b.fn
 
 # ------------------------------------------------------------------ hashing (as rt.h)
@@ -447,6 +459,7 @@ proc alignOf(t: Ty): int =
 
 proc eval(f: Frame, e: IExpr): Val
 proc place(f: Frame, e: IExpr): tuple[c: Cells, i: int]
+proc rawPlace(a: uint, t: Ty, l: Loc): tuple[c: Cells, i: int]
 proc execBody(f: Frame, body: seq[IStmt]): Flow
 
 proc lookup(f: Frame, name: string): int =
@@ -481,13 +494,13 @@ proc place(f: Frame, e: IExpr): tuple[c: Cells, i: int] =
       (eval(f, b).g, structIndex(b.ty, e.sval))
   of ieDeref:
     let p = eval(f, e.args[0])
-    if p.p == nil: panic("invalid memory access (NULL pointer)", e.loc)
-    (p.p, p.off)
+    if p.p == nil: rawPlace(p.raw, e.ty, e.loc)
+    else: (p.p, p.off)
   of ieIndex:
     let p = eval(f, e.args[0])
     let n = eval(f, e.args[1]).i
-    if p.p == nil: panic("invalid memory access (NULL pointer)", e.loc)
-    (p.p, p.off + int(n))
+    if p.p == nil: rawPlace(p.raw + uint(n * int64(sizeOf(e.ty))), e.ty, e.loc)
+    else: (p.p, p.off + int(n))
   of ieArrAt:
     let a = eval(f, e.args[0])
     if a.a == nil: panic("null reference", e.loc)
@@ -504,8 +517,12 @@ proc load(pl: tuple[c: Cells, i: int], l: Loc): Val =
   if pl.i < 0 or pl.i >= pl.c.d.len: panic("invalid memory access", l)
   copyVal(pl.c.d[pl.i])
 
+proc writeRawSimple(a: uint, t: Ty, v: Val, l: Loc)
+
 proc store(pl: tuple[c: Cells, i: int], v: Val, l: Loc) =
   if pl.i < 0 or pl.i >= pl.c.d.len: panic("invalid memory access", l)
+  if pl.c.ro: unsupported("writing a field of a struct that lives in C memory", l)
+  if pl.c.rawTy != nil: writeRawSimple(pl.c.rawAddr, pl.c.rawTy, v, l)
   pl.c.d[pl.i] = v
 
 proc newObj(cls: Ty, vals: seq[Val]): Val =
@@ -514,7 +531,7 @@ proc newObj(cls: Ty, vals: seq[Val]): Val =
 
 proc newArr(vals: seq[Val]): Val =
   inc S.live
-  Val(k: vkArr, a: Arr(rc: 1, cells: Cells(d: vals)))
+  Val(k: vkArr, a: Arr(rc: 1, cells: Cells(d: vals, homog: true)))
 
 proc dispatch(e: IExpr, recv: Val): IFunc =
   ## The version of a method that the receiver's own class runs
@@ -598,6 +615,239 @@ proc evalBin(f: Frame, e: IExpr): Val =
   of opXor: vi(wrapInt(a.i xor b.i, t))
   of opEq, opNe, opLt, opLe, opGt, opGe, opLAnd, opLOr: vi(0)   # handled above
 
+
+# ------------------------------------------------------------------ C memory and calls (libffi)
+
+proc intSize(t: Ty): int = (if t.sizeT: 8 else: max(t.bits div 8, 1))
+
+proc fieldOff(t: Ty, idx: int): int =
+  ## Byte offset of field `idx` of a struct, with C's layout (the same rule as sizeOf).
+  var off = 0
+  for k, f in t.fields:
+    let a = alignOf(f.ty)
+    off = (off + a - 1) div a * a
+    if k == idx: return off
+    off += sizeOf(f.ty)
+  off
+
+proc at(mem: pointer, n: int): pointer = cast[pointer](cast[uint](mem) + uint(n))
+
+type Pinned = object
+  ## A buffer of C memory holding a copy of interpreter cells, for the length of one call.
+  cells: Cells
+  off, n: int
+  ty: Ty
+  mem: pointer
+
+var cstrCache: Table[string, uint]
+proc cstrOf(s: string): uint =
+  ## A NUL-terminated copy of `s` that stays valid for the whole run (one per distinct text).
+  if s in cstrCache: return cstrCache[s]
+  let m = alloc0(s.len + 1)
+  if s.len > 0: copyMem(m, unsafeAddr s[0], s.len)
+  cstrCache[s] = cast[uint](m)
+  cast[uint](m)
+
+proc rawPtr(a: uint): Val = Val(k: vkPtr, p: nil, off: 0, raw: a)
+
+proc readRaw(mem: pointer, t: Ty): Val
+proc writeRaw(mem: pointer, t: Ty, v: Val, pins: var seq[Pinned], l: Loc)
+proc callbackFor(name: string, t: Ty, l: Loc): pointer
+
+proc readInt(mem: pointer, size: int, signed: bool): int64 =
+  var u: uint64
+  copyMem(addr u, mem, size)
+  if signed and size < 8:
+    let sh = 64 - size * 8
+    cast[int64](u shl sh) shr sh
+  else: cast[int64](u)
+
+proc readRaw(mem: pointer, t: Ty): Val =
+  case t.kind
+  of tyInt: vi(readInt(mem, intSize(t), t.signed))
+  of tyBool: vi(if cast[ptr uint8](mem)[] != 0: 1 else: 0)
+  of tyFloat:
+    if t.bits == 32: vf(float64(cast[ptr float32](mem)[])) else: vf(cast[ptr float64](mem)[])
+  of tyPtr: rawPtr(cast[ptr uint](mem)[])
+  of tyEnum:
+    if isPlainEnum(t): vi(readInt(mem, 4, true))
+    else: raise newException(TxUnsupported, "interpreter: reading an enum with payloads from C memory")
+  of tyStruct:
+    let c = Cells()
+    for k, f in t.fields: c.d.add readRaw(at(mem, fieldOff(t, k)), f.ty)
+    Val(k: vkAgg, g: c)
+  of tyVoid: vi(0)
+  else: raise newException(TxUnsupported, "interpreter: reading a " & t.name & " from C memory")
+
+proc markRo(v: Val) =
+  if v.k == vkAgg:
+    v.g.ro = true
+    for x in v.g.d: markRo(x)
+
+proc rawPlace(a: uint, t: Ty, l: Loc): tuple[c: Cells, i: int] =
+  ## An element of C memory as a one-cell place: reading it reads C, storing writes through (see `store`).
+  if a == 0: panic("invalid memory access (NULL pointer)", l)
+  let v = readRaw(cast[pointer](a), t)
+  markRo(v)
+  (Cells(d: @[v], rawAddr: a, rawTy: t), 0)
+
+proc pinPtr(v: Val, elem: Ty, pins: var seq[Pinned], l: Loc): pointer =
+  ## The C address to hand over for pointer value `v` that points at `elem`s.
+  if v.p == nil: return cast[pointer](v.raw)
+  if elem == nil or elem.kind == tyVoid:
+    unsupported("passing a pointer to interpreter memory whose type is unknown (cast it to a typed pointer first)", l)
+  let n = if v.p.homog: max(v.p.d.len - v.off, 0) else: 1
+  let sz = max(sizeOf(elem), 1)
+  let mem = alloc0(sz * max(n, 1) + 8)
+  pins.add Pinned(cells: v.p, off: v.off, n: n, ty: elem, mem: mem)
+  for i in 0 ..< n:
+    if v.off + i < v.p.d.len: writeRaw(at(mem, i * sz), elem, v.p.d[v.off + i], pins, l)
+  mem
+
+proc writeRaw(mem: pointer, t: Ty, v: Val, pins: var seq[Pinned], l: Loc) =
+  case t.kind
+  of tyInt:
+    var x = v.i
+    copyMem(mem, addr x, intSize(t))
+  of tyBool:
+    cast[ptr uint8](mem)[] = (if v.i != 0: 1'u8 else: 0'u8)
+  of tyFloat:
+    if t.bits == 32: cast[ptr float32](mem)[] = float32(v.f) else: cast[ptr float64](mem)[] = v.f
+  of tyPtr:
+    cast[ptr pointer](mem)[] = pinPtr(v, t.elem, pins, l)
+  of tyFn:
+    cast[ptr pointer](mem)[] = (if v.fn == "": nil else: callbackFor(v.fn, t, l))
+  of tyEnum:
+    if not isPlainEnum(t): unsupported("passing an enum with payloads to C", l)
+    var x = v.i
+    copyMem(mem, addr x, 4)
+  of tyStruct:
+    for k, f in t.fields: writeRaw(at(mem, fieldOff(t, k)), f.ty, v.g.d[k], pins, l)
+  else: unsupported("passing a " & t.name & " to C", l)
+
+proc readBack(old: Val, mem: pointer, t: Ty): Val =
+  ## The value C left in `mem`, in place of `old` (a struct is updated where it is, a pointer to
+  ## interpreter memory stays one).
+  case t.kind
+  of tyStruct:
+    if old.k == vkAgg:
+      for k, f in t.fields: old.g.d[k] = readBack(old.g.d[k], at(mem, fieldOff(t, k)), f.ty)
+      old
+    else: readRaw(mem, t)
+  of tyPtr:
+    if old.k == vkPtr and old.p != nil: old else: readRaw(mem, t)
+  of tyFn: old
+  else: readRaw(mem, t)
+
+proc unpin(pins: seq[Pinned]) =
+  for p in pins:
+    let sz = max(sizeOf(p.ty), 1)
+    for i in 0 ..< p.n:
+      if p.off + i < p.cells.d.len:
+        p.cells.d[p.off + i] = readBack(p.cells.d[p.off + i], at(p.mem, i * sz), p.ty)
+    dealloc(p.mem)
+
+var ffiTypes: Table[pointer, ptr FfiType]
+proc ffiOf(t: Ty): ptr FfiType =
+  case t.kind
+  of tyVoid: addr ffiVoid
+  of tyBool: addr ffiUint8
+  of tyInt:
+    case intSize(t)
+    of 1: (if t.signed: addr ffiSint8 else: addr ffiUint8)
+    of 2: (if t.signed: addr ffiSint16 else: addr ffiUint16)
+    of 4: (if t.signed: addr ffiSint32 else: addr ffiUint32)
+    else: (if t.signed: addr ffiSint64 else: addr ffiUint64)
+  of tyFloat: (if t.bits == 32: addr ffiFloat else: addr ffiDouble)
+  of tyEnum: addr ffiSint32
+  of tyStruct:
+    let key = cast[pointer](t)
+    if key in ffiTypes: return ffiTypes[key]
+    let r = cast[ptr FfiType](alloc0(sizeof(FfiType)))
+    r.kind = cushort(ffiStruct)
+    let els = cast[ptr UncheckedArray[ptr FfiType]](alloc0(sizeof(pointer) * (t.fields.len + 1)))
+    for k, f in t.fields: els[k] = ffiOf(f.ty)
+    r.elements = els
+    ffiTypes[key] = r
+    r
+  else: addr ffiPointer
+
+type CbRec = object
+  fn: string
+  ty: Ty
+  loc: Loc
+var cbs: seq[CbRec]
+var cbCache: Table[string, pointer]
+
+proc trampoline(cif: ptr FfiCif, ret: pointer, args: ptr UncheckedArray[pointer], user: pointer) {.cdecl.} =
+  ## C calls a texel function: read the arguments out of C's registers, run it, write the result back.
+  let rec = cbs[cast[int](user) - 1]
+  var vals: seq[Val]
+  for i, pt in rec.ty.params: vals.add readRaw(args[i], pt)
+  let r = callFn(S.funcs[rec.fn], vals)
+  let rt = rec.ty.ret
+  case rt.kind
+  of tyVoid: discard
+  of tyInt, tyBool, tyEnum:      # libffi wants integers widened to a full word
+    var w = r.i
+    copyMem(ret, addr w, 8)
+  else:
+    var pins: seq[Pinned]
+    writeRaw(ret, rt, r, pins, rec.loc)
+
+proc callbackFor(name: string, t: Ty, l: Loc): pointer =
+  let key = name & "/" & t.name
+  if key in cbCache: return cbCache[key]
+  if name notin S.funcs: unsupported("passing the function " & name & " to C", l)
+  cbs.add CbRec(fn: name, ty: t, loc: l)
+  var ats: seq[ptr FfiType]
+  for p in t.params: ats.add ffiOf(p)
+  let code = makeCallback(ffiOf(t.ret), ats, trampoline, cast[pointer](cbs.len))
+  if code == nil: unsupported("libffi could not make a callback for " & name, l)
+  cbCache[key] = code
+  code
+
+proc pointee(e: IExpr): Ty =
+  ## What an argument pointer points at, looking through `as c.void*` casts.
+  var x = e
+  while x.ty.kind == tyPtr and x.ty.elem.kind == tyVoid and x.kind == ieCast and x.args[0].ty.kind == tyPtr:
+    x = x.args[0]
+  if x.ty.kind != tyPtr: nil
+  elif x.ty.elem.kind == tyVoid: x.ty.origin
+  else: x.ty.elem
+
+proc ffiCall(e: IExpr, a: seq[Val]): Val =
+  let fnp = findSymbol(e.sval)
+  if fnp == nil:
+    unsupported("the C function " & e.sval & " has no symbol in the libraries loaded (a macro or a `static inline` function, or a " &
+                "library missing from -l); compiled programs get it from the header", e.loc)
+  let nfixed = int(e.ival)
+  var pins: seq[Pinned]
+  var types: seq[ptr FfiType]
+  var bufs: seq[pointer]
+  var frees: seq[pointer]
+  for i, arg in e.args:
+    let t = arg.ty
+    let mem = alloc0(max(sizeOf(t), 8))
+    frees.add mem
+    if t.kind == tyPtr: cast[ptr pointer](mem)[] = pinPtr(a[i], pointee(arg), pins, e.loc)
+    else: writeRaw(mem, t, a[i], pins, e.loc)
+    types.add (if t.kind == tyBool and nfixed >= 0 and i >= nfixed: addr ffiSint32 else: ffiOf(t))
+    bufs.add mem
+  let rt = e.ty
+  let ret = alloc0(max(sizeOf(rt), 16))
+  frees.add ret
+  let ok = callC(fnp, ffiOf(rt), types, bufs, nfixed, ret)
+  result = (if ok: readRaw(ret, rt) else: vi(0))
+  unpin(pins)
+  for m in frees: dealloc(m)
+  if not ok: unsupported("libffi cannot call " & e.sval & " with this signature", e.loc)
+
+proc writeRawSimple(a: uint, t: Ty, v: Val, l: Loc) =
+  var pins: seq[Pinned]
+  writeRaw(cast[pointer](a), t, v, pins, l)
+  if pins.len > 0: unsupported("storing a pointer to interpreter memory into C memory", l)
+
 proc nativeCall(e: IExpr, a: seq[Val]): Val =
   ## The few C library functions the interpreter provides itself, until it can call any C function
   ## (libffi). The standard library's `std/math` is what needs them.
@@ -621,7 +871,7 @@ proc nativeCall(e: IExpr, a: seq[Val]): Val =
   of "fabs": vf(abs(a[0].f))
   of "fmod": vf(a[0].f mod a[1].f)
   of "fflush": (if S.capture: discard else: stdout.flushFile); vi(0)
-  else: unsupported("calling the C function " & e.sval, e.loc)
+  else: ffiCall(e, a)
 
 proc evalBuiltin(f: Frame, e: IExpr): Val =
   case e.builtin
@@ -649,7 +899,7 @@ proc evalBuiltin(f: Frame, e: IExpr): Val =
     let a = eval(f, e.args[0])
     if a.a == nil or a.a.cells.d.len == 0: Val(k: vkPtr, p: nil, off: 0)
     else: Val(k: vkPtr, p: a.a.cells, off: 0)
-  of bStrCStr: unsupported("c_str", e.loc)
+  of bStrCStr: rawPtr(cstrOf(eval(f, e.args[0]).s))
   of bArgCount: vi(S.args.len)
   of bArg:
     let i = eval(f, e.args[0]).i
@@ -684,7 +934,7 @@ proc evalBuiltin(f: Frame, e: IExpr): Val =
   of bAlloc:
     let n = cast[uint64](eval(f, e.args[0]).i)
     if n > 1'u64 shl 31: panic("out of memory", e.loc)
-    let c = Cells()
+    let c = Cells(homog: true)
     for _ in 0 ..< max(int(n), 1): c.d.add zeroOf(e.tyArg)
     Val(k: vkPtr, p: c, off: 0)
   of bFree: discard eval(f, e.args[0]); vi(0)
@@ -752,7 +1002,8 @@ proc eval(f: Frame, e: IExpr): Val =
     Val(k: vkAgg, g: c)
   of ieAddr:
     let pl = place(f, e.args[0])
-    Val(k: vkPtr, p: pl.c, off: pl.i)
+    if pl.c.rawTy != nil: rawPtr(pl.c.rawAddr)
+    else: Val(k: vkPtr, p: pl.c, off: pl.i)
   of ieNull: zeroOf(e.ty)
   of ieSizeof: vi(sizeOf(e.tyArg))
   of ieFnRef: Val(k: vkFn, fn: e.sval)
@@ -787,8 +1038,11 @@ proc eval(f: Frame, e: IExpr): Val =
     elif v.o == nil: panic("null reference", e.loc)
     else: panic("this object is not a " & e.tyArg.sname, e.loc)
   of ieCCall: nativeCall(e, evalArgs(f, e.args))
-  of ieCStr: unsupported("a C string", e.loc)
-  of ieCVar: unsupported("the C variable " & e.sval, e.loc)
+  of ieCStr: rawPtr(cstrOf(e.sval))
+  of ieCVar:
+    let p = findSymbol(e.sval)
+    if p == nil: unsupported("the C variable " & e.sval & " has no symbol in the libraries loaded", e.loc)
+    readRaw(p, e.ty)
 
 # ------------------------------------------------------------------ statements
 

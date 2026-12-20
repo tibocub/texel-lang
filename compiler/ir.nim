@@ -66,6 +66,8 @@ type
     targs*: seq[Ty]    ## ... and its type arguments
     fields*: seq[Field] ## tyStruct, in declaration order (a value type: copied on assignment)
     elem*: Ty          ## tyPtr: the pointee (tVoid for `void*`)
+    origin*: Ty        ## tyPtr to void: the element type of the typed pointer it was converted from (the interpreter lends
+                       ## that memory to C and must know what it holds); ignored by `==`
     cname*: string     ## tyInt: C's spelling for a `c.*` type ("unsigned long"); tyStruct: the
                        ## spelling of an imported C type ("struct tm", "FILE"); tyFn: the exact C
                        ## spelling (typedef name or `int (*)(const void *)`), which keeps C's `const`s
@@ -376,7 +378,13 @@ proc binary*(op: Op, ty: Ty, a, b: IExpr, loc: Loc): IExpr =
   IExpr(kind: ieBinary, ty: ty, op: op, args: @[a, b], loc: loc)
 proc unary*(op: UnOp, ty: Ty, a: IExpr, loc: Loc): IExpr =
   IExpr(kind: ieUnary, ty: ty, uop: op, args: @[a], loc: loc)
-proc castTo*(ty: Ty, a: IExpr, loc: Loc): IExpr = IExpr(kind: ieCast, ty: ty, args: @[a], loc: loc)
+proc castTo*(ty: Ty, a: IExpr, loc: Loc): IExpr =
+  var t = ty
+  if ty.kind == tyPtr and ty.elem.kind == tyVoid and a.ty.kind == tyPtr:
+    t = Ty()
+    t[] = ty[]
+    t.origin = (if a.ty.elem.kind == tyVoid: a.ty.origin else: a.ty.elem)
+  IExpr(kind: ieCast, ty: t, args: @[a], loc: loc)
 proc call*(name: string, ty: Ty, args: seq[IExpr], loc: Loc): IExpr =
   IExpr(kind: ieCall, ty: ty, sval: name, args: args, loc: loc)
 proc builtinCall*(b: Builtin, args: seq[IExpr], loc: Loc, ival = 0'i64): IExpr =
@@ -390,8 +398,9 @@ proc structLit*(ty: Ty, vals: seq[IExpr], loc: Loc): IExpr = IExpr(kind: ieStruc
 proc addrOf*(a: IExpr, loc: Loc): IExpr = IExpr(kind: ieAddr, ty: ptrTo(a.ty), args: @[a], loc: loc)
 proc deref*(p: IExpr, loc: Loc): IExpr = IExpr(kind: ieDeref, ty: p.ty.elem, args: @[p], loc: loc)
 proc indexPtr*(p, i: IExpr, loc: Loc): IExpr = IExpr(kind: ieIndex, ty: p.ty.elem, args: @[p, i], loc: loc)
-proc cCall*(name: string, ty: Ty, args: seq[IExpr], loc: Loc): IExpr =
-  IExpr(kind: ieCCall, ty: ty, sval: name, args: args, loc: loc)
+proc cCall*(name: string, ty: Ty, args: seq[IExpr], loc: Loc, nfixed = -1): IExpr =
+  ## nfixed: for a variadic C function, how many arguments are declared (the interpreter's libffi needs it); else -1
+  IExpr(kind: ieCCall, ty: ty, sval: name, args: args, ival: nfixed, loc: loc)
 proc nullLit*(ty: Ty, loc: Loc): IExpr = IExpr(kind: ieNull, ty: ty, loc: loc)
 proc sizeOfTy*(t: Ty, size: Ty, loc: Loc): IExpr = IExpr(kind: ieSizeof, ty: size, tyArg: t, loc: loc)
 

@@ -78,7 +78,7 @@ for path in files:
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
-    if cfg.cc == "interp" and (src.contains("import c \"") or src.contains("std/arena") or src.contains("fnptr") or src.contains("c_str(")): continue
+    if cfg.cc == "interp" and src.contains("std/arena"): continue
     inc checks
     var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)

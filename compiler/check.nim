@@ -515,7 +515,7 @@ proc coerce(e: IExpr, want: Ty): IExpr =
     # as in C, any object pointer converts to `void*` by itself
     new(result)
     result[] = e[]
-    result.ty = want
+    result.ty = castTo(want, e, e.loc).ty
     return
   if want.kind == tyWeak and e.kind == ieNull:
     new(result)
@@ -1422,7 +1422,8 @@ proc cCall(c: Ctx, n: Node): IExpr =
       if not (e.ty == ft.params[i]):
         let cv = coerce(e, ft.params[i])         # a pointer to void*, as in C
         if cv.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & callee.text & "`", ft.params[i], e.ty)
-        e = cv
+        # keep the pointer's own type visible as a cast (the interpreter needs it to lend memory to C)
+        e = (if e.ty.kind == tyPtr and ft.params[i].kind == tyPtr: castTo(ft.params[i], e, e.loc) else: cv)
       # C declares the callback with its own spelling (`const void *`); cast to exactly that
       if ft.params[i].kind == tyFn and ft.params[i].cname.len > 0 and e.kind == ieFnRef:
         e = castTo(ft.params[i], e, e.loc)
@@ -1438,7 +1439,7 @@ proc cCall(c: Ctx, n: Node): IExpr =
             (if e.ty.kind == tyFloat: "pass a `double`: `x as double`" else: "convert it to c.int or a 64-bit type with `as`"))
       args.add e
   sequenced(c, args)
-  cCall(callee.text, ft.ret, args, l)
+  cCall(callee.text, ft.ret, args, l, (if ft.variadic: ft.params.len else: -1))
 
 proc ptrCall(c: Ctx, n: Node, fnExpr: IExpr): IExpr =
   ## Call through a function-pointer value.
