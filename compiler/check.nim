@@ -39,6 +39,8 @@ type
     variantAlias: Table[string, tuple[g, v: string]]  ## `ok`, `err`, `some`, `none`
     sm: SourceMap
     file: string
+    consts: Table[string, Node]    ## top-level constants, lowered afresh at each use
+    constDepth: int
     target: Target
     funcs: Table[string, Sig]     ## free functions by name, methods as "Type.name"
     structs: Table[string, Ty]
@@ -1397,6 +1399,23 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   result = call(callee.text, sig.ret, args, l)
   result.owned = needsRc(sig.ret)
 
+proc constExpr(c: Ctx, n: Node, hint: Ty): IExpr =
+  ## A top-level `const` is its value written out at the use, so it has no storage and no order.
+  let d = c.consts[n.text]
+  if c.constDepth > 16: bad(n, "constants refer to each other in a circle")
+  var ann: Ty = nil
+  if d.kids[1].kind != nkEmpty: ann = typeOf(c, d.kids[1])
+  inc c.constDepth
+  var v = exprRaw(c, d.kids[2], (if ann != nil: ann else: hint))
+  dec c.constDepth
+  if ann != nil:
+    let cv = coerce(v, ann)
+    if cv.isNil: mismatch(d.kids[2], "value of constant `" & n.text & "`", ann, v.ty)
+    v = cv
+  if v.ty.kind notin {tyInt, tyFloat, tyBool, tyStr} or v.owned:
+    bad(d.kids[2], "a top-level constant must be a number, bool or string literal", "its value is copied into every use")
+  v
+
 proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   let l = locOf(c, n)
   case n.kind
@@ -1433,6 +1452,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     elif n.text in c.variantAlias and n.text notin c.funcs:
       let al = c.variantAlias[n.text]
       genericVariant(c, n, al.g, al.v, @[], hint)
+    elif n.text in c.consts: constExpr(c, n, hint)
     elif n.text in c.funcs and hint != nil and hint.kind == tyClosure:
       fnRefClosure(c, n, n.text, hint)
     elif n.text in c.funcs:
@@ -2266,6 +2286,12 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
                                     else: tyStruct), sname: n.text)
     of nkFn:
       if n.tparams.len > 0: c.genericFns[n.text] = n
+    of nkConst:
+      let cn = n.kids[0].text
+      reserved(n, cn)
+      if cn in c.consts or cn in c.structNodes or cn in c.generics:
+        bad(n, "the name `" & cn & "` is already defined")
+      c.consts[cn] = n
     of nkImportC:
       var alias = n.text.splitFile.name
       if n.kids[0].kind == nkName: alias = n.kids[0].text

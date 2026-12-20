@@ -1,0 +1,5 @@
+# expect-error: constants refer to each other in a circle
+const A = B + 1
+const B = A + 1
+fn main()
+  print("#{A}")

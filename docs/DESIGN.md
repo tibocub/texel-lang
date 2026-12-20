@@ -419,3 +419,9 @@ be the answer for hot paths that today need raw pointers. Not started.
   and the memory goes when the weak count is 0 too (as Rust's `Rc`/`Weak`). A drop holds one weak
   count while it runs, so an object may weakly reference itself. Strong-strong cycles still leak
   (the leak check says so); the trial-deletion collector is not built.
+
+- **Top-level `const` (implemented):** `const NAME: T = value` or `const NAME = value`. The value must
+  be a number, bool or string literal expression (it may use other constants); it is written out at
+  every use, so a constant has no storage, no address and no initialization order. Without a type it
+  takes the one its use needs (`let b: uint8_t = N`). Top-level `var` (global mutable state) is
+  deliberately not there: it needs a threading story first.

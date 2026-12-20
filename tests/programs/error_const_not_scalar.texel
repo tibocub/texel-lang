@@ -1,0 +1,4 @@
+# expect-error: a top-level constant must be a number, bool or string literal
+const NAMES = ["a", "b"]
+fn main()
+  print("#{NAMES.len}")
