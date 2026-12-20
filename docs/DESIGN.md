@@ -262,6 +262,30 @@ rule for user-defined continuations (`catch`, ...); open.
   Ideas to borrow when we get there: allocators as values (Zig, Odin), `defer`/`errdefer`, a
   leak-reporting test allocator, arenas, Pony-style reference capabilities for isolated workers.
 
+- **Strings, arrays (Milestone 4b).** `str` is `{pointer, length, owner}`: a literal has no owner,
+  a built string owns a counted, NUL-terminated buffer (`needsRc(str)`, so every ownership rule
+  above applies unchanged). `"a#{x}b"` anywhere builds one (printing uses the same writers, aimed
+  at stdout or at the innermost string being built); `+` joins, `==`/`!=` compare bytes, `.len`
+  is `size_t`, `s[i]` is a checked `uint8_t`. `array[T]` is a counted growable **reference** type
+  (like a class: `let b = a` shares it, a callee's `push` is visible to the caller), with literals
+  `[1, 2]`, `[]` (needs an expected type), checked indexing and assignment, `.len`, `push`, `pop`
+  and `for x in a` / `for i, x in a` (the position is `size_t`). The C backend generates one
+  struct and a few `static inline` functions per element type.
+- **Enums, match, generics, Result (Milestones 5-6), syntax PROVISIONAL.**
+  `enum Color` with plain variants is an `int32_t` in C (`Color.Red`); variants with payloads
+  (`Circle(r: double)`) are a C tagged union: `{ int32_t tag; union { struct {...} v_Circle; ... } u; }`,
+  a value type that retains/releases its counted fields. `match x` with `| Variant(a, b) => ...`
+  arms is exhaustive (the error lists the missing variants), is an expression, and also works on
+  integers, bool and `str` (those need `| _ =>`). Type parameters are written `struct Pair[A, B]`,
+  `class Box[T]`, `enum Opt[T]`, `fn first[T](a: array[T]): T` and are monomorphised: one C type or
+  function per distinct argument list, named `Pair__int32_t__str`. Inference uses the arguments and
+  the expected type, and says what to annotate when it cannot. `Result[T, E]` (`ok`/`err`) and
+  `Option[T]` (`some`/`none`) are ordinary generic enums from a small prelude; `r?` returns the
+  err from the enclosing function (whose own Result must have the same E), `a ?? b` falls back for a
+  NULL `T?`, an err or a none, and `a ?: b` falls back for a false/zero condition. A `void`
+  payload takes no storage: `Result[void, str]`, `ok(void)` or `ok()`.
+  Not yet: methods on enums, nested patterns, guards, `Option` through `?`, `?` on `T?`.
+
 ## Memory model: what Lua's collector taught us (2026-12-20)
 
 Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.
