@@ -50,7 +50,7 @@ type
     ptrBits*: int      ## width of size_t and pointers
     llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray
   Field* = tuple[name: string, ty: Ty]
   Ty* = ref object
     kind*: TyKind
@@ -95,6 +95,9 @@ type
     bStrLen        ## (str) -> size_t
     bStrAt         ## (str, int64) -> uint8_t; aborts "index out of bounds" unless 0 <= i < len
     bStrCat        ## (str, str) -> str, a new owned string
+    bArrLen        ## (array) -> size_t
+    bArrPush       ## (array, owned element): appends, moving the element in
+    bArrPop        ## (array) -> owned element; aborts "pop from an empty array"
     bAlloc         ## (count: size_t) -> T*; aborts if count * sizeof(T) overflows or memory runs out
     bFree          ## (T*)
 
@@ -103,6 +106,8 @@ type
     ieInt, ieFloat, ieBool, ieStr, ieVar, ieUnary, ieBinary, ieCast, ieCall,
     ieBuiltin, ieSelect,
     ieInterp       ## args = void write calls (bWrite*), run in order; yields a new owned str
+    ieArrayLit     ## [args...]: a new owned array of ty, elements moved in (an empty one has no args)
+    ieArrAt        ## args[0][args[1]] (int64 index): an lvalue; aborts "index out of bounds"
     ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
     ieStructLit    ## ty{ args... } in field order; a nil entry (C structs only) leaves the field zero
     ieAddr         ## &args[0]  (args[0] is an lvalue)
@@ -186,7 +191,7 @@ proc `==`*(a, b: Ty): bool =
   case a.kind
   of tyStruct: a.sname == b.sname and a.cname == b.cname
   of tyClass: a.sname == b.sname and a.nullable == b.nullable
-  of tyPtr: a.elem == b.elem
+  of tyPtr, tyArray: a.elem == b.elem
   of tyFn:
     if a.params.len != b.params.len or a.variadic != b.variadic or not (a.ret == b.ret): return false
     for i in 0 ..< a.params.len:
@@ -203,6 +208,7 @@ proc name*(t: Ty): string =
   of tyStruct: (if t.cname.len > 0: "c." & t.sname else: t.sname)
   of tyClass: t.sname & (if t.nullable: "?" else: "")
   of tyPtr: t.elem.name & "*"
+  of tyArray: "array[" & t.elem.name & "]"
   of tyFn:
     var ps: seq[string]
     for p in t.params: ps.add p.name
@@ -240,7 +246,7 @@ proc needsRc*(t: Ty): bool =
   ## releases)? Classes do; so does a texel struct holding one, at any depth. A `str` does too:
   ## it may own a heap buffer (a literal owns nothing).
   case t.kind
-  of tyClass, tyStr: true
+  of tyClass, tyStr, tyArray: true
   of tyStruct:
     if t.cname.len > 0: return false
     for (_, ft) in t.fields:
@@ -323,6 +329,11 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "new " & e.ty.sname & "(" & parts.join(", ") & ")"
   of ieNullCheck: "nonnull(" & show(e.args[0]) & ")"
+  of ieArrayLit:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    "[" & parts.join(", ") & "]"
+  of ieArrAt: show(e.args[0]) & "[" & show(e.args[1]) & "]"
   of ieInterp:
     var parts: seq[string]
     for a in e.args: parts.add show(a)

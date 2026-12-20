@@ -136,6 +136,15 @@ proc settle(c: Ctx, e: IExpr): IExpr =
   result = varRef(t, e.ty, e.loc)
   result.owned = needsRc(e.ty)
 
+proc stableArg(c: Ctx, e: IExpr): IExpr =
+  ## A counted argument that is not a plain variable (a field, say) could be released by the very
+  ## call it is passed to; hold a reference of our own for the call.
+  if not needsRc(e.ty) or e.kind in {ieVar, ieNull}: return e
+  let t = newTmpName(c)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
+  track(c, t, e.ty)
+  varRef(t, e.ty, e.loc)
+
 proc pendingReleases(c: Ctx, fromFrame: int): bool =
   for i in fromFrame ..< c.frames.len:
     if c.frames[i].len > 0: return true
@@ -165,6 +174,12 @@ proc typeOf(c: Ctx, n: Node): Ty =
     if inner.kind != tyClass: bad(n, "only classes can be nullable (`" & inner.name & "?`)",
                                   "pointers can already be NULL; values cannot")
     return nullableOf(inner, true)
+  if n.kind == nkTyGeneric:
+    if n.kids[0].kind != nkName or n.kids[0].text != "array" or n.kids.len != 2:
+      unsupported(n, "generic types other than `array[T]`")
+    let el = typeOf(c, n.kids[1])
+    if el.kind == tyVoid: bad(n.kids[1], "an array of void makes no sense")
+    return Ty(kind: tyArray, elem: el)
   if n.kind == nkTyFn:
     result = Ty(kind: tyFn, ret: tVoid)
     for i in 0 ..< n.kids.high: result.params.add typeOf(c, n.kids[i])
@@ -512,7 +527,7 @@ proc needUnsafe(c: Ctx, n: Node, what: string) =
 
 proc isLvalue(e: IExpr): bool =
   case e.kind
-  of ieVar, ieDeref, ieIndex: true
+  of ieVar, ieDeref, ieIndex, ieArrAt: true
   of ieField: e.args[0].ty.kind == tyClass or isLvalue(e.args[0])
   else: false
 
@@ -551,6 +566,8 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
     obj = deref(obj, l)
   elif obj.ty.isPtr:
     bad(n, "this is a " & obj.ty.name & "; use `->` to reach its fields")
+  if obj.ty.kind == tyArray and n.text == "len":
+    return IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
   if obj.ty.kind == tyStr and n.text == "len":
     return IExpr(kind: ieBuiltin, builtin: bStrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
   if obj.ty.kind == tyClass:
@@ -564,6 +581,11 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
 proc indexExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
   let base = expr(c, n.kids[0])
+  if base.ty.kind == tyArray:
+    let i = expr(c, n.kids[1])
+    if not i.ty.isInt: bad(n.kids[1], "an index must be an integer, found " & i.ty.name)
+    let wide = (if i.ty.bits == 64 and i.ty.signed: i else: castTo(intTy(64, true), i, l))
+    return IExpr(kind: ieArrAt, ty: base.ty.elem, args: @[stableArg(c, base), wide], loc: l)
   if base.ty.kind == tyStr:
     let i = expr(c, n.kids[1])
     if not i.ty.isInt: bad(n.kids[1], "an index must be an integer, found " & i.ty.name)
@@ -634,7 +656,7 @@ proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr, tyFn, tyClass: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn, tyClass, tyArray: bad(n, "a " & e.ty.name & " cannot be printed yet")
   call
 
 proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
@@ -654,15 +676,6 @@ proc printCall(c: Ctx, n: Node): IExpr =
     writeValue(c, expr(c, a), "", a)
   emit(c, stmt(isExpr, l, a = builtinCall(bNewline, @[], l)))
   voidExpr()
-
-proc stableArg(c: Ctx, e: IExpr): IExpr =
-  ## A counted argument that is not a plain variable (a field, say) could be released by the very
-  ## call it is passed to; hold a reference of our own for the call.
-  if not needsRc(e.ty) or e.kind in {ieVar, ieNull}: return e
-  let t = newTmpName(c)
-  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
-  track(c, t, e.ty)
-  varRef(t, e.ty, e.loc)
 
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
                fromArg: int): seq[IExpr] =
@@ -728,6 +741,22 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   if objNode.kind == nkName and not lookup(c, objNode.text, info) and objNode.text in c.structs:
     unsupported(callee, "calling `" & objNode.text & "." & callee.text & "` (functions on a type)")
   var obj = expr(c, objNode)
+  if obj.ty.kind == tyArray:
+    case callee.text
+    of "push":
+      if n.kids.len != 2: bad(n, "`push` takes one value")
+      let v0 = ownedExpr(c, n.kids[1], obj.ty.elem)
+      let v = coerce(v0, obj.ty.elem)
+      if v.isNil: mismatch(n.kids[1], "the value pushed", obj.ty.elem, v0.ty)
+      var args = @[stableArg(c, obj), v]
+      sequenced(c, args)
+      return IExpr(kind: ieBuiltin, builtin: bArrPush, ty: tVoid, args: args, loc: l)
+    of "pop":
+      if n.kids.len != 1: bad(n, "`pop` takes no arguments")
+      result = IExpr(kind: ieBuiltin, builtin: bArrPop, ty: obj.ty.elem, args: @[stableArg(c, obj)],
+                     loc: l, owned: true)
+      return
+    else: bad(callee, "an " & obj.ty.name & " has no method `" & callee.text & "`", "arrays have `push`, `pop` and `len`")
   if obj.ty.isPtr and obj.ty.elem.kind == tyStruct:
     bad(callee, "this is a " & obj.ty.name & "; methods are called on struct values", "use `(*p)." & callee.text & "(...)`")
   if obj.ty.kind == tyClass:
@@ -919,6 +948,21 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       for p in sig.params: ft.params.add p.ty
       IExpr(kind: ieFnRef, ty: ft, sval: n.text, loc: l)
     else: bad(n, "unknown name `" & n.text & "`")
+  of nkArray:
+    var want: Ty = nil
+    if hint != nil and hint.kind == tyArray: want = hint.elem
+    var vals: seq[IExpr]
+    for i, k in n.kids:
+      let v0 = ownedExpr(c, k, want)
+      if want.isNil: want = v0.ty
+      if v0.ty.kind == tyVoid: bad(k, "this expression has no value")
+      let v = coerce(v0, want)
+      if v.isNil: mismatch(k, "array element " & $(i + 1), want, v0.ty)
+      vals.add v
+    if want.isNil:
+      bad(n, "an empty array needs a type", "write `let a: array[int] = []`")
+    sequenced(c, vals)
+    IExpr(kind: ieArrayLit, ty: Ty(kind: tyArray, elem: want), args: vals, loc: l, owned: true)
   of nkTuple:
     if n.kids.len == 0: voidExpr() else: unsupported(n, "tuples")
   of nkUnary: unaryExpr(c, n, hint)
@@ -1070,6 +1114,10 @@ proc stmt(c: Ctx, n: Node) =
       if v.isNil: mismatch(n.kids[1], what, lhs.ty, v0.ty)
       if needsRc(lhs.ty):
         # take the new value first, store it, then release what the place held before
+        if not isPure(lhs):     # evaluate the target's address once
+          let pt = newTmp(c)
+          emit(c, stmt(isVar, l, name = pt, ty = ptrTo(lhs.ty), a = addrOf(lhs, l)))
+          lhs = deref(varRef(pt, ptrTo(lhs.ty), l), l)
         let tn = newTmpName(c)
         let to = newTmpName(c)
         emit(c, stmt(isVar, l, name = tn, ty = lhs.ty, a = v))
@@ -1100,7 +1148,53 @@ proc stmt(c: Ctx, n: Node) =
       emit(c, stmt(isWhile, l, a = boolLit(true, l), body = pre & guard & body))
   of nkFor:
     let it = n.kids[1]
-    if it.kind != nkRange: unsupported(it, "looping over this (only ranges `a..b` for now)")
+    if it.kind != nkRange:
+      var arr = expr(c, it)
+      if arr.ty.kind != tyArray: unsupported(it, "looping over a " & arr.ty.name & " (arrays and ranges `a..b` for now)")
+      let pat = n.kids[0]
+      var idxName = ""
+      var valName = ""
+      if pat.kind == nkName: valName = pat.text
+      elif pat.kind == nkTuple and pat.kids.len == 2 and pat.kids[0].kind == nkName and pat.kids[1].kind == nkName:
+        idxName = pat.kids[0].text
+        valName = pat.kids[1].text
+      else: unsupported(pat, "this loop pattern over an array (`x` or `i, x`)")
+      let sz = sizeTy(c.target)
+      pushScope(c)                 # holds the array and the position for the whole loop
+      let at = newTmpName(c)
+      let pos = newTmpName(c)
+      emit(c, stmt(isVar, l, name = at, ty = arr.ty, a = own(c, arr)))
+      track(c, at, arr.ty)
+      emit(c, stmt(isVar, l, name = pos, ty = sz, a = intLit(sz, 0, l)))
+      let arrRef = varRef(at, arr.ty, l)
+      let posRef = varRef(pos, sz, l)
+      let cnd = binary(opLt, tBool, posRef, IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sz, args: @[arrRef], loc: l), l)
+      inc c.loops
+      c.loopFrames.add c.frames.len
+      let body = capture(c):
+        pushScope(c)
+        let cur = newTmpName(c)
+        emit(c, stmt(isVar, l, name = cur, ty = sz, a = posRef))
+        emit(c, stmt(isAssign, l, a = posRef, b = binary(opAdd, sz, posRef, intLit(sz, 1, l), l)))
+        let curRef = varRef(cur, sz, l)
+        if idxName.len > 0:
+          reserved(pat.kids[0], idxName)
+          declare(c, pat.kids[0], idxName, sz, false)
+          emit(c, stmt(isVar, l, name = idxName, ty = sz, a = curRef))
+        let valNode = (if pat.kind == nkName: pat else: pat.kids[1])
+        let elem = IExpr(kind: ieArrAt, ty: arr.ty.elem, loc: l,
+                         args: @[arrRef, castTo(intTy(64, true), curRef, l)])
+        declare(c, valNode, valName, arr.ty.elem, false)
+        emit(c, stmt(isVar, l, name = valName, ty = arr.ty.elem, a = own(c, elem)))
+        track(c, valName, arr.ty.elem)
+        for s in n.kids[2].kids: stmt(c, s)
+        popScope(c)
+      discard c.loopFrames.pop()
+      dec c.loops
+      emit(c, stmt(isWhile, l, a = cnd, body = body))
+      popScope(c)
+      return
+    if false: unsupported(it, "looping over this (only ranges `a..b` for now)")
     if n.kids[0].kind != nkName: unsupported(n.kids[0], "a loop pattern with several names")
     var lo, hi: IExpr
     if litLike(c, it.kids[0]) and not litLike(c, it.kids[1]):

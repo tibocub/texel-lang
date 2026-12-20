@@ -1,0 +1,3 @@
+# expect-error: an empty array needs a type
+fn main()
+  let a = []

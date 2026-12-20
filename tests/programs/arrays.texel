@@ -1,0 +1,57 @@
+# expect: 3 10 20 30
+# expect: 4 99
+# expect: sum 60
+# expect: 0:a 1:bb 2:ccc
+# expect: pop 99 3
+# expect: shared 5
+# expect: grid 12
+# expect: 2 42
+class Cell
+  v: int = 0
+
+struct Pt
+  x: int
+  tag: str
+
+fn total(a: array[int]): int
+  var s = 0
+  for x in a
+    s += x
+  s
+
+fn grow(a: array[int])
+  a.push(5)
+
+fn main()
+  let a = [10, 20, 30]
+  print("#{a.len} #{a[0]} #{a[1]} #{a[2]}")
+  a.push(40)
+  a[3] = 99
+  print("#{a.len} #{a[3]}")
+  let b = [10, 20, 30]
+  print("sum #{total(b)}")
+  let words = ["a", "bb", "ccc"]
+  var line = ""
+  for i, w in words
+    line = line + (i > 0 ? " " : "") + "#{i}:#{w}"
+  print(line)
+  let last = a.pop()
+  print("pop #{last} #{a.len}")
+  let c: array[int] = []
+  grow(c)
+  grow(c)
+  print("shared #{c[0]}")      # 5
+  var grid = [[1, 2, 3], [4, 5, 6]]
+  var n = 0
+  for row in grid
+    for v in row
+      if v == 3
+        continue
+      n += v
+  grid[0][0] = 1
+  print("grid #{n - 6}")
+  let cells = [Cell.new(v: 1), Cell.new(v: 2)]
+  cells[0] = cells[1]
+  cells[1].v = 42
+  let pts = [Pt(x: 1, tag: "p" + "q")]
+  print("#{cells.len} #{cells[0].v}")

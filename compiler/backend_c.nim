@@ -25,10 +25,27 @@ proc cName(name: string): string =
 
 proc cFn(name: string): string = "u_" & name
 
+var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
+
+proc cType(t: Ty): string
+
+proc mangle(s: string): string =
+  for ch in s:
+    if ch.isAlphaNumeric or ch == '_': result.add ch
+    elif ch == '*': result.add "P"
+    else: result.add "_"
+
+proc arrTag(elem: Ty): string = "s_arr_" & mangle(cType(elem))
 
 proc cType(t: Ty): string =
   case t.kind
+  of tyArray:
+    var known = false
+    for a in arrTypes:
+      if a == t.elem: known = true
+    if not known: arrTypes.add t.elem
+    arrTag(t.elem) & "*"
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: "s_" & t.sname & "*"
@@ -50,13 +67,13 @@ proc tagOf(t: Ty): string = "s_" & t.sname     ## the C struct name of a texel s
 proc retainText(t: Ty, e: string): string =
   ## C text that counts one more reference to every reference the value `e` owns, and yields it.
   case t.kind
-  of tyClass: "((" & cType(t) & ")tx_retain_(" & e & "))"
+  of tyClass, tyArray: "((" & cType(t) & ")tx_retain_(" & e & "))"
   of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
 proc releaseText(t: Ty, e: string): string =
   case t.kind
-  of tyClass: "tx_release_(" & e & ")"
+  of tyClass, tyArray: "tx_release_(" & e & ")"
   of tyStr: "tx_release_str(" & e & ")"
   else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
@@ -207,6 +224,12 @@ proc ex(e: IExpr): string =
     of bStrEq: "tx_str_eq(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ")"
     of bStrLen: "(" & ex(e.args[0]) & ").n"
     of bStrAt: "tx_str_at(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & ")"
+    of bArrLen: "(" & ex(e.args[0]) & ")->len"
+    of bArrPush:
+      "tx_arr_push_" & mangle(cType(e.args[0].ty.elem)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " &
+        locStr(e.loc) & ")"
+    of bArrPop:
+      "tx_arr_pop_" & mangle(cType(e.args[0].ty.elem)) & "(" & ex(e.args[0]) & ", " & locStr(e.loc) & ")"
     of bStrCat: "tx_str_cat(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & ")"
     of bAlloc:
       "((" & cType(e.tyArg) & "*)tx_alloc(" & ex(e.args[0]) & ", sizeof(" & cType(e.tyArg) & "), " &
@@ -215,6 +238,16 @@ proc ex(e: IExpr): string =
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
   of ieField: ex(e.args[0]) & (if e.args[0].ty.kind == tyClass: "->" else: ".") & cName(e.sval)
   of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
+  of ieArrAt:
+    "(*tx_arr_at_" & mangle(cType(e.ty)) & "(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & "))"
+  of ieArrayLit:
+    let m = mangle(cType(e.ty.elem))
+    if e.args.len == 0: "tx_arr_new_" & m & "(0, " & locStr(e.loc) & ")"
+    else:
+      var parts: seq[string]
+      for a in e.args: parts.add ex(a)
+      "tx_arr_lit_" & m & "(" & $e.args.len & ", (" & cType(e.ty.elem) & "[]){ " & parts.join(", ") &
+        " }, " & locStr(e.loc) & ")"
   of ieInterp:
     var parts = @["tx_sink_push()"]
     for a in e.args: parts.add ex(a)
@@ -286,7 +319,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
     if s.a.isNil:
       if (s.ty.kind == tyStruct and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
-      elif s.ty.kind == tyClass: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
+      elif s.ty.kind in {tyClass, tyArray}: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
@@ -354,6 +387,7 @@ proc stmts(em: var Em, body: seq[IStmt]) =
 proc emitC*(prog: IProgram, lineDirectives = true): string =
   ## C11 source text for the whole program.
   fnTypes = @[]
+  arrTypes = @[]
   var em = Em(lines: lineDirectives)
   proc sig(f: IFunc): string =
     var ps: seq[string]
@@ -414,15 +448,45 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
     else:
       fnDefs.add "typedef " & cType(ft.ret) & " (*tx_fn_" & $k & ")(" & ps.join(", ") & ");\n"
     inc k
+  var arrDefs = ""
+  var ak = 0
+  while ak < arrTypes.len:          # an element type may itself be an array
+    let el = arrTypes[ak]
+    inc ak
+    let E = cType(el)
+    let tag = arrTag(el)
+    let m = mangle(E)
+    arrDefs.add "struct " & tag & " { tx_obj tx_hdr; size_t len, cap; " & E & " *data; };\n"
+    arrDefs.add "TX_UNUSED static inline void tx_drop_arr_" & m & "(void *p) {\n  " & tag & " *a = (" & tag & " *)p;\n"
+    if needsRc(el):
+      arrDefs.add "  for (size_t i = 0; i < a->len; i++) " & releaseText(el, "a->data[i]") & ";\n"
+    arrDefs.add "  free(a->data);\n  tx_free_obj(a);\n}\n"
+    arrDefs.add "TX_UNUSED static inline " & tag & " *tx_arr_new_" & m & "(size_t cap, const char *loc) {\n"
+    arrDefs.add "  " & tag & " *a = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_arr_" & m & ", loc);\n"
+    arrDefs.add "  if (cap) { if (cap > SIZE_MAX / sizeof(" & E & ")) tx_panic(\"array too large\", loc);\n"
+    arrDefs.add "    a->data = (" & E & " *)malloc(cap * sizeof(" & E & ")); if (!a->data) tx_panic(\"out of memory\", loc); a->cap = cap; }\n"
+    arrDefs.add "  return a;\n}\n"
+    arrDefs.add "TX_UNUSED static inline " & tag & " *tx_arr_lit_" & m & "(size_t n, " & E & " *src, const char *loc) {\n"
+    arrDefs.add "  " & tag & " *a = tx_arr_new_" & m & "(n, loc);\n  memcpy(a->data, src, n * sizeof(" & E & "));\n  a->len = n;\n  return a;\n}\n"
+    arrDefs.add "TX_UNUSED static inline void tx_arr_push_" & m & "(" & tag & " *a, " & E & " v, const char *loc) {\n"
+    arrDefs.add "  if (a->len == a->cap) {\n    size_t nc = tx_arr_grow(a->cap, sizeof(" & E & "), loc);\n"
+    arrDefs.add "    " & E & " *nd = (" & E & " *)realloc(a->data, nc * sizeof(" & E & "));\n"
+    arrDefs.add "    if (!nd) tx_panic(\"out of memory\", loc);\n    a->data = nd; a->cap = nc;\n  }\n  a->data[a->len++] = v;\n}\n"
+    arrDefs.add "TX_UNUSED static inline " & E & " tx_arr_pop_" & m & "(" & tag & " *a, const char *loc) {\n"
+    arrDefs.add "  if (!a->len) tx_panic(\"pop from an empty array\", loc);\n  return a->data[--a->len];\n}\n"
+    arrDefs.add "TX_UNUSED static inline " & E & " *tx_arr_at_" & m & "(" & tag & " *a, int64_t i, const char *loc) {\n"
+    arrDefs.add "  tx_arr_check(i, a->len, loc);\n  return &a->data[i];\n}\n"
   result = "/* generated by texel from " & prog.file & " - do not edit */\n"
   for inc in prog.includes:
     result.add "#include " & (if inc.quoted: "\"" & inc.name & "\"" else: "<" & inc.name & ">") & "\n"
   result.add "#include \"rt.h\"\n\n"
   for st in prog.structs: result.add "typedef struct " & tagOf(st) & " " & tagOf(st) & ";\n"
-  if prog.structs.len > 0: result.add "\n"
+  for el in arrTypes: result.add "typedef struct " & arrTag(el) & " " & arrTag(el) & ";\n"
+  if prog.structs.len > 0 or arrTypes.len > 0: result.add "\n"
   if fnDefs.len > 0: result.add fnDefs & "\n"
   if structDefs.len > 0: result.add structDefs & "\n"
   if rcDefs.len > 0: result.add rcDefs & "\n"
+  if arrDefs.len > 0: result.add arrDefs & "\n"
   result.add protos & "\n" & bodies
   for f in prog.funcs:
     if f.name == "main":

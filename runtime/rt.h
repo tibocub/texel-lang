@@ -226,6 +226,17 @@ static inline void tx_release_(void *p) {
   while (tx_npending) { void *q = tx_pending[--tx_npending]; ((tx_obj *)q)->drop(q); }
   tx_in_drop = 0;
 }
+/* ---- arrays: the backend generates one struct and a few functions per element type
+ * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
+static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {
+  if (i < 0 || (uint64_t)i >= len) tx_panic("index out of bounds", loc);
+}
+static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
+  size_t ncap = cap ? cap * 2 : 4;
+  if (ncap < cap || ncap > SIZE_MAX / elem) tx_panic("array too large", loc);
+  return ncap;
+}
+
 /* ---- strings: counted buffers behind a tx_str ---- */
 static void tx_drop_plain(void *p) { tx_free_obj(p); }
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }

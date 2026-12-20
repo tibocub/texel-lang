@@ -1,0 +1,3 @@
+# expect-error: array element 2
+fn main()
+  let a = [1, "x"]
