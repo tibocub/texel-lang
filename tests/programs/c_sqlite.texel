@@ -1,0 +1,24 @@
+# flags: -l sqlite3
+# expect: rows: 3
+# expect: first: 1
+# expect: bad open: 14
+import c "sqlite3.h" as sql
+
+fn main()
+  unsafe
+    var db: sql.sqlite3* = NULL
+    let rc = sql.sqlite3_open(c":memory:", &db)
+    if rc != sql.SQLITE_OK
+      print("open failed")
+    sql.sqlite3_exec(db, c"create table t(x); insert into t values (1),(2),(3);", NULL, NULL, NULL)
+    var stmt: sql.sqlite3_stmt* = NULL
+    sql.sqlite3_prepare_v2(db, c"select count(*), min(x) from t", -1, &stmt, NULL)
+    if sql.sqlite3_step(stmt) == sql.SQLITE_ROW
+      print("rows: #{sql.sqlite3_column_int(stmt, 0)}")
+      print("first: #{sql.sqlite3_column_int(stmt, 1)}")
+    sql.sqlite3_finalize(stmt)
+    sql.sqlite3_close(db)
+    var bad: sql.sqlite3* = NULL
+    let rc2 = sql.sqlite3_open(c"/nonexistent/dir/x.db", &bad)
+    print("bad open: #{rc2}")
+    sql.sqlite3_close(bad)

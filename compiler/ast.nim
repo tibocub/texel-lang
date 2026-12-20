@@ -46,6 +46,7 @@ type
     # --- types ---
     nkTyPtr        ## T*  ; kids = [T]
     nkTyNullable   ## T?  ; kids = [T]
+    nkTyFn         ## fn(A, B): R ; kids = [A, B, ..., R|empty]  (a function-pointer type)
     nkTyGeneric    ## Name[A, B] ; kids = [base, arg...]
     # --- statements and declarations ---
     nkBlock        ## kids = statements; value is the last one

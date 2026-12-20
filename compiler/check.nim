@@ -2,8 +2,8 @@
 ## One pass. Everything that is an expression in the language (`if`, ternary,
 ## blocks, `&&` with side effects) is lowered here into statements plus pure
 ## expressions, so that no backend has to know about it.
-import std/[tables, strutils, unicode, sets]
-import ast, diag, ir
+import std/[tables, strutils, unicode, sets, os]
+import ast, diag, ir, cimport
 
 type
   VarInfo = object
@@ -21,6 +21,9 @@ type
     target: Target
     funcs: Table[string, Sig]     ## free functions by name, methods as "Type.name"
     structs: Table[string, Ty]
+    imports: Table[string, Header]   ## C headers by alias
+    includeDirs: seq[string]
+    cflags: seq[string]
     defaults: Table[string, seq[Node]]  ## struct field default expressions (nil = none)
     unsafeDepth: int
     scopes: seq[Table[string, VarInfo]]
@@ -82,6 +85,24 @@ proc newTmp(c: Ctx): string =
 
 proc typeOf(c: Ctx, n: Node): Ty =
   if n.kind == nkTyPtr: return ptrTo(typeOf(c, n.kids[0]))
+  if n.kind == nkTyFn:
+    result = Ty(kind: tyFn, ret: tVoid)
+    for i in 0 ..< n.kids.high: result.params.add typeOf(c, n.kids[i])
+    if n.kids[^1].kind != nkEmpty: result.ret = typeOf(c, n.kids[^1])
+    return
+  if n.kind == nkField and n.kids[0].kind == nkName:
+    let ns = n.kids[0].text
+    if ns == "c":
+      let t = cTypeNamed(c.target, n.text)
+      if t.isNil: bad(n, "`c." & n.text & "` is not a C type", "c.int, c.uint, c.long, c.char, c.void, ...")
+      return t
+    if ns in c.imports:
+      var t: Ty = nil
+      try: t = c.imports[ns].typeNamed(n.text)
+      except CImportError as e: bad(n, e.msg)
+      if t.isNil: bad(n, "`" & n.text & "` is not a type declared by " & c.imports[ns].name)
+      return t
+    bad(n, "unknown namespace `" & ns & "`")
   if n.kind != nkName: unsupported(n, "this kind of type")
   if n.text in c.structs: return c.structs[n.text]
   case n.text
@@ -186,6 +207,20 @@ proc floatLiteral(c: Ctx, n: Node, hint: Ty, neg: bool, whole: Node): IExpr =
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc stmt(c: Ctx, n: Node)
 
+proc isNs(c: Ctx, n: Node): bool =
+  ## Is `n` the name of an imported header (and not shadowed by a variable)?
+  if n.kind != nkName or n.text notin c.imports: return false
+  for sc in c.scopes:
+    if n.text in sc: return false
+  true
+
+proc litLike(c: Ctx, n: Node): bool =
+  ## A number literal, or an imported constant: both take their type from context.
+  if litKind(n) in {lkInt, lkFloat}: return true
+  if n.kind == nkField and isNs(c, n.kids[0]):
+    try: return c.imports[n.kids[0].text].member(n.text).kind in {cmInt, cmFloat}
+    except CImportError: return false
+
 proc cond(c: Ctx, n: Node): IExpr =
   let e = expr(c, n)
   let l = e.loc
@@ -193,7 +228,7 @@ proc cond(c: Ctx, n: Node): IExpr =
   of tyBool: e
   of tyInt: binary(opNe, tBool, e, intLit(e.ty, 0, l), l)
   of tyFloat: binary(opNe, tBool, e, floatLit(e.ty, 0.0, l), l)
-  of tyPtr: binary(opNe, tBool, e, nullLit(e.ty, l), l)
+  of tyPtr, tyFn: binary(opNe, tBool, e, nullLit(e.ty, l), l)
   else:
     bad(n, "a " & e.ty.name & " cannot be used as a condition",
         "conditions are bool, numbers (0 is false) or pointers, as in C")
@@ -287,7 +322,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
   of opMod, opWAdd, opWSub, opWMul, opAnd, opOr, opXor: okTypes = t.isInt
   of opShl, opShr: okTypes = t.isInt and b.ty.isInt
-  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr
+  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr or t.kind == tyFn
   of opLt, opLe, opGt, opGe: okTypes = t.isNumeric
   else: discard
   if not okTypes:
@@ -317,7 +352,7 @@ proc binaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let isCmp = op in ["==", "!=", "<", "<=", ">", ">="]
   let h = if isCmp: nil else: hint
   var a, b: IExpr
-  if litKind(n.kids[0]) != lkNone and litKind(n.kids[1]) == lkNone:
+  if litLike(c, n.kids[0]) and not litLike(c, n.kids[1]):
     b = expr(c, n.kids[1], h)
     a = expr(c, n.kids[0], b.ty)
   else:
@@ -441,7 +476,7 @@ proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
-  of tyStruct, tyPtr: bad(n, "a " & e.ty.name & " cannot be printed yet")
+  of tyStruct, tyPtr, tyFn: bad(n, "a " & e.ty.name & " cannot be printed yet")
   emit(c, stmt(isExpr, l, a = call))
 
 proc printCall(c: Ctx, n: Node): IExpr =
@@ -496,6 +531,7 @@ proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
     idx.add f
   for f, fl in st.fields:
     if seen[f]: continue
+    if st.cname.len > 0: continue          # a C struct: fields left out are zero, as in C
     let d = c.defaults[st.sname][f]
     if d.isNil: bad(n, "missing field `" & fl.name & "` of " & st.sname)
     let v = expr(c, d, fl.ty)
@@ -532,11 +568,101 @@ proc methodCall(c: Ctx, n: Node): IExpr =
   sequenced(c, args)
   call(key, sig.ret, args, l)
 
+proc nsMember(c: Ctx, n: Node, hint: Ty): IExpr =
+  ## `ns.NAME` where ns is an imported header: a constant or a global variable.
+  let l = locOf(c, n)
+  var m: CMember
+  try: m = c.imports[n.kids[0].text].member(n.text)
+  except CImportError as e: bad(n, e.msg)
+  case m.kind
+  of cmInt:
+    let fitsInt = m.ival >= -2147483648'i64 and m.ival <= 2147483647'i64
+    var h = hint
+    if h.isNil or not h.isNumeric: h = cTypeNamed(c.target, (if fitsInt: "int" else: "long"))
+    if h.isFloat: bad(n, "`" & n.text & "` is an integer constant, expected " & h.name, "convert with `as`")
+    let node = newNode(nkInt, n.lo, n.hi, $(if m.ival < 0: 0'u64 - cast[uint64](m.ival) else: uint64(m.ival)))
+    intLiteral(c, node, h, m.ival < 0, n)
+  of cmFloat:
+    let node = newNode(nkFloat, n.lo, n.hi, $abs(m.fval))
+    floatLiteral(c, node, hint, m.fval < 0, n)
+  of cmVar: IExpr(kind: ieCVar, ty: m.ty, sval: n.text, loc: l)
+  of cmFunc: bad(n, "`" & n.text & "` is a C function; call it with (...)")
+  of cmType: bad(n, "`" & n.text & "` is a type, not a value")
+
+proc cCall(c: Ctx, n: Node): IExpr =
+  ## `ns.name(args)`: a C function, or construction of a C struct.
+  let callee = n.kids[0]
+  let l = locOf(c, n)
+  let h = c.imports[callee.kids[0].text]
+  var m: CMember
+  var failure = ""
+  try: m = h.member(callee.text)
+  except CImportError as e: failure = e.msg
+  if failure.len > 0 or m.kind != cmFunc:
+    var t: Ty = nil
+    try: t = h.typeNamed(callee.text)
+    except CImportError as e: bad(callee, e.msg)
+    if t != nil and t.kind == tyStruct:
+      if t.opaque: bad(callee, t.name & " has fields texel cannot see, so it cannot be built here")
+      return structLiteral(c, n, t)
+    bad(callee, (if failure.len > 0: failure else: "`" & callee.text & "` is not a function"))
+  needUnsafe(c, callee, "calling a C function")
+  let ft = m.ty
+  let given = n.kids.len - 1
+  if given < ft.params.len or (given > ft.params.len and not ft.variadic):
+    bad(n, "`" & callee.text & "` takes " & (if ft.variadic: "at least " else: "") & $ft.params.len &
+           " argument(s), found " & $given)
+  var args: seq[IExpr]
+  for i in 0 ..< given:
+    let an = n.kids[i + 1]
+    if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
+    if i < ft.params.len:
+      var e = expr(c, an, ft.params[i])
+      if not (e.ty == ft.params[i]):
+        mismatch(an, "argument " & $(i + 1) & " of `" & callee.text & "`", ft.params[i], e.ty)
+      # C declares the callback with its own spelling (`const void *`); cast to exactly that
+      if ft.params[i].kind == tyFn and ft.params[i].cname.len > 0 and e.kind == ieFnRef:
+        e = castTo(ft.params[i], e, e.loc)
+      if i < ft.pspell.len and ft.pspell[i].len > 0 and e.ty.kind == tyPtr:
+        e = castTo(Ty(kind: tyPtr, elem: e.ty.elem, cname: ft.pspell[i]), e, e.loc)
+      args.add e
+    else:   # the `...` part: C passes these with its default promotions, so only allow what needs none
+      let e = expr(c, an)
+      let ok = (e.ty.isInt and e.ty.bits >= 32) or (e.ty.kind == tyFloat and e.ty.bits == 64) or
+               e.ty.isPtr or e.ty.kind == tyBool
+      if not ok:
+        bad(an, "a " & e.ty.name & " cannot be passed as a variadic argument",
+            (if e.ty.kind == tyFloat: "pass a `double`: `x as double`" else: "convert it to c.int or a 64-bit type with `as`"))
+      args.add e
+  sequenced(c, args)
+  cCall(callee.text, ft.ret, args, l)
+
+proc ptrCall(c: Ctx, n: Node, fnExpr: IExpr): IExpr =
+  ## Call through a function-pointer value.
+  let ft = fnExpr.ty
+  let given = n.kids.len - 1
+  if given != ft.params.len:
+    bad(n, "this function pointer takes " & $ft.params.len & " argument(s), found " & $given)
+  var args = @[fnExpr]
+  for i in 0 ..< given:
+    let an = n.kids[i + 1]
+    let e = expr(c, an, ft.params[i])
+    if not (e.ty == ft.params[i]): mismatch(an, "argument " & $(i + 1), ft.params[i], e.ty)
+    args.add e
+  sequenced(c, args)
+  IExpr(kind: ieCallPtr, ty: ft.ret, args: args, loc: locOf(c, n))
+
 proc callExpr(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
   let l = locOf(c, n)
-  if callee.kind == nkField: return methodCall(c, n)
+  if callee.kind == nkField:
+    if isNs(c, callee.kids[0]): return cCall(c, n)
+    return methodCall(c, n)
   if callee.kind != nkName: unsupported(callee, "calling this kind of expression")
+  block localFnPointer:
+    var info: VarInfo
+    if lookup(c, callee.text, info) and info.ty.kind == tyFn:
+      return ptrCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
   of "sizeof":
@@ -584,12 +710,18 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
         bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character")
       intLit(intTy(8, false), int64(ord(n.text[0])), l)
   of nkStr: strLit(n.text, l)
+  of nkCStr: IExpr(kind: ieCStr, ty: ptrTo(cTypeNamed(c.target, "char")), sval: n.text, loc: l)
   of nkInterp: bad(n, "a string with #{...} can only be passed to `print` for now",
                    "building strings is not implemented yet")
   of nkName:
     var info: VarInfo
     if lookup(c, n.text, info): varOf(n.text, info, l)
-    elif n.text in c.funcs: bad(n, "`" & n.text & "` is a function; call it with (...)")
+    elif n.text in c.funcs:
+      let sig = c.funcs[n.text]
+      if sig.isMethod: bad(n, "`" & n.text & "` is a method; call it as `value." & n.text & "(...)`")
+      var ft = Ty(kind: tyFn, ret: sig.ret)
+      for p in sig.params: ft.params.add p.ty
+      IExpr(kind: ieFnRef, ty: ft, sval: n.text, loc: l)
     else: bad(n, "unknown name `" & n.text & "`")
   of nkTuple:
     if n.kids.len == 0: voidExpr() else: unsupported(n, "tuples")
@@ -606,10 +738,12 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   of nkCall: callExpr(c, n)
   of nkBlock: blockValue(c, n, hint)
   of nkNull:
-    if hint == nil or not hint.isPtr:
+    if hint == nil or hint.kind notin {tyPtr, tyFn}:
       bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`")
     nullLit(hint, l)
-  of nkField, nkArrow: fieldExpr(c, n)
+  of nkField:
+    if isNs(c, n.kids[0]): nsMember(c, n, hint) else: fieldExpr(c, n)
+  of nkArrow: fieldExpr(c, n)
   of nkIndex: indexExpr(c, n)
   of nkUnsafe:
     inc c.unsafeDepth
@@ -723,7 +857,7 @@ proc stmt(c: Ctx, n: Node) =
     if it.kind != nkRange: unsupported(it, "looping over this (only ranges `a..b` for now)")
     if n.kids[0].kind != nkName: unsupported(n.kids[0], "a loop pattern with several names")
     var lo, hi: IExpr
-    if litKind(it.kids[0]) != lkNone and litKind(it.kids[1]) == lkNone:
+    if litLike(c, it.kids[0]) and not litLike(c, it.kids[1]):
       hi = expr(c, it.kids[1])
       lo = expr(c, it.kids[0], hi.ty)
     else:
@@ -798,16 +932,17 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty): IFunc =
         emit(c, stmt(isReturn, v.loc, a = v))
   IFunc(name: key, params: sig.params, ret: sig.ret, body: stmts, loc: locOf(c, n))
 
-proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64)): IProgram =
+proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
+                  includeDirs: seq[string] = @[], cflags: seq[string] = @[]): IProgram =
   ## Check a parsed file and lower it. Raises TexelError on the first problem.
-  var c = Ctx(file: file, target: target)
+  var c = Ctx(file: file, target: target, includeDirs: includeDirs, cflags: cflags)
   c.lineStarts = @[0]
   for i, ch in src:
     if ch == '\n': c.lineStarts.add i + 1
+  var prog = IProgram(file: file, target: target)
   const builtinNames = ["print", "sizeof", "alloc", "free"]
   const typeNames = ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
                      "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str"]
-  var prog = IProgram(file: file, target: target)
   # 1. struct names, so fields and signatures can refer to any of them
   var structNodes: Table[string, Node]
   for n in tree.kids:
@@ -821,7 +956,21 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64)): 
       c.structs[n.text] = Ty(kind: tyStruct, sname: n.text)
     of nkClass: unsupported(n, "classes")
     of nkFn: discard
-    else: bad(n, "only functions and structs are supported at the top level for now")
+    of nkImportC:
+      var alias = n.text.splitFile.name
+      if n.kids[0].kind == nkName: alias = n.kids[0].text
+      if alias in c.imports or alias == "c": bad(n, "the name `" & alias & "` is already used by another import")
+      var quoted = false
+      for d in c.includeDirs:
+        if fileExists(d / n.text): quoted = true
+      try: c.imports[alias] = openHeader(n.text, quoted, c.includeDirs, target, c.cflags)
+      except CImportError as e: bad(n, e.msg)
+      prog.includes.add (n.text, quoted)
+    of nkAnnotated:
+      if n.kids[^1].kind != nkFn: unsupported(n, "attributes on this declaration")
+      for a in n.kids[0 ..< ^1]:
+        if a.text != "cabi": unsupported(a, "the attribute @" & a.text)
+    else: bad(n, "only functions, structs and C imports are supported at the top level for now")
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   var visiting, done: HashSet[string]
   proc resolve(name: string) =
@@ -880,7 +1029,8 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64)): 
         bad(n, "`main` must return nothing or int")
     c.funcs[key] = sig
     items.add (n, key, selfTy)
-  for n in tree.kids:
+  for n0 in tree.kids:
+    let n = if n0.kind == nkAnnotated and n0.kids[^1].kind == nkFn: n0.kids[^1] else: n0
     case n.kind
     of nkFn:
       if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")

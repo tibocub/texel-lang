@@ -1,0 +1,14 @@
+# expect: 3 1
+# expect: 9 4
+# expect: 7 0
+import c "stdlib.h" as libc
+import c "time.h" as t
+
+fn main()
+  unsafe
+    let r = libc.div(10, 3)
+    print("#{r.quot} #{r.rem}")
+    let q = libc.div_t(quot: 9, rem: 4)
+    print("#{q.quot} #{q.rem}")
+    var tm = t.tm(tm_mday: 7, tm_year: 100)
+    print("#{tm.tm_mday} #{tm.tm_hour}")

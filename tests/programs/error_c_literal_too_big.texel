@@ -1,0 +1,3 @@
+# expect-error: does not fit in c.short
+fn main()
+  let x: c.short = 70000

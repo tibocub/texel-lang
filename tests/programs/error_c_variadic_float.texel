@@ -1,0 +1,5 @@
+# expect-error: cannot be passed as a variadic argument
+import c "stdio.h" as io
+fn main()
+  unsafe
+    io.printf(c"%f", 1.5f)

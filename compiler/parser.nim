@@ -172,6 +172,19 @@ proc strNode(p: Parser, t: Token): Node =
 # -------------------------------------------------------------------- types
 
 proc parseType(p: var Parser): Node =
+  if p.tk.isKw("fn"):
+    let kw = next(p)
+    discard expectOp(p, "(")
+    var kids: seq[Node]
+    while not p.tk.isOp(")"):
+      kids.add parseType(p)
+      if p.tk.isOp(","): discard next(p) else: break
+    discard expectOp(p, ")")
+    if p.tk.isOp(":"):
+      discard next(p)
+      kids.add parseType(p)
+    else: kids.add empty(prevHi(p))
+    return mk(p, nkTyFn, kw.lo, "", kids)
   let first = expectIdent(p, "a type")
   var ty = newNode(nkName, first.lo, first.hi, first.text)
   while p.tk.isOp(".") and peek(p).kind == tkIdent:

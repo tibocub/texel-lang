@@ -218,6 +218,30 @@ rule for user-defined continuations (`catch`, ...); open.
     cannot be called on them.
   - Generated C is now compiled with `-Werror` in every test configuration; unused-variable
     warnings are switched off for generated code (a texel-level warning can come later).
+- **Calling C (Milestone 3):** `import c "stdlib.h" as libc` reads the header with **libclang**
+  (loaded only when a C header is imported; `clang-libs`/`libclang1` needed at development time),
+  in the same `-std=c11` mode and with the same `-D`/`-I` as the final compile. Measured: 0.08 s
+  for stdlib.h, 0.33 s for SDL.h (a JSON AST dump of SDL.h took 3.9 s and 217 MB).
+  - Declarations are indexed by name and converted only when used, so a header may contain
+    things texel cannot express. Functions, variables, typedefs, struct/union/enum tags, enum
+    constants and object-like macros that are integer or float constants are supported.
+  - C's own types are the `c.*` namespace (`c.int`, `c.uint`, `c.long`, `c.char`, `c.void`, ...),
+    never equal to `int32_t` and friends. stdint names and `size_t` map to texel's types; other
+    typedefs are looked through; `const` is dropped (the generated call casts back to C's exact
+    spelling where C needs it: `const char **`, callbacks taking `const void *`); enums are their
+    integer type.
+  - Calling a C function needs `unsafe`. Integer and float constants (`libc.EXIT_FAILURE`) behave
+    like literals: they take the type the context wants, and must fit it.
+  - C structs: complete plain structs expose their fields and can be built with
+    `libc.div_t(quot: 1, rem: 2)` (fields left out are zero); unions, bit fields and
+    anonymous members make a struct opaque (pointers to it still work).
+  - Variadic functions (`printf`) work; extra arguments must be pointers, `double`, or integers of
+    at least 32 bits, so no C default promotion is ever silent.
+  - Function pointers: `fn(c.int, c.int): c.int` is a type; a texel function can be passed where C
+    wants a callback, and called through a pointer variable.
+  - `c"text"` is a C string literal (`c.char*`). `str` to C string is not done yet.
+  - Linking is by the driver for now: `-l sqlite3`, `-I dir`, `-D NAME`.
+  - Tests: libc (qsort callback, printf, strlen), a real library (sqlite3), libm, C structs.
 - **Not done yet:** classes (reference counting), arrays, `Result`, `str` building, `T?`, macros,
   `import`, `@nogc`, `Arena`. The compiler rejects each with "is not supported by the compiler yet".
 

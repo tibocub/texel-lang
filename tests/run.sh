@@ -7,5 +7,5 @@ for t in roundtrip syntax_cases programs; do nim c --hints:off --warnings:off -o
 nim c --hints:off --warnings:off -o:build/texel compiler/texel.nim
 tests/layering.sh
 ./build/syntax_cases
-./build/roundtrip docs/examples/*.texel | tail -1
+./build/roundtrip docs/examples/*.texel tests/programs/*.texel | tail -1
 ./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel

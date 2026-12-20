@@ -1,0 +1,4 @@
+# expect-error: calling a C function is only allowed inside `unsafe`
+import c "stdlib.h" as libc
+fn main()
+  print("#{libc.abs(-1)}")

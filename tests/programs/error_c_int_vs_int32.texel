@@ -1,0 +1,6 @@
+# expect-error: mismatched types
+import c "stdlib.h" as libc
+fn main()
+  let a: c.int = 1
+  let b: int32_t = 2
+  print("#{a + b}")

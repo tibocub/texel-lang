@@ -188,6 +188,15 @@ proc pExpr(w: var W, n: Node, minPrec = 0) =
   of nkTyPtr:
     pExpr(w, n.kids[0])
     w.put "*"
+  of nkTyFn:
+    w.put "fn("
+    for i in 0 ..< n.kids.high:
+      if i > 0: w.put ", "
+      pExpr(w, n.kids[i])
+    w.put ")"
+    if n.kids[^1].kind != nkEmpty:
+      w.put ": "
+      pExpr(w, n.kids[^1])
   of nkTyNullable:
     pExpr(w, n.kids[0])
     w.put "?"

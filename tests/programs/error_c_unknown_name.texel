@@ -1,0 +1,5 @@
+# expect-error: `nope` is not declared by stdlib.h
+import c "stdlib.h" as libc
+fn main()
+  unsafe
+    libc.nope()

@@ -1,0 +1,11 @@
+# flags: -l m -D _DEFAULT_SOURCE
+# expect: 3.0
+# expect: 8.0
+# expect: 3.14
+import c "math.h" as m
+
+fn main()
+  unsafe
+    print("#{m.sqrt(9.0):.1}")
+    print("#{m.pow(2.0, 3.0):.1}")
+    print("#{m.M_PI:.2}")

@@ -1,0 +1,5 @@
+# expect-error: argument 1 of `apply`: expected fn(c.int): c.int, found fn(int32_t): int32_t
+fn wrong(a: int32_t): int32_t = a
+fn apply(f: fn(c.int): c.int, x: c.int): c.int = f(x)
+fn main()
+  print("#{apply(wrong, 1)}")

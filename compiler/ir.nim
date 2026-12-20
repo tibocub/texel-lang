@@ -37,8 +37,9 @@ import std/strutils
 type
   Target* = object
     ptrBits*: int      ## width of size_t and pointers
+    llp64*: bool       ## C's `long` is 32 bits although pointers are 64 (Windows)
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn
   Field* = tuple[name: string, ty: Ty]
   Ty* = ref object
     kind*: TyKind
@@ -48,6 +49,16 @@ type
     sname*: string     ## tyStruct: the type's name
     fields*: seq[Field] ## tyStruct, in declaration order (a value type: copied on assignment)
     elem*: Ty          ## tyPtr: the pointee (tVoid for `void*`)
+    cname*: string     ## tyInt: C's spelling for a `c.*` type ("unsigned long"); tyStruct: the
+                       ## spelling of an imported C type ("struct tm", "FILE"); tyFn: the exact C
+                       ## spelling (typedef name or `int (*)(const void *)`), which keeps C's `const`s
+                       ## and is ignored when comparing; tyPtr: an exact spelling used when casting for a
+                       ## C call (never compared); "" for texel's own
+    opaque*: bool      ## tyStruct from C whose fields texel does not know
+    params*: seq[Ty]   ## tyFn: a pointer to a function with these parameters ...
+    ret*: Ty           ## ... and this result
+    variadic*: bool    ## tyFn: C's `...`
+    pspell*: seq[string] ## tyFn from C: exact spelling of each pointer parameter that contains `const`, else ""
 
   Loc* = object
     file*: string
@@ -75,12 +86,17 @@ type
     ieInt, ieFloat, ieBool, ieStr, ieVar, ieUnary, ieBinary, ieCast, ieCall,
     ieBuiltin, ieSelect,
     ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
-    ieStructLit    ## ty{ args... } in field order, every field present
+    ieStructLit    ## ty{ args... } in field order; a nil entry (C structs only) leaves the field zero
     ieAddr         ## &args[0]  (args[0] is an lvalue)
     ieDeref        ## *args[0]  unchecked; the program must not pass NULL or a dangling pointer
     ieIndex        ## args[0][args[1]]  unchecked pointer indexing; any integer index type
     ieNull         ## NULL as a pointer of type ty
     ieSizeof       ## sizeof(tyArg) as size_t
+    ieCCall        ## call of a C function: sval = its C name, args; declared by an included header
+    ieCallPtr      ## call through a function pointer: args[0] is the pointer, the rest are arguments
+    ieFnRef        ## a texel function as a value: sval = function name; ty is tyFn
+    ieCStr         ## a C string literal: sval = bytes; ty is c.char*
+    ieCVar         ## a global variable declared by an included header: sval = its C name
 
   IExpr* = ref object
     kind*: ExprKind
@@ -127,6 +143,7 @@ type
     file*: string
     target*: Target
     structs*: seq[Ty]  ## struct types in dependency order (a struct only holds earlier ones)
+    includes*: seq[tuple[name: string, quoted: bool]]  ## C headers to include, in order
     funcs*: seq[IFunc]
 
 let
@@ -143,9 +160,14 @@ proc `==`*(a, b: Ty): bool =
   if a.isNil or b.isNil: return a.isNil and b.isNil
   if a.kind != b.kind: return false
   case a.kind
-  of tyStruct: a.sname == b.sname
+  of tyStruct: a.sname == b.sname and a.cname == b.cname
   of tyPtr: a.elem == b.elem
-  else: a.bits == b.bits and a.signed == b.signed and a.sizeT == b.sizeT
+  of tyFn:
+    if a.params.len != b.params.len or a.variadic != b.variadic or not (a.ret == b.ret): return false
+    for i in 0 ..< a.params.len:
+      if not (a.params[i] == b.params[i]): return false
+    true
+  else: a.bits == b.bits and a.signed == b.signed and a.sizeT == b.sizeT and a.cname == b.cname
 
 proc name*(t: Ty): string =
   case t.kind
@@ -153,10 +175,25 @@ proc name*(t: Ty): string =
   of tyBool: "bool"
   of tyStr: "str"
   of tyFloat: (if t.bits == 64: "double" else: "float")
-  of tyStruct: t.sname
+  of tyStruct: (if t.cname.len > 0: "c." & t.sname else: t.sname)
   of tyPtr: t.elem.name & "*"
+  of tyFn:
+    var ps: seq[string]
+    for p in t.params: ps.add p.name
+    if t.variadic: ps.add "..."
+    "fn(" & ps.join(", ") & "): " & t.ret.name
   of tyInt:
-    if t.sizeT: "size_t"
+    if t.cname.len > 0:
+      "c." & (case t.cname
+        of "signed char": "schar"
+        of "unsigned char": "uchar"
+        of "unsigned short": "ushort"
+        of "unsigned int": "uint"
+        of "unsigned long": "ulong"
+        of "long long": "longlong"
+        of "unsigned long long": "ulonglong"
+        else: t.cname)
+    elif t.sizeT: "size_t"
     else: (if t.signed: "int" else: "uint") & $t.bits & "_t"
 
 proc ptrTo*(t: Ty): Ty = Ty(kind: tyPtr, elem: t)
@@ -191,6 +228,8 @@ proc structLit*(ty: Ty, vals: seq[IExpr], loc: Loc): IExpr = IExpr(kind: ieStruc
 proc addrOf*(a: IExpr, loc: Loc): IExpr = IExpr(kind: ieAddr, ty: ptrTo(a.ty), args: @[a], loc: loc)
 proc deref*(p: IExpr, loc: Loc): IExpr = IExpr(kind: ieDeref, ty: p.ty.elem, args: @[p], loc: loc)
 proc indexPtr*(p, i: IExpr, loc: Loc): IExpr = IExpr(kind: ieIndex, ty: p.ty.elem, args: @[p, i], loc: loc)
+proc cCall*(name: string, ty: Ty, args: seq[IExpr], loc: Loc): IExpr =
+  IExpr(kind: ieCCall, ty: ty, sval: name, args: args, loc: loc)
 proc nullLit*(ty: Ty, loc: Loc): IExpr = IExpr(kind: ieNull, ty: ty, loc: loc)
 proc sizeOfTy*(t: Ty, size: Ty, loc: Loc): IExpr = IExpr(kind: ieSizeof, ty: size, tyArg: t, loc: loc)
 
@@ -217,12 +256,20 @@ proc show*(e: IExpr): string =
   of ieField: show(e.args[0]) & "." & e.sval
   of ieStructLit:
     var parts: seq[string]
-    for a in e.args: parts.add show(a)
+    for a in e.args: parts.add (if a.isNil: "0" else: show(a))
     e.ty.name & "{" & parts.join(", ") & "}"
   of ieAddr: "&" & show(e.args[0])
   of ieDeref: "*" & show(e.args[0])
   of ieIndex: show(e.args[0]) & "[" & show(e.args[1]) & "]"
   of ieNull: "NULL"
+  of ieCCall, ieCallPtr:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    (if e.kind == ieCCall: "c:" & e.sval & "(" & parts.join(", ") & ")"
+     else: "(*" & parts[0] & ")(" & parts[1 .. ^1].join(", ") & ")")
+  of ieFnRef: "&" & e.sval
+  of ieCStr: "c\"" & e.sval & "\""
+  of ieCVar: "c:" & e.sval
   of ieSizeof: "sizeof(" & e.tyArg.name & ")"
   of ieCall, ieBuiltin:
     var parts: seq[string]
@@ -259,6 +306,7 @@ proc showStmts(s: seq[IStmt], ind: string, o: var string) =
   for x in s: showStmt(x, ind, o)
 
 proc dump*(p: IProgram): string =
+  for i in p.includes: result.add "include " & i.name & "\n"
   for s in p.structs:
     var fs: seq[string]
     for (n, t) in s.fields: fs.add n & ": " & t.name

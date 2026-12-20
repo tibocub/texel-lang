@@ -1,0 +1,5 @@
+# expect-error: takes 1 argument(s), found 2
+import c "stdlib.h" as libc
+fn main()
+  unsafe
+    libc.abs(1, 2)

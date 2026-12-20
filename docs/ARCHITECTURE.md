@@ -39,6 +39,13 @@ passes all of them. Today there is one backend, so the matrix is C compilers.
 | interpreter | reuse `rt.h` semantics exactly; C interop via libffi (see DESIGN.md) |
 | JavaScript | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
 
+## C headers
+
+`compiler/cimport.nim` (front end) reads declarations through libclang and hands the checker plain
+IR types, so backends never see libclang: they only get `ieCCall`, `ieCVar` and the list of
+`#include`s. A non-C backend would need its own way to call C (the interpreter: libffi, as
+planned in DESIGN.md).
+
 ## Names in generated C
 
 User functions become `u_<name>`; locals keep their name unless C would misread it; compiler

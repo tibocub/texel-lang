@@ -5,7 +5,7 @@
 ##   # expect-stderr: TEXT   stderr must contain TEXT
 ##   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
 ## Usage: programs [--quick] FILE...
-import std/[os, osproc, strutils]
+import std/[os, osproc, strutils, sequtils]
 
 type Config = tuple[name, cc: string, flags: seq[string]]
 
@@ -38,6 +38,7 @@ for path in files:
   var expectOut: seq[string]
   var expectExit = 0
   var expectErr, expectCompileErr: seq[string]
+  var extraFlags: seq[string]
   for line in lines(path):
     if not line.startsWith("#"): break
     let t = line[1 .. ^1].strip()
@@ -47,12 +48,13 @@ for path in files:
       expectOut.add v
     elif t.startsWith("expect-exit:"): expectExit = parseInt(t[12 .. ^1].strip())
     elif t.startsWith("expect-stderr:"): expectErr.add t[14 .. ^1].strip()
+    elif t.startsWith("flags:"): extraFlags = t[6 .. ^1].strip().splitWhitespace()
     elif t.startsWith("expect-error:"): expectCompileErr.add t[13 .. ^1].strip()
   let shownName = path.splitFile.name
   # compile-error programs only need the compiler front end, once
   if expectCompileErr.len > 0:
     inc checks
-    let r = run(quoteShell(texel) & " ir " & quoteShell(path))
+    let r = run(quoteShell(texel) & " ir " & extraFlags.mapIt(quoteShell(it)).join(" ") & " " & quoteShell(path))
     var bad = ""
     if r.code != 1: bad = "expected the compiler to reject it (status 1), got " & $r.code
     for e in expectCompileErr:
@@ -64,7 +66,7 @@ for path in files:
   for cfg in configs:
     inc checks
     var cmd = quoteShell(texel) & " run --cc " & cfg.cc
-    for f in cfg.flags: cmd.add " " & quoteShell(f)
+    for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     let r = run(cmd)
     var bad = ""

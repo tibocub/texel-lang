@@ -8,7 +8,7 @@
 ##   texel run FILE         build into a temp dir and run
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
-import std/[strtabs, os, osproc, strutils]
+import std/[strtabs, os, osproc, strutils, sequtils]
 import ast, diag, parser, printer, ir, check, backend_c
 
 const rtHeader = staticRead("../runtime/rt.h")
@@ -21,11 +21,11 @@ proc readSource(path: string): string =
   try: result = readFile(path)
   except IOError: die("cannot read " & path)
 
-proc frontEnd(path: string, wantIr: bool): tuple[tree: Node, prog: IProgram] =
+proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram] =
   let src = readSource(path)
   try:
     result.tree = parseModule(src)
-    if wantIr: result.prog = lowerModule(extractFilename(path), src, result.tree)
+    if wantIr: result.prog = lowerModule(extractFilename(path), src, result.tree, includeDirs = dirs, cflags = cflags)
   except TexelError as e:
     stderr.writeLine render(path, src, e)
     quit 1
@@ -33,6 +33,7 @@ proc frontEnd(path: string, wantIr: bool): tuple[tree: Node, prog: IProgram] =
 type Opts = object
   cc: string
   sanitize, keepC, noLine, werror: bool
+  incDirs, libs: seq[string]
   opt: string
   defines: seq[string]
   output: string
@@ -56,6 +57,8 @@ proc parseOpts(args: seq[string]): Opts =
     of "--no-line": result.noLine = true
     of "-O": result.opt = value()
     of "-D": result.defines.add value()
+    of "-I": result.incDirs.add value()
+    of "-l": result.libs.add value()
     of "-o": result.output = value()
     else: result.rest.add a
     inc i
@@ -71,6 +74,8 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
                cfile, "-o", exe]
   if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
   if o.werror: args.add "-Werror"
+  for d in o.incDirs: args.add ["-I", d]
+  for l in o.libs: args.add "-l" & l
   for d in o.defines: args.add "-D" & d
   let p = startProcess(o.cc, args = args, options = {poUsePath, poParentStreams})
   let code = p.waitForExit()
@@ -93,12 +98,12 @@ when isMainModule:
   of "dump":
     for s in frontEnd(path, false).tree.kids: echo ast.dump(s)
   of "print": stdout.write printNode(frontEnd(path, false).tree)
-  of "ir": stdout.write ir.dump(frontEnd(path, true).prog)
+  of "ir": stdout.write ir.dump(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog)
   of "emit-c":
-    let c = emitC(frontEnd(path, true).prog, not o.noLine)
+    let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog, not o.noLine)
     if o.output.len > 0: writeFile(o.output, c) else: stdout.write c
   of "build", "run":
-    let prog = frontEnd(path, true).prog
+    let prog = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog
     var hasMain = false
     for f in prog.funcs:
       if f.name == "main": hasMain = true

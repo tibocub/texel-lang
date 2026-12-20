@@ -1,0 +1,3 @@
+# expect-error: is not a C type
+fn main()
+  let x: c.bogus = 1
