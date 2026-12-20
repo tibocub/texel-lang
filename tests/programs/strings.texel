@@ -1,0 +1,43 @@
+# expect: hello, world! 13
+# expect: x=42 y=3.14 t=true
+# expect: [abc]
+# expect: 3 98
+# expect: same
+# expect: nested: a(1+2=3)b
+# expect: Item(7)
+# expect: kv
+class Item
+  name: str = "item"
+  n: int = 0
+  fn label(self): str
+    "#{self.name}(#{self.n})"
+
+struct Tag
+  text: str
+  id: int
+
+fn greet(who: str): str
+  "hello, " + who + "!"
+
+fn twice(s: str): str
+  s + s
+
+fn main()
+  let g = greet("world")
+  print("#{g} #{g.len}")
+  let x = 42
+  let y = 3.14159
+  let s = "x=#{x} y=#{y:.2} t=#{x > 1}"
+  print(s)
+  var acc = ""
+  acc = "[" + "abc" + "]"
+  print(acc)
+  let w = "abc"
+  print("#{w.len} #{w[1]}")
+  print(twice("ab") == "abab" ? "same" : "nope")
+  print("nested: #{"a(#{1}+#{2}=#{1 + 2})b"}")
+  let it = Item.new(name: "Item", n: 7)
+  print(it.label())
+  let t = Tag(text: "k" + "v", id: 1)
+  let t2 = t
+  print("#{t2.text}")

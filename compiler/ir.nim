@@ -91,6 +91,10 @@ type
     bWriteFloat    ## (double); ival = digits after the point, or -1 for shortest `%g`
     bWriteBool     ## (bool)    "true" / "false"
     bNewline
+    bStrEq         ## (str, str) -> bool, same bytes
+    bStrLen        ## (str) -> size_t
+    bStrAt         ## (str, int64) -> uint8_t; aborts "index out of bounds" unless 0 <= i < len
+    bStrCat        ## (str, str) -> str, a new owned string
     bAlloc         ## (count: size_t) -> T*; aborts if count * sizeof(T) overflows or memory runs out
     bFree          ## (T*)
 
@@ -98,6 +102,7 @@ type
     ieNone         ## the void value (statement-only constructs)
     ieInt, ieFloat, ieBool, ieStr, ieVar, ieUnary, ieBinary, ieCast, ieCall,
     ieBuiltin, ieSelect,
+    ieInterp       ## args = void write calls (bWrite*), run in order; yields a new owned str
     ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
     ieStructLit    ## ty{ args... } in field order; a nil entry (C structs only) leaves the field zero
     ieAddr         ## &args[0]  (args[0] is an lvalue)
@@ -232,9 +237,10 @@ proc nullableOf*(t: Ty, flag: bool): Ty =
 
 proc needsRc*(t: Ty): bool =
   ## Does a value of this type own counted references (so copying it retains and dropping it
-  ## releases)? Classes do; so does a texel struct holding one, at any depth.
+  ## releases)? Classes do; so does a texel struct holding one, at any depth. A `str` does too:
+  ## it may own a heap buffer (a literal owns nothing).
   case t.kind
-  of tyClass: true
+  of tyClass, tyStr: true
   of tyStruct:
     if t.cname.len > 0: return false
     for (_, ft) in t.fields:
@@ -317,6 +323,10 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "new " & e.ty.sname & "(" & parts.join(", ") & ")"
   of ieNullCheck: "nonnull(" & show(e.args[0]) & ")"
+  of ieInterp:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    "interp(" & parts.join("; ") & ")"
   of ieCVar: "c:" & e.sval
   of ieSizeof: "sizeof(" & e.tyArg.name & ")"
   of ieCall, ieBuiltin:

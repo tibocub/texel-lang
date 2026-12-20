@@ -51,11 +51,13 @@ proc retainText(t: Ty, e: string): string =
   ## C text that counts one more reference to every reference the value `e` owns, and yields it.
   case t.kind
   of tyClass: "((" & cType(t) & ")tx_retain_(" & e & "))"
+  of tyStr: "tx_retain_str(" & e & ")"
   else: "tx_retain_" & tagOf(t) & "(" & e & ")"
 
 proc releaseText(t: Ty, e: string): string =
   case t.kind
   of tyClass: "tx_release_(" & e & ")"
+  of tyStr: "tx_release_str(" & e & ")"
   else: "tx_release_" & tagOf(t) & "(" & e & ")"
 
 proc cStrBytes(s: string): string =
@@ -202,6 +204,10 @@ proc ex(e: IExpr): string =
     of bWriteFloat: "tx_write_f64(" & ex(e.args[0]) & ", " & $e.ival & ")"
     of bWriteBool: "tx_write_bool(" & ex(e.args[0]) & ")"
     of bNewline: "tx_newline()"
+    of bStrEq: "tx_str_eq(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ")"
+    of bStrLen: "(" & ex(e.args[0]) & ").n"
+    of bStrAt: "tx_str_at(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & ")"
+    of bStrCat: "tx_str_cat(" & ex(e.args[0]) & ", " & ex(e.args[1]) & ", " & locStr(e.loc) & ")"
     of bAlloc:
       "((" & cType(e.tyArg) & "*)tx_alloc(" & ex(e.args[0]) & ", sizeof(" & cType(e.tyArg) & "), " &
         locStr(e.loc) & "))"
@@ -209,6 +215,11 @@ proc ex(e: IExpr): string =
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
   of ieField: ex(e.args[0]) & (if e.args[0].ty.kind == tyClass: "->" else: ".") & cName(e.sval)
   of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
+  of ieInterp:
+    var parts = @["tx_sink_push()"]
+    for a in e.args: parts.add ex(a)
+    parts.add "tx_sink_pop(" & locStr(e.loc) & ")"
+    "(" & parts.join(", ") & ")"
   of ieNullCheck: "((" & cType(e.ty) & ")tx_nn(" & ex(e.args[0]) & ", " & locStr(e.loc) & "))"
   of ieNew:
     var parts: seq[string]
@@ -273,7 +284,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
   case s.kind
   of isVar:
     if s.a.isNil:
-      if s.ty.kind == tyStruct and needsRc(s.ty):
+      if (s.ty.kind == tyStruct and needsRc(s.ty)) or s.ty.kind == tyStr:
         em.put cType(s.ty) & " " & cName(s.name) & "; memset(&" & cName(s.name) & ", 0, sizeof " & cName(s.name) & ");"
       elif s.ty.kind == tyClass: em.put cType(s.ty) & " " & cName(s.name) & " = NULL;"
       else: em.put cType(s.ty) & " " & cName(s.name) & ";"

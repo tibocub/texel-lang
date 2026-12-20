@@ -450,6 +450,13 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
     bad(n, "mismatched types for `" & op & "`: " & a.ty.name & " and " & b.ty.name,
         (if a.ty.isNumeric and b.ty.isNumeric: "texel does no implicit conversions; use `as`" else: ""))
   let t = a.ty
+  if t.kind == tyStr:
+    case o
+    of opEq: return IExpr(kind: ieBuiltin, builtin: bStrEq, ty: tBool, args: @[a, b], loc: l)
+    of opNe: return unary(uoNot, tBool, IExpr(kind: ieBuiltin, builtin: bStrEq, ty: tBool, args: @[a, b], loc: l), l)
+    of opAdd: return IExpr(kind: ieBuiltin, builtin: bStrCat, ty: tStr, args: @[a, b], loc: l, owned: true)
+    else: bad(n, "the operator `" & op & "` cannot be applied to str",
+              "strings can be compared with `==` and joined with `+`")
   var okTypes = false
   case o
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
@@ -544,6 +551,8 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
     obj = deref(obj, l)
   elif obj.ty.isPtr:
     bad(n, "this is a " & obj.ty.name & "; use `->` to reach its fields")
+  if obj.ty.kind == tyStr and n.text == "len":
+    return IExpr(kind: ieBuiltin, builtin: bStrLen, ty: sizeTy(c.target), args: @[obj], loc: l)
   if obj.ty.kind == tyClass:
     if obj.ty.nullable:
       obj = IExpr(kind: ieNullCheck, ty: nullableOf(obj.ty, false), args: @[obj], loc: l)
@@ -555,6 +564,11 @@ proc fieldExpr(c: Ctx, n: Node): IExpr =
 proc indexExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
   let base = expr(c, n.kids[0])
+  if base.ty.kind == tyStr:
+    let i = expr(c, n.kids[1])
+    if not i.ty.isInt: bad(n.kids[1], "an index must be an integer, found " & i.ty.name)
+    let wide = (if i.ty.bits == 64 and i.ty.signed: i else: castTo(intTy(64, true), i, l))
+    return IExpr(kind: ieBuiltin, builtin: bStrAt, ty: intTy(8, false), args: @[base, wide], loc: l)
   if not base.ty.isPtr or base.ty.elem.kind == tyVoid:
     bad(n, "cannot index a " & base.ty.name)
   needUnsafe(c, n, "indexing a pointer")
@@ -602,7 +616,7 @@ proc castExpr(c: Ctx, n: Node): IExpr =
   if not ok: bad(n, "cannot convert " & e.ty.name & " to " & target.name)
   if e.ty == target: e else: castTo(target, e, locOf(c, n))
 
-proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
+proc writeCall(c: Ctx, e: IExpr, spec: string, n: Node): IExpr =
   let l = e.loc
   var digits = -1
   if spec.len > 0:
@@ -621,7 +635,10 @@ proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
   of tyStruct, tyPtr, tyFn, tyClass: bad(n, "a " & e.ty.name & " cannot be printed yet")
-  emit(c, stmt(isExpr, l, a = call))
+  call
+
+proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
+  emit(c, stmt(isExpr, e.loc, a = writeCall(c, e, spec, n)))
 
 proc printCall(c: Ctx, n: Node): IExpr =
   if n.kids.len != 2: bad(n, "`print` takes exactly one argument")
@@ -884,8 +901,14 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       intLit(intTy(8, false), int64(ord(n.text[0])), l)
   of nkStr: strLit(n.text, l)
   of nkCStr: IExpr(kind: ieCStr, ty: ptrTo(cTypeNamed(c.target, "char")), sval: n.text, loc: l)
-  of nkInterp: bad(n, "a string with #{...} can only be passed to `print` for now",
-                   "building strings is not implemented yet")
+  of nkInterp:
+    var calls: seq[IExpr]
+    for part in n.kids:
+      if part.kind == nkStr:
+        if part.text.len > 0: calls.add writeCall(c, strLit(part.text, l), "", part)
+      else:
+        calls.add writeCall(c, expr(c, part.kids[0]), part.text, part)
+    IExpr(kind: ieInterp, ty: tStr, args: calls, loc: l, owned: true)
   of nkName:
     var info: VarInfo
     if lookup(c, n.text, info): varOf(n.text, info, l)

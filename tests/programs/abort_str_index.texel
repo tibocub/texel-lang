@@ -1,0 +1,6 @@
+# expect-exit: 101
+# expect-stderr: index out of bounds
+fn main()
+  let s = "abc"
+  var i = 3
+  print("#{s[i]}")

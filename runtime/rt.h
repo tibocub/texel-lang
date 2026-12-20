@@ -11,9 +11,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdarg.h>
 
-typedef struct { const char *p; size_t n; } tx_str;
-#define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1 })
+/* A string: bytes + length, and the counted buffer that owns them (NULL for a literal). */
+struct tx_obj;
+typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
+#define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })
 
 static int tx_panicking = 0;
 static inline _Noreturn void tx_panic(const char *what, const char *loc) {
@@ -149,13 +152,42 @@ static inline uint64_t tx_f2i_u64(double x, const char *loc) {
   return (uint64_t)x; }
 
 /* ---- output ---- */
-static inline void tx_write_str(tx_str s) { fwrite(s.p, 1, s.n, stdout); }
-static inline void tx_write_i64(int64_t v) { printf("%lld", (long long)v); }
-static inline void tx_write_u64(uint64_t v) { printf("%llu", (unsigned long long)v); }
+/* Output goes to stdout, or into the innermost string being built by an interpolation. */
+typedef struct { char *p; size_t n, cap; } tx_buf;
+static tx_buf *tx_sinks = NULL;
+static size_t tx_nsinks = 0, tx_capsinks = 0;
+static inline void tx_put(const char *p, size_t n) {
+  if (!tx_nsinks) { fwrite(p, 1, n, stdout); return; }
+  tx_buf *b = &tx_sinks[tx_nsinks - 1];
+  if (b->n + n + 1 > b->cap) {
+    size_t cap = b->cap ? b->cap : 32;
+    while (b->n + n + 1 > cap) cap *= 2;
+    char *np = (char *)realloc(b->p, cap);
+    if (!np) { fputs("texel: out of memory\n", stderr); exit(101); }
+    b->p = np; b->cap = cap;
+  }
+  if (n) memcpy(b->p + b->n, p, n);
+  b->n += n;
+}
+static inline void tx_write_str(tx_str s) { tx_put(s.p, s.n); }
+static inline void tx_write_fmt(const char *f, ...) {
+  char tmp[400];
+  va_list ap; va_start(ap, f);
+  int n = vsnprintf(tmp, sizeof tmp, f, ap);
+  va_end(ap);
+  if (n >= (int)sizeof tmp) {                    /* a very long float: format again at full size */
+    char *big = (char *)malloc((size_t)n + 1);
+    if (!big) { fputs("texel: out of memory\n", stderr); exit(101); }
+    va_start(ap, f); vsnprintf(big, (size_t)n + 1, f, ap); va_end(ap);
+    tx_put(big, (size_t)n); free(big);
+  } else if (n > 0) tx_put(tmp, (size_t)n);
+}
+static inline void tx_write_i64(int64_t v) { tx_write_fmt("%lld", (long long)v); }
+static inline void tx_write_u64(uint64_t v) { tx_write_fmt("%llu", (unsigned long long)v); }
 static inline void tx_write_f64(double v, int digits) {
-  if (digits >= 0) printf("%.*f", digits, v); else printf("%g", v); }
-static inline void tx_write_bool(bool b) { fputs(b ? "true" : "false", stdout); }
-static inline void tx_newline(void) { putchar('\n'); }
+  if (digits >= 0) tx_write_fmt("%.*f", digits, v); else tx_write_fmt("%g", v); }
+static inline void tx_write_bool(bool b) { if (b) tx_put("true", 4); else tx_put("false", 5); }
+static inline void tx_newline(void) { tx_put("\n", 1); }
 
 /* ---- counted objects (classes). Naive, non-atomic reference counting.
  * An object starts with count 1 (owned by whoever received it). tx_release_ frees it at 0 by
@@ -193,6 +225,45 @@ static inline void tx_release_(void *p) {
   ((tx_obj *)p)->drop(p);
   while (tx_npending) { void *q = tx_pending[--tx_npending]; ((tx_obj *)q)->drop(q); }
   tx_in_drop = 0;
+}
+/* ---- strings: counted buffers behind a tx_str ---- */
+static void tx_drop_plain(void *p) { tx_free_obj(p); }
+static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
+static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
+static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
+  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
+  char *d = (char *)(o + 1);
+  if (n) memcpy(d, p, n);
+  d[n] = 0;
+  return (tx_str){ d, n, o };
+}
+static inline void tx_sink_push(void) {
+  if (tx_nsinks == tx_capsinks) {
+    tx_capsinks = tx_capsinks ? tx_capsinks * 2 : 8;
+    tx_sinks = (tx_buf *)realloc(tx_sinks, tx_capsinks * sizeof(tx_buf));
+    if (!tx_sinks) { fputs("texel: out of memory\n", stderr); exit(101); }
+  }
+  tx_sinks[tx_nsinks++] = (tx_buf){ NULL, 0, 0 };
+}
+static inline tx_str tx_sink_pop(const char *loc) {
+  tx_buf b = tx_sinks[--tx_nsinks];
+  tx_str s = tx_str_new(b.p, b.n, loc);
+  free(b.p);
+  return s;
+}
+static inline bool tx_str_eq(tx_str a, tx_str b) { return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, a.n) == 0); }
+static inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {
+  if (i < 0 || (uint64_t)i >= s.n) tx_panic("index out of bounds", loc);
+  return (uint8_t)s.p[i];
+}
+static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {
+  if (a.n > SIZE_MAX - b.n - 1) tx_panic("string too long", loc);
+  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + a.n + b.n + 1, tx_drop_plain, loc);
+  char *d = (char *)(o + 1);
+  if (a.n) memcpy(d, a.p, a.n);
+  if (b.n) memcpy(d + a.n, b.p, b.n);
+  d[a.n + b.n] = 0;
+  return (tx_str){ d, a.n + b.n, o };
 }
 static inline void *tx_nn(void *p, const char *loc) {
   if (!p) tx_panic("null reference", loc);
