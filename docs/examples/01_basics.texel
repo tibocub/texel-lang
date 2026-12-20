@@ -1,0 +1,63 @@
+# 01: functions, variables, control flow, checked integers
+#
+# expect: hello, texel
+# expect: sum 1..10 = 55
+# expect: bigger = 55
+# expect: fib(20) = 6765
+# expect: uint8_t wraps: 0
+# expect: char: 97
+# expect: bits: 12 16 255 7 4
+# expect: wrapping: -2147483648
+
+# Everything is an expression. A block's value is its last expression; `if`
+# and `match` return the branch taken. `return` is rarely needed.
+# Blocks are delimited by indentation (2 spaces), no `end`.
+fn fib(n: int): int
+  if n < 2
+    n
+  else
+    fib(n - 1) + fib(n - 2)
+
+# One-line functions use `=`.                                        # ?
+fn twice(n: int): int = n * 2
+
+fn main()
+  print("hello, texel")
+
+  var total = 0                # `var` mutable, `let` single assignment
+  for i in 1..=10              # `a..b` excludes b (like C's `i < b`); `a..=b` includes it
+    total += i
+  print("sum 1..10 = #{total}")   # "#{expr}" interpolates; plain braces stay free (JSON, C)
+
+  let bigger = total > 50 ? total : 50     # C's ternary; `if` blocks are expressions too
+  print("bigger = #{bigger}")
+  print("fib(20) = #{fib(20)}")
+
+  # One rule for integers: where C DEFINES the result, texel does the same
+  # (unsigned arithmetic wraps; `/` and `%` truncate toward zero). Where C is
+  # UNDEFINED (signed overflow, shift >= width, divide by zero, out-of-bounds
+  # access), texel aborts with file:line. `+%` wraps a signed value on purpose.   # ?
+  var small: uint8_t = 255
+  small += 1
+  print("uint8_t wraps: #{small}")
+  var big: int32_t = 2147483647
+  print("wrapping: #{big +% 1}")
+  # print("#{big + 1}")       # aborts: "overflow at 01_basics.texel:LINE"
+
+  # Operators are C's: `&&` `||` `!` for logic (no `and`/`or`/`not`), and
+  # `&` `|` `^` `~` `<<` `>>` for bits. `'a'` is a character literal: a `uint8_t`
+  # holding the ASCII code, an error if the character does not fit in one byte.  # ?
+  let ch = 'a'
+  print("char: #{ch}")
+  print("bits: #{0x0F & 0x3C} #{1 << 4} #{~(0 as uint8_t)} #{6 | 1} #{5 ^ 1}")
+  # C's old trap, `x & 1 == 0` meaning `x & (1 == 0)`, is a compile error here:
+  # mixing a bitwise operator with a comparison needs parentheses.            # ?
+
+  # Conditions work as in C: `bool`, integers (0 is false), floats and pointers /
+  # `T?` (NULL is false) can be tested. Strings and arrays cannot (C has no such values).
+  #
+  # No implicit conversions between types. Each of these is a COMPILE error:
+  #   if "text"                a string is not a condition
+  #   "n = " + total           write "n = #{total}"
+  #   big + wide               int32_t + int64_t: write `big as int64_t + wide`
+  #   1 == "1"                 different types never compare

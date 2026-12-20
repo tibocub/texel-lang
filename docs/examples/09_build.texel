@@ -1,0 +1,21 @@
+# 09: the build script is texel too (build.texel). Run by `texel build [step]`.
+#
+# Runs on every platform texel does; no separate make/cmake language.
+# Steps: `texel build`, `texel build run`, `texel build test`.
+
+import build
+
+fn main(b: build.Builder)
+  # Found through pkg-config (or the platform equivalent). If missing: a clear
+  # error naming the package to install (dnf: sqlite-devel, apt: libsqlite3-dev).
+  let sqlite = b.system_lib("sqlite3")
+
+  let app = b.exe("app", "src/main.texel")
+  app.link(sqlite)
+
+  let lib = b.shared_lib("vec", "src/vec.texel")
+
+  b.step("run", fn() app.run())
+  b.step("test", fn() app.test_all(sanitize: true))   # fails loudly if no sanitizer
+
+  b.install(app, lib)

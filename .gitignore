@@ -1,0 +1,5 @@
+build/
+nimcache/
+*.o
+*.exe
+/tests/bin/

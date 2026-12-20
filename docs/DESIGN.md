@@ -1,0 +1,214 @@
+# texel: design notes
+
+Working name. Status: pre-implementation. Decisions below come from the design
+discussion of December 2026; change them freely, but change them here.
+
+## Goals
+
+- Simple, high-level; Lua/Crystal/Nim-like syntax. Object-oriented with mutable
+  data. Not a Lisp, not functional- or immutable-first.
+- Fast: compile to C and let gcc/clang (or `zig cc`) optimize.
+- Strong C interop: import headers, don't hand-declare. Portable stdlib.
+- Code is data: macros receive and build AST; DSLs are easy.
+- Small core. The stdlib is written in the language and built with macros.
+- Both a compiler (to C) and an interpreter/REPL, from one shared front end.
+- Glass box: no hidden machinery. Show the generated C, type layouts per target,
+  inserted checks; rustc-quality diagnostics.
+
+## Decided
+
+- **Target: C only.** Not LLVM, Rust or JS source. C++ later, first through
+  `extern "C"` wrappers; keep Clang as a library for reading headers.
+- **Static types with inference.**
+- **Own types are fixed-width and fully defined** (overflow included).
+  Platform-dependent C types (`long`, `char`, `size_t`) live only in a `c` namespace.
+- **No translating other languages' code.** Read only declarations (C headers).
+- **Reach other languages through the C ABI** plus a generated header; generate
+  thin shims where needed (e.g. a Node addon) from the same interface description.
+- **Macros:** one uniform AST node shape, quote/unquote, a printer that
+  round-trips AST to source, scoped imports (no ambient macros), an `expand` tool.
+- **Architecture:** parse -> macros -> types -> typed core IR -> backends
+  (C printer, interpreter). One runtime shared by both. The interpreter keeps
+  values in C memory layout. The same test corpus runs on both; any feature
+  is done only when both pass.
+- **Interpreter C interop:** libffi for calls by signature; headers parsed at
+  dev time and cached (declarations + versioned soname in the lockfile); macros
+  and `static inline` functions get compiled shims, cached by hash.
+- **Memory: three tiers, chosen per type, never per project.** `class` =
+  reference type, automatically reference counted (cycle collection later).
+  `struct` = value type, copied/moved, deterministic destructors, no heap by itself.
+  Raw = `T*`, `alloc`/`free`, arenas, pointer arithmetic, only in `unsafe`.
+  Managed and manual code coexist in one file (as in Nim).
+- **`@nogc` is a compiler-checked property, not a mode.** A function (or a whole
+  file) marked `@nogc` is rejected if it creates, copies or drops a `class` reference
+  or calls a non-`@nogc` function. Gives manual-memory speed and embedded/interrupt
+  safety without C. Rule for raw memory: it is never scanned or owned; storing a
+  class reference in it needs an explicit unsafe `retain`/`release`.
+- **Naive reference counting first** (retain/release at every copy); move and
+  last-use elision comes later. Counts are non-atomic until threading is decided.
+- **Bootstrap compiler in Nim, runtime in C** (one `rt.h`/`rt.c`). Self-host
+  as early as the IR allows, then ship the compiler as generated C.
+- **Syntax (from review of the examples):** indentation-based blocks; everything is
+  an expression with a defined value; errors are values (`Result`, postfix `?`,
+  `??`, `match` with `|` arms), no exceptions; `|>` pipes; `#{}` interpolation.
+- **No implicit conversions** (the JavaScript trap): no string/number mixing, no
+  mixed-width arithmetic without `as`, different types never compare equal.
+- **C is the reference for behavior.** Where C defines the result, texel does the
+  same: unsigned arithmetic wraps, `/` and `%` truncate toward zero, arithmetic right
+  shift on signed values, `true` is 1 and `false` is 0. Where C is undefined, texel
+  aborts with file:line, in every build mode (never "abort in debug, wrap in release"):
+  signed overflow, shift >= width, divide by zero, out-of-bounds, NULL dereference in
+  safe code. `+%` wraps a signed value explicitly. (Unsigned wrapping confirmed: no
+  silent protection. Open: spelling of an opt-in *checked* operator for unsigned, see below.)
+- **Conditions work as in C:** `bool`, integers (0 is false), floats and pointers or
+  `T?` (NULL is false) can be tested. Strings and arrays cannot (C has no such values;
+  "empty is false" is the JavaScript/Python trap). Assignment is not a value, so
+  `if (x = 5)` is an error.
+- **C spellings for operators:** `&&` `||` `!` (no `and`/`or`/`not`: `not`'s Python
+  precedence would clash with `!`), `else if`, and C's bitwise `& | ^ ~ << >>`.
+  Precedence is C's, exactly. Mixing operators whose C precedence surprises people
+  (`x & 1 == 0`, `a << b + c`, `a && b || c`: roughly gcc's `-Wparentheses` set) is an
+  error until parenthesized. So a program that compiles means what the same text means in C.
+- **Text (proposal):** `str` is UTF-8 bytes with a length, like C's `char*`; its length
+  is the byte count (as `strlen`), and iteration by `rune` is explicit. `'a'` is a `uint8_t`;
+  `U'é'` is C11's spelling for a code point (`rune`, 32-bit). `c"..."` is a C string.
+- **Failure and conditional operators:** postfix `?` propagates an error (C's
+  `if (rc != 0) return rc;`). `a ? b : c` is C's ternary (it replaces an inline
+  `if..then..else`). `a ?: b` is GNU's elvis, defined here: `a` if it is true, else `b`,
+  `a` evaluated once. `a ?? b` is null/error coalescing: `a`'s value unless it is NULL or
+  an error, else `b`; `b` is evaluated only then. The two differ on `0`: `0 ?: 5` is 5,
+  `0 ?? 5` is 0 (JavaScript's `||` and `??` split). `??` binds below `||`, above `?:`;
+  mixing it with `&&`/`||` needs parentheses. The ternary and postfix `?` are ambiguous
+  (`f()? - 1` vs `c ? -1 : 2`): proposal, postfix `?` must touch its operand and the
+  ternary `?` is surrounded by spaces, else `try expr`.
+- **Checked arithmetic:** C23's own `ckd_add`, `ckd_sub`, `ckd_mul` (`<stdckdint.h>`):
+  `bool ckd_add(T *r, a, b)` stores the wrapped result and returns true on overflow.
+  `+%`, `-%`, `*%` wrap explicitly (needed for signed types, where `+` aborts; the same
+  as `+` on unsigned). No `@checked` mode: it would give `+` two meanings. `alloc(T, n)`
+  checks `n * size` itself.
+- **Generated C is ISO C (baseline C11), never GNU-only.** GNU/Clang extensions are used
+  only behind feature macros in `rt.h`, with a portable fallback, so output builds with any
+  C compiler. Tested: portable checked add/sub/mul for `int64_t` and `uint64_t` matched
+  GCC's `__builtin_*_overflow` on 20M random and edge-case inputs, and compiles clean
+  under `-std=c11 -pedantic-errors` on gcc and clang. Candidates worth gating: overflow
+  built-ins, `__attribute__((cleanup))` for `defer`, `__builtin_expect`, `typeof`
+  (standard in C23), computed goto for the interpreter.
+- **Declarations and pointers (decided):** `name: T` (not C's `T name`, for readability
+  and so the parser never needs to know what is a type); pointers are C's `T*`, `&x`,
+  `*p`, `p->x`; casts are `x as T`, not `(T)x` (same reason).
+- **Type names (decided):** generated C uses `<stdint.h>` names everywhere. In source,
+  C's names are canonical (`uint8_t`, `int32_t`, `size_t`, `double`, `float`, `bool`);
+  short aliases (`u8`, `i32`) may live in the stdlib as plain `type` aliases, never in
+  the core. `int` is exactly `int32_t` (C's `int` on every mainstream target), lengths
+  are `size_t`, as in C. `long`, `char`, `wchar_t` (platform-dependent) exist only as
+  `c.long`, `c.char`, ...
+- **Block syntax:** indentation stays for now. `end` has real but not decisive benefits
+  (multi-clause macros, trivial printer, REPL, closures in parentheses), and the choice
+  is surface-only: the AST is identical, so a script can convert the examples. Parser
+  spike result (December 2026): all nine examples parse and round-trip with indentation;
+  the closure inside call parentheses needed about 25 lines (see docs/AST.md, Layout).
+  Indentation stays. Still open: user-defined continuation clauses for block macros.
+- **C-style literals:** `NULL` (not `nil`); `0x1F` hex; leading `0` octal (`0644`;
+  `08` and `09` are errors, as in C); `0b101` binary; suffixes `u`
+  (unsigned), `ll` (`int64_t`), `ull`, `f` (`float`) as in C, no `l`/`ul` (platform-
+  dependent), other widths with `as`; `'a'` characters (a `uint8_t`, ASCII byte);
+  C escapes in strings and chars (`\n`, `\x41`, `\0`).
+  A literal's type never depends on its magnitude (unlike C's `2147483648`).
+- **One binary does everything** (as Revo does): compile, run, repl, fmt, lsp, test, doc.
+  Macro expansions must be visible to the LSP from day one.
+- **Sanitizers** are a built-in test command that fails loudly if the tool is missing.
+- **Distribution:** ship the self-hosted compiler as generated C so any C
+  compiler can bootstrap it (as Nim does).
+
+## Open
+
+1. Cycles: weak references only, or a cycle collector like Nim's ORC? Scoped
+   arenas (`with arena: ...`) as a later tier?
+2. Macro execution: compile each macro and run it, or interpreter first.
+   Macros defined and used in one file.
+3. Surface syntax: see `docs/examples/` (drafts) and its README for the list.
+   Error handling (`Result` + `try`, no exceptions?) is part of it.
+4. Concurrency: see "Concurrency (proposal)" below; needs a decision.
+5. How much of the "capabilities" idea (stdlib tiers per platform) to adopt.
+6. Name and file extension (`.tx`/`.txl` are taken).
+
+## Concurrency (proposal)
+
+Constraint: it must work on every C target, wasm included. Facts (December 2026):
+browser stack switching (JSPI) shipped in Chrome 137, Firefox is enabling it, Safari
+unclear; wasi-threads is superseded by shared-everything-threads, which is unfinished;
+bare-metal has no threads at all. So nothing that needs stack switching or OS threads
+can be the base.
+
+1. **Base: resumable functions compiled to state machines** (stackless coroutines;
+   plain C `switch` + a frame struct). Works on every target, wasm and bare metal
+   included. The compiler infers which functions may suspend; calls through function
+   pointers or C callbacks cannot suspend. `async`/`await`, generators and channels are
+   library macros on top (Nim: the compiler pass is ~1,700 lines, `async` is a ~400-line macro).
+2. **"async means independent, not concurrent"** (Zig 0.16's `std.Io` idea): a task may
+   simply run inline on a single-threaded target and the program stays correct. Code that
+   truly needs two tasks to make progress at once requires the `concurrent` capability and
+   fails to compile where it is missing. The I/O backend is chosen per target:
+   blocking, event loop (epoll/kqueue/IOCP/browser), or threaded.
+3. **Parallelism by isolated workers**: native threads / Web Workers, each with its own
+   heap; communication through channels that move or copy values; classes never shared,
+   so reference counts stay non-atomic. Capability `threads`; checked per target and per
+   package (the package system lists which targets each library supports).
+4. **Blocking C calls** (`sqlite3_exec`, `read`): `run_blocking(f)` on a worker pool.
+   Compile error where there are no threads.
+5. **Unsafe tier:** raw atomics, mutexes and `pthread_*` through C interop, as in C.
+6. The interpreter runs resumable functions with heap frames; same tests, same results.
+
+Measured (gcc -O2, one machine): resuming a C state-machine generator costs 2.3 ns,
+whether or not it sits in another file; glibc `swapcontext` costs 875 ns per
+resume+yield pair (pessimistic: it makes a signal-mask syscall; hand-written assembly
+switches are much cheaper). Stackless is not the slow choice. Its real costs are
+colouring (no suspending through C callbacks / function pointers) and boxed frames for
+recursion. Performance limits come from the parallel layer (isolation rule: copy on
+send), fixed by an atomic-counted `shared` type on targets that have threads.
+
+Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
+`elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a
+rule for user-defined continuations (`catch`, ...); open.
+
+## Lessons we measured (so we don't re-learn them)
+
+- wax and Haxe: "common subset of targets" still diverges on integer overflow,
+  `%`, string length, map order. Define semantics in the language; compare backends.
+- py2many/depyler: translating high-level code to Rust failed on overflow,
+  aliasing and ordering (silent wrong answers); c2rust only works by emitting `unsafe`.
+- Sanitizers catch bugs only on executed paths: a program with two memory bugs ran clean.
+- Nim: backends (VM + C) are about a fifth of its compiler; ARC/ORC runtime is
+  ~1,200 lines; VM FFI is ~200 lines of libffi because values use C layout.
+- Crystal's interpreter was announced experimental in 2021 and lacked closures
+  and exceptions: a second implementation is expensive; test it against the first.
+- Rust as a target: stable ABI missing, shared mutable objects need `Rc<RefCell>`,
+  binaries ~30x larger for hello world (351 KB vs 11 KB).
+
+## Lessons from Revo (read from its repo, December 2026)
+
+- Bodies are single expressions; `do ... end` only groups several. Indentation is
+  cosmetic there. We use indentation instead, but keep one-line bodies.
+- It removed its own macros (`macro` keyword, quasiquote, proc macros) in the
+  unreleased version, after a long rewrite; the website still describes them.
+  Macros are the first thing to break the type checker and LSP: design for that.
+- Fast-ish interpreter design: register bytecode, NaN-boxed values, mark-sweep GC,
+  cooperative fibers on a run queue with a global lock. On `fib(32)` it ran slower
+  than CPython 3.14 and Lua 5.4 (prebuilt binary, one test): compile to C for speed.
+- Its FFI is libffi, declared by hand at runtime, POSIX only; strings are copied.
+  Values are handles (ids), not pointers, so C cannot see them: opposite of our C layout.
+- Fibers are easy when frames live on the heap; in compiled C they need stack
+  switching, which wasm lacks. Open question 4 stays open.
+
+## First steps
+
+1. Write ~8 example programs in the syntax we wish to have (hello, fib, a class
+   with mutable state, a pipe, a macro DSL, a C call with a callback, a build
+   script, a function exported to Python). They become the test corpus.
+2. Specify the AST: node kinds, quote/unquote rules, from those examples.
+3. Tracer bullet: parser -> AST -> printer round trip -> typed IR -> C for
+   ints, functions, `if`/`while`, `print`; run through `cc`.
+4. Three one-day spikes on the riskiest assumptions: compile-and-run macros
+   (latency, same-file use); libclang import of one real header; reference-count
+   codegen for one class.
+5. Interpreter once the IR is stable.

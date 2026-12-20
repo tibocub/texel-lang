@@ -1,0 +1,62 @@
+# 04: the three memory tiers, and @nogc
+#   tier 1  class   reference counted, automatic
+#   tier 2  struct  value, no heap by itself
+#   tier 3  raw     ptr / alloc / free / Arena, only inside `unsafe`
+#
+# expect: list: 1 -> 2
+# expect: sum = 499500
+# expect: arena xs = 6.0
+
+struct Point
+  x: double
+  y: double
+
+class Node
+  value: int
+  next: Node? = NULL          # `T?` = nullable
+
+# @nogc is a CHECK: this function may not create, copy or drop a class
+# reference, nor call anything that is not @nogc. The same attribute alone on
+# the first line of a file applies to every function in it.            # ?
+@nogc
+fn sum_raw(data: int32_t*, n: size_t): int64_t
+  unsafe
+    var total: int64_t = 0
+    for i in 0..n
+      total += data[i]       # unchecked pointer indexing: only inside unsafe
+    total
+
+# @nogc
+# fn bad(n: Node): int       # error: @nogc function takes a class reference
+#   n.value                  #        (it would retain/release)
+
+fn main()
+  # tier 1
+  let head = Node.new(value: 1)
+  head.next = Node.new(value: 2)
+  var cur: Node? = head
+  var parts: array[str] = []
+  while cur != NULL           # assumption: `cur` is narrowed to Node in the body
+    parts.push("#{cur.value}")
+    cur = cur.next
+  print("list: " + parts.join(" -> "))
+
+  unsafe
+    # tier 3: manual
+    let buf = alloc(int32_t, 1000)
+    for i in 0..1000
+      buf[i] = i as int32_t
+    print("sum = #{sum_raw(buf, 1000)}")
+    free(buf)
+
+    # arena: many allocations, one free. A struct with a destructor, released at
+    # the end of the scope. Pointers into it must not outlive it (NOT checked:
+    # that is why this is `unsafe`).
+    var arena = Arena.new(64 * 1024)
+    let pts = arena.alloc(Point, 3)
+    for i in 0..3
+      pts[i] = Point(x: (i + 1) as double, y: 0.0)
+    var xs = 0.0
+    for i in 0..3
+      xs += pts[i].x
+    print("arena xs = #{xs:.1}")

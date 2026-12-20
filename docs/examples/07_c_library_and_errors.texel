@@ -1,0 +1,58 @@
+# 07: a real C library (sqlite3) and error handling
+#
+# expect: rows: 3
+# expect: cannot open /nonexistent/dir/x.db
+
+import c "sqlite3.h" as sql
+
+# Errors are values: `Result[T, E]`, built with `ok(v)` / `err(e)`.
+#   `expr?`          if `expr` is an error, return it from this function; else unwrap
+#   `expr ?? d`      the value, or `d` if it is an error (or NULL); `d` is only evaluated then
+#   `a ?: b`         C's (GNU) elvis: `a` if it is true, else `b`; `a` evaluated once
+# No exceptions, no hidden control flow.                              # ?
+#
+# C strings are explicit: `c"literal"`, and `c_str(s)` for a texel `str`
+# (never an implicit conversion).                                      # ?
+fn open_db(path: str): Result[sql.sqlite3*, str]
+  unsafe
+    var db: sql.sqlite3* = NULL
+    let rc = sql.sqlite3_open(c_str(path), &db)
+    if rc != sql.SQLITE_OK
+      sql.sqlite3_close(db)       # sqlite hands back a handle even on failure
+      return err("cannot open #{path}")
+    ok(db)
+
+fn scalar(db: sql.sqlite3*, query: str): Result[int, str]
+  unsafe
+    var stmt: sql.sqlite3_stmt* = NULL
+    if sql.sqlite3_prepare_v2(db, c_str(query), -1, &stmt, NULL) != sql.SQLITE_OK
+      return err("bad query: #{query}")
+    var value = 0
+    if sql.sqlite3_step(stmt) == sql.SQLITE_ROW
+      value = sql.sqlite3_column_int(stmt, 0) as int
+    sql.sqlite3_finalize(stmt)
+    ok(value)
+
+fn run(): Result[void, str]
+  let db = open_db(":memory:")?
+  defer unsafe sql.sqlite3_close(db)     # runs when `run` exits, on every path   # ?
+  unsafe
+    sql.sqlite3_exec(db, c"create table t(x); insert into t values (1),(2),(3);", NULL, NULL, NULL)
+  let n = scalar(db, "select count(*) from t")?
+  print("rows: #{n}")
+  ok(void)
+
+fn main()
+  match run()
+    | ok(_) => ()
+    | err(msg) => print(msg)
+
+  match open_db("/nonexistent/dir/x.db")
+    | ok(_) => print("unexpected")
+    | err(msg) => print(msg)
+
+# Optional safety contract, NOT in this file (it would live next to the header,
+# e.g. sqlite3.contract, shared by everyone). With it, the unsafe blocks
+# above could go away:
+#   sqlite3_open(path, out db):      db is owned; close it even on failure
+#   sqlite3_column_text(stmt, i):    borrowed until the next step/reset/finalize

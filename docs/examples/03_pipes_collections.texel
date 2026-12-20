@@ -1,0 +1,38 @@
+# 03: closures, pipes, arrays, maps
+#
+# expect: sum of even squares = 56
+# expect: ten = 10
+# expect: sq 1
+# expect: sq 4
+# expect: apple: 3
+# expect: pear: 5
+# expect: fig: 7
+
+fn main()
+  let nums = [1, 2, 3, 4, 5, 6]
+
+  # `x |> f(a)` means `f(x, a)`. One-expression closures are inline: `fn(x) x * 2`.
+  let result = nums
+    |> filter(fn(x) x % 2 == 0)
+    |> map(fn(x) x * x)
+    |> sum()
+  print("sum of even squares = #{result}")      # 4 + 16 + 36
+
+  # `_` is the piped value when it is not the first argument, or sits in an expression
+  let ten = 5 |> _ * 2
+  print("ten = #{ten}")
+
+  # A multi-line closure inside call parentheses: the body is the indented block,
+  # the `)` comes back at the call's indentation. THE tricky case for an
+  # indentation-based parser: prototype it early.                    # ?
+  nums |> take(2) |> each(fn(x)
+    let sq = x * x
+    print("sq #{sq}"))
+
+  # Map literal. Iteration order is DEFINED: insertion order, on every target.
+  var words = {"apple": 3, "pear": 5}
+  words["fig"] = 7
+  for k, v in words
+    print("#{k}: #{v}")
+
+  # Open: should `nums.filter(...)` (method-call syntax on any function) also work?  # ?
