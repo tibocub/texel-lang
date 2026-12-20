@@ -5,9 +5,9 @@
 # expect: bigger = 55
 # expect: fib(20) = 6765
 # expect: uint8_t wraps: 0
+# expect: wrapping: -2147483648
 # expect: char: 97
 # expect: bits: 12 16 255 7 4
-# expect: wrapping: -2147483648
 
 # Everything is an expression. A block's value is its last expression; `if`
 # and `match` return the branch taken. `return` is rarely needed.

@@ -185,6 +185,26 @@ rule for user-defined continuations (`catch`, ...); open.
 - Rust as a target: stable ABI missing, shared mutable objects need `Rc<RefCell>`,
   binaries ~30x larger for hello world (351 KB vs 11 KB).
 
+## Milestone 1 notes (what building the C backend settled)
+
+- **Core/backend split** is enforced: see docs/ARCHITECTURE.md. The IR's semantics live in
+  `compiler/ir.nim`; `tests/programs/` is the cross-backend comparison.
+- **Aborts:** `texel: <what> at <file>:<line>` on stderr, exit status 101, stdout kept.
+  Checked: signed `+ - *`, `/` and `%` (also by zero, and `MIN / -1`), negation of the minimum,
+  shift counts, negative or overflowing left shifts, float-to-integer casts.
+- **Number literals take their type from context** (`let x: uint8_t = 255`, `x + 1`), default `int`
+  (`int32_t`); one that does not fit is an error. Suffixes `u`, `ll`, `ull`, `f` as in C.
+- **Strings so far:** `str` is a pointer and byte length; literals only. A string with `#{}`
+  works only as the argument of `print` (it writes the pieces, no allocation). Floats print with
+  `%g`, or fixed with `#{x:.N}`. This is provisional until heap strings exist.
+- **Reserved names:** `tx_` and `__` prefixes belong to the compiler and runtime; user functions
+  are `u_<name>` in the generated C.
+- **Verified by tests:** 28 programs run on gcc (UBSan + ASan, no recovery), gcc `-O2` with the
+  portable runtime path, and clang; 18 more must be rejected with the right message. No sanitizer
+  report on any of them.
+- **Not done in this milestone:** structs/classes, arrays, `Result`, pointers, `str` building,
+  macros, `import`. The compiler rejects each with "is not supported by the compiler yet".
+
 ## Lessons from Revo (read from its repo, December 2026)
 
 - Bodies are single expressions; `do ... end` only groups several. Indentation is

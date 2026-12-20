@@ -1,0 +1,4 @@
+# expect-error: cannot be used as a condition
+fn main()
+  if "text"
+    print("x")

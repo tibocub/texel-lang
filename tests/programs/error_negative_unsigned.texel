@@ -1,0 +1,3 @@
+# expect-error: does not fit in uint32_t
+fn main()
+  let x: uint32_t = -1

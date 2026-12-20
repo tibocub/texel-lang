@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: shift count out of range at abort_shl_count_negative.texel:7
+fn main()
+  print("ok")
+  let n = -1
+  print("#{1 << n}")

@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: float does not fit the integer type at abort_float_big.texel:7
+fn main()
+  print("ok")
+  let x = 1e10
+  let y = x as int32_t

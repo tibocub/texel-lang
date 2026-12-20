@@ -1,0 +1,280 @@
+## C backend: IR -> C11 source. Imports `ir` only; it knows nothing about the
+## parser or the AST, so another backend (C++, an interpreter, ...) can sit
+## beside it and consume the same IR.
+import std/[strutils, sets]
+import ir
+
+const cReserved = ["auto", "break", "case", "char", "const", "continue", "default", "do",
+  "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
+  "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch",
+  "typedef", "union", "unsigned", "void", "volatile", "while", "bool", "true", "false",
+  "main", "exit", "printf", "puts", "putchar", "stdin", "stdout", "stderr", "errno", "NULL",
+  "EOF", "abs", "free", "malloc", "calloc", "realloc", "abort", "assert", "alignas", "alignof",
+  "atomic", "complex", "imaginary", "noreturn", "static_assert", "thread_local", "int8_t",
+  "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t"]
+
+type Em = object
+  o: string
+  ind: int
+  lastLine: int
+  lines: bool
+
+proc cName(name: string): string =
+  ## Variables keep their texel names unless C would misread them.
+  if name in cReserved: name & "_" else: name
+
+proc cFn(name: string): string = "u_" & name
+
+proc cType(t: Ty): string =
+  case t.kind
+  of tyStr: "tx_str"
+  else: t.name
+
+proc cStrBytes(s: string): string =
+  for ch in s:
+    case ch
+    of '"': result.add "\\\""
+    of '\\': result.add "\\\\"
+    of '?': result.add "\\?"
+    of '\n': result.add "\\n"
+    of '\t': result.add "\\t"
+    of '\r': result.add "\\r"
+    elif ord(ch) >= 32 and ord(ch) < 127: result.add ch
+    else: result.add "\\" & toOct(ord(ch), 3)
+
+proc locStr(l: Loc): string = "\"" & cStrBytes(l.file & ":" & $l.line) & "\""
+
+proc key(t: Ty): string =
+  ## Suffix of the runtime helper family for an integer type: i32, u8, ...
+  (if t.signed: "i" else: "u") & $t.bits
+
+proc intLiteral(e: IExpr): string =
+  let t = e.ty
+  let v = e.ival
+  let b = $t.bits
+  if t.signed:
+    let lo = if t.bits == 64: low(int64) else: -(1'i64 shl (t.bits - 1))
+    if v == lo: return "INT" & b & "_MIN"
+    result = "INT" & b & "_C(" & $v & ")"
+  else:
+    result = "UINT" & b & "_C(" & $cast[uint64](v) & ")"
+  if t.sizeT: result = "((size_t)" & result & ")"
+
+proc floatLiteral(e: IExpr): string =
+  var s = $e.fval
+  if not (s.contains('.') or s.contains('e') or s.contains('n') or s.contains('N')): s.add ".0"
+  if e.ty.bits == 32: "((float)" & s & ")" else: s
+
+proc ex(e: IExpr): string
+
+proc arith(e: IExpr): string =
+  let a = ex(e.args[0])
+  let b = ex(e.args[1])
+  let t = e.args[0].ty
+  let ct = cType(t)
+  let loc = locStr(e.loc)
+  if t.kind == tyFloat:
+    let sym = case e.op
+      of opAdd: "+"
+      of opSub: "-"
+      of opMul: "*"
+      else: "/"
+    return "(" & a & " " & sym & " " & b & ")"
+  # integers from here on
+  let k = key(t)
+  let signedFn = t.signed
+  proc viaFn(name: string): string =
+    ## runtime helper call; size_t goes through the same-width unsigned helper
+    if t.sizeT:
+      "((size_t)tx_" & name & "_" & k & "((uint64_t)(" & a & "), (uint64_t)(" & b & "), " & loc & "))"
+    else: "tx_" & name & "_" & k & "(" & a & ", " & b & ", " & loc & ")"
+  case e.op
+  of opAdd, opSub, opMul:
+    let sym = case e.op
+      of opAdd: "+"
+      of opSub: "-"
+      else: "*"
+    if signedFn:
+      viaFn(case e.op
+            of opAdd: "add"
+            of opSub: "sub"
+            else: "mul")
+    else: "((" & ct & ")(" & a & " " & sym & " " & b & "))"
+  of opDiv: viaFn("div")
+  of opMod: viaFn("mod")
+  of opWAdd, opWSub, opWMul:
+    let sym = case e.op
+      of opWAdd: "+"
+      of opWSub: "-"
+      else: "*"
+    if signedFn:
+      let u = "uint" & $t.bits & "_t"
+      "((" & ct & ")((" & u & ")" & a & " " & sym & " (" & u & ")" & b & "))"
+    else: "((" & ct & ")(" & a & " " & sym & " " & b & "))"
+  of opAnd, opOr, opXor:
+    let sym = case e.op
+      of opAnd: "&"
+      of opOr: "|"
+      else: "^"
+    "((" & ct & ")(" & a & " " & sym & " " & b & "))"
+  of opShl, opShr:
+    let nm = if e.op == opShl: "shl" else: "shr"
+    let cnt = "(int64_t)(" & b & ")"
+    if t.sizeT: "((size_t)tx_" & nm & "_" & k & "((uint64_t)(" & a & "), " & cnt & ", " & loc & "))"
+    else: "tx_" & nm & "_" & k & "(" & a & ", " & cnt & ", " & loc & ")"
+  else: "/* bad op */"
+
+proc ex(e: IExpr): string =
+  case e.kind
+  of ieNone: ""
+  of ieInt: intLiteral(e)
+  of ieFloat: floatLiteral(e)
+  of ieBool: (if e.ival != 0: "true" else: "false")
+  of ieStr: "TX_STR(\"" & cStrBytes(e.sval) & "\")"
+  of ieVar: cName(e.sval)
+  of ieUnary:
+    let a = ex(e.args[0])
+    case e.uop
+    of uoNot: "(!" & a & ")"
+    of uoBitNot: "((" & cType(e.ty) & ")~" & a & ")"
+    of uoNeg:
+      if e.ty.kind == tyFloat: "(-" & a & ")"
+      elif e.ty.signed: "tx_neg_" & key(e.ty) & "(" & a & ", " & locStr(e.loc) & ")"
+      else: "((" & cType(e.ty) & ")(0u - " & a & "))"
+  of ieBinary:
+    case e.op
+    of opEq, opNe, opLt, opLe, opGt, opGe:
+      let sym = case e.op
+        of opEq: "=="
+        of opNe: "!="
+        of opLt: "<"
+        of opLe: "<="
+        of opGt: ">"
+        else: ">="
+      "(" & ex(e.args[0]) & " " & sym & " " & ex(e.args[1]) & ")"
+    of opLAnd: "(" & ex(e.args[0]) & " && " & ex(e.args[1]) & ")"
+    of opLOr: "(" & ex(e.args[0]) & " || " & ex(e.args[1]) & ")"
+    else: arith(e)
+  of ieCast:
+    let a = e.args[0]
+    if a.ty.kind == tyFloat and e.ty.kind == tyInt:
+      let inner = if a.ty.bits == 32: "(double)" & ex(a) else: ex(a)
+      let call = "tx_f2i_" & key(e.ty) & "(" & inner & ", " & locStr(e.loc) & ")"
+      if e.ty.sizeT: "((size_t)" & call & ")" else: call
+    else: "((" & cType(e.ty) & ")" & ex(a) & ")"
+  of ieCall:
+    var parts: seq[string]
+    for a in e.args: parts.add ex(a)
+    cFn(e.sval) & "(" & parts.join(", ") & ")"
+  of ieBuiltin:
+    case e.builtin
+    of bWriteStr: "tx_write_str(" & ex(e.args[0]) & ")"
+    of bWriteInt: "tx_write_i64(" & ex(e.args[0]) & ")"
+    of bWriteUint: "tx_write_u64(" & ex(e.args[0]) & ")"
+    of bWriteFloat: "tx_write_f64(" & ex(e.args[0]) & ", " & $e.ival & ")"
+    of bWriteBool: "tx_write_bool(" & ex(e.args[0]) & ")"
+    of bNewline: "tx_newline()"
+  of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
+
+# ---------------------------------------------------------------- statements
+
+proc put(em: var Em, s: string) = em.o.add "  ".repeat(em.ind) & s & "\n"
+
+proc lineDirective(em: var Em, l: Loc) =
+  if em.lines and l.line != em.lastLine and l.line > 0:
+    em.o.add "#line " & $l.line & " \"" & cStrBytes(l.file) & "\"\n"
+    em.lastLine = l.line
+
+proc stmts(em: var Em, body: seq[IStmt])
+
+proc stmt1(em: var Em, s: IStmt, directive = true) =
+  if directive: lineDirective(em, s.loc)
+  case s.kind
+  of isVar:
+    if s.a.isNil: em.put cType(s.ty) & " " & cName(s.name) & ";"
+    else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
+  of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
+  of isIf:
+    em.put "if (" & ex(s.a) & ") {"
+    inc em.ind
+    stmts(em, s.body)
+    dec em.ind
+    var els = s.els
+    while els.len == 1 and els[0].kind == isIf:
+      let nxt = els[0]
+      em.put "} else if (" & ex(nxt.a) & ") {"
+      inc em.ind
+      stmts(em, nxt.body)
+      dec em.ind
+      els = nxt.els
+    if els.len > 0:
+      em.put "} else {"
+      inc em.ind
+      stmts(em, els)
+      dec em.ind
+    em.put "}"
+  of isWhile:
+    em.put "while (" & ex(s.a) & ") {"
+    inc em.ind
+    stmts(em, s.body)
+    dec em.ind
+    em.put "}"
+  of isForRange:
+    let t = cType(s.ty)
+    let v = cName(s.name)
+    em.put "{"
+    inc em.ind
+    em.put "const " & t & " tx_lo = " & ex(s.a) & ";"
+    em.put "const " & t & " tx_hi = " & ex(s.b) & ";"
+    if s.inclusive:
+      # `a..=b` must also work when b is the largest value of the type
+      em.put "bool tx_done = tx_lo > tx_hi;"
+      em.put "for (" & t & " " & v & " = tx_lo; !tx_done; tx_done = (" & v & " == tx_hi), " &
+             v & " = (" & t & ")(" & v & " + (" & t & ")!tx_done)) {"
+    else:
+      em.put "for (" & t & " " & v & " = tx_lo; " & v & " < tx_hi; " & v & "++) {"
+    inc em.ind
+    stmts(em, s.body)
+    dec em.ind
+    em.put "}"
+    dec em.ind
+    em.put "}"
+  of isBreak: em.put "break;"
+  of isContinue: em.put "continue;"
+  of isReturn:
+    if s.a.isNil: em.put "return;" else: em.put "return " & ex(s.a) & ";"
+  of isExpr: em.put ex(s.a) & ";"
+  of isBlock:
+    em.put "{"
+    inc em.ind
+    stmts(em, s.body)
+    dec em.ind
+    em.put "}"
+
+proc stmts(em: var Em, body: seq[IStmt]) =
+  for s in body: stmt1(em, s)
+
+proc emitC*(prog: IProgram, lineDirectives = true): string =
+  ## C11 source text for the whole program.
+  var em = Em(lines: lineDirectives)
+  em.o = "/* generated by texel from " & prog.file & " - do not edit */\n#include \"rt.h\"\n\n"
+  proc sig(f: IFunc): string =
+    var ps: seq[string]
+    for (n, t) in f.params: ps.add cType(t) & " " & cName(n)
+    cType(f.ret) & " " & cFn(f.name) & "(" & (if ps.len == 0: "void" else: ps.join(", ")) & ")"
+  for f in prog.funcs: em.o.add sig(f) & ";\n"
+  em.o.add "\n"
+  for f in prog.funcs:
+    em.lastLine = 0
+    em.o.add sig(f) & " {\n"
+    em.ind = 1
+    stmts(em, f.body)
+    em.ind = 0
+    em.o.add "}\n\n"
+  for f in prog.funcs:
+    if f.name == "main":
+      em.o.add "int main(void) {\n"
+      if f.ret.kind == tyVoid: em.o.add "  " & cFn("main") & "();\n  return 0;\n"
+      else: em.o.add "  return " & cFn("main") & "();\n"
+      em.o.add "}\n"
+  em.o

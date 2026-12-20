@@ -1,0 +1,5 @@
+# expect-error: mismatched types
+fn main()
+  let a: int32_t = 1
+  let b: int64_t = 2
+  print("#{a + b}")

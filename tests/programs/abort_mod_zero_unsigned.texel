@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: division by zero at abort_mod_zero_unsigned.texel:7
+fn main()
+  print("ok")
+  let z: uint32_t = 0
+  print("#{5 % z}")

@@ -1,0 +1,20 @@
+# expect: 0
+# expect: 4294967295
+# expect: 0
+# expect: 24464
+# expect: 255
+fn main()
+  var a: uint8_t = 255
+  a += 1
+  print("#{a}")
+  var b: uint32_t = 0
+  b -= 1
+  print("#{b}")
+  var c: uint64_t = 18446744073709551615
+  c += 1
+  print("#{c}")
+  var d: uint16_t = 300
+  d *= 300
+  print("#{d}")
+  let e: uint8_t = 0
+  print("#{e - 1}")

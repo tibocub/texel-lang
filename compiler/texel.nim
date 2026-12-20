@@ -1,30 +1,109 @@
-## texel command line (bootstrap compiler). So far: parsing tools.
-import std/[os, strutils]
-import ast, diag, parser, printer
+## texel command line (bootstrap compiler, written in Nim).
+##
+##   texel dump FILE        syntax tree
+##   texel print FILE       tree printed back as source (comments are not kept yet)
+##   texel ir FILE          core IR
+##   texel emit-c FILE      C source on stdout (or -o FILE.c)
+##   texel build FILE       compile to an executable (-o NAME)
+##   texel run FILE         build into a temp dir and run
+##
+## build/run options: --cc CC, --sanitize, --keep-c, --no-line, -O LEVEL, -D MACRO
+import std/[os, osproc, strutils]
+import ast, diag, parser, printer, ir, check, backend_c
 
-proc load(path: string): string =
-  try: readFile(path)
-  except IOError:
-    stderr.writeLine "texel: cannot read " & path
-    quit 2
+const rtHeader = staticRead("../runtime/rt.h")
 
-proc parseFile(path: string): tuple[src: string, tree: Node] =
-  let src = load(path)
-  try: (src, parseModule(src))
+proc die(msg: string, code = 2) =
+  stderr.writeLine "texel: " & msg
+  quit code
+
+proc readSource(path: string): string =
+  try: result = readFile(path)
+  except IOError: die("cannot read " & path)
+
+proc frontEnd(path: string, wantIr: bool): tuple[tree: Node, prog: IProgram] =
+  let src = readSource(path)
+  try:
+    result.tree = parseModule(src)
+    if wantIr: result.prog = lowerModule(extractFilename(path), src, result.tree)
   except TexelError as e:
     stderr.writeLine render(path, src, e)
     quit 1
 
+type Opts = object
+  cc: string
+  sanitize, keepC, noLine: bool
+  opt: string
+  defines: seq[string]
+  output: string
+  rest: seq[string]
+
+proc parseOpts(args: seq[string]): Opts =
+  result.cc = getEnv("CC", "cc")
+  result.opt = "1"
+  var i = 0
+  while i < args.len:
+    let a = args[i]
+    template value(): string =
+      inc i
+      if i >= args.len: die("option " & a & " needs a value")
+      args[i]
+    case a
+    of "--cc": result.cc = value()
+    of "--sanitize": result.sanitize = true
+    of "--keep-c": result.keepC = true
+    of "--no-line": result.noLine = true
+    of "-O": result.opt = value()
+    of "-D": result.defines.add value()
+    of "-o": result.output = value()
+    else: result.rest.add a
+    inc i
+
+proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
+  ## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
+  let dir = getTempDir() / ("texel-" & $getCurrentProcessId())
+  createDir(dir)
+  writeFile(dir / "rt.h", rtHeader)
+  let cfile = dir / (stem & ".c")
+  writeFile(cfile, csrc)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-O" & o.opt, "-I", dir,
+               cfile, "-o", exe]
+  if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
+  for d in o.defines: args.add "-D" & d
+  let p = startProcess(o.cc, args = args, options = {poUsePath, poParentStreams})
+  let code = p.waitForExit()
+  p.close()
+  if o.keepC: stderr.writeLine "texel: generated C kept in " & cfile
+  else: removeDir(dir)
+  if code != 0:
+    stderr.writeLine "texel: internal error: the generated C did not compile (exit " & $code & ")"
+  code == 0
+
 when isMainModule:
   let args = commandLineParams()
-  if args.len < 2:
-    echo "usage: texel dump|print FILE"
-    quit 2
-  let (_, tree) = parseFile(args[1])
-  case args[0]
+  if args.len < 2: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]")
+  let cmd = args[0]
+  let o = parseOpts(args[1 ..< args.len])
+  if o.rest.len != 1: die("expected exactly one source file")
+  let path = o.rest[0]
+  let stem = splitFile(path).name
+  case cmd
   of "dump":
-    for s in tree.kids: echo dump(s)
-  of "print": stdout.write printNode(tree)   # canonical text; comments are not kept yet
-  else:
-    echo "unknown command: " & args[0]
-    quit 2
+    for s in frontEnd(path, false).tree.kids: echo ast.dump(s)
+  of "print": stdout.write printNode(frontEnd(path, false).tree)
+  of "ir": stdout.write ir.dump(frontEnd(path, true).prog)
+  of "emit-c":
+    let c = emitC(frontEnd(path, true).prog, not o.noLine)
+    if o.output.len > 0: writeFile(o.output, c) else: stdout.write c
+  of "build", "run":
+    let c = emitC(frontEnd(path, true).prog, not o.noLine)
+    let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId())
+              else: (if o.output.len > 0: o.output else: stem)
+    if not compileC(c, stem, o, exe): quit 3
+    if cmd == "run":
+      let p = startProcess(exe, options = {poParentStreams})
+      let code = p.waitForExit()
+      p.close()
+      removeFile(exe)
+      quit code
+  else: die("unknown command: " & cmd)

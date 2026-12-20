@@ -1,0 +1,3 @@
+# expect-error: mismatched types
+fn main()
+  print("#{true + 1}")

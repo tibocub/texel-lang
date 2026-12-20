@@ -1,0 +1,3 @@
+# expect-error: does not fit in one byte
+fn main()
+  let c = 'é'

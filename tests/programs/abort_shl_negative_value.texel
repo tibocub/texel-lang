@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: left shift of a negative value at abort_shl_negative_value.texel:7
+fn main()
+  print("ok")
+  let a = -1
+  print("#{a << 1}")

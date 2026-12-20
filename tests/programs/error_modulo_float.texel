@@ -1,0 +1,4 @@
+# expect-error: cannot be applied to double
+fn main()
+  let x = 1.5
+  print("#{x % 2.0}")

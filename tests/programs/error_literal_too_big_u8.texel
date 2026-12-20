@@ -1,0 +1,3 @@
+# expect-error: does not fit in uint8_t
+fn main()
+  let x: uint8_t = 256

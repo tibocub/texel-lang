@@ -28,6 +28,10 @@ and you can export your texel code as C libraries you can use in C or any langua
 it should be possible to manage everything by hand like in C when desired
 - Extensive macro system (homoiconicity)
 - It should be easy to make portable/cross-platform
+- It should be easier to write safe code than with C
+- Garbage collector activated by default but manual memory management possible
+- Provide simple and intuitive OOP
+- Provide modern high-level syntax (like pipes, spread operators, "+%" zig-like wrapping operations...)
 
 
 ## Who it is for

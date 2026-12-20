@@ -1,0 +1,85 @@
+## Compile and run every test program with every C compiler configuration and
+## compare the result with the directives in the file's leading comments:
+##   # expect: LINE          one line of stdout, in order (all of them, nothing more)
+##   # expect-exit: N        exit status (default 0)
+##   # expect-stderr: TEXT   stderr must contain TEXT
+##   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
+## Usage: programs [--quick] FILE...
+import std/[os, osproc, strutils]
+
+type Config = tuple[name, cc: string, flags: seq[string]]
+
+let texel = getAppDir() / "texel"
+var configs: seq[Config] = @[
+  ("gcc -O0 +ubsan/asan", "gcc", @["-O", "0", "--sanitize"]),
+  ("gcc -O2 portable", "gcc", @["-O", "2", "-D", "TX_PORTABLE"]),
+]
+if findExe("clang").len > 0:
+  configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize"])
+
+var files: seq[string]
+var quick = false
+for a in commandLineParams():
+  if a == "--quick": quick = true
+  else: files.add a
+if quick: configs = configs[0 .. 0]
+
+var failures = 0
+var checks = 0
+let tmp = getTempDir() / ("texel-tests-" & $getCurrentProcessId())
+createDir(tmp)
+
+proc run(cmd: string): tuple[so, se: string, code: int] =
+  let errFile = tmp / "stderr.txt"
+  let (o, code) = execCmdEx(cmd & " 2> " & quoteShell(errFile))
+  (o, (if fileExists(errFile): readFile(errFile) else: ""), code)
+
+for path in files:
+  var expectOut: seq[string]
+  var expectExit = 0
+  var expectErr, expectCompileErr: seq[string]
+  for line in lines(path):
+    if not line.startsWith("#"): break
+    let t = line[1 .. ^1].strip()
+    if t.startsWith("expect:"):
+      var v = line[line.find("expect:") + 7 .. ^1]
+      if v.startsWith(" "): v = v[1 .. ^1]
+      expectOut.add v
+    elif t.startsWith("expect-exit:"): expectExit = parseInt(t[12 .. ^1].strip())
+    elif t.startsWith("expect-stderr:"): expectErr.add t[14 .. ^1].strip()
+    elif t.startsWith("expect-error:"): expectCompileErr.add t[13 .. ^1].strip()
+  let shownName = path.splitFile.name
+  # compile-error programs only need the compiler front end, once
+  if expectCompileErr.len > 0:
+    inc checks
+    let r = run(quoteShell(texel) & " ir " & quoteShell(path))
+    var bad = ""
+    if r.code != 1: bad = "expected the compiler to reject it (status 1), got " & $r.code
+    for e in expectCompileErr:
+      if e notin r.se: bad = "message lacks \"" & e & "\":\n" & r.se
+    if bad.len > 0:
+      inc failures
+      echo "FAIL ", shownName, ": ", bad
+    continue
+  for cfg in configs:
+    inc checks
+    var cmd = quoteShell(texel) & " run --cc " & cfg.cc
+    for f in cfg.flags: cmd.add " " & quoteShell(f)
+    cmd.add " " & quoteShell(path)
+    let r = run(cmd)
+    var bad = ""
+    let got = r.so.splitLines()
+    var gotLines = got
+    if gotLines.len > 0 and gotLines[^1] == "": gotLines.setLen(gotLines.len - 1)
+    if gotLines != expectOut:
+      bad = "stdout differs\n  want: " & $expectOut & "\n  got:  " & $gotLines
+    if r.code != expectExit: bad.add "\n  exit status want " & $expectExit & ", got " & $r.code
+    for e in expectErr:
+      if e notin r.se: bad.add "\n  stderr lacks \"" & e & "\"; it is: " & r.se.strip()
+    if r.code == 3 or "internal error" in r.se: bad.add "\n  " & r.se.strip()
+    if bad.len > 0:
+      inc failures
+      echo "FAIL ", shownName, " [", cfg.name, "]: ", bad
+removeDir(tmp)
+echo (if failures == 0: "all " & $checks & " checks pass" else: $failures & " of " & $checks & " checks failed")
+quit(if failures == 0: 0 else: 1)

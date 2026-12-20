@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: float does not fit the integer type at abort_float_nan.texel:7
+fn main()
+  print("ok")
+  let z = 0.0
+  let y = (z / z) as int32_t

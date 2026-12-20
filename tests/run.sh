@@ -1,9 +1,11 @@
 #!/bin/sh
-# Build and run the parser tests. Usage: tests/run.sh
+# Build the compiler and run every test suite. Usage: tests/run.sh [--quick]
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build
-nim c --hints:off --warnings:off -o:build/roundtrip tests/roundtrip.nim
-nim c --hints:off --warnings:off -o:build/syntax_cases tests/syntax_cases.nim
+for t in roundtrip syntax_cases programs; do nim c --hints:off --warnings:off -o:build/$t tests/$t.nim; done
+nim c --hints:off --warnings:off -o:build/texel compiler/texel.nim
+tests/layering.sh
 ./build/syntax_cases
-./build/roundtrip docs/examples/*.texel
+./build/roundtrip docs/examples/*.texel | tail -1
+./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel

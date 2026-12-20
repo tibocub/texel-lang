@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: integer overflow at abort_add_i64.texel:7
+fn main()
+  print("ok")
+  var x: int64_t = 9223372036854775807
+  x += 1

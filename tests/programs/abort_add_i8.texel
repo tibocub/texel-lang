@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: integer overflow at abort_add_i8.texel:7
+fn main()
+  print("ok")
+  var x: int8_t = 127
+  x += 1

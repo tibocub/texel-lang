@@ -1,0 +1,3 @@
+# expect-error: has no value
+fn main()
+  let x = print("a")

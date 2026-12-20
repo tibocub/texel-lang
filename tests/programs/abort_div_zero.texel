@@ -1,0 +1,7 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: division by zero at abort_div_zero.texel:7
+fn main()
+  print("ok")
+  let z = 0
+  print("#{1 / z}")

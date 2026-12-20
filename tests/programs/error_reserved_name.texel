@@ -1,0 +1,3 @@
+# expect-error: reserved
+fn main()
+  let tx_x = 1

@@ -1,0 +1,6 @@
+# expect-error: returned value: expected int32_t, found bool
+fn f(): int32_t
+  return true
+
+fn main()
+  print("#{f()}")

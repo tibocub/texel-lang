@@ -1,0 +1,21 @@
+# expect: 44
+# expect: 4294967295
+# expect: 3
+# expect: -3
+# expect: 5.0000
+# expect: 97
+# expect: 1
+fn main()
+  let big = 300
+  print("#{big as uint8_t}")
+  let neg = -1
+  print("#{neg as uint32_t}")
+  let f = 3.99
+  print("#{f as int32_t}")
+  let g = -3.99
+  print("#{g as int32_t}")
+  let i = 5
+  print("#{i as double:.4}")
+  let c = 'a'
+  print("#{c}")
+  print("#{true as int32_t}")

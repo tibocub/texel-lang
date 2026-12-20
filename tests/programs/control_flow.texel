@@ -1,0 +1,53 @@
+# expect: i = 1
+# expect: i = 3
+# expect: i = 4
+# expect: i = 5
+# expect: 1 2 3
+# expect: no called
+# expect: yes called
+# expect: or short-circuit
+# expect: 10
+# expect: yes called
+# expect: true
+# expect: block with statements
+# expect: 5
+fn yes(): bool
+  print("yes called")
+  true
+
+fn no(): bool
+  print("no called")
+  false
+
+fn pick(n: int32_t): int32_t
+  if n > 10
+    return 1
+  else if n > 5
+    return 2
+  else
+    return 3
+
+fn main()
+  var i = 0
+  while true
+    i += 1
+    if i == 2
+      continue
+    if i > 5
+      break
+    print("i = #{i}")
+  print("#{pick(20)} #{pick(7)} #{pick(1)}")
+  if no() && yes()
+    print("never")
+  if yes() || no()
+    print("or short-circuit")
+  let v = true ? 10 : 20
+  print("#{v}")
+  let t = i > 3 ? yes() : no()
+  print("#{t}")
+  let w = if i > 3
+    print("block with statements")
+    5
+  else
+    6
+  print("#{w}")

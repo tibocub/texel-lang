@@ -1,0 +1,25 @@
+# expect: 250
+# expect: 251
+# expect: 252
+# expect: 253
+# expect: 254
+# expect: 255
+# expect: -128
+# expect: -127
+# expect: -126
+# expect: n = 990
+fn main()
+  for i in (250 as uint8_t)..=(255 as uint8_t)
+    print("#{i}")
+  for i in 5..5
+    print("never")
+  for i in 5..=4
+    print("never")
+  for i in (-128 as int8_t)..=(-126 as int8_t)
+    print("#{i}")
+  var n = 0
+  for i in 0..1000
+    if i % 100 == 0
+      continue
+    n += 1
+  print("n = #{n}")

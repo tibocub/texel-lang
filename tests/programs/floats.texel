@@ -1,0 +1,11 @@
+# expect: 3.75
+# expect: 2.50
+# expect: 0.1
+# expect: true
+fn half(x: double): double = x / 2.0
+
+fn main()
+  print("#{half(7.5)}")
+  print("#{10.0 / 4.0:.2}")
+  print("#{0.5 - 0.4:.1}")
+  print("#{1.5 > 1.0}")
