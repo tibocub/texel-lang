@@ -1,0 +1,11 @@
+# expect-error: cannot be a C function pointer
+import c "stdlib.h" as libc
+
+fn main()
+  var nums: array[c.int] = [5, 3, 9, 1]
+  let flip: c.int = 1
+  unsafe
+    libc.qsort(nums.ptr, nums.len, sizeof(c.int), fn(a: c.void*, b: c.void*)
+      unsafe
+        let x = *(a as c.int*)
+        x * flip)

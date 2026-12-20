@@ -459,3 +459,13 @@ be the answer for hot paths that today need raw pointers. Not started.
     macros (they see syntax only), user-defined clauses like `try ... catch`, caching driver
     builds, and mapping errors inside a macro body back to the macro's source (they show the
     generated driver file).
+
+- **See also:** `docs/FEATURES.md` lists everything that is not plain C and what it stands for;
+  `docs/CYCLES.md` compares how other languages handle reference cycles and why `weak[T]` looks the way it does.
+- **C callbacks:** a lambda that captures nothing is accepted where a `fnptr(...)` is expected (it becomes a
+  plain C function); one that captures is an error pointing at the captured name.
+- **Windows (early check, `tests/programs.nim`):** programs are also cross-compiled with
+  `x86_64-w64-mingw32-gcc` and run under `wine` (`--runner wine`) when `TEXEL_WINDOWS=1 tests/run.sh` (about
+  5 minutes; off by default). All pass, except that programs which
+  `import c` are skipped there: the header is parsed with the host's libclang, so cross-building them
+  needs a `--target`. macOS, BSD and Android need real VMs and are deferred.

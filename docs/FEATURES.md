@@ -1,0 +1,91 @@
+# What texel does that C does not
+
+Every feature that is not plain C, what it does, and what C code it stands for. The compiler
+writes C, so each one has a C meaning; `texel emit-c FILE` shows it. Syntax marked PROVISIONAL is
+the compiler author's guess, not a decision (see `DESIGN.md`).
+
+## Values and types
+
+| texel | What it is | In C terms |
+|---|---|---|
+| `int`, `uint8_t`, `double`, `size_t`... | `int` is `int32_t`; the stdint names are the real names | the same types; `c.int`, `c.long`, `c.char` name C's platform-dependent ones |
+| `str` | immutable bytes plus length, UTF-8, counted when it owns a buffer | `struct { const char *p; size_t n; obj *own; }` (always NUL-terminated, so `c_str(s)` is free) |
+| `array[T]` | growable array, a shared reference like a class | a counted struct `{ len, cap, T *data }` generated per element type |
+| `Map[K, V]` | insertion-ordered hash map (written in texel, `std/prelude.texel`) | no equivalent; ~100 lines of C if hand-written |
+| `struct` | value type, copied on assignment | a C struct |
+| `class` | shared object, freed when its last reference goes | a heap struct with a reference count in its header |
+| `T?` | a class reference that may be `NULL` (`T` never is) | a pointer plus a null check at use |
+| `weak[T]` | reference that does not keep the object alive; `get()` gives `T?` | a pointer and a second counter; see `CYCLES.md` |
+| `enum` with data | tagged union, checked `match` | `struct { int tag; union {...} }` |
+| `T*` | raw pointer, only inside `unsafe` | the same |
+| `fn(A): R` | closure: code plus the variables it captured (copies) | a counted struct `{ fn pointer, captured values }` called as `f->fn(f, args)` |
+| `fnptr(A): R` | a plain C function pointer, nothing captured | `R (*)(A)` |
+| generics `[T]` | one copy of the code per concrete type | what C macros or templates would produce |
+
+## Operators and conversions
+
+- Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a
+  `str`, struct or array is not a condition.
+- `+ - *` on **signed** types abort on overflow; `/ %` by zero, bad shifts and float-to-int overflow
+  abort too. In C these are undefined behaviour. Unsigned arithmetic wraps, as in C. `+% -% *%` wrap
+  on purpose (also for signed types, where C cannot). C23's `ckd_add` etc. are the checked forms.
+- No implicit conversions between numeric types: write `x as int64_t`.
+- Mixing `& | ^ << >>` with comparisons or `&&` with `||` needs parentheses (C's precedence is kept
+  but the ambiguous mixes are errors).
+- `a ? b : c`, `a ?: b` (C's, without needing GNU), `a ?? b` (the value, or `b` if it is NULL/an error).
+- Operands and arguments run left to right (C leaves this unspecified).
+
+## Control flow and errors
+
+- Everything is an expression: `let x = if c ... else ...`, a `match` returns a value, the last
+  expression of a function is its result.
+- `defer expr` runs when the scope ends, on every way out (`return`, `break`, `continue`).
+- `Result[T, E]` / `Option[T]` are ordinary enums; `expr?` returns early from the function on
+  an error, `ok(v)`, `err(e)`, `some(v)`, `none` build them. There are no exceptions.
+- Runtime errors (overflow, index out of range, NULL reference, `panic`) print
+  `texel: message at file:line` to stderr and exit with status 101, in every build mode.
+- `do` starts a scope of its own inside a block.
+
+## Calling and being called from C
+
+- `import c "header.h" as lib` reads the header with libclang when you build (needed only on the
+  developer's machine) and gives you `lib.function`, `lib.struct_name`, constants. Calls must be
+  inside `unsafe`.
+- `@export` on a function or class makes it part of a C library (`texel build --lib` writes
+  `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
+- `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
+  `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
+- A lambda that uses no outside variable can be passed straight to C as a function pointer; a
+  named function can too. One that captures a variable cannot (a C pointer has nowhere to keep it).
+
+### Why `fn` and `fnptr` are different types
+
+A C function pointer is only the address of code. A closure needs the code **and** the captured
+variables, so it cannot fit in that one address. `fn(A): R` is the pair; `fnptr(A): R` is the bare
+address. In your own code use `fn`: a named function converts to it automatically. `fnptr` is for
+C APIs that demand a plain pointer (`qsort`'s comparator), where `libc.qsort(..., my_function)` or
+a non-capturing lambda works as in C. C libraries that offer a `void *user_data` argument can carry
+a closure through it; there is no helper for that yet.
+
+## Compile-time
+
+- `macro name(args)` with `quote` / `$x`: AST in, AST out, written in texel and run at compile time
+  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texel expand FILE` shows
+  your program after macros ran.
+- `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
+- `const NAME = literal` is written out at every use; there are no global variables.
+
+## Programs made of several files
+
+- `import a/b` (a file next to this one) and `import std/math` (texel's own library, embedded in the
+  compiler). One flat namespace for now; the prelude (`Result`, `Option`, `Map`, `map`, `filter`...)
+  is imported by every program, and a declaration of yours replaces a prelude one.
+
+## Memory, in one paragraph
+
+Classes, strings, arrays and closures are reference counted (not atomic; no threads yet). Values
+that you pass to a function are borrowed, values it returns are owned, and the compiler inserts
+the retain/release code. Cycles leak unless you use `weak[T]`; `-DTX_LEAKCHECK` reports what leaked
+at exit. Raw memory (`alloc`/`free`/pointers) is never scanned or counted and only works inside
+`unsafe`. Planned: `own T` (unique owner, no count), `@nogc` functions, arenas, pluggable
+memory profiles.

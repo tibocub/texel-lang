@@ -1790,7 +1790,9 @@ proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let l = locOf(c, n)
   let params = n.kids[0].kids
   var want: Ty = nil
-  if hint != nil and hint.kind == tyClosure: want = hint
+  # where a C function pointer is expected, a lambda that uses nothing from outside is one
+  let asPtr = hint != nil and hint.kind == tyFn
+  if hint != nil and hint.kind in {tyClosure, tyFn}: want = hint
   if want != nil and want.params.len != params.len:
     bad(n, "this function takes " & $params.len & " parameter(s), but " & want.name & " is expected")
   var ptypes: seq[Param]
@@ -1840,6 +1842,13 @@ proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   discard c.captures.pop()
   (c.outp, c.frames, c.loopFrames, c.retTy, c.loops, c.tmpN, c.unsafeDepth) = saved
   inc c.lamN
+  if asPtr:
+    if caps.len > 0:
+      bad(n, "this function uses `" & caps[0].name & "` from outside, so it cannot be a C function pointer",
+          "a fnptr has nowhere to keep data: write a `fn(...)` closure, or pass the data through the C library's user-data argument")
+    let fname = "tx_lam" & $c.lamN
+    c.lambdas.add IFunc(name: fname, params: ptypes, ret: ret, body: stmts, loc: l)
+    return IExpr(kind: ieFnRef, ty: hint, sval: fname, loc: l)
   let id = addClosure(c, "tx_lam" & $c.lamN, caps, ptypes, ret, entry & stmts, l)
   for e in cx.envRefs: e.ival = int64(id)
   var cl = Ty(kind: tyClosure, ret: ret)

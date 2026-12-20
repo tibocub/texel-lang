@@ -39,6 +39,7 @@ type Opts = object
   opt: string
   defines: seq[string]
   output: string
+  runner: string        ## `run` starts the program through this command (e.g. wine)
   rest: seq[string]
 
 proc parseOpts(args: seq[string]): Opts =
@@ -63,6 +64,7 @@ proc parseOpts(args: seq[string]): Opts =
     of "-I": result.incDirs.add value()
     of "-l": result.libs.add value()
     of "-o": result.output = value()
+    of "--runner": result.runner = value()
     else: result.rest.add a
     inc i
 
@@ -171,7 +173,8 @@ when isMainModule:
     elif not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
     let c = emitC(prog, not o.noLine, o.lib)
     let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"
-    let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId())
+    let winExe = if "mingw" in o.cc or o.cc.endsWith(".exe"): ".exe" else: ""
+    let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId() & winExe)
               elif o.output.len > 0: o.output
               elif o.lib: "lib" & stem & ext
               else: stem
@@ -187,7 +190,8 @@ when isMainModule:
         for k, v in envPairs(): env[k] = v
         let mine = getEnv("ASAN_OPTIONS")
         env["ASAN_OPTIONS"] = (if mine.len > 0: mine & ":" else: "") & "allocator_may_return_null=1"
-      let p = startProcess(exe, env = env, options = {poParentStreams})
+      let p = if o.runner.len > 0: startProcess(o.runner, args = [exe], env = env, options = {poParentStreams, poUsePath})
+              else: startProcess(exe, env = env, options = {poParentStreams})
       let code = p.waitForExit()
       p.close()
       removeFile(exe)
