@@ -19,7 +19,7 @@ let mingw = "x86_64-w64-mingw32-gcc"
 # opt in with TEXEL_WINDOWS=1: about 4 minutes, mostly wine starting for every program
 let windows = getEnv("TEXEL_WINDOWS") == "1" and findExe(mingw).len > 0 and findExe("wine").len > 0
 if windows:
-  configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "--runner", "wine"])
+  configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"])
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])
 
@@ -71,10 +71,9 @@ for path in files:
       inc failures
       echo "FAIL ", shownName, ": ", bad
     continue
-  let readsHeaders = readFile(path).contains("import c \"")
   for cfg in configs:
-    # C headers are parsed with the host's libclang and headers, so they say nothing about Windows
-    if cfg.cc.contains("mingw") and readsHeaders: continue
+    # sqlite is not installed for mingw; every other header comes from mingw's own directories
+    if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     inc checks
     var cmd = quoteShell(texel) & " run --cc " & cfg.cc
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)

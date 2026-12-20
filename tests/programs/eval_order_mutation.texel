@@ -1,0 +1,27 @@
+# expect: field+call 1
+# expect: var+call 1
+# expect: args 1
+# expect: args2 1
+class C
+  n: int = 0
+  fn bump(self): int
+    self.n += 1
+    self.n
+
+fn inc(var n: int): int
+  n += 1
+  n
+
+fn pair(a: int, b: int): int = a * 10 + b
+
+fn main()
+  let c = C.new()
+  let r = c.n + c.bump()
+  print("field+call #{r}")
+  var a = 0
+  let s = a + inc(a)
+  print("var+call #{s}")
+  var b = 0
+  print("args #{pair(b, inc(b))}")
+  let d = C.new()
+  print("args2 #{pair(d.n, d.bump())}")

@@ -1,0 +1,10 @@
+# expect: 0
+# expect-exit: 101
+# expect-stderr: a map was changed
+fn main()
+  var m: Map[int, int] = {}
+  for i in 0..4
+    m[i] = i
+  for k, v in m
+    print("#{k}")
+    m[k + 100] = v

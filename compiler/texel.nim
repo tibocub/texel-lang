@@ -74,6 +74,21 @@ proc parseOpts(args: seq[string]): Opts =
     else: result.rest.add a
     inc i
 
+proc clangFlags(o: Opts): seq[string] =
+  ## Flags for libclang when it reads C headers: the defines, and for a cross compiler (mingw) its target and
+  ## its own header directories, so the declarations are those of the system being built for.
+  result = o.defines.mapIt("-D" & it)
+  if "mingw" in o.cc:
+    let arch = splitFile(o.cc).name.split('-')[0]
+    result.add "--target=" & arch & "-w64-mingw32"
+    let (txt, code) = execCmdEx(quoteShell(o.cc) & " -E -Wp,-v -x c /dev/null 2>&1")
+    if code == 0:
+      var inList = false
+      for line in txt.splitLines:
+        if line.startsWith("#include <...>"): inList = true
+        elif line.startsWith("End of search"): inList = false
+        elif inList and line.startsWith(" "): result.add ["-isystem", line.strip()]
+
 proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   ## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
   let dir = getTempDir() / ("texel-" & $getCurrentProcessId())
@@ -172,12 +187,12 @@ when isMainModule:
     for d in tree.kids:
       if sm.fileAt(d.lo) == 1 and d.kind != nkImportC: mine.add d     # file 0 is the prelude, 1 is yours
     stdout.write printNode(Node(kind: nkBlock, kids: mine))
-  of "ir": stdout.write ir.dump(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog)
+  of "ir": stdout.write ir.dump(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog)
   of "emit-c":
-    let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog, not o.noLine)
+    let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog, not o.noLine)
     if o.output.len > 0: writeFile(o.output, c) else: stdout.write c
   of "build", "run":
-    let prog = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog
+    let prog = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog
     var hasMain = false
     var exports = 0
     for f in prog.funcs:

@@ -592,6 +592,30 @@ proc hasCall(e: IExpr): bool =
   for a in e.args:
     if hasCall(a): return true
 
+proc readsMemory(e: IExpr): bool =
+  ## Does the value depend on something a call could change: a field, an element, a pointee?
+  if e.isNil: return false
+  if e.kind in {ieField, ieDeref, ieIndex, ieArrAt, ieVarField}: return true
+  for a in e.args:
+    if readsMemory(a): return true
+  false
+
+proc varsRead(e: IExpr, into: var seq[string]) =
+  if e.isNil: return
+  if e.kind == ieVar: into.add e.sval
+  for a in e.args: varsRead(a, into)
+
+proc addressTaken(e: IExpr, names: seq[string]): bool =
+  ## Does `e` pass the address of one of these variables (to a `var` parameter, say)?
+  if e.isNil: return false
+  if e.kind == ieAddr:
+    var root = e.args[0]
+    while root.kind in {ieField, ieIndex, ieArrAt, ieDeref} and root.args.len > 0: root = root.args[0]
+    if root.kind == ieVar and root.sval in names: return true
+  for a in e.args:
+    if addressTaken(a, names): return true
+  false
+
 proc sequenced(c: Ctx, es: var seq[IExpr], ordered = false) =
   ## `ordered`: the C expression built from these already evaluates them in order (a comma
   ## expression), so only statements emitted by later operands matter.
@@ -612,6 +636,17 @@ proc sequenced(c: Ctx, es: var seq[IExpr], ordered = false) =
   var any = false
   for i, e in es:
     need[i] = e.kind notin consts and ((calls >= 2 and not ordered) or (allKnown and e.at < maxAt and e.kind != ieVar))
+    if not need[i] and not ordered and e.kind notin consts and i < es.high:
+      # a later call may change what this operand reads (a field, or a variable passed to a `var` parameter)
+      var laterCall = false
+      var vars: seq[string]
+      varsRead(e, vars)
+      var viaVar = false
+      for j in i + 1 .. es.high:
+        if hasCall(es[j]):
+          laterCall = true
+          if addressTaken(es[j], vars): viaVar = true
+      need[i] = laterCall and (readsMemory(e) or viaVar)
     any = any or need[i]
   if not any: return
   for i in countdown(es.high, 0):
@@ -2102,8 +2137,16 @@ proc mapFor(c: Ctx, n: Node, m: IExpr) =
   body.add n.kids[2].kids
   let live = newNode(nkIf, n.lo, n.hi, "", @[newNode(nkIndex, it.lo, it.hi, "", @[fld("alive"), idx]),
                      newNode(nkBlock, n.kids[2].lo, n.kids[2].hi, "", body), newNode(nkEmpty, n.hi, n.hi)])
+  # adding or removing a key while the loop walks the map would shift what the loop indexes: abort instead
+  inc c.tmpN
+  let verName = newNode(nkName, it.lo, it.hi, "ver__map" & $c.tmpN)
+  stmt(c, newNode(nkLet, it.lo, it.hi, "", @[verName, newNode(nkEmpty, it.lo, it.lo), fld("changes")]))
+  let msg = newNode(nkStr, it.lo, it.hi, "a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop")
+  let check = newNode(nkIf, it.lo, it.hi, "", @[newNode(nkBinary, it.lo, it.hi, "!=", @[fld("changes"), verName]),
+                      newNode(nkBlock, it.lo, it.hi, "", @[newNode(nkCall, it.lo, it.hi, "", @[newNode(nkName, it.lo, it.hi, "panic"), msg])]),
+                      newNode(nkEmpty, it.hi, it.hi)])
   let loop = newNode(nkFor, n.lo, n.hi, "", @[newNode(nkTuple, pat.lo, pat.hi, "", @[idx, kName]), fld("keys"),
-                     newNode(nkBlock, n.kids[2].lo, n.kids[2].hi, "", @[live])])
+                     newNode(nkBlock, n.kids[2].lo, n.kids[2].hi, "", @[check, live])])
   stmt(c, loop)
   popScope(c)
 

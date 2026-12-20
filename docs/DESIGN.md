@@ -584,3 +584,18 @@ be the answer for hot paths that today need raw pointers. Not started.
   variant 0 with NULL pointers and its scope-end release frees nothing. The copy helper that C needs to
   compile generated code aborts with "an own value was copied" if the checker ever let a copy through.
 
+## Consolidation fixes (implemented)
+
+- **Map changed during a `for` loop:** adding or removing a key while `for k, v in m` walks the map used to
+  misbehave silently, because growth rebuilds the arrays the loop indexes. A version counter (`changes`) is now
+  checked at the top of each iteration and aborts with "a map was changed ... collect the keys first". Changing
+  a value (`m[k] = v + 1`) is fine, and so is removing a key and leaving the loop at once.
+- **Evaluation order:** operands are evaluated left to right as before, and now an earlier operand that reads a
+  field, element or pointee, or a variable passed to a `var` parameter, is snapshotted when a later operand
+  contains a call that could change it. `c.n + c.bump()` and `pair(b, inc(b))` give the same answer on
+  gcc, clang and every `-O` level (gcc used to give a different one). The check is conservative: a plain local
+  variable that no later call can reach is not copied.
+- **Windows (mingw + wine):** programs that `import c` now run there too. libclang is given
+  `--target=x86_64-w64-mingw32` and mingw's own include directories, so the declarations match what is compiled
+  (only the sqlite programs are skipped; there is no mingw sqlite). `_USE_MATH_DEFINES` is defined for `M_PI`.
+

@@ -1,0 +1,18 @@
+# expect: 0:10
+# expect: 1:11
+# expect: 2:12
+# expect: done 3
+# expect: left 2
+fn main()
+  var m: Map[int, int] = {}
+  for i in 0..3
+    m[i] = i
+  for k, v in m
+    m[k] = v + 10          # changing a value is fine
+    print("#{k}:#{m[k]}")
+  print("done #{m.count}")
+  for k in m
+    if k == 1
+      m.remove(k)           # removing and leaving the loop at once is fine
+      break
+  print("left #{m.count}")
