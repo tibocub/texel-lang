@@ -1,0 +1,25 @@
+# expect: 56
+# expect: 10
+# expect: 3 4
+# expect: sq 1
+# expect: sq 4
+# expect: 21 4.5
+fn double_it(x: int): int = x * 2
+
+fn main()
+  let nums = [1, 2, 3, 4, 5, 6]
+  let result = nums
+    |> filter(fn(x) x % 2 == 0)
+    |> map(fn(x) x * x)
+    |> sum()
+  print("#{result}")
+  let ten = 5 |> _ * 2
+  print("#{ten}")
+  let ys = nums |> take(3) |> map(double_it)
+  print("#{ys.len} #{ys[1]}")
+  nums |> take(2) |> each(fn(x)
+    let sq = x * x
+    print("sq #{sq}"))
+  let total = nums |> fold(0, fn(a, x) a + x)
+  let halves = [1.5, 3.0] |> sum()
+  print("#{total} #{halves}")

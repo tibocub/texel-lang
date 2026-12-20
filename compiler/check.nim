@@ -628,10 +628,42 @@ proc fallbackExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let (eS, eV, eI) = valueOf(c, n.kids[1], want)
   finishSelect(c, n, test, tS, thenV, tI, eS, eV, eI)
 
+proc hasPlaceholder(n: Node): bool =
+  if n.kind == nkName and n.text == "_": return true
+  if n.kind == nkLambda: return false
+  for k in n.kids:
+    if hasPlaceholder(k): return true
+
+proc substPlaceholder(n: Node, name: string): Node =
+  if n.kind == nkName and n.text == "_": return newNode(nkName, n.lo, n.hi, name)
+  if n.kind == nkLambda or n.kids.len == 0: return n
+  result = Node(kind: n.kind, text: n.text, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  for k in n.kids: result.kids.add substPlaceholder(k, name)
+
+proc pipeExpr(c: Ctx, n: Node, hint: Ty): IExpr =
+  ## `x |> f(a)` is `f(x, a)`; `x |> f` is `f(x)`; `x |> g(a, _)` or `x |> _ * 2` put x where `_` is.
+  let lhs = n.kids[0]
+  let rhs = n.kids[1]
+  if hasPlaceholder(rhs):
+    let v = exprRaw(c, lhs)
+    if v.ty.kind == tyVoid: bad(lhs, "this expression has no value to pipe")
+    inc c.tmpN
+    let name = "tx_pipe" & $c.tmpN
+    emit(c, stmt(isVar, locOf(c, n), name = name, ty = v.ty, a = own(c, v)))
+    track(c, name, v.ty)
+    c.scopes[^1][name] = VarInfo(ty: v.ty, mut: false)
+    return exprRaw(c, substPlaceholder(rhs, name), hint)
+  var call: Node
+  case rhs.kind
+  of nkCall: call = Node(kind: nkCall, lo: rhs.lo, hi: rhs.hi, kids: @[rhs.kids[0], lhs] & rhs.kids[1 .. ^1])
+  of nkName, nkField: call = Node(kind: nkCall, lo: rhs.lo, hi: rhs.hi, kids: @[rhs, lhs])
+  else: bad(rhs, "the right side of `|>` must be a function or a call", "write `x |> f(...)` or use `_` for the piped value")
+  exprRaw(c, call, hint)
+
 proc binaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let op = n.text
   if op in ["&&", "||"]: return logical(c, n)
-  if op == "|>": unsupported(n, "the operator `|>`")
+  if op == "|>": return pipeExpr(c, n, hint)
   if op in ["??", "?:"]: return fallbackExpr(c, n, hint)
   let isCmp = op in ["==", "!=", "<", "<=", ">", ">="]
   let h = if isCmp: nil else: hint
@@ -932,6 +964,11 @@ proc unify(c: Ctx, decl: Node, ty: Ty, binding: var Table[string, Ty], tps: seq[
     elif ty.gname == base:
       for i in 1 ..< decl.kids.len:
         if i - 1 < ty.targs.len: unify(c, decl.kids[i], ty.targs[i - 1], binding, tps)
+  of nkTyFn:
+    if ty.kind == tyClosure and decl.text != "fnptr":
+      for i in 0 ..< decl.kids.high:
+        if i < ty.params.len: unify(c, decl.kids[i], ty.params[i], binding, tps)
+      if decl.kids[^1].kind != nkEmpty and not ty.ret.isNil: unify(c, decl.kids[^1], ty.ret, binding, tps)
   of nkTyPtr:
     if ty.kind == tyPtr: unify(c, decl.kids[0], ty.elem, binding, tps)
   of nkTyNullable:
@@ -1137,15 +1174,40 @@ proc genericCall(c: Ctx, n: Node, hint: Ty): IExpr =
   if n.kids.len - 1 != params.len:
     bad(n, "`" & decl.text & "` takes " & $params.len & " argument(s), found " & $(n.kids.len - 1))
   var binding = initTable[string, Ty]()
-  var pre: seq[IExpr]
+  var pre = newSeq[IExpr](params.len)
+  var deferred: seq[int]            # function arguments: their types depend on what the others say
   for i, p in params:
     if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
     let a = n.kids[i + 1]
     if a.kind == nkNamedArg: unsupported(a, "named arguments for generic functions")
-    let e = expr(c, a)
-    pre.add e
-    unify(c, p.kids[0], e.ty, binding, decl.tparams)
+    let isFnArg = p.kids[0].kind == nkTyFn and p.kids[0].text != "fnptr" and
+                  (a.kind == nkLambda or (a.kind == nkName and a.text in c.funcs))
+    if isFnArg:
+      deferred.add i
+      continue
+    pre[i] = expr(c, a)
+    unify(c, p.kids[0], pre[i].ty, binding, decl.tparams)
   if hint != nil and decl.kids[1].kind != nkEmpty: unify(c, decl.kids[1], hint, binding, decl.tparams)
+  proc mentionsUnbound(nd: Node): bool =
+    if nd.kind == nkName and nd.text in decl.tparams and nd.text notin binding: return true
+    for k in nd.kids:
+      if mentionsUnbound(k): return true
+  for i in deferred:
+    let ft = params[i].kids[0]
+    var want = Ty(kind: tyClosure, ret: nil)
+    let saved = c.tp
+    c.tp = binding
+    for k in 0 ..< ft.kids.high:
+      if mentionsUnbound(ft.kids[k]):
+        c.tp = saved
+        bad(n.kids[i + 1], "cannot tell the type of this function's parameters yet",
+            "put an argument that fixes `" & decl.tparams.filterIt(it notin binding).join(", ") & "` before it")
+      want.params.add typeOf(c, ft.kids[k])
+    if ft.kids[^1].kind == nkEmpty: want.ret = tVoid
+    elif not mentionsUnbound(ft.kids[^1]): want.ret = typeOf(c, ft.kids[^1])
+    c.tp = saved
+    pre[i] = expr(c, n.kids[i + 1], want)
+    unify(c, ft, pre[i].ty, binding, decl.tparams)
   var targs: seq[Ty]
   var key = decl.text
   for tn in decl.tparams:
@@ -2069,6 +2131,43 @@ enum Result[T, E]
 enum Option[T]
   some(value: T)
   none
+
+fn map[T, U](a: array[T], f: fn(T): U): array[U]
+  var res: array[U] = []
+  for x in a
+    res.push(f(x))
+  res
+
+fn filter[T](a: array[T], f: fn(T): bool): array[T]
+  var res: array[T] = []
+  for x in a
+    if f(x)
+      res.push(x)
+  res
+
+fn each[T](a: array[T], f: fn(T))
+  for x in a
+    f(x)
+
+fn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A
+  var acc = init
+  for x in a
+    acc = f(acc, x)
+  acc
+
+fn sum[T](a: array[T]): T
+  var s = 0 as T
+  for x in a
+    s += x
+  s
+
+fn take[T](a: array[T], n: int): array[T]
+  var res: array[T] = []
+  for i, x in a
+    if i >= n as size_t
+      break
+    res.push(x)
+  res
 """
 
 proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
@@ -2100,7 +2199,12 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64),
     tree = Node(kind: tree.kind, kids: decls, lo: tree.lo, hi: tree.hi)
   block prelude:                # Result and Option are ordinary generic enums
     let pre = parseModule(preludeSrc)
-    tree = Node(kind: tree.kind, kids: pre.kids & tree.kids, lo: tree.lo, hi: tree.hi)
+    var mine: HashSet[string]
+    for n in tree.kids: mine.incl n.text
+    var keep: seq[Node]
+    for n in pre.kids:
+      if n.kind != nkFn or n.text notin mine: keep.add n     # your own `map` replaces ours
+    tree = Node(kind: tree.kind, kids: keep & tree.kids, lo: tree.lo, hi: tree.hi)
     for (nm, g, v) in [("ok", "Result", "ok"), ("err", "Result", "err"),
                        ("some", "Option", "some"), ("none", "Option", "none")]:
       c.variantAlias[nm] = (g, v)
