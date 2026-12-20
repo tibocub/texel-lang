@@ -1,0 +1,10 @@
+# expect: ok
+# expect-exit: 101
+# expect-stderr: out of memory at abort_alloc_huge.texel:8
+fn main()
+  print("ok")
+  unsafe
+    let n: size_t = 4611686018427387904
+    let p = alloc(uint64_t, n)
+    p[0] = 1
+    print("not reached")

@@ -202,8 +202,24 @@ rule for user-defined continuations (`catch`, ...); open.
 - **Verified by tests:** 28 programs run on gcc (UBSan + ASan, no recovery), gcc `-O2` with the
   portable runtime path, and clang; 18 more must be rejected with the right message. No sanitizer
   report on any of them.
-- **Not done in this milestone:** structs/classes, arrays, `Result`, pointers, `str` building,
-  macros, `import`. The compiler rejects each with "is not supported by the compiler yet".
+- **Structs and pointers (Milestone 2):**
+  - `struct` is a value type: copied on assignment, argument and return. Methods are `fn` inside
+    the struct; the first parameter is `self` (by value, read-only) or `var self` (the callee may
+    change the caller's struct; the call site needs a variable or field, and it is passed by
+    pointer). No other parameter may be `var`. No static functions on types yet.
+  - Construction is `Point(x: 1.0, y: 2.0)`, fields by name in any order, defaults from the
+    declaration, a missing field without default is an error.
+  - `T*`, `&x`, `*p`, `p->x`, `p[i]`, `alloc(T, n)`, `free(p)` and a pointer cast need `unsafe`;
+    `sizeof(T)` and `NULL` do not. `alloc` zeroes the memory. `.` on a pointer is an error, so is
+    `->` on a value. Pointers are conditions (NULL is false) and compare with `==`/`!=` only.
+  - **Evaluation order is left to right**, because C leaves it unspecified and gcc and clang
+    differ. The front end hoists operands into temporaries when two of them contain calls.
+  - `let` structs are immutable all the way down (`p.x = 1` is an error); `var self` methods
+    cannot be called on them.
+  - Generated C is now compiled with `-Werror` in every test configuration; unused-variable
+    warnings are switched off for generated code (a texel-level warning can come later).
+- **Not done yet:** classes (reference counting), arrays, `Result`, `str` building, `T?`, macros,
+  `import`, `@nogc`, `Arena`. The compiler rejects each with "is not supported by the compiler yet".
 
 ## Lessons from Revo (read from its repo, December 2026)
 

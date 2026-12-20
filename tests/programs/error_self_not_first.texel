@@ -1,0 +1,7 @@
+# expect-error: first parameter of a method must be `self`
+struct A
+  x: int
+  fn f(n: int)
+    print("x")
+fn main()
+  print("x")

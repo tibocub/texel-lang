@@ -1,0 +1,11 @@
+# expect-error: cannot index
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  let a = 1
+  unsafe
+    print("#{a[0]}")

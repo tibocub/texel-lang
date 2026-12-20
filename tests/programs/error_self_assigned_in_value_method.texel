@@ -1,0 +1,7 @@
+# expect-error: not mutable
+struct A
+  x: int
+  fn f(self)
+    self.x = 1
+fn main()
+  print("x")

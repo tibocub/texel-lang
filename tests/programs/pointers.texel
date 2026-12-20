@@ -1,0 +1,52 @@
+# expect: 45
+# expect: 5
+# expect: 99
+# expect: 6.0
+# expect: 3
+# expect: true
+# expect: false
+# expect: 8
+# expect: 4
+# expect: 0
+struct Pt
+  x: double
+  y: double
+
+fn sum_raw(data: int32_t*, n: size_t): int64_t
+  unsafe
+    var total: int64_t = 0
+    for i in 0..n
+      total += data[i] as int64_t
+    total
+
+fn bump(p: Pt*)
+  unsafe
+    p->x += 1.0
+    (*p).y = p->x * 2.0
+
+fn main()
+  unsafe
+    let buf = alloc(int32_t, 10)
+    for i in 0..10
+      buf[i] = i as int32_t
+    print("#{sum_raw(buf, 10)}")
+    let q = &buf[5]
+    print("#{*q}")
+    *q = 99
+    print("#{buf[5]}")
+    free(buf)
+    var pt = Pt(x: 2.0, y: 0.0)
+    bump(&pt)
+    print("#{pt.y:.1}")
+    let n: int32_t* = NULL
+    let ints = alloc(int32_t, 4)
+    ints[0] = 3
+    print("#{ints[0]}")
+    print("#{ints != NULL}")
+    print("#{n != NULL}")
+    print("#{sizeof(double)}")
+    print("#{sizeof(int32_t)}")
+    let zeroed = alloc(int32_t, 3)
+    print("#{zeroed[0] + zeroed[1] + zeroed[2]}")
+    free(zeroed)
+    free(ints)

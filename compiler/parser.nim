@@ -203,6 +203,8 @@ proc parseParams(p: var Parser): Node =
   inc p.nest
   var kids: seq[Node]
   while not p.tk.isOp(")"):
+    let isVar = p.tk.isKw("var")
+    if isVar: discard next(p)
     let name = expectIdent(p, "a parameter name")
     var ty = empty(name.hi)
     var def = empty(name.hi)
@@ -212,7 +214,9 @@ proc parseParams(p: var Parser): Node =
     if p.tk.isOp("="):
       discard next(p)
       def = parseExpr(p)
-    kids.add mk(p, nkParam, name.lo, name.text, @[ty, def])
+    let param = mk(p, nkParam, name.lo, name.text, @[ty, def])
+    if isVar: param.flags.incl nfVar
+    kids.add param
     if p.tk.isOp(","): discard next(p) else: break
   discard expectOp(p, ")")
   dec p.nest

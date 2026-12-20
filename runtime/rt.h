@@ -20,6 +20,20 @@ static inline _Noreturn void tx_panic(const char *what, const char *loc) {
   exit(101);
 }
 
+/* alloc(T, n): zeroed memory; calloc itself rejects n * size overflow. alloc(T, 0) is a valid pointer. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Walloc-size-larger-than="  /* a constant too-large count is a texel abort, not a C error */
+#endif
+static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
+  void *p = calloc(n ? n : 1, size ? size : 1);
+  if (!p) tx_panic("out of memory", loc);
+  return p;
+}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
+
 /* ---- signed integers narrower than 64 bits: compute in int64_t and range-check ---- */
 #define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \
   static inline T tx_add_##N(T a, T b, const char *loc) {                               \

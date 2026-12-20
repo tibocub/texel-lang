@@ -1,0 +1,10 @@
+# expect-error: needs a pointer
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  unsafe
+    free(3)

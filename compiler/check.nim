@@ -2,21 +2,27 @@
 ## One pass. Everything that is an expression in the language (`if`, ternary,
 ## blocks, `&&` with side effects) is lowered here into statements plus pure
 ## expressions, so that no backend has to know about it.
-import std/[tables, strutils, unicode]
+import std/[tables, strutils, unicode, sets]
 import ast, diag, ir
 
 type
   VarInfo = object
     ty: Ty
     mut: bool
+    byRef: bool               ## `var self`: stored as a pointer, used as the value
   Sig = object
     params: seq[Param]
     ret: Ty
+    isMethod: bool
+    mutSelf: bool
   Ctx = ref object
     file: string
     lineStarts: seq[int]
     target: Target
-    funcs: Table[string, Sig]
+    funcs: Table[string, Sig]     ## free functions by name, methods as "Type.name"
+    structs: Table[string, Ty]
+    defaults: Table[string, seq[Node]]  ## struct field default expressions (nil = none)
+    unsafeDepth: int
     scopes: seq[Table[string, VarInfo]]
     outp: seq[IStmt]          ## statements being built
     retTy: Ty
@@ -75,7 +81,9 @@ proc newTmp(c: Ctx): string =
   "tx_t" & $c.tmpN
 
 proc typeOf(c: Ctx, n: Node): Ty =
+  if n.kind == nkTyPtr: return ptrTo(typeOf(c, n.kids[0]))
   if n.kind != nkName: unsupported(n, "this kind of type")
+  if n.text in c.structs: return c.structs[n.text]
   case n.text
   of "int", "int32_t": intTy(32, true)
   of "int8_t": intTy(8, true)
@@ -95,7 +103,7 @@ proc typeOf(c: Ctx, n: Node): Ty =
 
 # ------------------------------------------------------------------ literals
 
-type LitKind = enum lkNone, lkInt, lkFloat
+type LitKind = enum lkNone, lkInt, lkFloat, lkNull
 
 proc litKind(n: Node): LitKind =
   ## Is `n` an unsuffixed number literal, which takes its type from context?
@@ -105,6 +113,7 @@ proc litKind(n: Node): LitKind =
   of nkInt:
     if m.text.endsWith("u") or m.text.endsWith("ll") or m.text.endsWith("ull"): lkNone else: lkInt
   of nkFloat: (if m.text.endsWith("f"): lkNone else: lkFloat)
+  of nkNull: lkNull
   else: lkNone
 
 proc parseIntText(text: string): tuple[val: uint64, suffix: string, ok: bool] =
@@ -184,6 +193,7 @@ proc cond(c: Ctx, n: Node): IExpr =
   of tyBool: e
   of tyInt: binary(opNe, tBool, e, intLit(e.ty, 0, l), l)
   of tyFloat: binary(opNe, tBool, e, floatLit(e.ty, 0.0, l), l)
+  of tyPtr: binary(opNe, tBool, e, nullLit(e.ty, l), l)
   else:
     bad(n, "a " & e.ty.name & " cannot be used as a condition",
         "conditions are bool, numbers (0 is false) or pointers, as in C")
@@ -239,6 +249,25 @@ proc ifExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let (eS, eV) = valueOf(c, n.kids[2], hint)
   finishSelect(c, n, cnd, tS, tV, eS, eV)
 
+proc hasCall(e: IExpr): bool =
+  if e.kind in {ieCall, ieBuiltin}: return true
+  for a in e.args:
+    if hasCall(a): return true
+
+proc sequenced(c: Ctx, es: var seq[IExpr]) =
+  ## C leaves the order of evaluation of operands and arguments unspecified; texel
+  ## defines it as left to right. When two or more operands contain a call, move
+  ## every non-constant operand into a temporary, in order.
+  var calls = 0
+  for e in es:
+    if hasCall(e): inc calls
+  if calls < 2: return
+  for e in es.mitems:
+    if e.kind notin {ieInt, ieFloat, ieBool, ieStr, ieNull}:
+      let t = newTmp(c)
+      emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = e))
+      e = varRef(t, e.ty, e.loc)
+
 proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   ## Type-check `a <op> b` for already lowered operands and build the IR node.
   let l = locOf(c, n)
@@ -258,7 +287,7 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
   of opMod, opWAdd, opWSub, opWMul, opAnd, opOr, opXor: okTypes = t.isInt
   of opShl, opShr: okTypes = t.isInt and b.ty.isInt
-  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool
+  of opEq, opNe: okTypes = t.isNumeric or t.kind == tyBool or t.isPtr
   of opLt, opLe, opGt, opGe: okTypes = t.isNumeric
   else: discard
   if not okTypes:
@@ -294,7 +323,65 @@ proc binaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   else:
     a = expr(c, n.kids[0], h)
     b = expr(c, n.kids[1], a.ty)
-  binPair(c, n, op, a, b)
+  var ops = @[a, b]
+  sequenced(c, ops)
+  binPair(c, n, op, ops[0], ops[1])
+
+proc varOf(name: string, info: VarInfo, l: Loc): IExpr =
+  if info.byRef: deref(varRef(name, ptrTo(info.ty), l), l) else: varRef(name, info.ty, l)
+
+proc needUnsafe(c: Ctx, n: Node, what: string) =
+  if c.unsafeDepth == 0:
+    bad(n, what & " is only allowed inside `unsafe`", "wrap it in an `unsafe` block")
+
+proc isLvalue(e: IExpr): bool =
+  case e.kind
+  of ieVar, ieDeref, ieIndex: true
+  of ieField: isLvalue(e.args[0])
+  else: false
+
+proc isPure(e: IExpr): bool =
+  ## No side effects and no checked operation: safe to evaluate twice.
+  case e.kind
+  of ieVar, ieInt: true
+  of ieField, ieDeref: isPure(e.args[0])
+  of ieIndex: isPure(e.args[0]) and isPure(e.args[1])
+  else: false
+
+proc checkMutable(c: Ctx, t: Node) =
+  case t.kind
+  of nkName:
+    var info: VarInfo
+    if lookup(c, t.text, info) and not info.mut:
+      bad(t, "cannot assign to `" & t.text & "`, which is not mutable",
+          (if t.text == "self": "write `var self` to let this method change the struct" else: "declare it with `var`"))
+  of nkField: checkMutable(c, t.kids[0])
+  else: discard    # through a pointer or an index: the pointee is the target
+
+proc fieldExpr(c: Ctx, n: Node): IExpr =
+  let l = locOf(c, n)
+  var obj = expr(c, n.kids[0])
+  if n.kind == nkArrow:
+    if not (obj.ty.isPtr and obj.ty.elem.kind == tyStruct):
+      bad(n, "`->` needs a pointer to a struct, found " & obj.ty.name, "use `.` on a struct value")
+    needUnsafe(c, n, "following a pointer")
+    obj = deref(obj, l)
+  elif obj.ty.isPtr:
+    bad(n, "this is a " & obj.ty.name & "; use `->` to reach its fields")
+  if obj.ty.kind != tyStruct: bad(n, "a " & obj.ty.name & " has no fields")
+  for (fname, fty) in obj.ty.fields:
+    if fname == n.text: return field(obj, fname, fty, l)
+  bad(n, obj.ty.name & " has no field `" & n.text & "`")
+
+proc indexExpr(c: Ctx, n: Node): IExpr =
+  let l = locOf(c, n)
+  let base = expr(c, n.kids[0])
+  if not base.ty.isPtr or base.ty.elem.kind == tyVoid:
+    bad(n, "cannot index a " & base.ty.name)
+  needUnsafe(c, n, "indexing a pointer")
+  let idx = expr(c, n.kids[1])
+  if not idx.ty.isInt: bad(n.kids[1], "an index must be an integer, found " & idx.ty.name)
+  indexPtr(base, idx, l)
 
 proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let l = locOf(c, n)
@@ -315,13 +402,24 @@ proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     let e = expr(c, k, hint)
     if not e.ty.isInt: bad(n, "`~` needs an integer, found " & e.ty.name)
     unary(uoBitNot, e.ty, e, l)
+  of "&":
+    needUnsafe(c, n, "taking an address")
+    let e = expr(c, k)
+    if not isLvalue(e): bad(n, "cannot take the address of this expression")
+    addrOf(e, l)
+  of "*":
+    needUnsafe(c, n, "dereferencing a pointer")
+    let e = expr(c, k)
+    if not e.ty.isPtr or e.ty.elem.kind == tyVoid: bad(n, "cannot dereference a " & e.ty.name)
+    deref(e, l)
   else: unsupported(n, "the prefix operator `" & n.text & "`")
 
 proc castExpr(c: Ctx, n: Node): IExpr =
   let target = typeOf(c, n.kids[1])
   let e = expr(c, n.kids[0])
   let ok = (e.ty.isNumeric and target.isNumeric) or (e.ty.kind == tyBool and target.isInt) or
-           (e.ty == target)
+           (e.ty == target) or (e.ty.isPtr and target.isPtr)
+  if e.ty.isPtr and target.isPtr: needUnsafe(c, n, "converting a pointer type")
   if not ok: bad(n, "cannot convert " & e.ty.name & " to " & target.name)
   if e.ty == target: e else: castTo(target, e, locOf(c, n))
 
@@ -343,6 +441,7 @@ proc writeValue(c: Ctx, e: IExpr, spec: string, n: Node) =
   of tyFloat:
     call = builtinCall(bWriteFloat, @[(if e.ty.bits == 64: e else: castTo(tF64, e, l))], l, digits)
   of tyVoid: bad(n, "this has no value to print")
+  of tyStruct, tyPtr: bad(n, "a " & e.ty.name & " cannot be printed yet")
   emit(c, stmt(isExpr, l, a = call))
 
 proc printCall(c: Ctx, n: Node): IExpr =
@@ -360,24 +459,115 @@ proc printCall(c: Ctx, n: Node): IExpr =
   emit(c, stmt(isExpr, l, a = builtinCall(bNewline, @[], l)))
   voidExpr()
 
+proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
+               fromArg: int): seq[IExpr] =
+  ## Lower and type-check call arguments n.kids[fromArg..] against params[first..].
+  let want = params.len - first
+  let got = n.kids.len - fromArg
+  if got != want:
+    bad(n, "`" & what & "` takes " & $want & " argument(s), found " & $got)
+  for i in 0 ..< got:
+    let an = n.kids[fromArg + i]
+    if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
+    let pt = params[first + i].ty
+    let e = expr(c, an, pt)
+    if not (e.ty == pt): mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e.ty)
+    result.add e
+
+proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
+  let l = locOf(c, n)
+  var vals: seq[IExpr]          # in source order, defaults last
+  var idx: seq[int]             # field index of each entry of vals
+  var seen = newSeq[bool](st.fields.len)
+  for i in 1 ..< n.kids.len:
+    let a = n.kids[i]
+    if a.kind != nkNamedArg:
+      bad(a, "struct fields are written `name: value`", "e.g. " & st.sname & "(" &
+          (if st.fields.len > 0: st.fields[0].name else: "x") & ": ...)")
+    var f = -1
+    for k, fl in st.fields:
+      if fl.name == a.text: f = k
+    if f < 0: bad(a, st.sname & " has no field `" & a.text & "`")
+    if seen[f]: bad(a, "field `" & a.text & "` is given twice")
+    seen[f] = true
+    let v = expr(c, a.kids[0], st.fields[f].ty)
+    if not (v.ty == st.fields[f].ty): mismatch(a.kids[0], "field `" & a.text & "`", st.fields[f].ty, v.ty)
+    vals.add v
+    idx.add f
+  for f, fl in st.fields:
+    if seen[f]: continue
+    let d = c.defaults[st.sname][f]
+    if d.isNil: bad(n, "missing field `" & fl.name & "` of " & st.sname)
+    let v = expr(c, d, fl.ty)
+    if not (v.ty == fl.ty): mismatch(d, "default of field `" & fl.name & "`", fl.ty, v.ty)
+    vals.add v
+    idx.add f
+  sequenced(c, vals)
+  var byField = newSeq[IExpr](st.fields.len)
+  for k, f in idx: byField[f] = vals[k]
+  structLit(st, byField, l)
+
+proc methodCall(c: Ctx, n: Node): IExpr =
+  let callee = n.kids[0]
+  let l = locOf(c, n)
+  let objNode = callee.kids[0]
+  var info: VarInfo
+  if objNode.kind == nkName and not lookup(c, objNode.text, info) and objNode.text in c.structs:
+    unsupported(callee, "calling `" & objNode.text & "." & callee.text & "` (functions on a type)")
+  let obj = expr(c, objNode)
+  if obj.ty.isPtr and obj.ty.elem.kind == tyStruct:
+    bad(callee, "this is a " & obj.ty.name & "; methods are called on struct values", "use `(*p)." & callee.text & "(...)`")
+  if obj.ty.kind != tyStruct: bad(callee, "a " & obj.ty.name & " has no methods")
+  let key = obj.ty.sname & "__" & callee.text
+  if key notin c.funcs: bad(callee, obj.ty.sname & " has no method `" & callee.text & "`")
+  let sig = c.funcs[key]
+  var args: seq[IExpr]
+  if sig.mutSelf:
+    if not isLvalue(obj):
+      bad(objNode, "`" & callee.text & "` changes its receiver, which must be a variable or a field")
+    checkMutable(c, objNode)
+    args.add addrOf(obj, l)
+  else: args.add obj
+  args.add checkArgs(c, n, callee.text, sig.params, 1, 1)
+  sequenced(c, args)
+  call(key, sig.ret, args, l)
+
 proc callExpr(c: Ctx, n: Node): IExpr =
   let callee = n.kids[0]
+  let l = locOf(c, n)
+  if callee.kind == nkField: return methodCall(c, n)
   if callee.kind != nkName: unsupported(callee, "calling this kind of expression")
-  if callee.text == "print": return printCall(c, n)
+  case callee.text
+  of "print": return printCall(c, n)
+  of "sizeof":
+    if n.kids.len != 2: bad(n, "`sizeof` takes one type")
+    let t = typeOf(c, n.kids[1])
+    if t.kind == tyVoid: bad(n.kids[1], "void has no size")
+    return sizeOfTy(t, sizeTy(c.target), l)
+  of "alloc":
+    needUnsafe(c, callee, "`alloc`")
+    if n.kids.len != 3: bad(n, "`alloc` takes a type and a count", "alloc(int32_t, 100)")
+    let t = typeOf(c, n.kids[1])
+    if t.kind == tyVoid: bad(n.kids[1], "cannot allocate void")
+    let cnt = expr(c, n.kids[2], sizeTy(c.target))
+    if not (cnt.ty == sizeTy(c.target)):
+      mismatch(n.kids[2], "the count of `alloc`", sizeTy(c.target), cnt.ty)
+    return IExpr(kind: ieBuiltin, builtin: bAlloc, ty: ptrTo(t), tyArg: t, args: @[cnt], loc: l)
+  of "free":
+    needUnsafe(c, callee, "`free`")
+    if n.kids.len != 2: bad(n, "`free` takes one pointer")
+    let p = expr(c, n.kids[1])
+    if not p.ty.isPtr: bad(n.kids[1], "`free` needs a pointer, found " & p.ty.name)
+    return builtinCall(bFree, @[p], l)
+  else: discard
+  if callee.text in c.structs:
+    return structLiteral(c, n, c.structs[callee.text])
   if callee.text notin c.funcs:
     bad(callee, "unknown function `" & callee.text & "`")
   let sig = c.funcs[callee.text]
-  if n.kids.len - 1 != sig.params.len:
-    bad(n, "`" & callee.text & "` takes " & $sig.params.len & " argument(s), found " & $(n.kids.len - 1))
-  var args: seq[IExpr]
-  for i in 1 ..< n.kids.len:
-    let an = n.kids[i]
-    if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
-    let e = expr(c, an, sig.params[i - 1].ty)
-    if not (e.ty == sig.params[i - 1].ty):
-      mismatch(an, "argument " & $i & " of `" & callee.text & "`", sig.params[i - 1].ty, e.ty)
-    args.add e
-  call(callee.text, sig.ret, args, locOf(c, n))
+  var args = checkArgs(c, n, callee.text, sig.params, 0, 1)
+  sequenced(c, args)
+  call(callee.text, sig.ret, args, l)
 
 proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   let l = locOf(c, n)
@@ -398,7 +588,7 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
                    "building strings is not implemented yet")
   of nkName:
     var info: VarInfo
-    if lookup(c, n.text, info): varRef(n.text, info.ty, l)
+    if lookup(c, n.text, info): varOf(n.text, info, l)
     elif n.text in c.funcs: bad(n, "`" & n.text & "` is a function; call it with (...)")
     else: bad(n, "unknown name `" & n.text & "`")
   of nkTuple:
@@ -415,6 +605,17 @@ proc expr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       finishSelect(c, n, cnd, tS, tV, eS, eV)
   of nkCall: callExpr(c, n)
   of nkBlock: blockValue(c, n, hint)
+  of nkNull:
+    if hint == nil or not hint.isPtr:
+      bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`")
+    nullLit(hint, l)
+  of nkField, nkArrow: fieldExpr(c, n)
+  of nkIndex: indexExpr(c, n)
+  of nkUnsafe:
+    inc c.unsafeDepth
+    let v = (if n.kids[0].kind == nkBlock: blockValue(c, n.kids[0], hint) else: expr(c, n.kids[0], hint))
+    dec c.unsafeDepth
+    v
   else: unsupported(n, "`" & kindName(n.kind) & "`")
 
 # --------------------------------------------------------------- statements
@@ -476,19 +677,37 @@ proc stmt(c: Ctx, n: Node) =
     emit(c, stmt(isVar, l, name = nameNode.text, ty = v.ty, a = v))
   of nkAssign:
     let t = n.kids[0]
-    if t.kind != nkName: unsupported(t, "assigning to this kind of target")
-    var info: VarInfo
-    if not lookup(c, t.text, info): bad(t, "unknown name `" & t.text & "`")
-    if not info.mut:
-      bad(t, "cannot assign to `" & t.text & "`, which is not mutable", "declare it with `var`")
+    var lhs: IExpr
+    case t.kind
+    of nkName:
+      var info: VarInfo
+      if not lookup(c, t.text, info): bad(t, "unknown name `" & t.text & "`")
+      checkMutable(c, t)
+      lhs = varOf(t.text, info, locOf(c, t))
+    of nkField, nkArrow:
+      checkMutable(c, t)
+      lhs = fieldExpr(c, t)
+    of nkIndex: lhs = indexExpr(c, t)
+    of nkUnary:
+      if t.text != "*": bad(t, "cannot assign to this expression")
+      lhs = expr(c, t)
+    else: bad(t, "cannot assign to this expression")
+    if not isLvalue(lhs): bad(t, "cannot assign to this expression")
+    let what = if t.kind == nkName: "assignment to `" & t.text & "`" else: "assignment"
     var v: IExpr
     if n.text == "=":
-      v = expr(c, n.kids[1], info.ty)
+      v = expr(c, n.kids[1], lhs.ty)
     else:
-      let rhs = expr(c, n.kids[1], info.ty)
-      v = binPair(c, n, n.text[0 .. ^2], varRef(t.text, info.ty, l), rhs)
-    if not (v.ty == info.ty): mismatch(n.kids[1], "assignment to `" & t.text & "`", info.ty, v.ty)
-    emit(c, assignTo(t.text, info.ty, v, l))
+      var target = lhs
+      if not isPure(lhs):     # evaluate the target's address once
+        let pt = newTmp(c)
+        emit(c, stmt(isVar, l, name = pt, ty = ptrTo(lhs.ty), a = addrOf(lhs, l)))
+        target = deref(varRef(pt, ptrTo(lhs.ty), l), l)
+      let rhs = expr(c, n.kids[1], lhs.ty)
+      v = binPair(c, n, n.text[0 .. ^2], target, rhs)
+      lhs = target
+    if not (v.ty == lhs.ty): mismatch(n.kids[1], what, lhs.ty, v.ty)
+    emit(c, stmt(isAssign, l, a = lhs, b = v))
   of nkIf: ifStmt(c, n)
   of nkWhile:
     var cnd: IExpr
@@ -548,11 +767,15 @@ proc divergent(n: Node): bool =
   of nkIf: n.kids[2].kind != nkEmpty and divergent(n.kids[1]) and divergent(n.kids[2])
   else: false
 
-proc lowerFn(c: Ctx, n: Node): IFunc =
-  let sig = c.funcs[n.text]
+proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty): IFunc =
+  let sig = c.funcs[key]
   c.scopes = @[]
   pushScope(c)
-  for (pn, pt) in sig.params: c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
+  c.unsafeDepth = 0
+  for i, (pn, pt) in sig.params:
+    if i == 0 and sig.isMethod:
+      c.scopes[^1][pn] = VarInfo(ty: selfTy, mut: sig.mutSelf, byRef: sig.mutSelf)
+    else: c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
   c.retTy = sig.ret
   c.tmpN = 0
   c.loops = 0
@@ -573,7 +796,7 @@ proc lowerFn(c: Ctx, n: Node): IFunc =
       else:
         if not (v.ty == sig.ret): mismatch(body, "the value of `" & n.text & "`", sig.ret, v.ty)
         emit(c, stmt(isReturn, v.loc, a = v))
-  IFunc(name: n.text, params: sig.params, ret: sig.ret, body: stmts, loc: locOf(c, n))
+  IFunc(name: key, params: sig.params, ret: sig.ret, body: stmts, loc: locOf(c, n))
 
 proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64)): IProgram =
   ## Check a parsed file and lower it. Raises TexelError on the first problem.
@@ -581,23 +804,91 @@ proc lowerModule*(file, src: string, tree: Node, target = Target(ptrBits: 64)): 
   c.lineStarts = @[0]
   for i, ch in src:
     if ch == '\n': c.lineStarts.add i + 1
-  var fns: seq[Node]
+  const builtinNames = ["print", "sizeof", "alloc", "free"]
+  const typeNames = ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
+                     "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str"]
+  var prog = IProgram(file: file, target: target)
+  # 1. struct names, so fields and signatures can refer to any of them
+  var structNodes: Table[string, Node]
   for n in tree.kids:
-    if n.kind != nkFn:
-      bad(n, "only functions are supported at the top level for now")
+    case n.kind
+    of nkStruct:
+      reserved(n, n.text)
+      if n.text in typeNames or n.text in structNodes:
+        bad(n, "the type name `" & n.text & "` is already taken")
+      if n.kids[0].kind != nkEmpty: unsupported(n.kids[0], "inheritance")
+      structNodes[n.text] = n
+      c.structs[n.text] = Ty(kind: tyStruct, sname: n.text)
+    of nkClass: unsupported(n, "classes")
+    of nkFn: discard
+    else: bad(n, "only functions and structs are supported at the top level for now")
+  # 2. struct fields, in dependency order (a struct holds earlier structs by value)
+  var visiting, done: HashSet[string]
+  proc resolve(name: string) =
+    if name in done: return
+    let n = structNodes[name]
+    if name in visiting: bad(n, "struct " & name & " contains itself", "hold a pointer instead: " & name & "*")
+    visiting.incl name
+    let st = c.structs[name]
+    var defaults: seq[Node]
+    for m in n.kids[1 .. ^1]:
+      case m.kind
+      of nkFieldDecl:
+        if m.kids[0].kind == nkEmpty: bad(m, "field `" & m.text & "` needs a type")
+        for (fname, _) in st.fields:
+          if fname == m.text: bad(m, "field `" & m.text & "` is declared twice")
+        let ft = typeOf(c, m.kids[0])
+        if ft.kind == tyStruct: resolve(ft.sname)
+        if ft.kind == tyVoid: bad(m.kids[0], "a field cannot be void")
+        st.fields.add (m.text, ft)
+        defaults.add (if m.kids[1].kind == nkEmpty: nil else: m.kids[1])
+      of nkFn: discard
+      else: unsupported(m, "`" & kindName(m.kind) & "` inside a struct")
+    if st.fields.len == 0: bad(n, "struct " & name & " needs at least one field")
+    c.defaults[name] = defaults
+    visiting.excl name
+    done.incl name
+    prog.structs.add st
+  for n in tree.kids:
+    if n.kind == nkStruct: resolve(n.text)
+  # 3. function and method signatures
+  type Item = tuple[node: Node, key: string, selfTy: Ty]
+  var items: seq[Item]
+  proc register(n: Node, key: string, selfTy: Ty) =
     reserved(n, n.text)
-    if n.text in c.funcs: bad(n, "function `" & n.text & "` is declared twice")
+    if key in c.funcs: bad(n, "`" & n.text & "` is declared twice")
     var sig = Sig(ret: tVoid)
-    for p in n.kids[0].kids:
+    for i, p in n.kids[0].kids:
+      if i == 0 and selfTy != nil:
+        if p.text != "self": bad(p, "the first parameter of a method must be `self`",
+                                  "functions on a type itself are not supported yet")
+        sig.isMethod = true
+        sig.mutSelf = nfVar in p.flags
+        if p.kids[0].kind != nkEmpty: bad(p, "`self` takes its type from the struct; remove the annotation")
+        sig.params.add ("self", (if sig.mutSelf: ptrTo(selfTy) else: selfTy))
+        continue
+      if nfVar in p.flags: unsupported(p, "`var` on a parameter other than `self`")
+      if p.text == "self": bad(p, "`self` can only be the first parameter of a method")
       if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
       if p.kids[1].kind != nkEmpty: unsupported(p, "default parameter values")
       sig.params.add (p.text, typeOf(c, p.kids[0]))
     if n.kids[1].kind != nkEmpty: sig.ret = typeOf(c, n.kids[1])
-    if n.text == "main":
+    if n.kids[2].kind == nkEmpty: bad(n, "`" & n.text & "` has no body")
+    if selfTy == nil and n.text == "main":
       if sig.params.len > 0: unsupported(n, "`main` with parameters")
       if sig.ret.kind != tyVoid and not (sig.ret == intTy(32, true)):
         bad(n, "`main` must return nothing or int")
-    c.funcs[n.text] = sig
-    fns.add n
-  result = IProgram(file: file, target: target)
-  for n in fns: result.funcs.add lowerFn(c, n)
+    c.funcs[key] = sig
+    items.add (n, key, selfTy)
+  for n in tree.kids:
+    case n.kind
+    of nkFn:
+      if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")
+      if n.text in c.structs: bad(n, "`" & n.text & "` is already a struct")
+      register(n, n.text, nil)
+    of nkStruct:
+      for m in n.kids[1 .. ^1]:
+        if m.kind == nkFn: register(m, n.text & "__" & m.text, c.structs[n.text])
+    else: discard
+  for it in items: prog.funcs.add lowerFn(c, it.node, it.key, it.selfTy)
+  prog

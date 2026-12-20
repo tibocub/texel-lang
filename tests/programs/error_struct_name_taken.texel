@@ -1,0 +1,5 @@
+# expect-error: already taken
+struct int32_t
+  x: int
+fn main()
+  print("x")

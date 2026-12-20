@@ -1,0 +1,27 @@
+# expect: 3.0
+# expect: 5.0
+# expect: 8.0
+# expect: 8.0
+struct Acc
+  total: double
+  fn add(var self, v: double)
+    self.total += v
+  fn twice(var self, v: double)
+    self.add(v)
+    self.add(v)
+  fn get(self): double = self.total
+
+struct Box
+  acc: Acc
+
+fn main()
+  var a = Acc(total: 0.0)
+  a.add(1.0)
+  a.twice(1.0)
+  print("#{a.get():.1}")
+  a.add(2.0)
+  print("#{a.total:.1}")
+  var b = Box(acc: a)
+  b.acc.add(3.0)
+  print("#{b.acc.get():.1}")
+  print("#{b.acc.total:.1}")

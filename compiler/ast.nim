@@ -78,6 +78,7 @@ type
   NodeFlag* = enum
     nfGrouped      ## written inside parentheses (matters for the operator-mix check)
     nfWide         ## char literal written U'x'
+    nfVar          ## parameter written `var name` (a mutable reference, used for `var self`)
 
   Node* = ref object
     kind*: NodeKind

@@ -1,0 +1,46 @@
+# expect: dist = 5.0
+# expect: q.x = 3.0
+# expect: c.x = 9.0
+# expect: 4 6
+# expect: 0 7
+# expect: 1 0 3
+struct Point
+  x: double
+  y: double
+  fn dist(self, other: Point): double
+    let dx = self.x - other.x
+    let dy = self.y - other.y
+    dx * dx + dy * dy
+
+  fn shift(var self, dx: double)
+    self.x += dx
+
+struct Pair
+  a: int
+  b: int = 7
+
+struct Line
+  from: Point
+  to: Point
+  id: int = 1
+
+fn sum(p: Pair): int = p.a + p.b
+
+fn main()
+  let p = Point(x: 0.0, y: 0.0)
+  let q = Point(x: 3.0, y: 4.0)
+  print("dist = #{p.dist(q) / 5.0:.1}")
+  var c = q              # a copy
+  c.x = 9.0
+  print("q.x = #{q.x:.1}")
+  print("c.x = #{c.x:.1}")
+  var s = Pair(b: 2, a: 4)
+  s.b += 4
+  print("#{s.a} #{s.b}")
+  let d = Pair(a: 0)
+  print("#{d.a} #{d.b}")
+  let ln = Line(to: Point(x: 2.0, y: 0.0), from: p)
+  var m = ln
+  m.id = 3
+  m.to.y = 2.0
+  print("#{ln.id} #{ln.to.y as int} #{m.id}")

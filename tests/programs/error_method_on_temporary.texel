@@ -1,0 +1,9 @@
+# expect-error: must be a variable or a field
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  P(x: 1, y: 2).bump()

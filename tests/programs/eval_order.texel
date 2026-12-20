@@ -1,0 +1,34 @@
+# expect: a
+# expect: b
+# expect: c
+# expect: 6
+# expect: a
+# expect: b
+# expect: 5
+# expect: b
+# expect: a
+# expect: 1 2
+# expect: a
+# expect: b
+# expect: 2
+fn t(s: int): int
+  if s == 1
+    print("a")
+  else if s == 2
+    print("b")
+  else
+    print("c")
+  s
+
+fn two(a: int, b: int, c: int): int = a + b + c
+
+struct P
+  x: int
+  y: int
+
+fn main()
+  print("#{two(t(1), t(2), t(3))}")
+  print("#{(t(1) + t(2)) * 1 + 2}")
+  let p = P(y: t(2), x: t(1))
+  print("#{p.x} #{p.y}")
+  print("#{t(1) - t(2) + 3}")

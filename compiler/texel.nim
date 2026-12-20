@@ -7,8 +7,8 @@
 ##   texel build FILE       compile to an executable (-o NAME)
 ##   texel run FILE         build into a temp dir and run
 ##
-## build/run options: --cc CC, --sanitize, --keep-c, --no-line, -O LEVEL, -D MACRO
-import std/[os, osproc, strutils]
+## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
+import std/[strtabs, os, osproc, strutils]
 import ast, diag, parser, printer, ir, check, backend_c
 
 const rtHeader = staticRead("../runtime/rt.h")
@@ -32,7 +32,7 @@ proc frontEnd(path: string, wantIr: bool): tuple[tree: Node, prog: IProgram] =
 
 type Opts = object
   cc: string
-  sanitize, keepC, noLine: bool
+  sanitize, keepC, noLine, werror: bool
   opt: string
   defines: seq[string]
   output: string
@@ -51,6 +51,7 @@ proc parseOpts(args: seq[string]): Opts =
     case a
     of "--cc": result.cc = value()
     of "--sanitize": result.sanitize = true
+    of "--werror": result.werror = true
     of "--keep-c": result.keepC = true
     of "--no-line": result.noLine = true
     of "-O": result.opt = value()
@@ -66,9 +67,10 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
   writeFile(dir / "rt.h", rtHeader)
   let cfile = dir / (stem & ".c")
   writeFile(cfile, csrc)
-  var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-O" & o.opt, "-I", dir,
+  var args = @["-std=c11", "-Wall", "-Wextra", "-pedantic", "-Wno-unused-variable", "-Wno-unused-parameter", "-O" & o.opt, "-I", dir,
                cfile, "-o", exe]
   if o.sanitize: args.add ["-fsanitize=undefined,address", "-fno-sanitize-recover=undefined"]
+  if o.werror: args.add "-Werror"
   for d in o.defines: args.add "-D" & d
   let p = startProcess(o.cc, args = args, options = {poUsePath, poParentStreams})
   let code = p.waitForExit()
@@ -96,12 +98,22 @@ when isMainModule:
     let c = emitC(frontEnd(path, true).prog, not o.noLine)
     if o.output.len > 0: writeFile(o.output, c) else: stdout.write c
   of "build", "run":
-    let c = emitC(frontEnd(path, true).prog, not o.noLine)
+    let prog = frontEnd(path, true).prog
+    var hasMain = false
+    for f in prog.funcs:
+      if f.name == "main": hasMain = true
+    if not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
+    let c = emitC(prog, not o.noLine)
     let exe = if cmd == "run": getTempDir() / ("texel-run-" & $getCurrentProcessId())
               else: (if o.output.len > 0: o.output else: stem)
     if not compileC(c, stem, o, exe): quit 3
     if cmd == "run":
-      let p = startProcess(exe, options = {poParentStreams})
+      # under ASan a huge allocation would abort the process; let alloc see NULL and report it
+      let env = if o.sanitize: newStringTable(modeCaseSensitive) else: nil
+      if o.sanitize:
+        for k, v in envPairs(): env[k] = v
+        env["ASAN_OPTIONS"] = "allocator_may_return_null=1"
+      let p = startProcess(exe, env = env, options = {poParentStreams})
       let code = p.waitForExit()
       p.close()
       removeFile(exe)

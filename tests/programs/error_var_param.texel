@@ -1,0 +1,5 @@
+# expect-error: `var` on a parameter other than `self`
+fn f(var n: int)
+  print("x")
+fn main()
+  print("x")

@@ -19,6 +19,16 @@
 ##       - conditions are always `bool`; `opLAnd`/`opLOr` short-circuit.
 ##       - aborting prints `texel: <what> at <file>:<line>` to stderr and exits with
 ##         status 101; stdout written so far is kept.
+##       - evaluation order is LEFT TO RIGHT for operands and call arguments (C
+##         leaves it unspecified, so the front end moves operands into temporaries
+##         when two of them contain calls; a backend may therefore evaluate an
+##         expression in any order). Which of two aborting operations in one
+##         expression fires first is NOT defined.
+##       - a struct is a value: assignment, argument passing and return copy it.
+##       - pointers: `ieDeref`, `ieIndex` and `ieField` through a pointer are
+##         UNCHECKED (the program is in `unsafe`); `alloc` returns zeroed memory
+##         (`alloc(T, 0)` is a valid pointer) and aborts with "out of memory" when
+##         the memory, or `count * sizeof(T)`, cannot be had.
 ##   * Anything platform dependent (pointer width, C's `int`) is named in `Target`
 ##     or lives in the `c` namespace; the IR never guesses.
 
@@ -28,12 +38,16 @@ type
   Target* = object
     ptrBits*: int      ## width of size_t and pointers
 
-  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr
+  TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr
+  Field* = tuple[name: string, ty: Ty]
   Ty* = ref object
     kind*: TyKind
     bits*: int         ## tyInt: 8/16/32/64; tyFloat: 32/64
     signed*: bool
     sizeT*: bool       ## spelled `size_t`; bits = Target.ptrBits
+    sname*: string     ## tyStruct: the type's name
+    fields*: seq[Field] ## tyStruct, in declaration order (a value type: copied on assignment)
+    elem*: Ty          ## tyPtr: the pointee (tVoid for `void*`)
 
   Loc* = object
     file*: string
@@ -53,11 +67,20 @@ type
     bWriteFloat    ## (double); ival = digits after the point, or -1 for shortest `%g`
     bWriteBool     ## (bool)    "true" / "false"
     bNewline
+    bAlloc         ## (count: size_t) -> T*; aborts if count * sizeof(T) overflows or memory runs out
+    bFree          ## (T*)
 
   ExprKind* = enum
     ieNone         ## the void value (statement-only constructs)
     ieInt, ieFloat, ieBool, ieStr, ieVar, ieUnary, ieBinary, ieCast, ieCall,
-    ieBuiltin, ieSelect
+    ieBuiltin, ieSelect,
+    ieField        ## args[0] . sval        (args[0] is a struct value, or a deref)
+    ieStructLit    ## ty{ args... } in field order, every field present
+    ieAddr         ## &args[0]  (args[0] is an lvalue)
+    ieDeref        ## *args[0]  unchecked; the program must not pass NULL or a dangling pointer
+    ieIndex        ## args[0][args[1]]  unchecked pointer indexing; any integer index type
+    ieNull         ## NULL as a pointer of type ty
+    ieSizeof       ## sizeof(tyArg) as size_t
 
   IExpr* = ref object
     kind*: ExprKind
@@ -69,11 +92,12 @@ type
     op*: Op
     uop*: UnOp
     builtin*: Builtin
+    tyArg*: Ty         ## ieSizeof
     args*: seq[IExpr]  ## operands; ieSelect = [cond, then, else]
 
   StmtKind* = enum
     isVar          ## declare `name: ty`; a = initializer (nil: declared, assigned later)
-    isAssign       ## a = b            (a is an ieVar)
+    isAssign       ## a = b            (a is an lvalue: ieVar, ieField, ieDeref, ieIndex)
     isIf           ## if a then body else els
     isWhile        ## while a do body
     isForRange     ## name over [a, b) or [a, b] when inclusive; body
@@ -102,6 +126,7 @@ type
   IProgram* = ref object
     file*: string
     target*: Target
+    structs*: seq[Ty]  ## struct types in dependency order (a struct only holds earlier ones)
     funcs*: seq[IFunc]
 
 let
@@ -116,7 +141,11 @@ proc sizeTy*(t: Target): Ty = Ty(kind: tyInt, bits: t.ptrBits, signed: false, si
 
 proc `==`*(a, b: Ty): bool =
   if a.isNil or b.isNil: return a.isNil and b.isNil
-  a.kind == b.kind and a.bits == b.bits and a.signed == b.signed and a.sizeT == b.sizeT
+  if a.kind != b.kind: return false
+  case a.kind
+  of tyStruct: a.sname == b.sname
+  of tyPtr: a.elem == b.elem
+  else: a.bits == b.bits and a.signed == b.signed and a.sizeT == b.sizeT
 
 proc name*(t: Ty): string =
   case t.kind
@@ -124,11 +153,15 @@ proc name*(t: Ty): string =
   of tyBool: "bool"
   of tyStr: "str"
   of tyFloat: (if t.bits == 64: "double" else: "float")
+  of tyStruct: t.sname
+  of tyPtr: t.elem.name & "*"
   of tyInt:
     if t.sizeT: "size_t"
     else: (if t.signed: "int" else: "uint") & $t.bits & "_t"
 
+proc ptrTo*(t: Ty): Ty = Ty(kind: tyPtr, elem: t)
 proc isInt*(t: Ty): bool = t.kind == tyInt
+proc isPtr*(t: Ty): bool = t.kind == tyPtr
 proc isFloat*(t: Ty): bool = t.kind == tyFloat
 proc isNumeric*(t: Ty): bool = t.kind in {tyInt, tyFloat}
 
@@ -152,6 +185,15 @@ proc builtinCall*(b: Builtin, args: seq[IExpr], loc: Loc, ival = 0'i64): IExpr =
 proc select*(ty: Ty, c, a, b: IExpr, loc: Loc): IExpr =
   IExpr(kind: ieSelect, ty: ty, args: @[c, a, b], loc: loc)
 
+proc field*(obj: IExpr, name: string, ty: Ty, loc: Loc): IExpr =
+  IExpr(kind: ieField, ty: ty, sval: name, args: @[obj], loc: loc)
+proc structLit*(ty: Ty, vals: seq[IExpr], loc: Loc): IExpr = IExpr(kind: ieStructLit, ty: ty, args: vals, loc: loc)
+proc addrOf*(a: IExpr, loc: Loc): IExpr = IExpr(kind: ieAddr, ty: ptrTo(a.ty), args: @[a], loc: loc)
+proc deref*(p: IExpr, loc: Loc): IExpr = IExpr(kind: ieDeref, ty: p.ty.elem, args: @[p], loc: loc)
+proc indexPtr*(p, i: IExpr, loc: Loc): IExpr = IExpr(kind: ieIndex, ty: p.ty.elem, args: @[p, i], loc: loc)
+proc nullLit*(ty: Ty, loc: Loc): IExpr = IExpr(kind: ieNull, ty: ty, loc: loc)
+proc sizeOfTy*(t: Ty, size: Ty, loc: Loc): IExpr = IExpr(kind: ieSizeof, ty: size, tyArg: t, loc: loc)
+
 proc stmt*(kind: StmtKind, loc: Loc, name = "", ty: Ty = nil, a: IExpr = nil, b: IExpr = nil,
            body: seq[IStmt] = @[], els: seq[IStmt] = @[], inclusive = false): IStmt =
   IStmt(kind: kind, loc: loc, name: name, ty: ty, a: a, b: b, body: body, els: els,
@@ -172,6 +214,16 @@ proc show*(e: IExpr): string =
   of ieBinary: "(" & show(e.args[0]) & " " & $e.op & " " & show(e.args[1]) & ")"
   of ieCast: "(" & e.ty.name & ")" & show(e.args[0])
   of ieSelect: "(" & show(e.args[0]) & " ? " & show(e.args[1]) & " : " & show(e.args[2]) & ")"
+  of ieField: show(e.args[0]) & "." & e.sval
+  of ieStructLit:
+    var parts: seq[string]
+    for a in e.args: parts.add show(a)
+    e.ty.name & "{" & parts.join(", ") & "}"
+  of ieAddr: "&" & show(e.args[0])
+  of ieDeref: "*" & show(e.args[0])
+  of ieIndex: show(e.args[0]) & "[" & show(e.args[1]) & "]"
+  of ieNull: "NULL"
+  of ieSizeof: "sizeof(" & e.tyArg.name & ")"
   of ieCall, ieBuiltin:
     var parts: seq[string]
     for a in e.args: parts.add show(a)
@@ -207,6 +259,10 @@ proc showStmts(s: seq[IStmt], ind: string, o: var string) =
   for x in s: showStmt(x, ind, o)
 
 proc dump*(p: IProgram): string =
+  for s in p.structs:
+    var fs: seq[string]
+    for (n, t) in s.fields: fs.add n & ": " & t.name
+    result.add "struct " & s.sname & " { " & fs.join(", ") & " }\n"
   for f in p.funcs:
     var ps: seq[string]
     for (n, t) in f.params: ps.add n & ": " & t.name

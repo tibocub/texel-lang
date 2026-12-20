@@ -1,0 +1,6 @@
+# expect-error: needs at least one field
+struct A
+  fn f(self)
+    print("x")
+fn main()
+  print("x")

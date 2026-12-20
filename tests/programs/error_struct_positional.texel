@@ -1,0 +1,9 @@
+# expect-error: written `name: value`
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  let p = P(1, 2)

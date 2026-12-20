@@ -1,0 +1,11 @@
+# expect-error: the count of `alloc`: expected size_t, found int32_t
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  let n = 3
+  unsafe
+    let p = alloc(int, n)

@@ -28,6 +28,8 @@ proc cFn(name: string): string = "u_" & name
 proc cType(t: Ty): string =
   case t.kind
   of tyStr: "tx_str"
+  of tyStruct: "s_" & t.sname
+  of tyPtr: cType(t.elem) & "*"
   else: t.name
 
 proc cStrBytes(s: string): string =
@@ -174,9 +176,43 @@ proc ex(e: IExpr): string =
     of bWriteFloat: "tx_write_f64(" & ex(e.args[0]) & ", " & $e.ival & ")"
     of bWriteBool: "tx_write_bool(" & ex(e.args[0]) & ")"
     of bNewline: "tx_newline()"
+    of bAlloc:
+      "((" & cType(e.tyArg) & "*)tx_alloc(" & ex(e.args[0]) & ", sizeof(" & cType(e.tyArg) & "), " &
+        locStr(e.loc) & "))"
+    of bFree: "free(" & ex(e.args[0]) & ")"
   of ieSelect: "(" & ex(e.args[0]) & " ? " & ex(e.args[1]) & " : " & ex(e.args[2]) & ")"
+  of ieField: ex(e.args[0]) & "." & cName(e.sval)
+  of ieStructLit:
+    var parts: seq[string]
+    for k, a in e.args: parts.add "." & cName(e.ty.fields[k].name) & " = " & ex(a)
+    "((" & cType(e.ty) & "){ " & parts.join(", ") & " })"
+  of ieAddr: "(&" & ex(e.args[0]) & ")"
+  of ieDeref: "(*" & ex(e.args[0]) & ")"
+  of ieIndex: ex(e.args[0]) & "[" & ex(e.args[1]) & "]"
+  of ieNull: "((" & cType(e.ty) & ")NULL)"
+  of ieSizeof: "((size_t)sizeof(" & cType(e.tyArg) & "))"
 
 # ---------------------------------------------------------------- statements
+
+proc condText(e: IExpr): string =
+  ## `if ((a == b))` makes clang warn; drop one pair of parentheses that wraps the whole text.
+  let s = ex(e)
+  if s.len < 2 or s[0] != '(' or s[^1] != ')': return s
+  var depth = 0
+  var inStr = false
+  var i = 0
+  while i < s.len:
+    let ch = s[i]
+    if inStr:
+      if ch == '\\': inc i
+      elif ch == '"': inStr = false
+    elif ch == '"': inStr = true
+    elif ch == '(': inc depth
+    elif ch == ')':
+      dec depth
+      if depth == 0 and i < s.high: return s
+    inc i
+  s[1 .. ^2]
 
 proc put(em: var Em, s: string) = em.o.add "  ".repeat(em.ind) & s & "\n"
 
@@ -195,14 +231,14 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
     else: em.put cType(s.ty) & " " & cName(s.name) & " = " & ex(s.a) & ";"
   of isAssign: em.put ex(s.a) & " = " & ex(s.b) & ";"
   of isIf:
-    em.put "if (" & ex(s.a) & ") {"
+    em.put "if (" & condText(s.a) & ") {"
     inc em.ind
     stmts(em, s.body)
     dec em.ind
     var els = s.els
     while els.len == 1 and els[0].kind == isIf:
       let nxt = els[0]
-      em.put "} else if (" & ex(nxt.a) & ") {"
+      em.put "} else if (" & condText(nxt.a) & ") {"
       inc em.ind
       stmts(em, nxt.body)
       dec em.ind
@@ -214,7 +250,7 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
       dec em.ind
     em.put "}"
   of isWhile:
-    em.put "while (" & ex(s.a) & ") {"
+    em.put "while (" & condText(s.a) & ") {"
     inc em.ind
     stmts(em, s.body)
     dec em.ind
@@ -262,6 +298,12 @@ proc emitC*(prog: IProgram, lineDirectives = true): string =
     var ps: seq[string]
     for (n, t) in f.params: ps.add cType(t) & " " & cName(n)
     cType(f.ret) & " " & cFn(f.name) & "(" & (if ps.len == 0: "void" else: ps.join(", ")) & ")"
+  for st in prog.structs: em.o.add "typedef struct " & cType(st) & " " & cType(st) & ";\n"
+  for st in prog.structs:
+    em.o.add "struct " & cType(st) & " {\n"
+    for (fname, ft) in st.fields: em.o.add "  " & cType(ft) & " " & cName(fname) & ";\n"
+    em.o.add "};\n"
+  if prog.structs.len > 0: em.o.add "\n"
   for f in prog.funcs: em.o.add sig(f) & ";\n"
   em.o.add "\n"
   for f in prog.funcs:

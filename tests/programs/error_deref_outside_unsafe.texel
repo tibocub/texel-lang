@@ -1,0 +1,13 @@
+# expect-error: only allowed inside `unsafe`
+struct P
+  x: int
+  y: int
+  fn bump(var self)
+    self.x += 1
+
+fn main()
+  unsafe
+    let p = alloc(int, 1)
+    free(p)
+  let q: int* = NULL
+  print("#{*q}")
