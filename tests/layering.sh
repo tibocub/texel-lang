@@ -7,7 +7,7 @@ for f in compiler/ir.nim; do
   bad=$(imports $f | grep -v '^std' | tr '\n' ' ')
   [ -n "$bad" ] && { echo "layering: $f imports $bad (the IR may import only std)"; fail=1; }
 done
-for f in compiler/backend_*.nim; do
+for f in compiler/backend_*.nim compiler/interp.nim; do
   bad=$(imports $f | grep -vx 'ir' | grep -vx 'diag' | grep -v '^std' | tr '\n' ' ')
   [ -n "$bad" ] && { echo "layering: $f imports $bad (a backend may import only ir and diag)"; fail=1; }
 done

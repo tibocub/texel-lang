@@ -36,7 +36,7 @@ passes all of them. Today there is one backend, so the matrix is C compilers.
 |---|---|
 | C (done) | none: the IR was shaped for it; the runtime is `runtime/rt.h` |
 | C++ | mostly the C emitter with `<cstdint>` spellings; interop with C++ headers is a separate, larger topic |
-| interpreter | reuse `rt.h` semantics exactly; C interop via libffi (see DESIGN.md) |
+| interpreter (done, `compiler/interp.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (not done, see below) |
 | JavaScript | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
 
 ## C headers
@@ -52,3 +52,46 @@ User functions become `u_<name>`; locals keep their name unless C would misread 
 temporaries and runtime symbols start with `tx_`, a prefix texel code may not use.
 
 `compiler/modules.nim` sits in front of the checker: it finds, parses and merges every imported file (and the embedded `std/`) into one tree, using the global offsets of `SourceMap` in `diag.nim`. Backends never see it.
+
+## The interpreter, and keeping it the same as the C backend
+
+`texel run --interp FILE` runs the typed IR directly (`compiler/interp.nim`, no C compiler involved);
+`texel repl` is the interactive session on top of it; `--interp-macros` (implied by `--interp`, always on in the
+REPL) runs macros in it too, so they cost no C compile. It follows the C runtime rule for rule: checked integer
+arithmetic with the same messages, the same reference counts (a `drop` runs at the same moment, `weak` sees the
+same death, the leak check counts the same objects), the same formatting (it calls the C library's `snprintf`),
+the same hash. Structs and enums are copied when read from a place, pointers are a cell plus an offset.
+
+Four rules keep the two backends from drifting apart:
+
+1. **One IR, no `else`.** Both backends handle IR nodes with a `case` that has no `else` branch, so adding an
+   `ExprKind`, `StmtKind` or `Builtin` to `ir.nim` stops both from compiling until each says what it means.
+   `tests/layering.sh` also keeps `interp.nim` from importing anything but `ir` (and `diag`).
+2. **One corpus, every backend.** `tests/programs.nim` runs every test program in each configuration, the
+   interpreter included, against the same `# expect:` lines. A feature is not done until it passes both.
+3. **Differential check.** `texel same FILE` runs a program compiled and interpreted and reports the first
+   difference in stdout, exit status or abort message. `tests/fuzz_arith.py N SEED` generates random programs of
+   integer/float operations and runs each through `texel same` (8 of them are part of `tests/run.sh`; run more,
+   with other seeds, when touching arithmetic). I checked that it notices a deliberately broken `*%`.
+4. **The C runtime is the specification.** Behaviour is decided in `runtime/rt.h` and `docs/DESIGN.md`; when the
+   two disagree the interpreter is changed, not the other way round.
+
+What the interpreter cannot do yet (it says so, and the test runner skips those programs for it):
+- call C: only a built-in table of libm functions (`sqrt`, `pow`, `sin`, ...) exists, which is what `std/math`
+  needs; everything else (`import c` of other headers, `c_str`, sqlite, build scripts' `system`) needs libffi;
+- reinterpret memory as another type (`Arena`, casting `uint8_t*` to `T*`), because its memory is typed cells, not bytes;
+- `fnptr` passed to C, for the same reason.
+Other differences: it allows 5000 nested calls and then reports "stack overflow" (compiled code simply crashes
+at some larger depth), and the leak check counts objects, arrays and closures but not strings (compiled code counts strings too).
+
+## The REPL
+
+Each input is parsed; declarations (`fn`, `struct`, `class`, `enum`, `interface`, `const`, `macro`, `import`)
+are remembered, and everything else becomes the body of a function `repl_input` that is checked together with
+all remembered declarations and run in a frame that lives for the whole session. Top-level `let`/`var` stay
+alive (the checker is told which names earlier inputs left, and does not release them at the end of the input).
+A final expression is printed. An input that fails to check or aborts leaves the session as it was. Blocks end
+with an empty line; `:vars`, `:reset`, `:help`, `:quit`. Positions in error messages refer to the session's
+combined source, so only the line excerpt is shown. A redefined variable's old value is not released (a small leak
+for the length of the session).
+

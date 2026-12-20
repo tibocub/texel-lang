@@ -20,6 +20,8 @@ let mingw = "x86_64-w64-mingw32-gcc"
 let windows = getEnv("TEXEL_WINDOWS") == "1" and findExe(mingw).len > 0 and findExe("wine").len > 0
 if windows:
   configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"])
+# the interpreter runs the same programs and must give the same answers (it is the other backend)
+configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])
 
@@ -28,7 +30,7 @@ var quick = false
 for a in commandLineParams():
   if a == "--quick": quick = true
   else: files.add a
-if quick: configs = configs[0 .. 0]
+if quick: configs = configs.filterIt(it.cc == "gcc")[0 .. 0]
 putEnv("WINEDEBUG", "-all")
 putEnv("WINEDLLOVERRIDES", "mscoree,mshtml=")
 
@@ -74,8 +76,11 @@ for path in files:
   for cfg in configs:
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
+    # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
+    let src = readFile(path)
+    if cfg.cc == "interp" and (src.contains("import c \"") or src.contains("std/arena") or src.contains("fnptr") or src.contains("c_str(")): continue
     inc checks
-    var cmd = quoteShell(texel) & " run --cc " & cfg.cc
+    var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     # a program that aborts on purpose leaves its objects alive; that is not a leak

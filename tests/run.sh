@@ -10,6 +10,8 @@ tests/layering.sh
 ./build/roundtrip docs/examples/*.texel tests/programs/*.texel tests/programs/lib/*.texel std/*.texel | tail -1
 ./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel
 tests/export.sh
+tests/repl.sh
+python3 tests/fuzz_arith.py 8 1
 tests/build_script.sh
 # every file in std/ must be listed in the compiler, or `import std/x` cannot find it
 for f in std/*.texel; do grep -q "\"$(basename $f .texel)\"" compiler/modules.nim || { echo "std/$(basename $f) is not listed in compiler/modules.nim"; exit 1; }; done

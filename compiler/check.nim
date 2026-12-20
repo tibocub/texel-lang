@@ -27,6 +27,11 @@ type
     mutSelf: bool
     refs: seq[bool]               ## per parameter: `var p: T`, passed as a pointer to the caller's variable
   Item = tuple[node: Node, key: string, selfTy: Ty, tp: Table[string, Ty]]
+  ReplInfo* = ref object
+    ## The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables
+    ## earlier inputs left (`vars`, in) are visible, the ones this input leaves are reported (`vars`, out)
+    ## and its own top-level variables are not released at its end.
+    vars*: seq[tuple[name: string, ty: Ty, mut: bool]]
   Ctx = ref object
     structNodes: Table[string, Node]   ## declarations of plain (non-generic) types
     captures: seq[CaptureCtx]      ## lambdas being lowered, outermost first
@@ -35,6 +40,8 @@ type
     lamN: int
     visiting, done: HashSet[string]
     outStructs: seq[Ty]            ## every struct/class/enum, dependencies first
+    repl: ReplInfo
+    replSeeded: HashSet[string]    ## variables of earlier inputs: a new `let` of the same name replaces them
     outIfaces: seq[Ty]             ## every interface
     ifaceFns: seq[IFunc]           ## their methods (signatures only)
     items: seq[Item]               ## functions and methods still to lower
@@ -265,7 +272,8 @@ proc reserved(n: Node, name: string) =
 proc declare(c: Ctx, n: Node, name: string, ty: Ty, mut: bool) =
   reserved(n, name)
   if name in c.scopes[^1]:
-    bad(n, "`" & name & "` is already declared in this scope")
+    if name in c.replSeeded: c.replSeeded.excl name
+    else: bad(n, "`" & name & "` is already declared in this scope")
   c.scopes[^1][name] = VarInfo(ty: ty, mut: mut, loopDepth: c.loops)
 
 
@@ -2573,8 +2581,22 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
   c.tmpN = 0
   c.loops = 0
   let body = n.kids[2]
+  let isRepl = c.repl != nil and key == "repl_input"
+  if isRepl:
+    for v in c.repl.vars:
+      c.scopes[^1][v.name] = VarInfo(ty: v.ty, mut: v.mut)
+      c.replSeeded.incl v.name
   let stmts = capture(c):
-    if sig.ret.kind == tyVoid:
+    if isRepl:
+      for s in body.kids: stmt(c, s)
+      # the variables stay alive in the session's frame; only temporaries are released here
+      var keep: seq[FrameItem]
+      for it in c.frames[^1]:
+        if it.name notin c.scopes[^1]: keep.add it
+      c.frames[^1] = keep
+      c.repl.vars = @[]
+      for name, info in c.scopes[^1]: c.repl.vars.add (name, info.ty, info.mut)
+    elif sig.ret.kind == tyVoid:
       if body.kind == nkBlock:
         pushScope(c)
         for s in body.kids: stmt(c, s)
@@ -2672,10 +2694,10 @@ proc buildExports(c: Ctx, prog: IProgram, nodes: seq[Node]) =
       addWrapper(c, prog, taken, n, base & "_release", @[("self", ct)], tVoid, "", release = true)
 
 proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBits: 64),
-                  includeDirs: seq[string] = @[], cflags: seq[string] = @[]): IProgram =
+                  includeDirs: seq[string] = @[], cflags: seq[string] = @[], repl: ReplInfo = nil): IProgram =
   ## Check a parsed program (all its modules already merged) and lower it.
   ## Raises TexelError on the first problem.
-  var c = Ctx(sm: sm, file: file, target: target, includeDirs: includeDirs, cflags: cflags)
+  var c = Ctx(sm: sm, file: file, target: target, includeDirs: includeDirs, cflags: cflags, repl: repl)
   var prog = IProgram(file: file, target: target)
   var tree = tree
   var exportedNodes: seq[Node]      # `@export` declarations, in source order

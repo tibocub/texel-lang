@@ -152,10 +152,11 @@ proc resolveNames(l: Loader) =
       if a in vars: aliases.del a          # a variable of that name: the variable wins, as in any scope
     walkNames(l, key, aliases, privateOwner, l.mods[i].tree)
 
-proc loadProgram*(sm: SourceMap, path: string): Node =
+proc loadProgram*(sm: SourceMap, path: string, text = ""): Node =
   ## The merged top-level declarations of `path` and everything it imports, prelude first.
+  ## `text`, when given, is used as the source of `path` instead of reading the file (the REPL).
   let l = Loader(sm: sm)
   l.visit("std:prelude", "std/prelude.texel", "std/prelude.texel", stdSources["prelude"], "")
-  l.visit(absolutePath(path).normalizedPath, extractFilename(path), path, readFile(path), parentDir(path))
+  l.visit(absolutePath(path).normalizedPath, extractFilename(path), path, (if text.len > 0: text else: readFile(path)), parentDir(path))
   resolveNames(l)
   Node(kind: nkBlock, kids: l.decls, lo: 0, hi: 0)

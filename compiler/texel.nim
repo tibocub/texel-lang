@@ -6,11 +6,13 @@
 ##   texel ir FILE          core IR
 ##   texel emit-c FILE      C source on stdout (or -o FILE.c)
 ##   texel build FILE       compile to an executable (-o NAME)
-##   texel run FILE         build into a temp dir and run
+##   texel run FILE         build into a temp dir and run (--interp: run it in the interpreter instead)
+##   texel repl             interactive session, run by the interpreter
+##   texel same FILE        run FILE compiled and interpreted; exit 1 if stdout, stderr or the exit status differ
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils]
-import ast, diag, parser, printer, ir, check, backend_c, modules, macros
+import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl
 
 const rtHeader = staticRead("../runtime/rt.h")
 
@@ -21,6 +23,8 @@ proc die(msg: string, code = 2) =
 proc readSource(path: string): string =
   try: result = readFile(path)
   except IOError: die("cannot read " & path)
+
+var useInterpMacros = false
 
 proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram, sm: SourceMap]
 
@@ -35,6 +39,7 @@ proc parseOnly(path: string): Node =
 type Opts = object
   cc: string
   sanitize, keepC, noLine, werror, lib: bool
+  interp, interpMacros: bool   ## run with the interpreter; run macros with it too
   incDirs, libs, libDirs: seq[string]
   opt: string
   defines: seq[string]
@@ -56,6 +61,8 @@ proc parseOpts(args: seq[string]): Opts =
     of "--cc": result.cc = value()
     of "--sanitize": result.sanitize = true
     of "--lib": result.lib = true
+    of "--interp": result.interp = true
+    of "--interp-macros": result.interpMacros = true
     of "--werror": result.werror = true
     of "--keep-c": result.keepC = true
     of "--no-line": result.noLine = true
@@ -128,6 +135,13 @@ proc macroRunner(o: Opts): Runner =
     driverWhat = what
     let (_, prog, _) = frontEnd(driverPath, true)
     driverWhat = ""
+    if o.interpMacros:
+      let (code, output) = runMain(prog, @[driverPath], capture = true)
+      if code != 0:
+        stderr.writeLine "texel: " & what & " failed while expanding"
+        quit 1
+      removeDir(dir)
+      return output
     var o2 = o
     o2.opt = "0"
     o2.sanitize = false
@@ -152,7 +166,7 @@ proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[s
   result.sm = sm
   try:
     result.tree = loadProgram(sm, path)
-    result.tree = expandMacros(sm, result.tree, macroRunner(Opts(cc: getEnv("CC", "cc"), opt: "0")))
+    result.tree = expandMacros(sm, result.tree, macroRunner(Opts(cc: getEnv("CC", "cc"), opt: "0", interpMacros: useInterpMacros)))
     if wantIr: result.prog = lowerModule(sm, extractFilename(path), result.tree, includeDirs = dirs, cflags = cflags)
   except TexelError as e:
     stderr.writeLine renderMap(sm, e)
@@ -162,6 +176,9 @@ proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[s
 
 when isMainModule:
   let args = commandLineParams()
+  if args.len >= 1 and args[0] == "repl":
+    replMain()
+    quit 0
   if args.len < 1: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
   var cmd = args[0]
   let o = parseOpts(args[1 ..< args.len])
@@ -177,7 +194,38 @@ when isMainModule:
   elif o.rest.len != 1: die("expected exactly one source file")
   let path = if isScript: "build.texel" else: o.rest[0]
   let stem = splitFile(path).name
+  useInterpMacros = o.interpMacros or o.interp
   case cmd
+  of "same":
+    # the two backends must agree: the same program through the C compiler and through the interpreter
+    let me = getAppFilename()
+    let (so1, e1, c1) = (block:
+      let errF = getTempDir() / ("texel-same-1-" & $getCurrentProcessId())
+      let (o, c) = execCmdEx(quoteShell(me) & " run -O 0 " & quoteShell(path) & " 2> " & quoteShell(errF))
+      (o, readFile(errF), c))
+    let (so2, e2, c2) = (block:
+      let errF = getTempDir() / ("texel-same-2-" & $getCurrentProcessId())
+      let (o, c) = execCmdEx(quoteShell(me) & " run --interp " & quoteShell(path) & " 2> " & quoteShell(errF))
+      (o, readFile(errF), c))
+    removeFile(getTempDir() / ("texel-same-1-" & $getCurrentProcessId()))
+    removeFile(getTempDir() / ("texel-same-2-" & $getCurrentProcessId()))
+    # the interpreter says "texel: ..." with the same text; compare the last line of each stderr
+    let l1 = e1.strip.splitLines
+    let l2 = e2.strip.splitLines
+    if so1 == so2 and c1 == c2 and l1[^1] == l2[^1]: echo "same: " & path; quit 0
+    echo "DIFFERENT: " & path
+    if so1 != so2:
+      let a = so1.splitLines
+      let b = so2.splitLines
+      for i in 0 ..< max(a.len, b.len):
+        let x = if i < a.len: a[i] else: "<end>"
+        let y = if i < b.len: b[i] else: "<end>"
+        if x != y:
+          echo "  stdout line " & $(i + 1) & ": compiled " & x.escape & " / interpreted " & y.escape
+          break
+    if c1 != c2: echo "  exit status: compiled " & $c1 & " / interpreted " & $c2
+    if l1[^1] != l2[^1]: echo "  stderr: compiled " & l1[^1].escape & " / interpreted " & l2[^1].escape
+    quit 1
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
   of "print": stdout.write printNode(parseOnly(path))
@@ -202,6 +250,9 @@ when isMainModule:
       if cmd == "run": die("error: --lib builds a library; use `build --lib`")
       if exports == 0: die("error: " & path & " exports nothing: mark functions or classes with `@export`")
     elif not hasMain: die("error: " & path & " has no `main` function, so it cannot be run or built as a program")
+    if o.interp:
+      if cmd != "run": die("error: --interp is for `run`")
+      quit runMain(prog, @[path] & scriptArgs, leakcheck = "TX_LEAKCHECK" in o.defines).code
     let c = emitC(prog, not o.noLine, o.lib)
     let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"
     let winExe = if "mingw" in o.cc or o.cc.endsWith(".exe"): ".exe" else: ""

@@ -82,6 +82,13 @@ a closure through it; there is no helper for that yet.
 - `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
 - `const NAME = literal` is written out at every use; there are no global variables.
 
+## Running without compiling
+
+- `texel repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
+  interpreter. For history and line editing: `rlwrap texel repl`.
+- `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
+  compiled program (`texel same FILE` checks it); it cannot yet call C beyond `std/math` (see ARCHITECTURE.md).
+
 ## Building
 
 - `build.texel` is a texel program using `std/build`; `texel build [step]` runs it. No make/cmake language.
