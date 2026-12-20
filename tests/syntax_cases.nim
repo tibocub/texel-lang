@@ -56,7 +56,8 @@ const cases: seq[(string, string)] = @[
   ("  x = 1\n", "unexpected"),
   ("if a\n  b\nelse\n  c\n", ""),
   ("if a\n  b\nelse if c\n  d\nelse\n  e\n", ""),
-  ("if a\n  b\nelse\n  if c\n    d\n  e\n", ""),   # an if inside else, followed by more statements
+  ("if a\n  b\nelse\n  if c\n    d\n  e\n", ""),
+  ("fn f()\n  x\n  do\n    let y = 1\n    y\n  z\n", ""),     # a scope of its own   # an if inside else, followed by more statements
   ("let v = if a\n  b\nelse\n  c\n", ""),
   ("x = a\n  |> f()\n  |> g()\n", ""),
   ("f(a,\n  b)\n", ""),

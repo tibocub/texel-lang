@@ -11,6 +11,7 @@ import ast, diag, parser
 const stdSources = {
   "prelude": staticRead("../std/prelude.texel"),
   "math": staticRead("../std/math.texel"),
+  "ast": staticRead("../std/ast.texel"),
 }.toTable
 
 proc shift(n: Node, by: int) =

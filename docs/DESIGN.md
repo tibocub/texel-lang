@@ -435,3 +435,27 @@ be the answer for hot paths that today need raw pointers. Not started.
   while looping over it (growth replaces its arrays; entries could be skipped or repeated). Removed
   entries leave a hole until the next growth. New builtins: `hash(x)` and `panic("literal")`.
 - **Parser fix:** an `if` on the line after `else` is a nested statement, not `else if`.
+
+- **Macros (SPIKE, `compiler/macros.nim`, `std/ast.texel`):** a macro is ordinary texel code over an
+  `Ast` class (kind, text, kids, source span). Each expansion round the compiler writes a small
+  texel program (the macros as functions, plus a `main` that builds every invocation's arguments
+  as `Ast` values, calls the macro and prints the result), compiles it with the normal pipeline,
+  runs it, reads the printed trees back and splices them in. Measured here: a no-macro program
+  builds and runs in 0.10 s, one round of macros adds about 0.2 s, and example 05 (comp, three
+  macros, nested `assert_eq` inside `test`, so several rounds) takes 0.68 s, all with gcc `-O0`.
+  - `quote ... ` builds `Ast`; `$x` is `lift(x)`: an `Ast` stays, `str`/`bool`/numbers become
+    literals. `$x` alone as a statement splices x's statements into the quoted block.
+  - `source(a)` is the text the programmer wrote; `ast_dump(a)` prints `Binary(+, Int(1), ...)`.
+  - `comp expr` runs the same way and is replaced by its value (a literal).
+  - Expansion is outermost first, and results are scanned again, so macros may expand to macros.
+    A macro's output spans point at the invocation, spliced arguments keep their own spans, so
+    type errors land on the right line. Output a macro prints goes to stderr.
+  - Macro results that are blocks keep a scope of their own; the printer writes such a nested
+    scope as `do` plus an indented block (new statement), so `texel expand FILE` prints valid
+    source after expansion.
+  - Because macros work on trees, `twice(1 + 2) * 2` is right: there is no textual precedence trap.
+  - **Not done:** hygiene (a name a macro introduces can capture the caller's), macros calling
+    functions of the program being compiled, a macro defined in an imported module, type-aware
+    macros (they see syntax only), user-defined clauses like `try ... catch`, caching driver
+    builds, and mapping errors inside a macro body back to the macro's source (they show the
+    generated driver file).

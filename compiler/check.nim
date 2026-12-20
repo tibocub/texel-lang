@@ -1373,6 +1373,20 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
+  of "lift":
+    # a value as syntax (for macros): an Ast stays itself, str/bool/numbers become literals
+    if n.kids.len != 2: bad(n, "`lift` takes one value")
+    let v = expr(c, n.kids[1])
+    let nm = parkName(c, v, n.kids[1].lo, n.kids[1].hi)
+    var f = ""
+    if v.ty.kind == tyClass and v.ty.sname == "Ast": return exprRaw(c, nm)
+    elif v.ty.kind == tyStr: f = "ast_str"
+    elif v.ty.kind == tyBool: f = "ast_bool"
+    elif v.ty.isInt: f = "ast_int"
+    elif v.ty.kind == tyFloat: f = "ast_float"
+    else: bad(n.kids[1], "a " & v.ty.name & " cannot become syntax", "str, bool, numbers and Ast can")
+    let arg = (if f == "ast_int": newNode(nkCast, nm.lo, nm.hi, "", @[nm, newNode(nkName, nm.lo, nm.hi, "int64_t")]) else: nm)
+    return exprRaw(c, newNode(nkCall, n.lo, n.hi, "", @[newNode(nkName, n.lo, n.hi, f), arg]))
   of "hash":
     if n.kids.len != 2: bad(n, "`hash` takes one value")
     let h = expr(c, n.kids[1])
@@ -1380,8 +1394,12 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       bad(n.kids[1], "a " & h.ty.name & " cannot be hashed", "integers, bool and str can")
     return IExpr(kind: ieBuiltin, builtin: bHash, ty: intTy(64, false), args: @[h], loc: l)
   of "panic":
-    if n.kids.len != 2 or n.kids[1].kind != nkStr: bad(n, "`panic` takes one string literal", "panic(\"what went wrong\")")
-    return IExpr(kind: ieBuiltin, builtin: bPanic, ty: tVoid, sval: n.kids[1].text, loc: l)
+    if n.kids.len != 2: bad(n, "`panic` takes one message", "panic(\"what went wrong\")")
+    if n.kids[1].kind == nkStr:
+      return IExpr(kind: ieBuiltin, builtin: bPanic, ty: tVoid, sval: n.kids[1].text, loc: l)
+    let msg = expr(c, n.kids[1])
+    if msg.ty.kind != tyStr: bad(n.kids[1], "`panic` needs a str, found " & msg.ty.name)
+    return IExpr(kind: ieBuiltin, builtin: bPanic, ty: tVoid, args: @[msg], loc: l)
   of "weak":
     if n.kids.len != 2: bad(n, "`weak` takes one object")
     let o = expr(c, n.kids[1])
@@ -2113,7 +2131,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak", "hash", "panic"]
+const builtinNames = ["print", "sizeof", "alloc", "free", "c_str", "weak", "hash", "panic", "lift"]
 
 proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
   ## Record a function's or method's signature (types resolved with `c.tp`) and queue its body.

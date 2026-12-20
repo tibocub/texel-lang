@@ -2,6 +2,7 @@
 ##
 ##   texel dump FILE        syntax tree
 ##   texel print FILE       tree printed back as source (comments are not kept yet)
+##   texel expand FILE      the program after macros ran, as source
 ##   texel ir FILE          core IR
 ##   texel emit-c FILE      C source on stdout (or -o FILE.c)
 ##   texel build FILE       compile to an executable (-o NAME)
@@ -9,7 +10,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils]
-import ast, diag, parser, printer, ir, check, backend_c, modules
+import ast, diag, parser, printer, ir, check, backend_c, modules, macros
 
 const rtHeader = staticRead("../runtime/rt.h")
 
@@ -21,15 +22,7 @@ proc readSource(path: string): string =
   try: result = readFile(path)
   except IOError: die("cannot read " & path)
 
-proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram] =
-  if not fileExists(path): die("cannot read " & path)
-  let sm = SourceMap()
-  try:
-    result.tree = loadProgram(sm, path)
-    if wantIr: result.prog = lowerModule(sm, extractFilename(path), result.tree, includeDirs = dirs, cflags = cflags)
-  except TexelError as e:
-    stderr.writeLine renderMap(sm, e)
-    quit 1
+proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram, sm: SourceMap]
 
 proc parseOnly(path: string): Node =
   ## Just this file's own syntax tree: no imports, no prelude.
@@ -98,6 +91,51 @@ proc compileC(csrc, stem: string, o: Opts, exe: string): bool =
     stderr.writeLine "texel: internal error: the generated C did not compile (exit " & $code & ")"
   code == 0
 
+var driverWhat = ""      ## while a macro driver is being compiled: what it is for
+var driverPath = ""
+
+proc macroRunner(o: Opts): Runner =
+  ## Compile and run a macro driver program; its output is what the macros printed.
+  result = proc (driver, what: string): string =
+    let dir = getTempDir() / ("texel-macro-" & $getCurrentProcessId())
+    createDir(dir)
+    driverPath = dir / "macro_driver.texel"
+    writeFile(driverPath, driver)
+    driverWhat = what
+    let (_, prog, _) = frontEnd(driverPath, true)
+    driverWhat = ""
+    var o2 = o
+    o2.opt = "0"
+    o2.sanitize = false
+    o2.lib = false
+    o2.werror = false
+    let exe = dir / "driver"
+    if not compileC(emitC(prog, false), "macro_driver", o2, exe):
+      die("the C compiler rejected the compile-time program for " & what)
+    let errFile = dir / "stderr.txt"
+    let (output, code) = execCmdEx(quoteShell(exe) & " 2> " & quoteShell(errFile))
+    if code != 0:
+      stderr.writeLine "texel: " & what & " failed while expanding:"
+      stderr.write readFile(errFile)
+      quit 1
+    stderr.write readFile(errFile)
+    removeDir(dir)
+    output
+
+proc frontEnd(path: string, wantIr: bool, dirs: seq[string] = @[], cflags: seq[string] = @[]): tuple[tree: Node, prog: IProgram, sm: SourceMap] =
+  if not fileExists(path): die("cannot read " & path)
+  let sm = SourceMap()
+  result.sm = sm
+  try:
+    result.tree = loadProgram(sm, path)
+    result.tree = expandMacros(sm, result.tree, macroRunner(Opts(cc: getEnv("CC", "cc"), opt: "0")))
+    if wantIr: result.prog = lowerModule(sm, extractFilename(path), result.tree, includeDirs = dirs, cflags = cflags)
+  except TexelError as e:
+    stderr.writeLine renderMap(sm, e)
+    if driverWhat.len > 0:
+      stderr.writeLine "texel: this is in the compile-time program for " & driverWhat & "; its source is " & driverPath
+    quit 1
+
 when isMainModule:
   let args = commandLineParams()
   if args.len < 2: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]")
@@ -110,6 +148,12 @@ when isMainModule:
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
   of "print": stdout.write printNode(parseOnly(path))
+  of "expand":      # your file after macros have run (what the compiler type checks)
+    let (tree, _, sm) = frontEnd(path, false)
+    var mine: seq[Node]
+    for d in tree.kids:
+      if sm.fileAt(d.lo) == 1 and d.kind != nkImportC: mine.add d     # file 0 is the prelude, 1 is yours
+    stdout.write printNode(Node(kind: nkBlock, kids: mine))
   of "ir": stdout.write ir.dump(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog)
   of "emit-c":
     let c = emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, o.defines.mapIt("-D" & it)).prog, not o.noLine)

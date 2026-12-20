@@ -1,0 +1,84 @@
+# The syntax tree as data, for macros and `comp`. A macro is compiled into a small program that
+# builds the tree of its arguments, runs the macro, and writes the resulting tree back to the
+# compiler (the format is described at `ast_write`). Not part of the prelude: the compiler
+# imports this module itself, and only into those programs.
+
+class Ast
+  kind: str                  # the node kind as `texel dump` spells it: "Binary", "Name", "If" ...
+  text: str = ""             # operator, name or literal text
+  extra: str = ""            # type parameters, comma separated
+  src: str = ""              # the original source text (arguments only; "" for built nodes)
+  flags: int = 0             # 1: a wide (32-bit) character literal
+  lo: int = 0                # source span; 0, 0 for a node the macro made itself
+  hi: int = 0
+  kids: array[Ast] = []
+
+fn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast
+  Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)
+
+# `source(a)`: what the programmer wrote for this argument
+fn source(a: Ast): str = a.src
+
+fn as_block(a: Ast): Ast
+  if a.kind == "Block"
+    return a
+  node("Block", 0, 0, 0, "", "", "", [a])
+
+# `$stmts` among the statements of a quoted block: its statements join the block
+fn splice(a: Ast): Ast = node("Splice", 0, 0, 0, "", "", "", [a])
+fn flat(kids: array[Ast]): array[Ast]
+  var out: array[Ast] = []
+  for k in kids
+    if k.kind == "Splice"
+      let inner = k.kids[0]
+      if inner.kind == "Block"
+        for s in inner.kids
+          out.push(s)
+      else
+        out.push(inner)
+    else
+      out.push(k)
+  out
+
+# values become syntax: `$x` inside `quote` is `lift(x)`
+fn ast_str(s: str): Ast = node("Str", 0, 0, 0, s, "", "", [])
+fn ast_bool(b: bool): Ast = node("Bool", 0, 0, 0, b ? "true" : "false", "", "", [])
+fn ast_int(n: int64_t): Ast
+  if n < 0
+    return node("Unary", 0, 0, 0, "-", "", "", [node("Int", 0, 0, 0, "#{-n}", "", "", [])])
+  node("Int", 0, 0, 0, "#{n}", "", "", [])
+fn ast_float(x: double): Ast
+  if x < 0.0
+    return node("Unary", 0, 0, 0, "-", "", "", [node("Float", 0, 0, 0, "#{-x:.9}", "", "", [])])
+  node("Float", 0, 0, 0, "#{x:.9}", "", "", [])
+
+# the tree as `texel dump` prints it: Binary(+, Int(1), Name(x))
+fn ast_dump(a: Ast): str
+  if a.kind == "Empty"
+    return "Empty"
+  var parts = ""
+  var n = 0
+  if a.kind == "Str" || a.kind == "CStr" || a.kind == "Char"
+    parts = "\"" + a.text + "\""
+    n = 1
+  else if a.text.len > 0
+    parts = a.text
+    n = 1
+  if a.extra.len > 0
+    parts = parts + (n > 0 ? ", " : "") + "<" + a.extra + ">"
+    n += 1
+  for k in a.kids
+    parts = parts + (n > 0 ? ", " : "") + ast_dump(k)
+    n += 1
+  var out = a.kind + (a.flags == 1 ? "U" : "")
+  if n > 0
+    out = out + "(" + parts + ")"
+  out
+
+# one node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then
+# each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).
+fn ast_write(a: Ast): str
+  var out = "#{a.kind} #{a.lo} #{a.hi} #{a.flags} #{a.text.len}:#{a.text} #{a.extra.len}:#{a.extra} #{a.kids.len}"
+  for k in a.kids
+    out = out + " " + ast_write(k)
+  out

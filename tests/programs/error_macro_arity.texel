@@ -1,0 +1,6 @@
+# expect-error: the macro `pair` takes 2 argument(s), found 1
+macro pair(a, b)
+  quote
+    $a + $b
+fn main()
+  print("#{pair(1)}")

@@ -1,0 +1,62 @@
+# expect: 7 true 2.5 hi
+# expect: a is 1
+# expect: b is 1
+# expect: 3 6
+# expect: mid
+# expect: tail
+# expect: 12 abc
+# expect: x
+# expect-stderr: Call(Name(print)
+# Macros: quote/$, statement splicing, scopes, lift of values, comp, macros expanding to macros.
+macro unless(cond, body)
+  quote
+    if !($cond)
+      $body
+
+# a macro that returns several statements: they get a scope of their own, so `v` below does
+# not clash between the two uses
+macro show_var(name, value)
+  let label = source(name)
+  quote
+    let v = $value
+    print($label + " is #{v}")
+
+macro both(a, b)
+  quote
+    $a
+    $b
+
+macro twice(e)
+  quote
+    $e + $e
+
+# expands to a call of another macro, expanded in the next round
+macro unless_zero(n, body)
+  quote
+    unless $n == 0
+      $body
+
+macro dump_call(e)
+  print(ast_dump(e))
+  e
+
+# lift: a macro-time value becomes a literal
+macro consts()
+  let n = 3 + 4
+  let yes = n == 7
+  let half = 5.0 / 2.0
+  let word = "h" + "i"
+  quote
+    print("#{$n} #{$yes} #{$half} " + $word)
+
+const BIG = comp 3 * 4
+
+fn main()
+  consts()
+  show_var(a, 1)
+  show_var(b, 1)
+  print("#{twice(1 + 2) - 3 + 0} #{twice(3)}")
+  both(print("mid"), print("tail"))
+  unless_zero BIG
+    print("#{BIG} abc")
+  dump_call(print("x"))

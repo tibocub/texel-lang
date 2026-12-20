@@ -262,6 +262,9 @@ proc pAttrArgs(w: var W, a: Node) =
 
 proc pStmt(w: var W, n: Node) =
   case n.kind
+  of nkBlock:                       # a scope of its own inside a block
+    w.put "do"
+    pBlock(w, n)
   of nkLet, nkVar, nkConst:
     w.put (case n.kind
            of nkLet: "let "

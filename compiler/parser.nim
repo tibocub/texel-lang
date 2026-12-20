@@ -696,6 +696,9 @@ proc parseStmt(p: var Parser): Node =
       let body = parseBlock(p)
       return mk(p, nkMacro, t.lo, name.text, @[params, body])
     of "import": return parseImport(p)
+    of "do":                       # a scope of its own: `do` and an indented block
+      discard next(p)
+      return parseBlock(p)
     of "while":
       discard next(p)
       let cond = parseExpr(p)

@@ -1,0 +1,6 @@
+# expect-error: initializer of `s`: expected str, found int32_t
+macro twice(e)
+  quote
+    $e + $e
+fn main()
+  let s: str = twice(1 + 2)

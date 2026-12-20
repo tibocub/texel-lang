@@ -25,6 +25,12 @@ static inline _Noreturn void tx_panic(const char *what, const char *loc) {
   fprintf(stderr, "texel: %s at %s\n", what, loc);
   exit(101);
 }
+static inline _Noreturn void tx_panic_str(tx_str what, const char *loc) {
+  tx_panicking = 1;
+  fflush(stdout);
+  fprintf(stderr, "texel: %.*s at %s\n", (int)what.n, what.p, loc);
+  exit(101);
+}
 
 /* alloc(T, n): zeroed memory; calloc itself rejects n * size overflow. alloc(T, 0) is a valid pointer. */
 #if defined(__GNUC__) && !defined(__clang__)
