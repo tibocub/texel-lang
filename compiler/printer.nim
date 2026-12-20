@@ -145,7 +145,9 @@ proc pExpr(w: var W, n: Node, minPrec = 0) =
   of nkIndex:
     pOperand(w, n.kids[0], 150)
     w.put "["
-    pExpr(w, n.kids[1])
+    for i in 1 ..< n.kids.len:
+      if i > 1: w.put ", "
+      pExpr(w, n.kids[i])
     w.put "]"
   of nkField:
     pOperand(w, n.kids[0], 150)

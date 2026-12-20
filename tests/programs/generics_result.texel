@@ -1,0 +1,69 @@
+# expect: 1 x
+# expect: 5
+# expect: parse error: abc
+# expect: 12
+# expect: 7 no
+# expect: done
+# expect: 3 9
+# expect: ok 4
+struct Pair[A, B]
+  first: A
+  second: B
+
+class Box[T]
+  v: T
+  next: Box[T]? = NULL
+
+enum Shape[T]
+  One(v: T)
+  Two(a: T, b: T)
+
+fn parse(s: str): Result[int, str]
+  if s == "abc"
+    return err("parse error: abc")
+  ok(s.len as int)
+
+fn add_parsed(a: str, b: str): Result[int, str]
+  let x = parse(a)?
+  let y = parse(b)?
+  ok(x + y)
+
+fn check(n: int): Result[void, str]
+  if n < 0
+    return err("negative")
+  ok(void)
+
+fn run(): Result[void, str]
+  check(1)?
+  check(0 - 1)?
+  ok(void)
+
+fn find(n: int): Option[int]
+  if n > 0
+    return some(n * 3)
+  none
+
+fn main()
+  let p = Pair[int, str](first: 1, second: "x")
+  print("#{p.first} #{p.second}")
+  let b = Box[int].new(v: 5)
+  print("#{b.v}")
+  match parse("abc")
+    | ok(v) => print("ok #{v}")
+    | err(e) => print(e)
+  match add_parsed("abcde", "1234567")
+    | ok(v) => print("#{v}")
+    | err(e) => print(e)
+  let r = parse("zzzzzzz") ?? 0
+  match run()
+    | ok(_) => print("unexpected")
+    | err(m) => print("#{r} no")
+  print("done")
+  let s = Shape[int].Two(1, 2)
+  let t = match s
+    | One(v) => v
+    | Two(a, b) => a + b
+  print("#{t} #{find(3) ?? 0}")
+  match parse("abcd")
+    | ok(v) => print("ok #{v}")
+    | err(e) => print(e)

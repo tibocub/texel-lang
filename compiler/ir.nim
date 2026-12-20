@@ -52,7 +52,8 @@ type
 
   TyKind* = enum tyVoid, tyBool, tyInt, tyFloat, tyStr, tyStruct, tyPtr, tyFn, tyClass, tyArray, tyEnum
   Field* = tuple[name: string, ty: Ty]
-  Variant* = tuple[name: string, fields: seq[Field]]
+  Variant* = tuple[name: string, fields: seq[Field], voids: seq[bool]]
+    ## `fields` holds only what is stored; `voids` has one entry per DECLARED field (true = type void)
   Ty* = ref object
     kind*: TyKind
     bits*: int         ## tyInt: 8/16/32/64; tyFloat: 32/64
@@ -61,6 +62,8 @@ type
     sname*: string     ## tyStruct, tyClass, tyEnum: the type's name (a C identifier)
     shown*: string     ## how error messages spell it, when that differs from `sname` (`Result[int, str]`)
     variants*: seq[Variant] ## tyEnum: in declaration order; a field of type void is not stored
+    gname*: string     ## an instance of a generic type: the generic's name (`Result`) ...
+    targs*: seq[Ty]    ## ... and its type arguments
     fields*: seq[Field] ## tyStruct, in declaration order (a value type: copied on assignment)
     elem*: Ty          ## tyPtr: the pointee (tVoid for `void*`)
     cname*: string     ## tyInt: C's spelling for a `c.*` type ("unsigned long"); tyStruct: the

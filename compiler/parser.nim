@@ -409,10 +409,14 @@ proc parsePostfix(p: var Parser, base: Node): Node =
       if t.spaceBefore or (t.firstOnLine and p.nest == 0): break
       discard next(p)
       inc p.nest
-      let idx = parseExpr(p)
+      var idxs = @[result]
+      idxs.add parseExpr(p)
+      while p.tk.isOp(","):         # `Pair[int, str]`: several arguments name a generic type
+        discard next(p)
+        idxs.add parseExpr(p)
       discard expectOp(p, "]")
       dec p.nest
-      result = mk(p, nkIndex, result.lo, "", @[result, idx])
+      result = mk(p, nkIndex, result.lo, "", idxs)
     of ".", "->":
       if not continues(p, t): break
       discard next(p)
