@@ -28,7 +28,7 @@ proc bad(n: Node, msg, hint: string) {.noreturn.} = raise newErr(msg, n.lo, n.hi
 
 proc declName(n: Node): string =
   case n.kind
-  of nkFn, nkStruct, nkClass, nkEnum: n.text
+  of nkFn, nkStruct, nkClass, nkEnum, nkInterface: n.text
   of nkConst: n.kids[0].text
   of nkAnnotated: declName(n.kids[^1])
   else: ""

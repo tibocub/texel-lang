@@ -61,12 +61,19 @@ proc needsDispatch(sname: string, m: string): bool =
     if isSubclass(k, s) and implOf(k, m) != base: return true
   false
 
+var ifaceTys: seq[Ty]    ## the interfaces of the program
+var isTys: seq[Ty]       ## class/interface types asked about with `is` or a downcast (each gets a `tx_is_*` helper)
 var moveTys: seq[Ty]     ## enum types moved out of a variable (each gets a `tx_move_*` helper)
 var ownElems: seq[Ty]    ## element types of `own[T]` met so far (each gets box/take/free helpers)
 var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
 
 proc cType(t: Ty): string
+
+proc noteIs(t: Ty) =
+  for x in isTys:
+    if x.sname == t.sname: return
+  isTys.add t
 
 proc mangle(s: string): string =
   for ch in s:
@@ -86,8 +93,8 @@ proc cType(t: Ty): string =
     arrTag(t.elem) & "*"
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
-  of tyClass: "s_" & t.sname & "*"
-  of tyWeak: "s_" & t.elem.sname & "*"
+  of tyClass: (if t.isIface: "tx_obj *" else: "s_" & t.sname & "*")
+  of tyWeak: (if t.elem.isIface: "tx_obj *" else: "s_" & t.elem.sname & "*")
   of tyOwn:
     var known = false
     for o in ownElems:
@@ -264,6 +271,8 @@ proc ex(e: IExpr): string =
     var parts: seq[string]
     for a in e.args: parts.add ex(a)
     if e.vcls.len > 0:
+      for i in ifaceTys:
+        if i.sname == e.vcls: return "tx_vc_" & e.vcls & "__" & e.vname & "(" & parts.join(", ") & ")"
       if needsDispatch(e.vcls, e.vname): return "tx_vc_" & e.vcls & "__" & e.vname & "(" & parts.join(", ") & ")"
       # not overridden below: call the one version, with the object seen as the class that defines it
       parts[0] = "((s_" & e.sval[0 ..< e.sval.len - e.vname.len - 2] & " *)" & parts[0] & ")"
@@ -314,6 +323,12 @@ proc ex(e: IExpr): string =
   of ieField:
     if e.args[0].ty.kind == tyClass: ex(e.args[0]) & "->" & fpath(e.args[0].ty, e.sval)
     else: ex(e.args[0]) & "." & cName(e.sval)
+  of ieIsA:
+    noteIs(e.tyArg)
+    "tx_is_" & e.tyArg.sname & "(" & ex(e.args[0]) & ")"
+  of ieDowncast:
+    noteIs(e.tyArg)
+    "((" & cType(e.ty) & ")tx_as_" & e.tyArg.sname & "(" & ex(e.args[0]) & ", " & (if e.ty.nullable: "1" else: "0") & ", " & locStr(e.loc) & "))"
   of ieRetain: retainText(e.args[0].ty, ex(e.args[0]))
   of ieVariantNew:
     let v = e.ty.variants[int(e.ival)]
@@ -491,6 +506,8 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   fnTypes = @[]
   arrTypes = @[]
   classes = @[]
+  ifaceTys = prog.ifaces
+  isTys = @[]
   ownElems = @[]
   moveTys = @[]
   funcNames.clear()
@@ -505,7 +522,8 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       (if f.cname.len > 0: f.cname else: cFn(f.name)) & "(" & (if ps.len == 0: "void" else: ps.join(", ")) & ")"
   # sections are built first because printing types discovers the function-pointer typedefs
   var protos = ""
-  for f in prog.funcs: protos.add sig(f) & ";\n"
+  for f in prog.funcs:
+    if not f.abstract: protos.add sig(f) & ";\n"
   # virtual calls: for each class and method that a derived class overrides, one function that picks
   # the version by the object's drop function (which is unique to its class). Closed world: every class is known.
   var vcProtos = ""
@@ -644,6 +662,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     envDefs.add "  return &o->base;\n}\n"
   var bodies = ""
   for f in prog.funcs:
+    if f.abstract: continue
     em.lastLine = 0
     em.o = ""
     em.ind = 1
@@ -718,6 +737,44 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
     ownDefs.add "TX_UNUSED static inline void tx_own_free_" & m & "(" & T & " *p) {\n  if (!p) return;\n"
     if needsRc(el): ownDefs.add "  " & releaseText(el, "(*p)") & ";\n"
     ownDefs.add "  free(p);\n}\n"
+  # interface calls: one function per interface method that picks the class's version by its drop function
+  for f in prog.funcs:
+    if not f.abstract: continue
+    let sep = f.name.find("__")
+    let iname = f.name[0 ..< sep]
+    let m = f.name[sep + 2 .. ^1]
+    var ifc: Ty
+    for i in ifaceTys:
+      if i.sname == iname: ifc = i
+    var ps: seq[string] = @["tx_obj *self"]
+    var rest: seq[string]
+    for i in 1 ..< f.params.len:
+      ps.add cType(f.params[i].ty) & " a" & $i
+      rest.add "a" & $i
+    let head = "TX_UNUSED static inline " & cType(f.ret) & " tx_vc_" & f.name & "(" & ps.join(", ") & ")"
+    vcProtos.add head & ";\n"
+    vcBodies.add head & " {\n"
+    for k in classes:
+      if not isSubclass(k, ifc): continue
+      let impl = implOf(k, m)
+      let owner = impl[0 ..< impl.len - m.len - 2]
+      let call = cFn(impl) & "(" & (@["(s_" & owner & " *)self"] & rest).join(", ") & ")"
+      vcBodies.add "  if (self->drop == tx_drop_" & tagOf(k) & ") " &
+        (if f.ret.kind == tyVoid: "{ " & call & "; return; }\n" else: "return " & call & ";\n")
+    vcBodies.add "  tx_panic(\"a " & iname & " call on an object that does not implement it\", \"interface\");\n}\n\n"
+  var isProtos = ""
+  var isDefs = ""
+  for t in isTys:
+    let tag = "tx_is_" & t.sname
+    var tests: seq[string]
+    for k in classes:
+      if isSubclass(k, t): tests.add "o->drop == tx_drop_" & tagOf(k)
+    isProtos.add "TX_UNUSED static inline int " & tag & "(void *p);\n"
+    isDefs.add "TX_UNUSED static inline int " & tag & "(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  return o != NULL" &
+      (if tests.len > 0: " && (" & tests.join(" || ") & ")" else: " && 0") & ";\n}\n"
+    isDefs.add "TX_UNUSED static inline void *tx_as_" & t.sname & "(void *p, int nullable, const char *loc) {\n  if (" & tag &
+      "(p)) return p;\n  if (nullable) return NULL;\n  tx_panic(p == NULL ? \"null reference\" : \"this object is not a " & t.sname &
+      "\", loc);\n}\n"
   for t in moveTys:
     let T = cType(t)
     ownProtos.add "TX_UNUSED static inline " & T & " tx_move_" & tagOf(t) & "(" & T & " *slot);\n"
@@ -727,6 +784,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
   if rcDefs.len > 0: result.add rcDefs & "\n"
   if arrDefs.len > 0: result.add arrDefs & "\n"
   if ownDefs.len > 0: result.add ownDefs & "\n"
+  if isDefs.len > 0: result.add isProtos & isDefs & "\n"
   result.add protos & "\n"
   if vcProtos.len > 0: result.add vcProtos & "\n"
   if envDefs.len > 0: result.add envDefs & "\n"

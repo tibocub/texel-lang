@@ -1,0 +1,12 @@
+# expect: before
+# expect-exit: 101
+# expect-stderr: null reference
+class Animal
+  x: int = 0
+class Dog < Animal
+  y: int = 0
+fn main()
+  let a: Animal? = NULL
+  print("before")
+  let d = a as Dog
+  print("after #{d.y}")

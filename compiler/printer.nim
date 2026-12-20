@@ -2,7 +2,7 @@
 ## must print as valid, readable code (this is what `expand` and diagnostics show).
 ## It re-derives parentheses from precedence and the operator-mix rule, so the
 ## `nfGrouped` flag is not needed here.
-import std/strutils
+import std/[strutils, sequtils]
 import ast, parser
 
 type W = object
@@ -17,7 +17,7 @@ proc precOf(n: Node): int =
   of nkBinary: opPrec(n.text)
   of nkTernary: 20
   of nkRange: 45
-  of nkCast: 130
+  of nkCast, nkIs: 130
   of nkUnary, nkUnquote: 140
   of nkCall, nkIndex, nkField, nkArrow, nkPropagate: 150
   of nkAssign, nkLambda, nkIf, nkMatch, nkUnsafe, nkComp, nkQuote, nkReturn,
@@ -113,9 +113,9 @@ proc pExpr(w: var W, n: Node, minPrec = 0) =
     pExpr(w, n.kids[1])
     w.put " : "
     pOperand(w, n.kids[2], 20)
-  of nkCast:
+  of nkCast, nkIs:
     pOperand(w, n.kids[0], 130)
-    w.put " as "
+    w.put (if n.kind == nkCast: " as " else: " is ")
     pExpr(w, n.kids[1])
   of nkRange:
     pOperand(w, n.kids[0], 46)
@@ -312,9 +312,13 @@ proc pStmt(w: var W, n: Node) =
       w.put v.text
       if v.kids[0].kind != nkEmpty: pParams(w, v.kids[0])
     w.ind -= 2
-  of nkStruct, nkClass:
-    w.put (if n.kind == nkStruct: "struct " else: "class ") & n.text & tparamText(n)
-    if n.kids[0].kind != nkEmpty: w.put " < " & n.kids[0].text
+  of nkStruct, nkClass, nkInterface:
+    w.put (case n.kind
+           of nkStruct: "struct "
+           of nkInterface: "interface "
+           else: "class ") & n.text & tparamText(n)
+    if n.kids[0].kind == nkTuple: w.put " < " & n.kids[0].kids.mapIt(it.text).join(", ")
+    elif n.kids[0].kind != nkEmpty: w.put " < " & n.kids[0].text
     w.ind += 2
     for i in 1 ..< n.kids.len:
       w.nl

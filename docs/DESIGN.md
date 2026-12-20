@@ -606,3 +606,27 @@ be the answer for hot paths that today need raw pointers. Not started.
   `--target=x86_64-w64-mingw32` and mingw's own include directories, so the declarations match what is compiled
   (only the sqlite programs are skipped; there is no mingw sqlite). `_USE_MATH_DEFINES` is defined for `M_PI`.
 
+## Interfaces, `is` and downcasts (implemented)
+
+- **Interface:** `interface Shape` with method signatures (no bodies, no fields, no generics). A class lists
+  interfaces after `<`, in any order with at most one base class: `class Circle < Base, Shape, Named`. Conformance is
+  nominal and checked where the class is declared (`class C does not implement Shape.area`, with the signature to
+  add); inherited methods count, and subclasses conform when their base does. Interfaces do not inherit
+  from interfaces yet, and only classes can list them (a struct has no object header to dispatch on).
+- **Values:** a `Shape` is a counted reference to some object, like a class reference (`Shape?` may be NULL, it can
+  sit in arrays and fields, and it is retained and released as any class is). A call through it becomes
+  `tx_vc_Shape__area(obj, ...)`, an `if` chain over the classes that conform, picked by the object's drop
+  function, exactly the mechanism used for overridden methods. Cost: O(number of conforming classes) per call, no
+  tables; closed world only, so a plugin loaded at run time could not add a class (this has to change if we
+  ever load code dynamically).
+- **`x is T`** (T a class or interface): false for NULL, otherwise whether the object's class is T, derived from
+  T or conforms to T. It is an error when no class could ever be both (`A can never be a B`).
+- **`x as T`:** a base class or interface is an upcast; `T?` to `T` is a null check; going down (base to derived,
+  interface to class, class to interface it conforms through a subclass) is a checked downcast that aborts with
+  "this object is not a T" (or "null reference"). `x as T?` yields NULL instead of aborting. The cast only
+  looks at the object: it shares it, and a fresh owned value is kept in a temporary so it is released on both paths.
+- **No flow typing:** `if x is Circle` does not make `x` a `Circle` inside the block; write
+  `let c = x as Circle?` and test `c`, which is the usual C idiom.
+- **Not done:** interface inheritance, default method bodies, `weak[Interface]`, exporting interface-typed
+  functions with `@export`, abstract classes (an interface plus a base class covers it), and the `override` keyword.
+

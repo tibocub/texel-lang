@@ -16,6 +16,9 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 | `class` | shared object, freed when its last reference goes | a heap struct with a reference count in its header |
 | `T?` | a class reference that may be `NULL` (`T` never is) | a pointer plus a null check at use |
 | `class B < A` | single inheritance with overriding; calls through the base type pick the version of the real class | `struct s_B { s_A tx_base; ... }`; a call becomes an `if` chain over the object's type when something overrides it |
+| `interface I` | a list of method signatures; a class lists it after `<` (`class C < Base, I`) and must have every method; a value of type `I` calls the class's own version | a function-pointer table, here an `if` chain over the object's type (the program is closed, so every class is known) |
+| `x is T` | is the object a `T` (or something derived from / conforming to `T`)? false for `NULL` | compare the object's type tag |
+| `x as T`, `x as T?` | downcast: `T` aborts if the object is not a `T`; `T?` gives `NULL` instead | a checked cast |
 | `weak[T]` | reference that does not keep the object alive; `get()` gives `T?` | a pointer and a second counter; see `CYCLES.md` |
 | `enum` with data | tagged union, checked `match` | `struct { int tag; union {...} }` |
 | `T*` | raw pointer, only inside `unsafe` | the same |
@@ -73,6 +76,9 @@ a closure through it; there is no helper for that yet.
 - `macro name(args)` with `quote` / `$x`: AST in, AST out, written in texel and run at compile time
   (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texel expand FILE` shows
   your program after macros ran.
+- Macros are hygienic about the locals they introduce: `let tmp` inside a `quote` becomes `tmp__h0_3`, so it
+  cannot capture or be captured by the caller's `tmp`. `let it = ident("it")` then `let $it = ...` makes a
+  name on purpose.
 - `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
 - `const NAME = literal` is written out at every use; there are no global variables.
 

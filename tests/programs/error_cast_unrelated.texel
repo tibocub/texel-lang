@@ -1,0 +1,8 @@
+# expect-error: cannot convert A to B
+class A
+  x: int = 0
+class B
+  y: int = 0
+fn main()
+  let a = A.new()
+  let b = a as B

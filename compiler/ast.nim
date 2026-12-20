@@ -29,6 +29,7 @@ type
     nkAssign       ## text = op (= += ...); kids = [target, value]
     nkTernary      ## kids = [cond, then, else]
     nkCast         ## kids = [expr, type]
+    nkIs           ## `x is T`: kids = [expr, type]
     nkRange        ## text = ".." | "..="; kids = [lo, hi]
     nkPropagate    ## postfix `?`; kids = [expr]
     nkCall         ## kids = [callee, arg...]; a trailing nkBlock is a block argument
@@ -68,7 +69,9 @@ type
     nkParams       ## kids = nkParam...
     nkParam        ## text = name; kids = [type|empty, default|empty]
     nkStruct       ## text = name; kids = [super|empty, member...]
-    nkClass        ## same shape as nkStruct
+    nkClass        ## same shape as nkStruct; kids[0] is empty, a name, or an nkTuple of names (a base class
+                   ## and/or interfaces, as written after `<`)
+    nkInterface    ## text = name; kids = [empty, nkFn...]: methods with no body
     nkEnum         ## text = name; kids = [nkVariant...]
     nkVariant      ## text = name; kids = [nkParams|empty]   (payload fields as `name: Type`)
     nkFieldDecl    ## text = name; kids = [type, default|empty]

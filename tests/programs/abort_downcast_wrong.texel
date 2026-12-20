@@ -1,0 +1,14 @@
+# expect: before
+# expect-exit: 101
+# expect-stderr: this object is not a Dog
+class Animal
+  x: int = 0
+class Dog < Animal
+  y: int = 0
+class Cat < Animal
+  z: int = 0
+fn main()
+  let a: Animal = Cat.new()
+  print("before")
+  let d = a as Dog
+  print("after #{d.y}")

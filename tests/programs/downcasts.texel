@@ -1,0 +1,39 @@
+# expect: woof
+# expect: true false
+# expect: bark 3
+# expect: cat: no
+# expect: null is Dog: false
+# expect: kept 2
+# expect: from owned: woof
+class Animal
+  name: str = "?"
+  fn sound(self): str = "..."
+
+class Dog < Animal
+  barks: int = 3
+  fn sound(self): str = "woof"
+
+class Cat < Animal
+  fn sound(self): str = "meow"
+
+fn make(dog: bool): Animal
+  if dog
+    return Dog.new(name: "rex")
+  Cat.new(name: "tom")
+
+fn main()
+  let a = make(true)
+  print(a.sound())
+  print("#{a is Dog} #{a is Cat}")
+  let d = a as Dog
+  print("bark #{d.barks}")
+  let maybe_cat = a as Cat?
+  print("cat: " + (maybe_cat is Cat ? "yes" : "no"))
+  let nothing: Animal? = NULL
+  print("null is Dog: #{nothing is Dog}")
+  # the object is shared, not copied
+  d.barks = 2
+  print("kept #{(a as Dog).barks}")
+  # a fresh owned value is released even though the cast only looks at it
+  let owned = make(true) as Dog?
+  print("from owned: " + owned.sound())

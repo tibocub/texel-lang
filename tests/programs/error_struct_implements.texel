@@ -1,0 +1,7 @@
+# expect-error: only a class can inherit
+interface Shape
+  fn area(self): double
+struct P < Shape
+  x: int
+fn main()
+  print("x")

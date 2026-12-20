@@ -75,6 +75,8 @@ type
     nullable*: bool    ## tyClass: may be NULL (`T?`)
     base*: Ty          ## tyClass, nullable form: the plain class, which owns the field list
     super*: Ty         ## tyClass, plain form: the class it inherits from (its fields come first, embedded as `tx_base`)
+    iface*: bool       ## tyClass: an interface (no fields, never instantiated; a value is a pointer to some object that conforms)
+    ifaces*: seq[Ty]   ## tyClass: the interfaces this class lists after `<` (its subclasses conform too)
     params*: seq[Ty]   ## tyFn: a pointer to a function with these parameters ...
     ret*: Ty           ## ... and this result
     variadic*: bool    ## tyFn: C's `...`
@@ -148,6 +150,8 @@ type
     ieCVar         ## a global variable declared by an included header: sval = its C name
     ieBox          ## args[0] is a value: move it into a new heap block; yields an owned `own[T]`
     ieTake         ## args[0] is an `own[T]` variable: yield its pointer (owned) and leave NULL in the variable
+    ieIsA          ## args[0] is a class value: does it (non-NULL) belong to class or interface tyArg? yields bool
+    ieDowncast     ## args[0] seen as class ty (tyArg is the plain target): aborts unless it is one, or NULL if ty is nullable
 
   IExpr* = ref object
     kind*: ExprKind
@@ -196,6 +200,7 @@ type
     ret*: Ty
     body*: seq[IStmt]
     loc*: Loc
+    abstract*: bool    ## an interface method: a signature only; calls go through the dispatcher
 
   IClosure* = ref object
     lambda*: string        ## the IFunc that runs it
@@ -207,6 +212,7 @@ type
     file*: string
     target*: Target
     structs*: seq[Ty]  ## struct types in dependency order (a struct only holds earlier ones)
+    ifaces*: seq[Ty]   ## the interfaces of the program (they have no C type of their own)
     includes*: seq[tuple[name: string, quoted: bool]]  ## C headers to include, in order
     funcs*: seq[IFunc]
     closures*: seq[IClosure]  ## closure id n is closures[n - 1]
@@ -287,12 +293,18 @@ proc fieldList*(t: Ty): seq[Field] =
   let p = plainClass(t)
   if p.kind == tyClass and not p.super.isNil: fieldList(p.super) & p.fields else: p.fields
 
+proc isIface*(t: Ty): bool = t.kind == tyClass and plainClass(t).iface
+
 proc isSubclass*(a, b: Ty): bool =
-  ## Is class `a` the same class as `b`, or derived from it (nullability ignored)?
+  ## Is class `a` the same class as `b`, derived from it, or (when `b` is an interface) conforming
+  ## to it, directly or through a base class? Nullability is ignored.
   var cur = plainClass(a)
   let want = plainClass(b)
   while not cur.isNil:
     if cur.sname == want.sname: return true
+    if want.iface:
+      for i in cur.ifaces:
+        if i.sname == want.sname: return true
     cur = cur.super
   false
 
@@ -425,6 +437,8 @@ proc show*(e: IExpr): string =
     for a in e.args: parts.add show(a)
     "new " & e.ty.sname & "(" & parts.join(", ") & ")"
   of ieNullCheck: "nonnull(" & show(e.args[0]) & ")"
+  of ieIsA: "(" & show(e.args[0]) & " is " & e.tyArg.name & ")"
+  of ieDowncast: "(" & e.ty.name & ")downcast " & show(e.args[0])
   of ieArrayLit:
     var parts: seq[string]
     for a in e.args: parts.add show(a)

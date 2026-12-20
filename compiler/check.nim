@@ -35,6 +35,8 @@ type
     lamN: int
     visiting, done: HashSet[string]
     outStructs: seq[Ty]            ## every struct/class/enum, dependencies first
+    outIfaces: seq[Ty]             ## every interface
+    ifaceFns: seq[IFunc]           ## their methods (signatures only)
     items: seq[Item]               ## functions and methods still to lower
     tp: Table[string, Ty]          ## type parameters in scope (while resolving an instance)
     generics: Table[string, Node]  ## generic type declarations
@@ -951,9 +953,47 @@ proc unaryExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     deref(e, l)
   else: unsupported(n, "the prefix operator `" & n.text & "`")
 
+proc relatedClasses(c: Ctx, a, b: Ty): bool =
+  ## Could one object belong to both classes/interfaces (closed world: some class derives from or conforms to both)?
+  if isSubclass(a, b) or isSubclass(b, a): return true
+  for k in c.structs.values:
+    if k.kind == tyClass and not k.iface and isSubclass(k, a) and isSubclass(k, b): return true
+  false
+
+proc holdForCast(c: Ctx, e: IExpr): IExpr =
+  ## A cast only looks at the object; if it is a fresh owned reference, keep it in a temporary so it is
+  ## released even when the cast fails or yields NULL.
+  if not e.owned: return e
+  let t = newTmpName(c)
+  emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = e))
+  track(c, t, e.ty)
+  varRef(t, e.ty, e.loc)
+
+proc isExpr(c: Ctx, n: Node): IExpr =
+  ## `x is T`: is the object (not NULL) a T, or something derived from / conforming to T?
+  let l = locOf(c, n)
+  let target = typeOf(c, n.kids[1])
+  let e = expr(c, n.kids[0])
+  if e.ty.kind != tyClass or target.kind != tyClass:
+    bad(n, "`is` asks whether an object belongs to a class or interface, found " & e.ty.name & " is " & target.name)
+  if not relatedClasses(c, e.ty, target):
+    bad(n, "`" & e.ty.sname & "` can never be a `" & target.sname & "`", "they share no class or interface")
+  let held = holdForCast(c, e)
+  IExpr(kind: ieIsA, ty: tBool, tyArg: plainClass(target), args: @[held], loc: l)
+
 proc castExpr(c: Ctx, n: Node): IExpr =
   let target = typeOf(c, n.kids[1])
   let e = expr(c, n.kids[0])
+  if e.ty.kind == tyClass and target.kind == tyClass and not (e.ty == target):
+    let l = locOf(c, n)
+    let up = coerce(e, target)             # `T` to `T?`, or a class to its base class or interface
+    if up != nil: return up
+    if target.sname == e.ty.sname and e.ty.nullable and not target.nullable:
+      return IExpr(kind: ieNullCheck, ty: target, args: @[e], loc: l, owned: e.owned)
+    if not relatedClasses(c, e.ty, target):
+      bad(n, "cannot convert " & e.ty.name & " to " & target.name, "they share no class or interface")
+    let held = holdForCast(c, e)
+    return IExpr(kind: ieDowncast, ty: target, tyArg: plainClass(target), args: @[held], loc: l)
   let ok = (e.ty.isNumeric and target.isNumeric) or (e.ty.kind == tyBool and target.isInt) or
            (e.ty == target) or (e.ty.isPtr and target.isPtr)
   if e.ty.isPtr and target.isPtr: needUnsafe(c, n, "converting a pointer type")
@@ -1058,6 +1098,8 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
 
 proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   let l = locOf(c, n)
+  if st.iface: bad(n, "`" & st.sname & "` is an interface: it has no objects of its own",
+                   "create an instance of a class that lists `" & st.sname & "` after `<`")
   var vals: seq[IExpr]          # in source order, defaults last
   var idx: seq[int]             # field index of each entry of vals
   var seen = newSeq[bool](fieldList(st).len)
@@ -1750,6 +1792,7 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   of nkUnary: unaryExpr(c, n, hint)
   of nkBinary: binaryExpr(c, n, hint)
   of nkCast: castExpr(c, n)
+  of nkIs: isExpr(c, n)
   of nkTernary, nkIf:
     if n.kind == nkIf: ifExpr(c, n, hint)
     else:
@@ -2394,13 +2437,19 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
       sig.refs.add false
       sig.params.add (p.text, pty)
   if n.kids[1].kind != nkEmpty: sig.ret = typeOf(c, n.kids[1])
-  if n.kids[2].kind == nkEmpty: bad(n, "`" & n.text & "` has no body")
+  let bare = selfTy != nil and selfTy.iface
+  if n.kids[2].kind == nkEmpty and not bare: bad(n, "`" & n.text & "` has no body")
+  if bare and n.tparams.len > 0: unsupported(n, "generic methods in an interface")
+  if bare and n.text == "drop": bad(n, "an interface has no `drop`")
   if selfTy == nil and n.text == "main" and n.tparams.len == 0:
     if sig.params.len > 0: unsupported(n, "`main` with parameters")
     if sig.ret.kind != tyVoid and not (sig.ret == intTy(32, true)):
       bad(n, "`main` must return nothing or int")
   c.funcs[key] = sig
-  c.items.add (n, key, selfTy, c.tp)
+  if bare:
+    c.ifaceFns.add IFunc(name: key, params: sig.params, ret: sig.ret, abstract: true, loc: locOf(c, n))
+  else:
+    c.items.add (n, key, selfTy, c.tp)
 
 proc ensureResolved(c: Ctx, name: string)
 
@@ -2430,15 +2479,23 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
     return
   var defaults: seq[Node]
   if n.kind == nkClass and n.kids[0].kind != nkEmpty:
-    let sn = n.kids[0].text
-    if sn in c.generics: unsupported(n.kids[0], "inheriting from a generic class")
-    if sn notin c.structs or c.structs[sn].kind != tyClass:
-      bad(n.kids[0], "`" & sn & "` is not a class", "a class can only inherit from another class")
-    if sn in c.visiting or sn == n.text:
-      bad(n.kids[0], "`" & n.text & "` inherits from itself", "an inheritance chain must end at a class with no base")
-    ensureResolved(c, sn)
-    st.super = c.structs[sn]
-    defaults = c.defaults[sn]          # inherited fields come first, with their defaults
+    let bases = (if n.kids[0].kind == nkTuple: n.kids[0].kids else: @[n.kids[0]])
+    for b in bases:
+      let sn = b.text
+      if sn in c.generics: unsupported(b, "inheriting from a generic class")
+      if sn notin c.structs or c.structs[sn].kind != tyClass:
+        bad(b, "`" & sn & "` is not a class or an interface", "after `<` write a base class and/or interfaces")
+      if sn in c.visiting or sn == n.text:
+        bad(b, "`" & n.text & "` inherits from itself", "an inheritance chain must end at a class with no base")
+      ensureResolved(c, sn)
+      if c.structs[sn].iface:
+        for i in st.ifaces:
+          if i.sname == sn: bad(b, "`" & sn & "` is listed twice")
+        st.ifaces.add c.structs[sn]
+      else:
+        if not st.super.isNil: bad(b, "a class can inherit from only one class", "`" & st.super.sname & "` is already its base; the rest must be interfaces")
+        st.super = c.structs[sn]
+        defaults = c.defaults[sn]          # inherited fields come first, with their defaults
   for m in n.kids[1 .. ^1]:
     case m.kind
     of nkFieldDecl:
@@ -2465,7 +2522,7 @@ proc ensureResolved(c: Ctx, name: string) =
   fillType(c, n, c.structs[name])
   c.visiting.excl name
   c.done.incl name
-  c.outStructs.add c.structs[name]
+  if c.structs[name].iface: c.outIfaces.add c.structs[name] else: c.outStructs.add c.structs[name]
 
 proc instantiateType(c: Ctx, at: Node, gname: string, args: seq[Ty]): Ty =
   let decl = c.generics[gname]
@@ -2666,12 +2723,13 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids:
     case n.kind
-    of nkStruct, nkClass, nkEnum:
+    of nkStruct, nkClass, nkEnum, nkInterface:
       reserved(n, n.text)
       if n.text in typeNames or n.text in c.structNodes or n.text in c.generics:
         bad(n, "the type name `" & n.text & "` is already taken")
-      if n.kind == nkStruct and n.kids[0].kind != nkEmpty:
+      if n.kind in {nkStruct, nkInterface} and n.kids[0].kind != nkEmpty:
         bad(n.kids[0], "only a class can inherit", "write `class " & n.text & " < Base` to use a class")
+      if n.kind == nkInterface and n.tparams.len > 0: unsupported(n, "generic interfaces")
       if n.kind == nkClass and n.tparams.len > 0 and n.kids[0].kind != nkEmpty:
         unsupported(n.kids[0], "inheritance in a generic class")
       if n.tparams.len > 0:
@@ -2679,9 +2737,9 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
         continue
       c.structNodes[n.text] = n
       c.structs[n.text] = Ty(kind: (case n.kind
-                                    of nkClass: tyClass
+                                    of nkClass, nkInterface: tyClass
                                     of nkEnum: tyEnum
-                                    else: tyStruct), sname: n.text)
+                                    else: tyStruct), sname: n.text, iface: n.kind == nkInterface)
     of nkFn:
       if n.tparams.len > 0: c.genericFns[n.text] = n
     of nkConst:
@@ -2703,7 +2761,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
     else: bad(n, "only functions, structs and C imports are supported at the top level for now")
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids:
-    if n.kind in {nkStruct, nkClass, nkEnum} and n.tparams.len == 0: ensureResolved(c, n.text)
+    if n.kind in {nkStruct, nkClass, nkEnum, nkInterface} and n.tparams.len == 0: ensureResolved(c, n.text)
   # 3. function and method signatures
   for n in tree.kids:
     case n.kind
@@ -2711,14 +2769,14 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       if n.text in builtinNames: bad(n, "`" & n.text & "` is a built-in function")
       if n.text in c.structs or n.text in c.generics: bad(n, "`" & n.text & "` is already a type")
       if n.tparams.len == 0: registerFn(c, n, n.text, nil)
-    of nkStruct, nkClass:
+    of nkStruct, nkClass, nkInterface:
       if n.tparams.len == 0:
         for m in n.kids[1 .. ^1]:
           if m.kind == nkFn: registerFn(c, m, n.text & "__" & m.text, c.structs[n.text])
     else: discard
   # an override must have the signature of what it overrides
   for n in tree.kids:
-    if n.kind != nkClass or n.tparams.len > 0 or n.kids[0].kind == nkEmpty: continue
+    if n.kind != nkClass or n.tparams.len > 0 or n.kids[0].kind == nkEmpty or c.structs[n.text].super.isNil: continue
     let ct = c.structs[n.text]
     for m in n.kids[1 .. ^1]:
       if m.kind != nkFn: continue
@@ -2733,12 +2791,41 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       if not same:
         bad(m, "`" & m.text & "` overrides " & up.replace("__", ".") & " with a different signature",
             "an override must take the same parameter types and return the same type; rename it if it is a different method")
+  # a class must provide every method of the interfaces it lists (or inherits the listing of)
+  for n in tree.kids:
+    if n.kind != nkClass or n.tparams.len > 0: continue
+    let ct = c.structs[n.text]
+    var ifs: seq[Ty]
+    var cur = ct
+    while not cur.isNil:
+      for i in cur.ifaces: ifs.add i
+      cur = cur.super
+    for ifc in ifs:
+      for mNode in c.structNodes[ifc.sname].kids[1 .. ^1]:
+        let m = mNode.text
+        let want = c.funcs[ifc.sname & "__" & m]
+        var hint = "fn " & m & "(self"
+        for i in 1 ..< want.params.len: hint.add ", " & want.params[i].name & ": " & want.params[i].ty.name
+        hint.add ")" & (if want.ret.kind == tyVoid: "" else: ": " & want.ret.name)
+        let key = findMethod(c, ct, m)
+        if key == "":
+          bad(n, "class " & n.text & " does not implement " & ifc.sname & "." & m, "add `" & hint & "` to the class")
+        let have = c.funcs[key]
+        var same = have.params.len == want.params.len and have.ret == want.ret
+        if same:
+          for i in 1 ..< have.params.len:
+            if not (have.params[i].ty == want.params[i].ty): same = false
+        if not same:
+          bad(n, "`" & m & "` in class " & n.text & " does not match " & ifc.sname & "." & m,
+              "the interface asks for `" & hint & "`")
   var k = 0
   while k < c.items.len:      # lowering may instantiate more types and functions
     let it = c.items[k]
     inc k
     prog.funcs.add lowerFn(c, it.node, it.key, it.selfTy, it.tp)
   prog.structs = c.outStructs
+  prog.ifaces = c.outIfaces
+  prog.funcs.add c.ifaceFns
   prog.funcs.add c.lambdas
   prog.closures = c.closures
   checkNoGc(prog, nogcFns, nogcGeneric)

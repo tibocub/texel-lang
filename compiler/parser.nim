@@ -64,10 +64,10 @@ proc continues(p: Parser, t: Token): bool =
   if p.nest > 0 or not t.firstOnLine: return true
   # a line starting with `|` is a `match` arm, never a continuation
   t.col > p.indent and t.text != "|" and
-    ((t.kind == tkOp and t.text in infixOnly) or t.isKw("as"))
+    ((t.kind == tkOp and t.text in infixOnly) or t.isKw("as") or t.isKw("is"))
 
 proc binInfo(t: Token): tuple[prec: int, rassoc: bool] =
-  if t.isKw("as"): return (130, false)
+  if t.isKw("as") or t.isKw("is"): return (130, false)
   if t.kind != tkOp: return (-1, false)
   case t.text
   of "|>": (10, false)
@@ -463,9 +463,9 @@ proc parseExpr(p: var Parser, minPrec = 0): Node =
     let (prec, rassoc) = binInfo(t)
     if prec < 0 or prec < minPrec or not continues(p, t): break
     discard next(p)
-    if t.isKw("as"):
+    if t.isKw("as") or t.isKw("is"):
       let ty = parseType(p)
-      left = mk(p, nkCast, left.lo, "", @[left, ty])
+      left = mk(p, (if t.isKw("as"): nkCast else: nkIs), left.lo, "", @[left, ty])
     elif t.text == "?":
       let mid = parseExpr(p)
       discard expectOp(p, ":")
@@ -542,7 +542,8 @@ proc parseTypeParams(p: var Parser): seq[string] =
       if p.tk.isOp(","): discard next(p) else: break
     discard expectOp(p, "]")
 
-proc parseFnDecl(p: var Parser): Node =
+proc parseFnDecl(p: var Parser, bare = false): Node =
+  ## `bare`: an interface method, which may have no body
   let kw = next(p)
   let name = expectIdent(p, "a function name")
   let tps = parseTypeParams(p)
@@ -557,13 +558,17 @@ proc parseFnDecl(p: var Parser): Node =
     body = parseExpr(p)
   elif p.tk.firstOnLine and p.tk.col > kw.indent:
     body = parseBlock(p)
-  else:
+  elif not bare:
     fail(p.tk, "function `" & name.text & "` has no body",
          "write `= expression` or an indented block")
   result = mk(p, nkFn, kw.lo, name.text, @[params, ret, body])
   result.tparams = tps
 
 proc parseMember(p: var Parser): Node
+
+proc parseInterfaceMember(p: var Parser): Node =
+  if not p.tk.isKw("fn"): fail(p.tk, "an interface holds only method signatures", "write `fn name(self, ...): Type`")
+  parseFnDecl(p, bare = true)
 
 proc parseTypeDecl(p: var Parser): Node =
   let kw = next(p)
@@ -572,12 +577,19 @@ proc parseTypeDecl(p: var Parser): Node =
   var super = empty(name.hi)
   if p.tk.isOp("<"):
     discard next(p)
-    let s = expectIdent(p, "a base class")
-    super = newNode(nkName, s.lo, s.hi, s.text)
+    var bases: seq[Node]
+    while true:
+      let s = expectIdent(p, "a base class or interface")
+      bases.add newNode(nkName, s.lo, s.hi, s.text)
+      if p.tk.isOp(","): discard next(p) else: break
+    super = if bases.len == 1: bases[0] else: newNode(nkTuple, bases[0].lo, bases[^1].hi, "", bases)
   var kids = @[super]
   if p.tk.firstOnLine and p.tk.col > kw.indent:
-    kids.add parseBlockOf(p, parseMember)
-  result = mk(p, (if kw.text == "struct": nkStruct else: nkClass), kw.lo, name.text, kids)
+    kids.add parseBlockOf(p, (if kw.text == "interface": parseInterfaceMember else: parseMember))
+  result = mk(p, (case kw.text
+                  of "struct": nkStruct
+                  of "interface": nkInterface
+                  else: nkClass), kw.lo, name.text, kids)
   result.tparams = tps
 
 proc parseVariant(p: var Parser): Node =
@@ -692,7 +704,7 @@ proc parseStmt(p: var Parser): Node =
     of "let", "var", "const": return parseLet(p)
     of "fn":
       if peek(p).kind == tkIdent: return parseFnDecl(p)
-    of "struct", "class": return parseTypeDecl(p)
+    of "struct", "class", "interface": return parseTypeDecl(p)
     of "enum": return parseEnumDecl(p)
     of "macro":
       discard next(p)
