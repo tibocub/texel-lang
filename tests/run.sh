@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 mkdir -p build
 for t in roundtrip syntax_cases programs; do nim c --hints:off --warnings:off -o:build/$t tests/$t.nim; done
 nim c --hints:off --warnings:off -o:build/texel compiler/texel.nim
+./build/texel build -l clang -l ffi selfhost/texelc.texel -o build/texelc 2>/dev/null || { echo "FAIL: could not build build/texelc"; exit 1; }
 tests/layering.sh
 ./build/syntax_cases
 ./build/roundtrip docs/examples/*.texel tests/programs/*.texel tests/programs/lib/*.texel std/*.texel | tail -1

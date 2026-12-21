@@ -23,6 +23,10 @@ if windows:
   configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"])
 # the interpreter runs the same programs and must give the same answers (it is the other backend)
 configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
+# ... and so must the interpreter written in texel, run by the compiler written in texel (build/texelc, see tests/bootstrap.sh)
+let texelc = getAppDir() / "texelc"
+if fileExists(texelc):
+  configs.add ("texel interpreter (texelc) +leakcheck", "tinterp", @["-D", "TX_LEAKCHECK"])
 # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
 let jitThere = execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0
 if jitThere:
@@ -84,15 +88,16 @@ for path in files:
       echo "FAIL ", shownName, ": ", bad
     continue
   for cfg in configs:
-    if interpOnly and cfg.cc != "interp": continue
+    if interpOnly and cfg.cc notin ["interp", "tinterp"]: continue
     # a C source file imported into the interpreter is compiled with TinyCC
     if cfg.cc == "interp" and not jitThere and readFile(path).contains(".c\" as"): continue
+    if cfg.cc == "tinterp" and readFile(path).contains(".c\" as"): continue         # texelc --interp has no C sources yet
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
     inc checks
-    var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" elif cfg.cc == "jit": "--jit" else: "--cc " & cfg.cc)
+    var cmd = quoteShell(if cfg.cc == "tinterp": texelc else: texel) & " run " & (if cfg.cc in ["interp", "tinterp"]: "--interp" elif cfg.cc == "jit": "--jit" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     # a program that aborts on purpose leaves its objects alive; that is not a leak

@@ -1,8 +1,8 @@
 # The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
 # program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
-# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, and `layout-check`. Macros are expanded (selfhost/macros.texel).
+# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, `layout-check`, and `run --interp` (selfhost/vm.texel). Macros are expanded (selfhost/macros.texel).
 #
-# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
+# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no jit, repl, debugger or `same`, and `--interp` has no `import c \"x.c\"`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
 # and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
 # $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
@@ -15,6 +15,7 @@ import check
 import backend_c
 import macros
 import errout
+import vm
 
 class Opts
   cc: str = "cc"
@@ -23,6 +24,7 @@ class Opts
   no_line: bool = false
   werror: bool = false
   lib: bool = false
+  interp: bool = false
   opt: str = "1"
   output: str = ""
   inc_dirs: array[str] = []
@@ -84,6 +86,8 @@ fn parse_opts(first: int): Opts
       o.werror = true
     else if a == "--lib"
       o.lib = true
+    else if a == "--interp"
+      o.interp = true
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -252,6 +256,21 @@ fn main()
       die("error: --lib builds a library; use `build --lib`")
     if exports == 0
       die("error: #{path} exports nothing: mark functions or classes with `@export`")
+  if o.interp
+    if cmd != "run"
+      die("error: --interp is for `run`")
+    for inc in prog.includes
+      if inc.name.ends_with(".c")
+        die("error: importing the C file `#{inc.name}` is not supported by texelc --interp yet; use the Nim texel, or run the program compiled")
+    load_libs(o.libs, o.lib_dirs)
+    var prog_args: array[str] = [path]
+    for i in 1..(o.rest.len as int)
+      prog_args.push(o.rest[i])
+    var leak = false
+    for d in o.defines
+      if d == "TX_LEAKCHECK"
+        leak = true
+    exit(run_main(prog, prog_args, leak))
   if cmd == "layout-check"
     print(emit_c(prog, false, false, true))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
     return

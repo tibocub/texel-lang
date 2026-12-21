@@ -2,7 +2,7 @@
 # The compiler written in texel (build/texelc) must expand macros like the Nim one: every program that uses a macro or `comp`
 # must print the same and exit the same through both.
 cd "$(dirname "$0")/.." || exit 1
-./build/texel build -l clang selfhost/texelc.texel -o build/texelc > /dev/null 2>&1 || { echo "FAIL: could not build build/texelc"; exit 1; }
+./build/texel build -l clang -l ffi selfhost/texelc.texel -o build/texelc > /dev/null 2>&1 || { echo "FAIL: could not build build/texelc"; exit 1; }
 fail=0; n=0
 for f in $(grep -l '^macro \|comp ' tests/programs/*.texel docs/examples/*.texel); do
   n=$((n + 1))
