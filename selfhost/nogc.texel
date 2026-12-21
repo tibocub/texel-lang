@@ -1,0 +1,130 @@
+# `@nogc`: a function marked so must not create, copy or drop a counted reference, nor call anything that does.
+# A check over the typed IR (port of compiler/nogc.nim). An unmarked function is inferred the same way, so a
+# @nogc function may call helpers without those being marked.
+import std/str
+import std/os
+import diag
+import ir
+
+struct Why
+  loc: Loc
+  msg: str
+
+struct CallSite
+  callee: str
+  loc: Loc
+
+class NoGcWalk
+  prog: IProgram
+  names: Map[str, bool] = Map[str, bool].new()
+  found: bool = false
+  first: Why = Why(loc: Loc(), msg: "")
+  calls: array[CallSite] = []
+
+  fn flag(self, loc: Loc, msg: str)
+    if !self.found
+      self.found = true
+      self.first = Why(loc: loc, msg: msg)
+
+  fn impl_of(self, k: Ty, m: str): str
+    var cur: Ty? = plain_class(k)
+    while cur != NULL
+      let c = cur as Ty
+      let cand = c.sname + "__" + m
+      if self.names.has(cand)
+        return cand
+      cur = c.super
+    return ""
+
+  fn walk(self, e: IExpr?)
+    if e == NULL
+      return
+    let x = e as IExpr
+    let k = x.kind
+    if k == ExprKind.Retain
+      self.flag(x.loc, "copies a counted reference here")
+    else if k == ExprKind.New
+      self.flag(x.loc, "creates a class object here")
+    else if k == ExprKind.Closure
+      self.flag(x.loc, "creates a closure here")
+    else if k == ExprKind.CallClosure
+      self.flag(x.loc, "calls a closure here, and nothing says what it does")
+    else if k == ExprKind.ArrayLit
+      self.flag(x.loc, "creates an array here")
+    else if k == ExprKind.Interp
+      self.flag(x.loc, "builds a string here")
+    else if k == ExprKind.Builtin
+      let b = x.builtin
+      if b == Builtin.StrCat
+        self.flag(x.loc, "joins strings here")
+      else if b == Builtin.ArrPush
+        self.flag(x.loc, "grows an array here")
+      else if b == Builtin.ArrPop
+        self.flag(x.loc, "takes a counted element out of an array here")
+      else if b == Builtin.WeakNew || b == Builtin.WeakGet
+        self.flag(x.loc, "uses a weak reference here")
+    else if k == ExprKind.Call
+      if x.vcls.length() > 0
+        let want = Ty.new(kind: TyKind.Class, sname: x.vcls)
+        for t in self.prog.structs
+          if t.kind == TyKind.Class && is_subclass(t, want)
+            let impl = self.impl_of(t, x.vname)
+            if impl.length() > 0
+              self.calls.push(CallSite(callee: impl, loc: x.loc))
+      else
+        self.calls.push(CallSite(callee: x.sval, loc: x.loc))
+    for a in x.args
+      self.walk(a)
+
+  fn stmts(self, ss: array[IStmt])
+    for s in ss
+      # a release without a source span closes a scope; whatever created the value is flagged on its own
+      if s.kind == StmtKind.Release && needs_rc((s.a as IExpr).ty as Ty) && !(s.loc.lo == 0 && s.loc.hi == 0)
+        self.flag(s.loc, "drops a counted reference here")
+      self.walk(s.a)
+      self.walk(s.b)
+      self.stmts(s.body)
+      self.stmts(s.els)
+
+fn replace_here(s: str): str = s.replace("here", "inside it")
+
+# Err at the first marked function that is not free of counted-reference traffic.
+fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]): Result[bool, TexelError]
+  var why = Map[str, Why].new()
+  var calls = Map[str, array[CallSite]].new()
+  let w = NoGcWalk.new(prog: prog)
+  for f in prog.funcs
+    w.names.set(f.name, true)
+  for f in prog.funcs
+    w.found = false
+    w.first = Why(loc: Loc(), msg: "")
+    w.calls = []
+    w.stmts(f.body)
+    if w.found
+      why.set(f.name, w.first)
+    calls.set(f.name, w.calls)
+  var changed = true
+  while changed
+    changed = false
+    for f in prog.funcs
+      if why.has(f.name)
+        continue
+      for cs in calls.at(f.name)
+        if why.has(cs.callee)
+          why.set(f.name, Why(loc: cs.loc, msg: "calls `#{cs.callee}`, which #{replace_here(why.at(cs.callee).msg)}"))
+          changed = true
+          break
+  for f in prog.funcs
+    var is_marked = marked.has(f.name)
+    for g in marked_generic
+      if f.name.starts_with(g + "__")
+        is_marked = true
+    if is_marked && why.has(f.name)
+      let ww = why.at(f.name)
+      var lo = ww.loc.lo
+      var hi = ww.loc.hi
+      if ww.loc.lo == 0 && ww.loc.hi == 0
+        lo = f.loc.lo
+        hi = f.loc.hi
+      return err(new_err("`#{f.name}` is @nogc but #{ww.msg}", lo, hi, "a @nogc function may read the counted objects it is given, but not copy, create or drop them; use raw pointers or `own` values for what it keeps"))
+  return ok(true)

@@ -9,6 +9,7 @@ import std/os
 import diag
 import ast
 import ir
+import nogc
 import cimport
 
 class VarInfo
@@ -2831,6 +2832,83 @@ class Checker
     self.items.push(Item(node: n, key: key, self_ty: self_ty, tp: self.tp))
     return ok(true)
 
+  # `@export` wrappers: a public C function that calls the texel one (or builds / releases an object).
+  fn add_wrapper(self, prog: IProgram, taken: Map[str, bool], at: Node, cname: str, params: array[Param], ret: Ty, target: str, release: bool, ctor: Ty?): Result[bool, TexelError]
+    let l = Loc(file: prog.file, line: 1)
+    if taken.has(cname)
+      return err(bad(at, "the exported name `#{cname}` is used twice"))
+    taken.set(cname, true)
+    for p in params
+      let why = exportable(p.ty, false)
+      if why.length() > 0
+        return err(bad(at, "`#{cname}`: parameter `#{p.name}` cannot be exported: #{why}"))
+    let why = exportable(ret, true)
+    if why.length() > 0
+      return err(bad(at, "`#{cname}` cannot be exported: its result #{why}"))
+    var args: array[IExpr?] = []
+    for p in params
+      args.push(var_ref(p.name, p.ty, l))
+    var body: array[IStmt] = []
+    if release
+      body.push(stmt(StmtKind.Release, l, a: args[0]))
+    else if ctor != NULL
+      # fields without a default are parameters; the others take their default value
+      let ct = ctor as Ty
+      self.scopes = [Map[str, VarInfo].new()]
+      self.frames = [[]]
+      self.loop_frames = []
+      self.tp = Map[str, Ty].new()
+      let saved = self.outp
+      self.outp = []
+      var vals: array[IExpr?] = []
+      var next = 0
+      var k = 0
+      for f in field_list(ct)
+        let d = self.defaults.at(ct.sname).list[k]
+        if d == NULL
+          vals.push(self.own(args[next] as IExpr))
+          next += 1
+        else
+          vals.push(self.owned_expr(d as Node, f.ty)?)
+        k += 1
+      self.emit(stmt(StmtKind.Return, l, a: IExpr.new(kind: ExprKind.New, ty: ct, args: vals, loc: l, owned: true)))
+      body = self.outp
+      self.outp = saved
+    else
+      let cl = call(target, ret, args, l)
+      if ret.kind == TyKind.Void
+        body.push(stmt(StmtKind.Expr, l, a: cl))
+      else
+        body.push(stmt(StmtKind.Return, l, a: cl))
+    prog.funcs.push(IFunc.new(name: "export:" + cname, cname: cname, params: params, ret: ret, body: body, loc: l))
+    return ok(true)
+
+  # `@export`: public C wrappers around functions, and around classes as opaque handles (`name_new`, `name_<method>`, `name_release`).
+  fn build_exports(self, prog: IProgram, nodes: array[Node]): Result[bool, TexelError]
+    let taken = Map[str, bool].new()
+    for n in nodes
+      if n.kind == NodeKind.Fn
+        let sig = self.funcs.at(n.text)
+        self.add_wrapper(prog, taken, n, n.text, sig.params, sig.ret, n.text, false, NULL)?
+      else
+        let ct = self.structs.at(n.text)
+        let base = snake_case(n.text)
+        var ctor_params: array[Param] = []
+        var k = 0
+        for f in field_list(ct)
+          if self.defaults.at(ct.sname).list[k] == NULL
+            ctor_params.push(Param(name: f.name, ty: f.ty))
+          k += 1
+        self.add_wrapper(prog, taken, n, base + "_new", ctor_params, ct, "", false, ct)?
+        for i in 1..(n.kids.len as int)
+          let m = n.kids[i]
+          if m.kind != NodeKind.Fn || m.text.starts_with("_")
+            continue
+          let sig = self.funcs.at(n.text + "__" + m.text)
+          self.add_wrapper(prog, taken, m, base + "_" + m.text, sig.params, sig.ret, n.text + "__" + m.text, false, NULL)?
+        self.add_wrapper(prog, taken, n, base + "_release", [Param(name: "self", ty: ct)], t_void(), "", true, NULL)?
+    return ok(true)
+
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
@@ -3045,7 +3123,100 @@ fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg", "str_slice", "str_from"]
 
 # Check one parsed program. For now: top-level functions and structs.
+fn snake_case(s: str): str
+  var out = StringBuilder.new()
+  var i = 0
+  while i < s.length()
+    let ch = s[i]
+    if is_upper(ch)
+      if i > 0 && (is_lower(s[i - 1]) || (s[i - 1] >= '0' && s[i - 1] <= '9'))
+        out.add_byte('_')
+      out.add_byte(ch + 32)
+    else
+      out.add_byte(ch)
+    i += 1
+  return out.to_str()
+
+# "" when `t` can cross the C ABI as it is, else why not.
+fn exportable(t: Ty, is_ret: bool): str
+  let k = t.kind
+  if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || k == TyKind.Class
+    return ""
+  if k == TyKind.Void
+    return is_ret ? "" : "void is only a return type"
+  if k == TyKind.Enum
+    return is_plain_enum(t) ? "" : "an enum with values cannot cross the C ABI yet"
+  if k == TyKind.Ptr
+    return (t.elem as Ty).kind == TyKind.Void ? "" : exportable(t.elem as Ty, false)
+  if k == TyKind.Str
+    return "str is not a C type yet; pass a `c.char*` (or bytes and a length)"
+  if k == TyKind.Array
+    return "arrays are not C types; pass a pointer and a length"
+  if k == TyKind.Struct
+    return t.cname.length() > 0 ? "" : "a struct passed by value cannot cross the C ABI yet; pass a pointer"
+  return "this type cannot cross the C ABI"
+
+# Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
+# The tree comes back without the `Annotated` wrappers.
+fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nogc_generic: array[str]): Result[bool, TexelError]
+  var decls: array[Node] = []
+  for n in tree.kids
+    if n.kind != NodeKind.Annotated
+      decls.push(n)
+      continue
+    let d = n.kids[(n.kids.len as int) - 1]
+    if d.kind != NodeKind.Fn && d.kind != NodeKind.Class
+      return err(unsupported(n, "attributes on this declaration"))
+    var i = 0
+    while i < (n.kids.len as int) - 1
+      let a = n.kids[i]
+      if a.text == "export"
+        if d.tparams.len > 0
+          return err(bad(a, "a generic declaration cannot be exported", "export a version for one type"))
+        exported.push(d)
+      else if a.text == "cabi"
+        i += 0
+      else if a.text == "nogc"
+        if d.kind != NodeKind.Fn
+          return err(bad(a, "@nogc applies to a function or a method"))
+        if d.tparams.len > 0
+          nogc_generic.push(d.text)
+        else
+          nogc_fns.set(d.text, true)
+      else
+        return err(unsupported(a, "the attribute @" + a.text))
+      i += 1
+    decls.push(d)
+  # attributes on methods: `@nogc` before a `fn` inside a class
+  for d in decls
+    if d.kind != NodeKind.Class && d.kind != NodeKind.Struct
+      continue
+    var j = 1
+    while j < (d.kids.len as int)
+      let m = d.kids[j]
+      if m.kind == NodeKind.Annotated
+        let fn_node = m.kids[(m.kids.len as int) - 1]
+        if fn_node.kind != NodeKind.Fn
+          return err(unsupported(m, "attributes on this member"))
+        var ai = 0
+        while ai < (m.kids.len as int) - 1
+          let a = m.kids[ai]
+          if a.text != "nogc"
+            return err(bad(a, "only @nogc can be written on a method", "@export goes on the whole class"))
+          if d.tparams.len > 0
+            return err(unsupported(a, "@nogc in a generic class"))
+          nogc_fns.set(d.text + "__" + fn_node.text, true)
+          ai += 1
+        d.kids[j] = fn_node
+      j += 1
+  tree.kids = decls
+  return ok(true)
+
 fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = []): Result[IProgram, TexelError]
+  let exported: array[Node] = []
+  let nogc_fns = Map[str, bool].new()
+  let nogc_generic: array[str] = []
+  unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
   let c = new_checker(sm, file)
   c.include_dirs = include_dirs
   c.cflags = cflags
@@ -3197,4 +3368,6 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   prog.structs = c.out_structs
   for f in c.lambdas
     prog.funcs.push(f)
+  check_nogc(prog, nogc_fns, nogc_generic)?
+  c.build_exports(prog, exported)?
   return ok(prog)
