@@ -80,6 +80,7 @@ type
     selfTy: Ty                     ## the struct or class whose method is being lowered (nil in a plain function)
     tmpN: int
     loops: int
+    paramScope: int                ## index of the scope that holds the current function's parameters
 
 proc bad(n: Node, msg: string, hint = "") {.noreturn.} =
   raise newErr(msg, n.lo, n.hi, hint)
@@ -287,6 +288,9 @@ proc reserved(n: Node, name: string) =
 
 proc declare(c: Ctx, n: Node, name: string, ty: Ty, mut: bool) =
   reserved(n, name)
+  if c.scopes.len - 1 == c.paramScope + 1 and name in c.scopes[c.paramScope] and c.paramScope > 0:
+    # the body's top level and the parameters are one block in C, so the same name twice would not compile
+    bad(n, "`" & name & "` is already declared in this scope", "a local cannot reuse the name of a parameter; pick another name")
   if name in c.scopes[^1]:
     if name in c.replSeeded: c.replSeeded.excl name
     else: bad(n, "`" & name & "` is already declared in this scope")
@@ -2894,6 +2898,7 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
   c.frames = @[]
   c.loopFrames = @[]
   pushScope(c)
+  c.paramScope = c.scopes.high
   c.unsafeDepth = 0
   for i, (pn, pt) in sig.params:
     if i == 0 and sig.isMethod:

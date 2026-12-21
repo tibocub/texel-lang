@@ -95,3 +95,12 @@ Texel limits met while writing it: `Map[str, array[T]]` is not accepted as a typ
 printing an array (the generated `tx_wr_*` helper functions come last in the program, as in check.nim). Not yet: spread
 in literals (needs the prelude's `extend`), array arithmetic and `==` (needs `zip_with`, `map`, `array_eq`), `.ptr`.
 `arrays_checker` exercises them: 40 programs equal, 0 differ.
+
+### Checker, layer 5 (done): classes
+Class declarations (fields, defaults, `T?` nullable types), `Class.new(...)`, `NULL`, conditions on nullable classes,
+`==`/`!=` on classes (a `T` meeting a `T?` is widened), ternary joining `T` and `T?`, `x as T` / `x as T?`, method calls
+(null-checked receiver, held for the call), `drop`. 52 programs equal, 0 differ. Not yet: inheritance, interfaces,
+`super`, `is`, downcasts, `weak[T]`, `own[T]`, generics.
+Bugs found by the port and fixed in both checkers: `cond` now evaluates a value that depends on counted temporaries into a
+temporary (the texel version had lost this step); a local that reuses a parameter's name (`var a = a + 1`) produced C that
+did not compile, it is now the error "is already declared in this scope" (test `error_shadow_param`).

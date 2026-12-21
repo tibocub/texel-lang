@@ -1,0 +1,7 @@
+# expect-error: is already declared in this scope
+fn f(a: int): int
+  var a = a + 1
+  return a
+
+fn main()
+  print(f(1))

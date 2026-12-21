@@ -1,0 +1,48 @@
+# expect: 3 [3, 2, 1] 6
+# expect: yes no 2 true
+# expect: gone
+# expect: drop 3
+# expect: drop 2
+# expect: drop 1
+# Classes: shared objects with counted references, nullable links, NULL tests, methods, drop, ternary joining T and T?.
+class Node
+  v: int
+  next: Node? = NULL
+
+  fn sum(self): int
+    var t = self.v
+    var cur = self.next
+    while cur
+      t += (cur as Node).v
+      cur = (cur as Node).next
+    return t
+
+  fn drop(self)
+    print("drop #{self.v}")
+
+fn push_front(head: Node?, v: int): Node
+  return Node.new(v: v, next: head)
+
+fn to_array(head: Node?): array[int]
+  var out: array[int] = []
+  var cur = head
+  while cur != NULL
+    out.push((cur as Node).v)
+    cur = (cur as Node).next
+  return out
+
+fn pick(a: Node, b: Node?, first: bool): Node?
+  return first ? a : b
+
+fn main()
+  var head: Node? = NULL
+  for i in 1..4
+    head = push_front(head, i)
+  let h = head as Node
+  print("#{h.v} #{to_array(head)} #{h.sum()}")
+  let none: Node? = NULL
+  let a = pick(h, none, true)
+  let b = pick(h, none, false)
+  print("#{a != NULL ? "yes" : "no"} #{b != NULL ? "yes" : "no"} #{(a as Node).next != NULL ? 2 : 0} #{a == head}")
+  head = NULL
+  print("gone")
