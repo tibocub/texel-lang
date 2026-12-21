@@ -85,12 +85,17 @@ C calls in the interpreter (`compiler/ffi.nim` binds libffi and `dlopen`; `inter
   comes from the pointer's type (`Ty.origin` remembers it through a conversion to `void*`). Consequences: a pointer
   to a plain variable or field lends only that one value; C must not keep such a pointer after the call returns.
 - Pointers that come from C stay raw addresses: they can be passed back, compared with `NULL`, and read or written one element
-  at a time (`p[i]`, `*p`). Writing a *field* through a raw struct pointer is refused (a clear error), not lost.
+  at a time (`p[i]`, `*p`, `p[i].field = v`), so a struct in C memory can be changed field by field.
 - `fnptr` / lambdas passed to C become libffi closures that call into the interpreter (a texel abort inside one unwinds through
   C's frames, which works but is not clean C).
 - `c"..."` and `s.c_str()` are NUL-terminated copies kept for the whole run. C variables (`stdout`) are read from their symbol.
 - Struct arguments and results, variadic calls (`printf`) and 8..64-bit integers, floats, bools and plain enums are handled.
-- Still unsupported: reinterpreting interpreter memory as another type (`Arena`, casting `uint8_t*` to `T*`).
+- **`alloc` is real C memory** (`calloc`, zeroed), so a block can be cast to another pointer type (`bytes as uint32_t*`), handed
+  to C, kept by C, and used by `Arena`. The interpreter keeps a table of its blocks with a 16-byte guard after each, and checks
+  every access to one: **use after free**, **out of bounds** and **double free** abort with the same exit status 101 the
+  compiled program gets from the sanitizers (the C build leaves these to ASan/valgrind). `TX_LEAKCHECK` also counts
+  blocks that were never freed. Tests for the checks are `interp-only` (`tests/programs/abort_raw_*.texel`).
+- Still unsupported: casting a pointer into *interpreter* memory (a local, a field, an array element) to another type.
 
 Other differences: it allows 5000 nested calls and then reports "stack overflow" (compiled code simply crashes
 at some larger depth), and the leak check counts objects, arrays and closures but not strings (compiled code counts strings too).

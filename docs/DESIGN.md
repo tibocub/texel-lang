@@ -547,8 +547,25 @@ be the answer for hot paths that today need raw pointers. Not started.
   Not for `own[T]` itself or in generic functions (yet).
 - An `own[T]` can be passed where a `var T` is wanted (the block is changed in place, the owner keeps it) and where
   a plain `T` is wanted (the callee gets a copy of the value). So a function that only reads takes the struct;
-  one that changes it takes `var`. There is no read-only no-copy reference: a plain struct parameter is copied.
-  A `ref T` mode would add that; not needed until copies of big structs show up in profiles.
+  one that changes it takes `var`.
+- **`ref p: T` (implemented):** a read-only borrow with no copy. The caller passes any value of type `T` (a place is lent
+  as it is, a temporary is held until the end of the scope, an `own[T]` is lent without being given away); the
+  callee gets its address (C: `const T *p`, `&` and `*` written for you). Inside, `p` and its fields cannot be
+  assigned, a `var` method cannot be called on it and it cannot be passed on as `var`; passing it to another `ref`
+  parameter is fine, reading it as a value (`let q = p`) copies. It protects the *variable and the struct fields*, not
+  what a class reference or an array points to (those are shared, as with `let`). A `ref` cannot be returned, stored or
+  captured by a closure, so it cannot outlive the call: no lifetimes needed. `ref` is a word only in parameter
+  position. Not in generic functions or closures (like `var`). The caller must not change the lent value through
+  another route during the call (C has the same rule for `const T *`; not checked).
+
+## Interface inheritance (implemented)
+
+- `interface Shape < Named, Greeter` extends interfaces (only interfaces). A class implementing `Shape` must provide
+  every method of `Shape`, `Named` and `Greeter`; a `Shape` value has all of their methods and converts to `Named`
+  or `Greeter` where one is wanted. `is`/`as` work across them. A method name may come from only one place: repeating
+  a parent's method, or taking the same name from two parents, is an error (no diamond rules to learn).
+- Dispatch is the same `if` chain over classes as before; through `Shape`, a parent's method uses the parent's dispatcher.
+- Not done: default method bodies, generic interfaces, `weak[Interface]`.
 
 ## Build scripts (implemented, first version)
 

@@ -1,0 +1,9 @@
+# expect-error: does not implement Named.name
+interface Named
+  fn name(self): str
+interface Shape < Named
+  fn sides(self): int
+class Sq < Shape
+  fn sides(self): int = 4
+fn main()
+  print("x")

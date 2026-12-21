@@ -1,0 +1,7 @@
+# expect-error: is a class: an interface can only extend interfaces
+class B
+  x: int = 0
+interface I < B
+  fn f(self): int
+fn main()
+  print("x")

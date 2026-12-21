@@ -85,6 +85,7 @@ type
     nfGrouped      ## written inside parentheses (matters for the operator-mix check)
     nfWide         ## char literal written U'x'
     nfVar          ## parameter written `var name` (a mutable reference, used for `var self`)
+    nfRef          ## parameter written `ref name`: a read-only reference, no copy
 
   Node* = ref object
     kind*: NodeKind

@@ -25,7 +25,8 @@ type
     ret: Ty
     isMethod: bool
     mutSelf: bool
-    refs: seq[bool]               ## per parameter: `var p: T`, passed as a pointer to the caller's variable
+    refs: seq[bool]               ## per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
+    ro: seq[bool]                 ## per parameter: it is a `ref` (the callee may only read it)
   Item = tuple[node: Node, key: string, selfTy: Ty, tp: Table[string, Ty]]
   ReplInfo* = ref object
     ## The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables
@@ -1173,7 +1174,7 @@ proc printCall(c: Ctx, n: Node): IExpr =
   voidExpr()
 
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
-               fromArg: int, refs: seq[bool] = @[]): seq[IExpr] =
+               fromArg: int, refs: seq[bool] = @[], ro: seq[bool] = @[]): seq[IExpr] =
   ## Lower and type-check call arguments n.kids[fromArg..] against params[first..].
   let want = params.len - first
   let got = n.kids.len - fromArg
@@ -1183,6 +1184,22 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     let an = n.kids[fromArg + i]
     if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
     let pt = params[first + i].ty
+    if first + i < refs.len and refs[first + i] and first + i < ro.len and ro[first + i]:
+      # `ref` parameter: any value of the type; a place is lent as it is, anything else is held in a temporary
+      var v = expr(c, an, pt.elem)
+      if v.ty.kind == tyOwn and not (v.ty == pt.elem): v = deref(v, v.loc)
+      if not (v.ty == pt.elem):
+        let co = coerce(v, pt.elem)
+        if co.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt.elem, v.ty)
+        v = co
+      if not isLvalue(v):
+        let t = newTmpName(c)
+        emit(c, stmt(isVar, v.loc, name = t, ty = v.ty, a = own(c, v)))
+        track(c, t, v.ty)
+        c.scopes[^1][t] = VarInfo(ty: v.ty, mut: false)
+        v = varRef(t, v.ty, v.loc)
+      result.add addrOf(v, v.loc)
+      continue
     if first + i < refs.len and refs[first + i]:
       # `var` parameter: the argument must be a place the callee may change; it is passed by address
       var place = expr(c, an, pt.elem)
@@ -1379,6 +1396,9 @@ proc findMethod(c: Ctx, t: Ty, name: string): string =
     let key = cur.sname & "__" & name
     if key in c.funcs: return key
     cur = cur.super
+  if plainClass(t).iface:               # an interface also has the methods of the interfaces it extends
+    for p in ifaceClosure(t):
+      if p.sname & "__" & name in c.funcs: return p.sname & "__" & name
   ""
 
 proc ufcs(c: Ctx, n: Node, obj: IExpr): IExpr =
@@ -1405,7 +1425,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     let sig = c.funcs[key]
     let me = expr(c, newNode(nkName, objNode.lo, objNode.hi, "self"))
     var args = @[IExpr(kind: ieCast, ty: c.selfTy.super, args: @[me], loc: l)]
-    args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs)
+    args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro)
     sequenced(c, args)
     result = call(key, sig.ret, args, l)
     result.owned = needsRc(sig.ret)
@@ -1472,11 +1492,13 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     checkMutable(c, obj, objNode)
     args.add addrOf(obj, l)
   else: args.add obj
-  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs)
+  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro)
   sequenced(c, args)
   result = call(key, sig.ret, args, l)
   if obj.ty.kind == tyClass:
-    result.vcls = obj.ty.sname      # a subclass may override it: the backend decides
+    # a subclass may override it: the backend decides. Through an interface that extends another, the method
+    # may belong to the parent, whose dispatcher it is.
+    result.vcls = if isIface(obj.ty): key[0 ..< key.len - callee.text.len - 2] else: obj.ty.sname
     result.vname = callee.text
   result.owned = needsRc(sig.ret)
 
@@ -1785,7 +1807,7 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   if callee.text notin c.funcs:
     bad(callee, "unknown function `" & callee.text & "`")
   let sig = c.funcs[callee.text]
-  var args = checkArgs(c, n, callee.text, sig.params, 0, 1, sig.refs)
+  var args = checkArgs(c, n, callee.text, sig.params, 0, 1, sig.refs, sig.ro)
   sequenced(c, args)
   result = call(callee.text, sig.ret, args, l)
   result.owned = needsRc(sig.ret)
@@ -2153,6 +2175,9 @@ proc fnRefClosure(c: Ctx, n: Node, name: string, want: Ty): IExpr =
 proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let l = locOf(c, n)
   let params = n.kids[0].kids
+  for p in params:
+    if nfVar in p.flags or nfRef in p.flags:
+      unsupported(p, "`" & (if nfVar in p.flags: "var" else: "ref") & "` parameters in a closure")
   var want: Ty = nil
   # where a C function pointer is expected, a lambda that uses nothing from outside is one
   let asPtr = hint != nil and hint.kind == tyFn
@@ -2587,7 +2612,18 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
     if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
     if p.kids[1].kind != nkEmpty: unsupported(p, "default parameter values")
     let pty = typeOf(c, p.kids[0])
-    if nfVar in p.flags:
+    if nfRef in p.flags:
+      # `ref p: T`: the caller's value, lent read-only without a copy (C: `const T *p`, with `&` and `*` written for you)
+      if n.tparams.len > 0: unsupported(p, "`ref` parameters in a generic function")
+      if pty.kind == tyVoid or movesOnly(pty):
+        bad(p.kids[0], "a `ref` parameter cannot be " & pty.name,
+            (if movesOnly(pty): "an `own[T]` can be passed to a plain `T` or `ref T` parameter without giving it away" else: ""))
+      sig.refs.setLen(sig.params.len)
+      sig.refs.add true
+      sig.ro.setLen(sig.params.len)
+      sig.ro.add true
+      sig.params.add (p.text, ptrTo(pty))
+    elif nfVar in p.flags:
       # `var p: T`: the caller's variable itself, passed as a pointer; assignments to p change it
       if n.tparams.len > 0: unsupported(p, "`var` parameters in a generic function")
       if pty.kind == tyVoid or movesOnly(pty):
@@ -2642,7 +2678,7 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
     if st.variants.len == 0: bad(n, "enum " & n.text & " needs at least one variant")
     return
   var defaults: seq[Node]
-  if n.kind == nkClass and n.kids[0].kind != nkEmpty:
+  if n.kind in {nkClass, nkInterface} and n.kids[0].kind != nkEmpty:
     let bases = (if n.kids[0].kind == nkTuple: n.kids[0].kids else: @[n.kids[0]])
     for b in bases:
       let sn = b.text
@@ -2652,6 +2688,8 @@ proc fillType(c: Ctx, n: Node, st: Ty) =
       if sn in c.visiting or sn == n.text:
         bad(b, "`" & n.text & "` inherits from itself", "an inheritance chain must end at a class with no base")
       ensureResolved(c, sn)
+      if n.kind == nkInterface and not c.structs[sn].iface:
+        bad(b, "`" & sn & "` is a class: an interface can only extend interfaces", "a class lists its base class and interfaces; an interface lists interfaces")
       if c.structs[sn].iface:
         for i in st.ifaces:
           if i.sname == sn: bad(b, "`" & sn & "` is listed twice")
@@ -2728,7 +2766,7 @@ proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): I
     if i == 0 and sig.isMethod:
       c.scopes[^1][pn] = VarInfo(ty: selfTy, mut: sig.mutSelf, byRef: sig.mutSelf)
     elif i < sig.refs.len and sig.refs[i]:
-      c.scopes[^1][pn] = VarInfo(ty: pt.elem, mut: true, byRef: true)
+      c.scopes[^1][pn] = VarInfo(ty: pt.elem, mut: not (i < sig.ro.len and sig.ro[i]), byRef: true)
     else:
       c.scopes[^1][pn] = VarInfo(ty: pt, mut: false)
       if movesOnly(pt): track(c, pn, pt)        # the callee owns it and frees it at the end
@@ -2905,7 +2943,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       reserved(n, n.text)
       if n.text in typeNames or n.text in c.structNodes or n.text in c.generics:
         bad(n, "the type name `" & n.text & "` is already taken")
-      if n.kind in {nkStruct, nkInterface} and n.kids[0].kind != nkEmpty:
+      if n.kind == nkStruct and n.kids[0].kind != nkEmpty:
         bad(n.kids[0], "only a class can inherit", "write `class " & n.text & " < Base` to use a class")
       if n.kind == nkInterface and n.tparams.len > 0: unsupported(n, "generic interfaces")
       if n.kind == nkClass and n.tparams.len > 0 and n.kids[0].kind != nkEmpty:
@@ -2970,16 +3008,22 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       if not same:
         bad(m, "`" & m.text & "` overrides " & up.replace("__", ".") & " with a different signature",
             "an override must take the same parameter types and return the same type; rename it if it is a different method")
+  # an interface that extends others: every method name must come from one place
+  for n in tree.kids:
+    if n.kind != nkInterface: continue
+    var owner: Table[string, string]
+    for m in n.kids[1 .. ^1]: owner[m.text] = n.text
+    for p in ifaceClosure(c.structs[n.text]):
+      for mNode in c.structNodes[p.sname].kids[1 .. ^1]:
+        if mNode.text in owner:
+          bad(n, "`" & mNode.text & "` is in both " & owner[mNode.text] & " and " & p.sname,
+              "an interface that extends others cannot repeat a method or take the same name from two parents")
+        owner[mNode.text] = p.sname
   # a class must provide every method of the interfaces it lists (or inherits the listing of)
   for n in tree.kids:
     if n.kind != nkClass or n.tparams.len > 0: continue
     let ct = c.structs[n.text]
-    var ifs: seq[Ty]
-    var cur = ct
-    while not cur.isNil:
-      for i in cur.ifaces: ifs.add i
-      cur = cur.super
-    for ifc in ifs:
+    for ifc in ifaceClosure(ct):
       for mNode in c.structNodes[ifc.sname].kids[1 .. ^1]:
         let m = mNode.text
         let want = c.funcs[ifc.sname & "__" & m]

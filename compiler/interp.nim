@@ -517,6 +517,7 @@ proc alignOf(t: Ty): int =
 proc eval(f: Frame, e: IExpr): Val
 proc place(f: Frame, e: IExpr): tuple[c: Cells, i: int]
 proc rawPlace(a: uint, t: Ty, l: Loc): tuple[c: Cells, i: int]
+proc fieldOff(t: Ty, idx: int): int
 proc execBody(f: Frame, body: seq[IStmt]): Flow
 proc dbgStep(f: Frame, s: IStmt)
 
@@ -547,7 +548,9 @@ proc place(f: Frame, e: IExpr): tuple[c: Cells, i: int] =
       (o.cells, fieldIndex(b.ty, e.sval))
     elif b.kind in {ieVar, ieField, ieDeref, ieIndex, ieArrAt, ieEnvField}:
       let pl = place(f, b)
-      (pl.c.d[pl.i].g, structIndex(b.ty, e.sval))
+      if pl.c.rawTy != nil:              # a field of a struct in C memory: its own place there, written through
+        rawPlace(pl.c.rawAddr + uint(fieldOff(b.ty, structIndex(b.ty, e.sval))), e.ty, e.loc)
+      else: (pl.c.d[pl.i].g, structIndex(b.ty, e.sval))
     else:
       (eval(f, b).g, structIndex(b.ty, e.sval))
   of ieDeref:
@@ -624,7 +627,7 @@ proc castVal(f: Frame, e: IExpr): Val =
     else: v
   of tyBool: vi(if v.k == vkInt: (if v.i != 0: 1 else: 0) else: 1)
   of tyPtr:
-    if src.kind == tyPtr and src.elem.kind != dst.elem.kind and src.elem.kind != tyVoid and dst.elem.kind != tyVoid:
+    if v.p != nil and src.kind == tyPtr and src.elem.kind != dst.elem.kind and src.elem.kind != tyVoid and dst.elem.kind != tyVoid:
       unsupported("reinterpreting memory as another type", e.loc)
     v
   else: v
@@ -743,9 +746,67 @@ proc markRo(v: Val) =
     v.g.ro = true
     for x in v.g.d: markRo(x)
 
+# Memory from `alloc` is real C memory (calloc), so pointers into it can be cast to other types, handed to C, and kept by it.
+# The interpreter remembers each block, with a guard area after it, so a bad access aborts like the compiled program does under
+# the sanitizers instead of corrupting the interpreter.
+type Block = object
+  base: uint
+  size: int
+  freed: bool
+const guard = 16
+var blocks: seq[Block]            ## sorted by base; freed blocks stay (as tombstones) to catch use after free
+var liveBlocks = 0
+
+proc c_calloc(n, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
+proc c_free(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+
+proc blockAt(a: uint): int =
+  ## index of the last block whose base is <= a, or -1
+  var lo = 0
+  var hi = blocks.high
+  result = -1
+  while lo <= hi:
+    let mid = (lo + hi) div 2
+    if blocks[mid].base <= a:
+      result = mid
+      lo = mid + 1
+    else: hi = mid - 1
+
+proc checkAccess(a: uint, len: int, l: Loc) =
+  let i = blockAt(a)
+  if i < 0: return                   # not ours (memory from C): unchecked
+  let b = blocks[i]
+  if a >= b.base + uint(b.size) + guard: return
+  if b.freed: panic("invalid memory access (use after free)", l)
+  if a + uint(len) > b.base + uint(b.size): panic("invalid memory access (out of bounds)", l)
+
+proc allocBlock(bytes: int): uint =
+  let m = c_calloc(csize_t(bytes + guard), 1)
+  if m == nil: raise newException(TxPanic, "out of memory")
+  let a = cast[uint](m)
+  var i = blockAt(a)
+  if i >= 0 and blocks[i].base == a: blocks[i] = Block(base: a, size: bytes)      # reuses a freed block's address
+  else:
+    blocks.insert(Block(base: a, size: bytes), i + 1)
+  inc liveBlocks
+  a
+
+proc freeBlock(a: uint, l: Loc) =
+  if a == 0: return
+  let i = blockAt(a)
+  if i >= 0 and blocks[i].base == a:
+    if blocks[i].freed: panic("invalid free (double free)", l)
+    blocks[i].freed = true
+    dec liveBlocks
+    c_free(cast[pointer](a))
+  elif i >= 0 and a < blocks[i].base + uint(blocks[i].size) + guard and not blocks[i].freed:
+    panic("invalid free (the pointer is not the start of the block)", l)
+  else: c_free(cast[pointer](a))      # memory from C: its own allocator
+
 proc rawPlace(a: uint, t: Ty, l: Loc): tuple[c: Cells, i: int] =
   ## An element of C memory as a one-cell place: reading it reads C, storing writes through (see `store`).
   if a == 0: panic("invalid memory access (NULL pointer)", l)
+  checkAccess(a, max(sizeOf(t), 1), l)
   let v = readRaw(cast[pointer](a), t)
   markRo(v)
   (Cells(d: @[v], rawAddr: a, rawTy: t), 0)
@@ -992,11 +1053,14 @@ proc evalBuiltin(f: Frame, e: IExpr): Val =
     a.a.cells.d.pop()
   of bAlloc:
     let n = cast[uint64](eval(f, e.args[0]).i)
-    if n > 1'u64 shl 31: panic("out of memory", e.loc)
-    let c = Cells(homog: true)
-    for _ in 0 ..< max(int(n), 1): c.d.add zeroOf(e.tyArg)
-    Val(k: vkPtr, p: c, off: 0)
-  of bFree: discard eval(f, e.args[0]); vi(0)
+    let sz = uint64(max(sizeOf(e.tyArg), 1))
+    if n > 1'u64 shl 31 or (n != 0 and sz > (1'u64 shl 40) div n): panic("out of memory", e.loc)
+    rawPtr(allocBlock(int(n * sz)))
+  of bFree:
+    let p = eval(f, e.args[0])
+    if p.p != nil: panic("invalid free (not memory from alloc)", e.loc)
+    freeBlock(p.raw, e.loc)
+    vi(0)
 
 proc eval(f: Frame, e: IExpr): Val =
   case e.kind
@@ -1405,6 +1469,7 @@ proc runRepl*(rf: ReplFrame, prog: IProgram, dbg: Debugger = nil): bool =
 proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = false, dbg: Debugger = nil): tuple[code: int, output: string] =
   ## Run `main`. Output goes to stdout (or into `output` when `capture`); aborts print the same
   ## `texel: message at file:line` as the compiled program and give exit status 101.
+  let startBlocks = liveBlocks
   let outer = S                    # a macro run while a program is being debugged must not replace its session
   S = newSession(prog, args)
   S.capture = capture
@@ -1417,6 +1482,10 @@ proc runMain*(prog: IProgram, args: seq[string], leakcheck = false, capture = fa
     if leakcheck and S.live != 0:
       flushOut()
       stderr.writeLine "texel: leak: " & $S.live & " object(s) never released"
+      code = 102
+    elif leakcheck and liveBlocks != startBlocks:
+      flushOut()
+      stderr.writeLine "texel: leak: " & $(liveBlocks - startBlocks) & " block(s) from alloc never freed"
       code = 102
   except TxQuit:
     flushOut()

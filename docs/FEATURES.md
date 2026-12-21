@@ -16,6 +16,8 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 | `class` | shared object, freed when its last reference goes | a heap struct with a reference count in its header |
 | `T?` | a class reference that may be `NULL` (`T` never is) | a pointer plus a null check at use |
 | `class B < A` | single inheritance with overriding; calls through the base type pick the version of the real class | `struct s_B { s_A tx_base; ... }`; a call becomes an `if` chain over the object's type when something overrides it |
+| `interface J < I` | an interface extending others: a class implementing `J` provides the methods of `J` and `I`; a `J` value has them all and converts to `I` | the same function-pointer table idea, with the parent's methods in it |
+| `ref p: T` | a parameter that is lent read-only, with no copy (`ref` only before a parameter name) | `const T *p`, with the `&` and `*` written for you |
 | `interface I` | a list of method signatures; a class lists it after `<` (`class C < Base, I`) and must have every method; a value of type `I` calls the class's own version | a function-pointer table, here an `if` chain over the object's type (the program is closed, so every class is known) |
 | `x is T` | is the object a `T` (or something derived from / conforming to `T`)? false for `NULL` | compare the object's type tag |
 | `x as T`, `x as T?` | downcast: `T` aborts if the object is not a `T`; `T?` gives `NULL` instead | a checked cast |

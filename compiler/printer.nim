@@ -50,6 +50,7 @@ proc pParams(w: var W, n: Node) =
   for i, p in n.kids:
     if i > 0: w.put ", "
     if nfVar in p.flags: w.put "var "
+    if nfRef in p.flags: w.put "ref "
     w.put p.text
     if p.kids[0].kind != nkEmpty:
       w.put ": "

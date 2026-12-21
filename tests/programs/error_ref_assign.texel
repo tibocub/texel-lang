@@ -1,0 +1,7 @@
+# expect-error: cannot assign to
+struct P
+  x: int = 0
+fn f(ref p: P)
+  p.x = 1
+fn main()
+  f(P())

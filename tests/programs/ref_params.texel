@@ -1,0 +1,51 @@
+# expect: 21 3
+# expect: 12
+# expect: 9
+# expect: 21
+# expect: 7 8
+# expect: 100
+# expect: ok
+# `ref p: T` lends a value to a function read-only and without a copy (the callee gets its address).
+struct Big
+  a: int = 1
+  b: int = 2
+  c: int = 3
+  names: array[str] = []
+
+fn sum(ref b: Big): int
+  b.a + b.b + b.c * 6          # reads fields; `b` itself cannot be assigned
+
+fn count(ref xs: array[int]): int
+  var t = 0
+  for x in xs
+    t += x
+  t
+
+fn twice(ref n: int): int = n * 2
+
+fn pass_on(ref b: Big): int = sum(b)           # a ref goes on as a ref
+
+fn copy_out(ref b: Big): Big
+  let mine = b                                 # reading it as a value copies
+  mine
+
+class Holder
+  big: Big = Big()
+  fn total(self, ref extra: int): int = self.big.a + extra
+
+fn main()
+  let b = Big()
+  print("#{sum(b)} #{b.c}")
+  print("#{twice(6)}")                           # a temporary is lent
+  print("#{count([2, 3, 4])}")
+  print("#{pass_on(Big(a: 4, b: 5, c: 2)) }")
+  var c = copy_out(b)
+  c.a = 7
+  c.b = 8
+  print("#{c.a} #{c.b}")
+  let h = Holder.new()
+  print("#{h.total(99)}")
+  let o = box(Big())                              # an own[T] is lent without giving it away
+  let r = sum(o)
+  if r == 21 && b.a == 1
+    print("ok")

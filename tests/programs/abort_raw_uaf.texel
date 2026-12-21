@@ -1,0 +1,10 @@
+# interp-only: yes
+# expect-exit: 101
+# expect-stderr: use after free
+# The interpreter checks raw accesses itself; the compiled program relies on the sanitizers (and gcc warns at build time).
+fn main()
+  unsafe
+    let p = alloc(int32_t, 4)
+    p[0] = 1
+    free(p)
+    print("#{p[0]}")

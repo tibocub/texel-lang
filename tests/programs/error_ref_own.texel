@@ -1,0 +1,7 @@
+# expect-error: a `ref` parameter cannot be
+struct S
+  x: int = 0
+fn f(ref p: own[S])
+  print("x")
+fn main()
+  print("x")

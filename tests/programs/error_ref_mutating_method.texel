@@ -1,0 +1,9 @@
+# expect-error: cannot assign to `p`
+struct P
+  x: int = 0
+  fn bump(var self)
+    self.x += 1
+fn f(ref p: P)
+  p.bump()
+fn main()
+  f(P())

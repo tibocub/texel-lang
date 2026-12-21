@@ -3,6 +3,7 @@
 ##   # expect: LINE          one line of stdout, in order (all of them, nothing more)
 ##   # expect-exit: N        exit status (default 0)
 ##   # expect-stderr: TEXT   stderr must contain TEXT
+##   # interp-only: yes     run on the interpreter only (it checks something the C build leaves to the sanitizers)
 ##   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
 ## Usage: programs [--quick] FILE...
 import std/[os, osproc, strutils, sequtils]
@@ -47,6 +48,7 @@ proc run(cmd: string): tuple[so, se: string, code: int] =
 for path in files:
   var expectOut: seq[string]
   var expectExit = 0
+  var interpOnly = false
   var expectErr, expectCompileErr: seq[string]
   var extraFlags: seq[string]
   for line in lines(path):
@@ -58,6 +60,7 @@ for path in files:
       expectOut.add v
     elif t.startsWith("expect-exit:"): expectExit = parseInt(t[12 .. ^1].strip())
     elif t.startsWith("expect-stderr:"): expectErr.add t[14 .. ^1].strip()
+    elif t.startsWith("interp-only:"): interpOnly = true
     elif t.startsWith("flags:"): extraFlags = t[6 .. ^1].strip().splitWhitespace()
     elif t.startsWith("expect-error:"): expectCompileErr.add t[13 .. ^1].strip()
   let shownName = path.splitFile.name
@@ -74,11 +77,11 @@ for path in files:
       echo "FAIL ", shownName, ": ", bad
     continue
   for cfg in configs:
+    if interpOnly and cfg.cc != "interp": continue
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
-    if cfg.cc == "interp" and src.contains("std/arena"): continue
     inc checks
     var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)

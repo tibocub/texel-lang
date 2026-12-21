@@ -1,0 +1,9 @@
+# expect-error: is in both
+interface A
+  fn f(self): int
+interface B
+  fn f(self): int
+interface C < A, B
+  fn g(self): int
+fn main()
+  print("x")

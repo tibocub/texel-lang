@@ -1,0 +1,9 @@
+# expect-error: cannot assign to
+struct P
+  x: int = 0
+fn g(var p: P)
+  p.x = 2
+fn f(ref p: P)
+  g(p)
+fn main()
+  f(P())

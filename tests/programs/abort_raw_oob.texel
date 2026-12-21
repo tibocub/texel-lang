@@ -1,0 +1,8 @@
+# interp-only: yes
+# expect-exit: 101
+# expect-stderr: out of bounds
+fn main()
+  unsafe
+    let p = alloc(int32_t, 4)
+    p[4] = 1
+    free(p)

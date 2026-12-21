@@ -298,6 +298,26 @@ proc fieldList*(t: Ty): seq[Field] =
 
 proc isIface*(t: Ty): bool = t.kind == tyClass and plainClass(t).iface
 
+proc ifaceOf*(i, want: Ty): bool =
+  ## Is interface `i` the interface `want`, or does it extend it (`interface J < I`), at any depth?
+  if i.sname == want.sname: return true
+  for p in i.ifaces:
+    if ifaceOf(p, want): return true
+  false
+
+proc ifaceClosure*(t: Ty): seq[Ty] =
+  ## Every interface a class (through its base classes) or an interface lists, parents of parents included, each once.
+  var cur = plainClass(t)
+  proc add(i: Ty, acc: var seq[Ty]) =
+    for have in acc:
+      if have.sname == i.sname: return
+    acc.add i
+    for p in i.ifaces: add(p, acc)
+  while not cur.isNil:
+    for i in cur.ifaces: add(i, result)
+    if cur.iface: break
+    cur = cur.super
+
 proc isSubclass*(a, b: Ty): bool =
   ## Is class `a` the same class as `b`, derived from it, or (when `b` is an interface) conforming
   ## to it, directly or through a base class? Nullability is ignored.
@@ -307,7 +327,7 @@ proc isSubclass*(a, b: Ty): bool =
     if cur.sname == want.sname: return true
     if want.iface:
       for i in cur.ifaces:
-        if i.sname == want.sname: return true
+        if ifaceOf(i, want): return true
     cur = cur.super
   false
 

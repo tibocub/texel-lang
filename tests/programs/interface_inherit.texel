@@ -1,0 +1,41 @@
+# expect: hello from a
+# expect: 4 sides, hello from sq
+# expect: named: sq
+# expect: is Shape: true true false
+# expect: ok
+# Interface inheritance: `interface Shape < Named` has Named's methods too. A class implementing Shape must
+# provide them all, and a Shape value can be used where a Named is wanted.
+interface Named
+  fn name(self): str
+
+interface Greeter
+  fn greet(self): str
+
+interface Shape < Named, Greeter
+  fn sides(self): int
+
+class A < Named, Greeter
+  fn name(self): str = "a"
+  fn greet(self): str = "hello from " + self.name()
+
+class Square < Shape
+  fn name(self): str = "sq"
+  fn greet(self): str = "hello from sq"
+  fn sides(self): int = 4
+
+fn show(s: Shape): str
+  "#{s.sides()} sides, #{s.greet()}"       # sides is Shape's own; greet comes from Greeter
+
+fn label(n: Named): str
+  "named: " + n.name()
+
+fn main()
+  let a = A.new()
+  print(a.greet())
+  let sq = Square.new()
+  print(show(sq))
+  print(label(sq))                          # a Shape where a Named is wanted
+  let g: Greeter = sq
+  let any: Named = a
+  print("is Shape: #{sq is Shape} #{g is Shape} #{any is Shape}")
+  print("ok")

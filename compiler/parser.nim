@@ -218,6 +218,9 @@ proc parseParams(p: var Parser): Node =
   while not p.tk.isOp(")"):
     let isVar = p.tk.isKw("var")
     if isVar: discard next(p)
+    # `ref` is a word only here, before a parameter name: `ref p: Big` (a variable called `ref` is still fine)
+    let isRef = not isVar and p.tk.kind == tkIdent and p.tk.text == "ref" and p.toks[p.pos + 1].kind == tkIdent
+    if isRef: discard next(p)
     let name = expectIdent(p, "a parameter name")
     var ty = empty(name.hi)
     var def = empty(name.hi)
@@ -229,6 +232,7 @@ proc parseParams(p: var Parser): Node =
       def = parseExpr(p)
     let param = mk(p, nkParam, name.lo, name.text, @[ty, def])
     if isVar: param.flags.incl nfVar
+    if isRef: param.flags.incl nfRef
     kids.add param
     if p.tk.isOp(","): discard next(p) else: break
   discard expectOp(p, ")")
