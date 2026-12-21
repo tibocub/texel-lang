@@ -278,7 +278,29 @@ must not depend on the order of messages from different senders.
   and `continue` that leave the flattened part become jumps, and a scope-end release of a slot also clears it, so the frame's own
   drop never releases twice. `for x in g` over a `Gen` is desugared in `gen_for`. Tests: `tests/texelc/gen_*.texel` (compiled
   with sanitizers and the leak check, interpreted, jitted) and `tests/texelc/error_*.texel`. Not done: generator methods, generic
-  generators, `@export`/`@nogc` on a generator, and `async fn`/`await` (the same pass, next).
+  generators and `@export`/`@nogc` on a generator.
+- **C1, `async fn` / `await` (texelc only):** the same pass, with the roles reversed. An `async fn f(...): T` is a coroutine whose
+  `f__resume` returns `Option[T]`: `some(v)` when it has finished (every `return v`), `none` when it is waiting. `f` itself builds the
+  frame and a prelude `Task[T]` around the same kind of step closure; `Task.poll()` runs one step until it has finished (the result is
+  kept in `res`, so polling a finished task is cheap and repeatable). `await e` is lowered in the checker (`NodeKind.Await` in
+  `expr_raw0`): the task is parked in a hidden local, a marker statement `__await(task)` is emitted at that point (so the statements of
+  the surrounding expression stay in evaluation order, and `"#{await f()}"` awaits before the string is begun), and the expression
+  becomes `task.value()`. `coro.texel` turns each marker into a state that polls and, if the task is not finished, stores its own
+  state and returns `none`. Dropping a suspended generator or task: the checker puts a `__cancel` block before every `yield`/`await`
+  with the releases it would emit for `return` at that point (without `defer` bodies); `coro.texel` makes them the frame's
+  `drop` hook, which also releases the copies of the parameters and then clears every counted slot (a slot can still hold a
+  reference that was moved elsewhere, so the automatic release of fields that follows a hook must find nothing). `Unit`, `Task`, `Gen`
+  are prelude code. Tests: `tests/texelc/async_*.texel`, `coro_drop_everywhere.texel` (drops after every number of steps, under the
+  sanitizers and the leak check). - **C2, first cut (`std/async.texel`, `std/time.texel`, plain texel, texelc only):** a per-thread `Sched` (a top-level `var`) of
+  type-erased top-level tasks (`Runner`: a closure that polls one task), a ready queue, timers sorted by deadline, `spawn`, `run`,
+  `run_all`, `step`, and the leaf tasks `yield_now`, `sleep(ms)` and `Chan[T].recv()`. A leaf that is polled and cannot finish registers
+  `current_task()` (the top-level task being polled, set by the scheduler) with whoever will call `wake(id)`: a channel's waiting list or the
+  timer list. Waiters are ids, not task references, so a channel never keeps a task alive and there are no reference cycles. An
+  `await` that polls a spawned task from another task works because polling a finished task is cheap and repeatable. Test:
+  `tests/texelc/async_sched.texel` (a producer and consumer over a channel, sleepers that finish in the order of their times, join).
+  Shortcuts: `sleep_ms` spins on `timespec_get` because C11 has no portable sleep (`usleep`/`nanosleep` are hidden by `-std=c11` and
+  need a runtime function); `select`, `scope`, bounded channels and generic `async fn`s (so no `join_all[T]`) are not there. Next:
+  C3, isolated worker threads.
 
 Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
 `elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a

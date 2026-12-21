@@ -96,6 +96,64 @@ afterwards, so it behaves the same compiled, interpreted and jitted). A generato
 (they would point into a caller's frame that may be gone), cannot be generic or a method yet, and `yield` is not allowed in a
 closure. A `match` arm takes an expression, so a `yield` goes in an `if`/`else` chain, a loop or a block. `gen` and `yield` are only in the self-hosted compiler (`texelc`), not in the frozen Nim one.
 
+## Tasks (`async fn`, `await`)
+
+`async fn name(params): T` is called like any function but does not run: it gives a `Task[T]` that has not started (an
+`async fn` with no result type gives a `Task[Unit]`; `Unit` is a struct with one field). Inside another `async fn`, `await t`
+runs the task `t` until it has finished and is the value it produced; an `await` may stand anywhere an expression may
+(`let x = await f()`, `(await a()) + (await b())`, `"#{await c()}"`, `a && await b()`, which only runs `b` when `a` is true).
+
+```
+async fn add_later(a: int, b: int): int
+  await yield_now()                     # waits once (a library function that returns a Task)
+  return a + b
+
+async fn main_task(): int
+  let x = await add_later(1, 2)
+  return x * 10
+```
+
+A task has `t.poll()` (run it until it finishes or has to wait; `true` once it has finished) and `t.value()` (its result, after it
+has finished). `await t` is: poll `t`, and if it has not finished, report "waiting" to whoever polled this function and try again
+the next time it is polled. Nothing here starts a thread or hides a scheduler: **a scheduler is a library** (`spawn`, `run`,
+`sleep`, channels: `import std/async`, below) that keeps a list of tasks and polls them; without it you can drive a task yourself with a loop over
+`poll()`, as `tests/texelc/async_basic.texel` does. A task that is dropped while
+it waits lets go of everything it holds (a `defer` does not run then). Like a generator it is built by turning the function into a
+state machine; the same limits apply (no `var`/`ref`/`own` parameters, not generic, not a method yet, `await` not inside a closure),
+and `async`/`await` are only in `texelc`.
+
+### The scheduler library (`import std/async`)
+
+```
+import std/async
+
+async fn producer(ch: Chan[int])
+  for i in 0..10
+    ch.send(i)
+    await yield_now()                  # let the others run
+  ch.close()
+
+async fn main_task(): int
+  let ch = Chan[int].new()
+  let p = spawn(producer(ch))          # starts it; `await p` later joins it
+  var total = 0
+  while true
+    let v = await ch.recv()            # waits while the channel is empty; `none` once it is closed and empty
+    match v ...
+  await sleep(50)                      # milliseconds
+  return total
+
+fn main()
+  let n = run(main_task())             # runs it, and everything it spawns, on this thread
+```
+
+`spawn(t)` hands a task to the scheduler (one per thread) and gives `t` back; `run(t)` runs the scheduler until `t` has finished
+and gives its result; `run_all()` runs until nothing is left; `yield_now()`, `sleep(ms)` and `ch.recv()` are tasks that report
+"waiting" and register who to wake (the task being polled is known to the scheduler). There is no preemption: a task runs until it
+awaits something that is not ready. `run` aborts with "deadlock" if every task waits for something that cannot happen.
+`std/time` has `now_ms()` and `sleep_ms(ms)`. Not there yet: `select`, a structured `scope`, bounded channels, waiting on files
+and sockets, a blocking (non-spinning) idle wait, threads (`spawn_thread`) and generic `async fn`s.
+
 ## Named arguments
 `f(1, c: 3)`: positional arguments first, then `name: value` for the rest, in any order; a parameter you leave out takes
 its default (see default values in the function's declaration). Works for functions and methods; C functions have no

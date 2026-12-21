@@ -1,0 +1,88 @@
+# expect: gen 6 6
+# expect: async 8 8
+# expect: results 300 6 abc0abc2abc4
+import std/str
+
+# A generator or task is dropped after 0, 1, 2, ... steps: whatever it holds at that point is released, once. The sanitizers and the
+# leak check (which every configuration of this test runs with) find a missed or a doubled release; the printed lines only show it ran.
+class Gate
+  open: bool = false
+
+fn gate_step(g: Gate): Option[Unit]
+  if g.open
+    return some(Unit())
+  g.open = true
+  return none
+
+fn yield_now(): Task[Unit]
+  let g = Gate.new()
+  let f = fn() gate_step(g)
+  return Task[Unit].new(step: f, res: [])
+
+class Item
+  tag: str
+
+gen fn moves(tag: str): str
+  var parts: array[str] = []
+  var items: array[Item] = []
+  for i in 0..4
+    let piece = tag + "#{i}"
+    let it = Item.new(tag: piece + "!")
+    parts.push(piece)
+    items.push(it)
+    yield piece
+  yield tag + parts.join("-") + "#{items.len}"
+
+async fn add_later(a: int, b: int): int
+  await yield_now()
+  return a + b
+
+async fn chain(label: str): str
+  let it = Item.new(tag: label)
+  var acc = ""
+  for i in 0..3
+    let x = await add_later(i, i)
+    acc = acc + it.tag + "#{x}"
+    await yield_now()
+  return acc
+
+async fn search(limit: int): int
+  var i = 0
+  while true
+    await yield_now()
+    if i * i > limit
+      return i
+    i += 1
+  return 0
+
+fn main()
+  var dropped = 0
+  for k in 0..6
+    let g = moves("g")
+    for j in 0..k
+      g.advance()
+    dropped += 1
+  print("gen #{dropped} #{dropped}")
+  var dropped2 = 0
+  for k in 0..8
+    let t = chain("t")
+    for j in 0..k
+      t.poll()
+    let s = search(30)
+    for j in 0..k
+      s.poll()
+    dropped2 += 1
+  print("async #{dropped2} #{dropped2}")
+  let c = chain("abc")
+  while !c.poll()
+    pass()
+  let a = add_later(100, 200)
+  while !a.poll()
+    pass()
+  let s = search(30)
+  while !s.poll()
+    pass()
+  print("results #{a.value()} #{s.value()} #{c.value()}")
+
+fn pass()
+  return

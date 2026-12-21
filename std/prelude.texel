@@ -33,6 +33,33 @@ class Gen[T]
     let f = self.step
     return f()
 
+# The result of an `async fn` that has no result type, and the "nothing" a Task of such a function holds.
+struct Unit
+  ok: bool = true
+
+# What an `async fn` returns: a task that has not started. `poll()` runs it until it finishes or has to wait; `true` once it has finished,
+# after which `value()` is its result. The compiler makes `step` (the resume function of the function's frame): `some(v)` when it has
+# finished, `none` when it is waiting. `await t` inside another `async fn` is: poll `t`; if not finished, report "waiting" and try again
+# when polled again. The scheduler (a library) polls the outermost tasks and decides when.
+class Task[T]
+  step: fn(): Option[T]
+  res: array[T]            # empty until the task has finished, then its one result
+
+  fn poll(self): bool
+    if self.res.len > 0
+      return true
+    let f = self.step
+    match f()
+      | some(v) => self.res.push(v)
+      | none => self.waiting()
+    return self.res.len > 0
+
+  fn waiting(self)
+    self.res = []
+
+  fn value(self): T
+    return self.res[0]
+
 # Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...
 struct Tuple2[A, B]
   _0: A

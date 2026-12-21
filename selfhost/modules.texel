@@ -9,7 +9,7 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -57,7 +57,7 @@ fn host_tags(interp: bool): array[str]
   return out
 
 # The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
-# folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here and in compiler/modules.nim.
+# folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here (and in compiler/modules.nim, unless it uses what only texelc has: std/async and std/time).
 fn std_source(name: str): Result[str, str]
   let dir = getenv("TEXEL_STD") ?? ""
   if dir.length() > 0
@@ -78,6 +78,10 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/os.texel"))
   if name == "fmt"
     return ok(embed("../std/fmt.texel"))
+  if name == "time"
+    return ok(embed("../std/time.texel"))
+  if name == "async"
+    return ok(embed("../std/async.texel"))
   return err("no standard library module `#{name}`")
 
 fn edit_distance(a: str, b: str): int

@@ -50,6 +50,7 @@ fn is_keyword(w: str): bool
     | "continue" => true
     | "defer" => true
     | "yield" => true
+    | "await" => true
     | "do" => true
     | "unsafe" => true
     | "comp" => true

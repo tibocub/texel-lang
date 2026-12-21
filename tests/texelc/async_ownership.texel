@@ -1,0 +1,40 @@
+# expect: started
+# expect: drop b
+# expect: drop a
+# expect: after: 0
+import std/str
+
+class Tracker
+  name: str
+
+  fn drop(self)
+    print("drop #{self.name}")
+
+class Gate
+  open: bool = false
+
+fn gate_step(g: Gate): Option[Unit]
+  if g.open
+    return some(Unit())
+  g.open = true
+  return none
+
+fn yield_now(): Task[Unit]
+  let g = Gate.new()
+  let f = fn() gate_step(g)
+  return Task[Unit].new(step: f, res: [])
+
+# `a` (a parameter), `b` (a local) and `label` live across the await: dropping the task while it waits releases them
+async fn hold(a: Tracker): int
+  let b = Tracker.new(name: "b")
+  let label = "x" + a.name
+  print("started")
+  await yield_now()
+  print(label)
+  return 1
+
+fn main()
+  do
+    let t = hold(Tracker.new(name: "a"))
+    t.poll()
+  print("after: 0")

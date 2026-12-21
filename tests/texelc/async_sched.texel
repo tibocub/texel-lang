@@ -1,0 +1,67 @@
+# expect: order a b c
+# expect: joined 7 12
+# expect: total 4950 last v99
+# expect: timers done
+import std/async
+import std/str
+
+class Out
+  total: int = 0
+  last: str = ""
+  done: bool = false
+
+  fn finish(self)
+    self.done = true
+
+  fn add(self, x: int)
+    self.total += x
+    self.last = "#{x}"
+
+async fn producer(ch: Chan[int], n: int)
+  for i in 0..n
+    ch.send(i)
+    await yield_now()
+  ch.close()
+
+async fn consumer(ch: Chan[int], out: Out)
+  while !out.done
+    let v = await ch.recv()
+    match v
+      | some(x) => out.add(x)
+      | none => out.finish()
+
+async fn square(x: int): int
+  await yield_now()
+  return x * x
+
+async fn pick(log: array[str], name: str, ms: int64_t)
+  await sleep(ms)
+  log.push(name)
+
+async fn driver(out: Out): str
+  let ch = Chan[int].new()
+  let c = spawn(consumer(ch, out))
+  let p = spawn(producer(ch, 100))
+  await p
+  await c
+  # three sleepers: they finish in the order of their times, not of their spawning
+  var log: array[str] = []
+  spawn(pick(log, "c", 30))
+  spawn(pick(log, "a", 5))
+  let last = spawn(pick(log, "b", 15))
+  await last
+  await sleep(40)
+  print("order #{log.join(" ")}")
+  # join: await a spawned task from somewhere else
+  let t1 = spawn(square(2))
+  let t2 = spawn(square(3))
+  let r1 = await t1
+  let r2 = await t2
+  print("joined #{r1 + r2 - 6} #{r1 * 3}")
+  return "done"
+
+fn main()
+  let out = Out.new()
+  let r = run(driver(out))
+  print("total #{out.total} last v#{out.last}")
+  print("timers #{r}")

@@ -70,6 +70,7 @@ enum NodeKind
   Import
   ImportC
   Yield
+  Await
 
 # the flags of a node (bits of `Node.flags`)
 const FL_GROUPED = 1     # written inside parentheses (matters for the operator-mix check)
@@ -78,6 +79,7 @@ const FL_VAR = 4         # parameter written `var name`
 const FL_REF = 8         # parameter written `ref name`
 const FL_FLAGS = 16      # an enum written `flags Name`
 const FL_GEN = 32        # a function written `gen fn` (a generator)
+const FL_ASYNC = 64      # a function written `async fn`
 
 class Node
   kind: NodeKind
@@ -97,7 +99,7 @@ fn new_node(kind: NodeKind, lo: int, hi: int, text: str = "", kids: array[Node] 
 
 fn empty_node(at: int): Node = new_node(NodeKind.Empty, at, at)
 
-var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "Char", "Bool", "Null", "Interp", "Fmt", "Binary", "Unary", "Assign", "Ternary", "Cast", "Is", "Range", "Propagate", "Call", "NamedArg", "Index", "Field", "Arrow", "Array", "Map", "Pair", "Tuple", "Lambda", "Quote", "Unquote", "TyPtr", "TyNullable", "TyFn", "TyGeneric", "Block", "Let", "Var", "Const", "If", "While", "For", "Match", "Arm", "Return", "Break", "Continue", "Defer", "Unsafe", "Comp", "Fn", "Params", "Param", "Struct", "Class", "Interface", "Enum", "Variant", "FieldDecl", "Macro", "Annotated", "Attr", "Import", "ImportC", "Yield"]
+var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "Char", "Bool", "Null", "Interp", "Fmt", "Binary", "Unary", "Assign", "Ternary", "Cast", "Is", "Range", "Propagate", "Call", "NamedArg", "Index", "Field", "Arrow", "Array", "Map", "Pair", "Tuple", "Lambda", "Quote", "Unquote", "TyPtr", "TyNullable", "TyFn", "TyGeneric", "Block", "Let", "Var", "Const", "If", "While", "For", "Match", "Arm", "Return", "Break", "Continue", "Defer", "Unsafe", "Comp", "Fn", "Params", "Param", "Struct", "Class", "Interface", "Enum", "Variant", "FieldDecl", "Macro", "Annotated", "Attr", "Import", "ImportC", "Yield", "Await"]
 
 fn kind_name(k: NodeKind): str = kind_names[k as int]
 

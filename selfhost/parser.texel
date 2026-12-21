@@ -576,6 +576,12 @@ class Parser
 
   fn parse_unary(self): Result[Node, TexelError]
     let t = self.tk()
+    if t.is_kw("await")                # `await task` waits for a Task inside an `async fn`
+      self.advance()
+      self.enter()?
+      let operand = self.parse_unary()?
+      self.depth -= 1
+      return ok(self.mk(NodeKind.Await, t.lo, "", [operand]))
     if t.kind == TokKind.Op
       if t.text == "!" || t.text == "~" || t.text == "-" || t.text == "+" || t.text == "*" || t.text == "&" || t.text == "..."
         self.advance()                 # `...xs` spreads inside an array or struct literal
@@ -916,11 +922,11 @@ class Parser
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)
-    # `gen fn name(...)`: a generator; `gen` is a word only before `fn`
-    if t.kind == TokKind.Ident && t.text == "gen" && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
+    # `gen fn name(...)` is a generator, `async fn name(...)` a task; `gen` and `async` are words only before `fn`
+    if t.kind == TokKind.Ident && (t.text == "gen" || t.text == "async") && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
       self.advance()
       let f = self.parse_fn_decl()?
-      f.set(FL_GEN)
+      f.set(t.text == "gen" ? FL_GEN : FL_ASYNC)
       return ok(f)
     if t.kind == TokKind.Kw
       if t.text == "let" || t.text == "var" || t.text == "const"
