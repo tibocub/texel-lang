@@ -299,7 +299,7 @@ rule for user-defined continuations (`catch`, ...); open.
 
 ## Memory model: what Lua's collector taught us (2026-12-20)
 
-Read from ~/Code/lua (5.5.1): `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.
+Read from the Lua 5.5.1 sources: `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobject.h`.
 
 - **Lua:** precise tri-colour mark and sweep, incremental by default (`GCpause` 250%, `GCmul` 200%,
   paced by allocation debt), optional generational mode (ages new/survival/old/touched), write
@@ -654,7 +654,7 @@ what does not (calling C beyond libm, reinterpreting memory, `fnptr` to C) and t
 with the C backend. Next for it: libffi for C calls, and a C-compatible memory layout so compiled and interpreted code
 could share objects (also what mixed-mode debugging and live code replacement would need).
 
-## Ideas from Rift (`~/Code/Rift`, a small C-like language that transpiles to C; read, not run)
+## Ideas from Rift (a small C-like language that transpiles to C; its sources were read, not run)
 
 Worth taking, in this order:
 - **Tags instead of `#ifdef`** (implemented, see FEATURES.md): `@linux` / `@windows` (and `!tag` for "not") in front of a declaration; only the matching
@@ -714,7 +714,7 @@ What embedding needs, in order:
 
 ## A C JIT (TinyCC, via cjit) and the interpreter
 
-cjit (cloned in `~/Code/cjit`) is a front end over TinyCC's `libtcc`: compile C text to memory, add host symbols, run.
+cjit (a project on GitHub) is a front end over TinyCC's `libtcc`: compile C text to memory, add host symbols, run.
 Measured here (x86-64 Linux, TinyCC built standalone from cjit's vendored copy, one run each):
 
 |                                                  | gcc -O0         | gcc -O2     | TinyCC           |

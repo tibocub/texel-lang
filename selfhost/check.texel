@@ -3084,6 +3084,14 @@ class Checker
       lhs = target
       if !ty_eq(v.ty as Ty, lt)
         return err(mismatch(n.kids[1], what, lt, v.ty as Ty))
+      if needs_rc(lt)       # `s += x` is `s = s + x`: store the new value, then release the old one (or every append leaks)
+        let tn = self.new_tmp()
+        let to = self.new_tmp()
+        self.emit(stmt(StmtKind.Var, l, name: tn, ty: lt, a: self.own(v)))
+        self.emit(stmt(StmtKind.Var, l, name: to, ty: lt, a: lhs))
+        self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, lt, l)))
+        self.emit(stmt(StmtKind.Release, l, a: var_ref(to, lt, l)))
+        return ok(true)
     self.emit(stmt(StmtKind.Assign, l, a: lhs, b: v))
     return ok(true)
 

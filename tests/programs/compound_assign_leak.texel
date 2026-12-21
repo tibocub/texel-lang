@@ -1,0 +1,21 @@
+# expect: 30 30 30 30 30
+# `s += x` must release the old value, or every append leaks (the leak check fails this test if it does not).
+struct W
+  name: str = ""
+
+class C
+  name: str = ""
+
+fn main()
+  var s = ""
+  var w = W()
+  let c = C.new()
+  var names: array[str] = ["a"]
+  var more = ""
+  for i in 0..30
+    s += "x"
+    w.name += "y"
+    c.name += "z"
+    names[0] += "q"
+    more = more + "k"
+  print("#{s.len} #{w.name.len} #{c.name.len} #{names[0].len - 1} #{more.len}")

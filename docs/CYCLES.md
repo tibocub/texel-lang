@@ -69,7 +69,7 @@ are enough in real code before paying for it.
 
 - Bacon & Rajan, *Concurrent Cycle Collection in Reference Counted Systems*, ECOOP 2001.
 - Nim: `lib/system/orc.nim`, `lib/system/cyclebreaker.nim`, `doc/mm.md`, `doc/destructors.md`
-  (the clone in `~/Code/nim-lang`).
+  (in the Nim repository).
 - CPython `InternalDocs/garbage_collector.md`.
 - Swift, *Automatic Reference Counting*; Apple objc4 `objc-weak.h`; GNUstep libobjc2 weak references.
 - Reinking et al., *Perceus: Garbage Free Reference Counting with Reuse* (Koka).

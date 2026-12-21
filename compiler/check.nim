@@ -2599,6 +2599,14 @@ proc stmt(c: Ctx, n: Node) =
       v = binPair(c, n, n.text[0 .. ^2], target, rhs)
       lhs = target
       if not (v.ty == lhs.ty): mismatch(n.kids[1], what, lhs.ty, v.ty)
+      if needsRc(lhs.ty):       # `s += x` is `s = s + x`: store the new value, then release the old one (or every append leaks)
+        let tn = newTmpName(c)
+        let to = newTmpName(c)
+        emit(c, stmt(isVar, l, name = tn, ty = lhs.ty, a = own(c, v)))
+        emit(c, stmt(isVar, l, name = to, ty = lhs.ty, a = lhs))
+        emit(c, stmt(isAssign, l, a = lhs, b = varRef(tn, lhs.ty, l)))
+        emit(c, stmt(isRelease, l, a = varRef(to, lhs.ty, l)))
+        return
     emit(c, stmt(isAssign, l, a = lhs, b = v))
   of nkIf: ifStmt(c, n)
   of nkWhile:

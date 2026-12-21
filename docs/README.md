@@ -1,0 +1,48 @@
+# texel: build, try, read
+
+texel is a high-level language with indentation blocks that compiles to portable C11, runs in an interpreter (REPL, debugger) and can be
+JIT-compiled with TinyCC. The same program gives the same result in all three. It calls C libraries directly and exports itself as a C
+library. The compiler is written in texel.
+
+## Build
+
+You need a C compiler, `make`, libffi with its header (`libffi-devel` / `libffi-dev`) and the clang-c headers (`clang-devel` / `libclang-dev`).
+The last one is only to compile: libclang itself is loaded when a program imports a C header.
+
+    make                       # builds build/texelc from bootstrap/texelc.c (about 10 s at -O0, no Nim needed)
+    make test                  # the quick test suite (about 20 minutes)
+
+`bootstrap/texelc.c` is generated: it is the compiler's own C. `make seed` writes a new one with the compiler you just built, and
+`tests/seed.sh` checks that it is current. The Nim compiler in `compiler/` is the frozen first stage and the reference that the `*_same` tests compare
+against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l ffi selfhost/texelc.texel -o build/texelc`).
+
+## Try it
+
+    build/texelc run docs/examples/01_basics.texel         # compile with cc and run
+    build/texelc run --interp FILE                         # the interpreter, no C compiler needed
+    build/texelc run --jit FILE                            # TinyCC in memory (optional: tools/build-libtcc.sh PATH_TO_TINYCC)
+    build/texelc same FILE                                 # run all three and require identical output
+    build/texelc repl                                      # interactive; `:help` lists the commands
+    build/texelc dbg FILE                                  # the debugger on the interpreter; `texelc debug FILE` starts gdb
+    build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
+    build/texelc emit-c FILE                               # read the C it generates
+
+## Documents
+
+| File | What it is |
+|---|---|
+| `examples/` | fourteen programs, one per feature group, each with the output it must print; the tests run them |
+| `FEATURES.md` | everything that is not plain C, with the C it stands for |
+| `DESIGN.md` | decisions and their reasons: syntax, memory model, concurrency, macros, interop, JIT |
+| `ARCHITECTURE.md` | the pipeline, the typed IR, how backends stay equal, which test guards which stage |
+| `AST.md` | the syntax-tree conventions macros see |
+| `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
+| `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers |
+| `SELFHOST.md` | how the compiler is written in texel and checked against the Nim one |
+
+## Known limits
+
+- Cycles of counted objects leak unless one side is `weak[T]`; there is no cycle collector yet.
+- Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS, BSD, Android and iOS are untested.
+- Expressions nest at most 200 levels and chain at most 500 operators in a row (parser limits).
+- No concurrency yet; the design is in `DESIGN.md`.

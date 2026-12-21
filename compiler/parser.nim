@@ -9,6 +9,11 @@ type
     pos: int
     indent: int   ## column of the current block's statements
     nest: int     ## > 0 while inside ( [ { of the current block: newlines are insignificant
+    depth: int    ## how deeply expressions and blocks are nested right now (limited by maxDepth)
+
+const
+  maxDepth = 200    # real code stays far below these; the checker and printer recurse once per level, and a deep input would crash them
+  maxChain = 500    # `a + b + c + ...` in a row
 
 template tk(p: Parser): Token = p.toks[p.pos]
 
@@ -24,6 +29,11 @@ proc next(p: var Parser): Token =
   if p.pos < p.toks.high: inc p.pos
 
 proc peek(p: Parser, n = 1): Token = p.toks[min(p.pos + n, p.toks.high)]
+
+proc enter(p: var Parser) =
+  inc p.depth
+  if p.depth > maxDepth:
+    fail(p.tk, "this is nested too deeply (more than " & $maxDepth & " levels)", "split it into smaller pieces, with `let` or helper functions")
 proc prevHi(p: Parser): int = (if p.pos == 0: 0 else: p.toks[p.pos - 1].hi)
 
 proc mk(p: Parser, kind: NodeKind, lo: int, text = "", kids: seq[Node] = @[]): Node =
@@ -156,7 +166,7 @@ proc parseHole(p: Parser, part: StrPart): Node =
     inc i
   let exprSrc = if cut >= 0: s[0 ..< cut] else: s
   let spec = if cut >= 0: s[cut + 1 .. ^1] else: ""
-  var sub = Parser(toks: lex(exprSrc, part.lo, sub = true), indent: 1, nest: 1)
+  var sub = Parser(toks: lex(exprSrc, part.lo, sub = true), indent: 1, nest: 1, depth: p.depth)
   let e = parseExpr(sub)
   if sub.tk.kind != tkEof: fail(sub.tk, "unexpected " & describe(sub.tk) & " in interpolation")
   newNode(nkFmt, part.lo, part.lo + s.len, spec, @[e])
@@ -459,7 +469,9 @@ proc parseUnary(p: var Parser): Node =
     case t.text
     of "!", "~", "-", "+", "*", "&", "...":      # `...xs` spreads inside an array or struct literal
       discard next(p)
+      enter(p)
       let operand = parseUnary(p)
+      dec p.depth
       return mk(p, nkUnary, t.lo, t.text, @[operand])
     of "$":
       discard next(p)
@@ -480,12 +492,16 @@ proc parseUnary(p: var Parser): Node =
   parsePostfix(p, parsePrimary(p))
 
 proc parseExpr(p: var Parser, minPrec = 0): Node =
+  enter(p)
   var left = parseUnary(p)
+  var chain = 0
   while true:
     let t = p.tk
     let (prec, rassoc) = binInfo(t)
     if prec < 0 or prec < minPrec or not continues(p, t): break
     discard next(p)
+    inc chain
+    if chain > maxChain: fail(t, "this chain of operators is too long (more than " & $maxChain & " in a row)", "build it in steps, or put the pieces in an array")
     if t.isKw("as") or t.isKw("is"):
       let ty = parseType(p)
       left = mk(p, (if t.isKw("as"): nkCast else: nkIs), left.lo, "", @[left, ty])
@@ -502,6 +518,7 @@ proc parseExpr(p: var Parser, minPrec = 0): Node =
       checkMix(t, t.text, left)
       checkMix(t, t.text, rhs)
       left = mk(p, nkBinary, left.lo, t.text, @[left, rhs])
+  dec p.depth
   left
 
 # --------------------------------------------------------------- statements
@@ -532,7 +549,9 @@ proc parseBlockOf(p: var Parser, item: proc(p: var Parser): Node {.nimcall.}): s
 
 proc parseBlock(p: var Parser): Node =
   let lo = p.tk.lo
+  enter(p)
   let stmts = parseBlockOf(p, parseStmt)
+  dec p.depth
   mk(p, nkBlock, lo, "", stmts)
 
 proc parseLet(p: var Parser): Node =

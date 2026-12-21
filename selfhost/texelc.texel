@@ -189,7 +189,8 @@ fn run_driver(driver: str, what: str): str
       dir = d.trim()
   let path = dir + "/macro_driver.texel"
   write_file(path, driver)
-  let o2 = Opts.new(cc: g_opts.cc, opt: "0", inc_dirs: g_opts.inc_dirs, lib_dirs: g_opts.lib_dirs, libs: g_opts.libs, defines: g_opts.defines)
+  # the driver runs here, so the host's compiler builds it (like the Nim compiler: $CC or cc), even when the program targets mingw
+  let o2 = Opts.new(cc: getenv("CC") ?? "cc", opt: "0", inc_dirs: g_opts.inc_dirs, lib_dirs: g_opts.lib_dirs, libs: g_opts.libs, defines: g_opts.defines)
   driver_what = what
   driver_path = path
   let prog = front_end(path, o2)
@@ -349,11 +350,11 @@ fn same_main(path: str): int
   return 0
 
 fn main()
-  if arg_count() >= 1 && arg(1) == "repl"
+  if arg_count() >= 2 && arg(1) == "repl"       # arg_count counts the program name
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc ir|emit-c|build|run FILE [options]")
+    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()

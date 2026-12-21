@@ -1,0 +1,17 @@
+# Builds the compiler from the committed seed with a plain C compiler (no Nim) and checks it. The long suite (tests/run.sh) needs Nim and
+# takes about 20 minutes, so it is run by hand before a release; this is the cheap check that the seed still builds and is current.
+name: ci
+on: [push, pull_request]
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
+      - run: make
+      - run: bash tests/seed.sh
+      - name: smoke test, compiled and interpreted
+        run: |
+          build/texelc run docs/examples/01_basics.texel > compiled.out
+          build/texelc run --interp docs/examples/01_basics.texel > interp.out
+          cmp compiled.out interp.out

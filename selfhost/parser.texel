@@ -130,13 +130,24 @@ fn cons(first: Node, rest: array[Node]): array[Node]
     out.push(r)
   return out
 
+# real code stays far below these; the checker and printer recurse once per level, and a deep input would crash them
+const MAX_DEPTH = 200
+const MAX_CHAIN = 500          # `a + b + c + ...` in a row
+
 class Parser
   toks: array[Token]
   pos: int = 0
   indent: int = 1        # column of the current block's statements
   nest: int = 0          # > 0 while inside ( [ { of the current block: newlines are insignificant
+  depth: int = 0         # how deeply expressions and blocks are nested right now (limited by MAX_DEPTH)
 
   fn tk(self): Token = self.toks[self.pos]
+
+  fn enter(self): Result[bool, TexelError]
+    self.depth += 1
+    if self.depth > MAX_DEPTH
+      return err(fail_at(self.tk(), "this is nested too deeply (more than #{MAX_DEPTH} levels)", "split it into smaller pieces, with `let` or helper functions"))
+    return ok(true)
 
   fn advance(self): Token
     let t = self.toks[self.pos]
@@ -222,7 +233,7 @@ class Parser
       i += 1
     let expr_src = cut >= 0 ? s.slice(0, cut) : s
     let spec = cut >= 0 ? s.tail(cut + 1) : ""
-    let sub = Parser.new(toks: lex(expr_src, part.lo, true)?, indent: 1, nest: 1)
+    let sub = Parser.new(toks: lex(expr_src, part.lo, true)?, indent: 1, nest: 1, depth: self.depth)
     let e = sub.parse_expr()?
     if sub.tk().kind != TokKind.Eof
       return err(fail_at(sub.tk(), "unexpected #{describe(sub.tk())} in interpolation"))
@@ -568,7 +579,9 @@ class Parser
     if t.kind == TokKind.Op
       if t.text == "!" || t.text == "~" || t.text == "-" || t.text == "+" || t.text == "*" || t.text == "&" || t.text == "..."
         self.advance()                 # `...xs` spreads inside an array or struct literal
+        self.enter()?
         let operand = self.parse_unary()?
+        self.depth -= 1
         return ok(self.mk(NodeKind.Unary, t.lo, t.text, [operand]))
       if t.text == "$"
         self.advance()
@@ -590,13 +603,18 @@ class Parser
     return self.parse_postfix(prim)
 
   fn parse_expr(self, min_prec: int = 0): Result[Node, TexelError]
+    self.enter()?
     var left = self.parse_unary()?
+    var chain = 0
     while true
       let t = self.tk()
       let (prec, rassoc) = bin_info(t)
       if prec < 0 || prec < min_prec || !self.continues(t)
         break
       self.advance()
+      chain += 1
+      if chain > MAX_CHAIN
+        return err(fail_at(t, "this chain of operators is too long (more than #{MAX_CHAIN} in a row)", "build it in steps, or put the pieces in an array"))
       if t.is_kw("as") || t.is_kw("is")
         let ty = self.parse_type()?
         left = self.mk(t.is_kw("as") ? NodeKind.Cast : NodeKind.Is, left.lo, "", [left, ty])
@@ -613,6 +631,7 @@ class Parser
         self.check_mix(t, t.text, left)?
         self.check_mix(t, t.text, rhs)?
         left = self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs])
+    self.depth -= 1
     return ok(left)
 
   # --------------------------------------------------------------- statements
@@ -659,7 +678,9 @@ class Parser
 
   fn parse_block(self): Result[Node, TexelError]
     let lo = self.tk().lo
+    self.enter()?
     let stmts = self.parse_block_of(BM_STMT)?
+    self.depth -= 1
     return ok(self.mk(NodeKind.Block, lo, "", stmts))
 
   fn parse_let(self): Result[Node, TexelError]
