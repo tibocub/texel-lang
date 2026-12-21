@@ -1,0 +1,37 @@
+# expect: 1 a 2.5
+# expect: 7 3
+# expect: some 4 none
+# expect: 3 true
+# Generic structs, classes, enums and functions, instantiated per type: Pair[int, str], Box[double], Opt[int].
+struct Pair[A, B]
+  first: A
+  second: B
+
+class Box[T]
+  value: T
+
+  fn get(self): T
+    return self.value
+
+enum Opt[T]
+  Some(v: T)
+  Nothing
+
+fn show(o: Opt[int]): str
+  return match o
+    | Some(v) => "some #{v}"
+    | Nothing => "none"
+
+fn pick[T](a: T, b: T, first: bool): T
+  return first ? a : b
+
+fn main()
+  let p = Pair[int, str](first: 1, second: "a")
+  let b = Box[double].new(value: 2.5)
+  print("#{p.first} #{p.second} #{b.get()}")
+  print("#{pick(7, 9, true)} #{pick(3, 4, true)}")
+  let a: Opt[int] = Opt.Some(4)
+  let n = Opt[int].Nothing()
+  print("#{show(a)} #{show(n)}")
+  let q = Pair[int, int](first: 3, second: 3)
+  print("#{q.first} #{q.first == q.second}")

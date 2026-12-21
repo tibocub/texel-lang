@@ -115,3 +115,10 @@ Plain and payload enums (declaration order independent, dependency-ordered), `En
 and `void` fields, enum to int casts, `==` on plain enums, `match` as expression and statement (variant arms with bindings,
 `_`, literal arms, exhaustiveness errors). `enums_checker` exercises it: 55 programs equal, 0 differ. Not yet: `flags`
 enums, generic enums (`Result`, `Option`: next, with generics), guards.
+
+### Checker, layer 7a (done): user generics
+Generic structs, classes and enums (`Pair[A, B]`, `Box[T]`, `Opt[T]`), instantiated per set of type arguments and mangled
+the same way as `check.nim`; generic functions with inference from arguments and the expected result
+(`first[T](a: array[T])`); `Opt.Some(3)`, `Opt[int].Nothing()`, `Pair[int, str](...)`, `Box[double].new(...)`.
+`generics_checker` and `generic_fns` match: 58 programs equal, 0 differ. Not yet: function arguments to generic functions
+(closures), `Result`/`Option` and `?`/`??` (they come with the prelude), generic interfaces.

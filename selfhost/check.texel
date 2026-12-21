@@ -45,6 +45,7 @@ struct Item                     # a function or method whose body is still to be
   node: Node
   key: str
   self_ty: Ty?
+  tp: Map[str, Ty]              # the type parameters in scope when it was registered (a generic's instance)
 
 struct Saved                    # the statement list being built, set aside while a branch is lowered
   outp: array[IStmt]
@@ -173,6 +174,9 @@ class Checker
   done: Map[str, bool] = Map[str, bool].new()
   out_structs: array[Ty] = []                   # every struct, dependencies first
   self_ty: Ty? = NULL
+  generics: Map[str, Node] = Map[str, Node].new()       # generic type declarations
+  generic_fns: Map[str, Node] = Map[str, Node].new()    # generic function declarations
+  tp: Map[str, Ty] = Map[str, Ty].new()                 # type parameters in scope (while resolving an instance)
   lambdas: array[IFunc] = []                    # helper functions made while lowering (array printers)
   scopes: array[Map[str, VarInfo]] = []
   frames: array[array[FrameItem]] = []        # what runs when each scope ends: releases of counted values
@@ -327,6 +331,60 @@ class Checker
       i -= 1
     self.emit(stmt(StmtKind.Return, l, a: rv))
 
+  fn instantiate_type(self, at: Node, gname: str, args: array[Ty]): Result[Ty, TexelError]
+    let decl = self.generics.at(gname)
+    if (args.len as int) != (decl.tparams.len as int)
+      return err(bad(at, "`#{gname}` takes #{decl.tparams.len} type argument(s) (#{decl.tparams.join(", ")}), found #{args.len}"))
+    var names: array[str] = []
+    var mangled = gname
+    for a in args
+      names.push(ty_name(a))
+      mangled = mangled + "__" + mangle_ty(a)
+    if self.structs.has(mangled)
+      return ok(self.structs.at(mangled))
+    var kind = TyKind.Struct
+    if decl.kind == NodeKind.Class
+      kind = TyKind.Class
+    else if decl.kind == NodeKind.Enum
+      kind = TyKind.Enum
+    let ty = Ty.new(kind: kind, sname: mangled, shown: "#{gname}[#{names.join(", ")}]", gname: gname, targs: args)
+    self.structs.set(mangled, ty)
+    let saved = self.tp
+    let binding = Map[str, Ty].new()
+    for i in 0..(decl.tparams.len as int)
+      binding.set(decl.tparams[i], args[i])
+    self.tp = binding
+    self.fill_type(decl, ty)?
+    if decl.kind != NodeKind.Enum
+      for i in 1..(decl.kids.len as int)
+        let m = decl.kids[i]
+        if m.kind == NodeKind.Fn
+          self.register_fn(m, mangled + "__" + m.text, ty)?
+    self.tp = saved
+    self.out_structs.push(ty)
+    return ok(ty)
+
+  # Match a declared type (`decl`, mentioning type parameters `tps`) against a real type, recording what each parameter must be.
+  fn unify(self, decl: Node, ty: Ty, binding: Map[str, Ty], tps: array[str])
+    let k = decl.kind
+    if k == NodeKind.Name
+      if tps.has(decl.text) && !binding.has(decl.text)
+        binding.set(decl.text, ty)
+    else if k == NodeKind.TyGeneric
+      if decl.kids[0].kind != NodeKind.Name
+        return
+      let base = decl.kids[0].text
+      if base == "array"
+        if ty.kind == TyKind.Array
+          self.unify(decl.kids[1], ty.elem as Ty, binding, tps)
+      else if ty.gname == base
+        for i in 1..(decl.kids.len as int)
+          if i - 1 < (ty.targs.len as int)
+            self.unify(decl.kids[i], ty.targs[i - 1], binding, tps)
+    else if k == NodeKind.TyNullable
+      if ty.kind == TyKind.Class
+        self.unify(decl.kids[0], nullable_of(ty, false), binding, tps)
+
   fn ensure_resolved(self, name: str): Result[bool, TexelError]
     if self.done.has(name)
       return ok(true)
@@ -413,6 +471,11 @@ class Checker
         return err(bad(n, "only classes can be nullable (`#{ty_name(inner)}?`)", "pointers can already be NULL; values cannot"))
       return ok(nullable_of(inner, true))
     if n.kind == NodeKind.TyGeneric
+      if n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
+        var targs: array[Ty] = []
+        for i in 1..(n.kids.len as int)
+          targs.push(self.type_of(n.kids[i])?)
+        return self.instantiate_type(n, n.kids[0].text, targs)
       if n.kids[0].kind != NodeKind.Name || n.kids[0].text != "array" || n.kids.len != 2
         return err(unsupported(n, "generic types other than `array[T]` and your own"))
       let el = self.type_of(n.kids[1])?
@@ -422,6 +485,10 @@ class Checker
     if n.kind != NodeKind.Name
       return err(unsupported(n, "this kind of type"))
     let t = n.text
+    if self.tp.has(t)
+      return ok(self.tp.at(t))
+    if self.generics.has(t)
+      return err(bad(n, "`#{t}` needs type arguments", "write #{t}[#{self.generics.at(t).tparams.join(", ")}] with real types"))
     if self.structs.has(t)
       return ok(self.structs.at(t))
     if t == "int" || t == "int32_t"
@@ -1380,7 +1447,15 @@ class Checker
       let d = self.defaults.at(st.sname).list[f]
       if d == NULL
         return err(bad(n, "missing field `#{fl[f].name}` of #{st.sname}"))
+      let saved_tp = self.tp
+      if st.gname.length() > 0 && self.generics.has(st.gname)       # a default may name the type parameters of its own generic type
+        let binding = Map[str, Ty].new()
+        let tps = self.generics.at(st.gname).tparams
+        for i in 0..(tps.len as int)
+          binding.set(tps[i], st.targs[i])
+        self.tp = binding
       let v0 = self.owned_expr(d as Node, fl[f].ty)?
+      self.tp = saved_tp
       let v = self.coerce(v0, fl[f].ty)
       if v == NULL
         return err(mismatch(d as Node, "default of field `#{fl[f].name}`", fl[f].ty, v0.ty as Ty))
@@ -1529,11 +1604,140 @@ class Checker
       vals.push(cv as IExpr)
     return ok(self.variant_finish(n, et, vi, vals))
 
+  # `Opt[int].Some(3)` / `Opt.Some(3)`: construct a variant of a generic enum, taking the type arguments from the expected
+  # type, or else from the values.
+  fn generic_variant(self, n: Node, gname: str, vname: str, args: array[Node], hint: Ty?): Result[IExpr, TexelError]
+    let decl = self.generics.at(gname)
+    var vdecl: Node? = NULL
+    for v in decl.kids
+      if v.text == vname
+        vdecl = v
+    if vdecl == NULL
+      return err(bad(n, "#{gname} has no variant `#{vname}`"))
+    if hint != NULL && (hint as Ty).kind == TyKind.Enum && (hint as Ty).gname == gname
+      return self.variant_value(n, hint as Ty, variant_index(hint as Ty, vname), args)
+    let binding = Map[str, Ty].new()
+    let vd = vdecl as Node
+    var decl_params: array[Node] = []
+    if vd.kids[0].kind == NodeKind.Params
+      decl_params = vd.kids[0].kids
+    if (args.len as int) != (decl_params.len as int) && (args.len as int) != 0
+      return err(bad(n, "#{vname} takes #{decl_params.len} value(s), found #{args.len}"))
+    var pre: array[IExpr?] = []
+    for i in 0..(args.len as int)
+      let a = args[i]
+      let pt = decl_params[i].kids[0]
+      if pt.kind == NodeKind.Name && decl.tparams.has(pt.text) && a.kind == NodeKind.Name && a.text == "void"
+        binding.set(pt.text, t_void())
+        pre.push(NULL)
+        continue
+      let v0 = self.owned_expr(a, NULL)?
+      pre.push(v0)
+      self.unify(pt, v0.ty as Ty, binding, decl.tparams)
+    var targs: array[Ty] = []
+    for tn in decl.tparams
+      if !binding.has(tn)
+        return err(bad(n, "cannot tell what `#{tn}` is in #{gname}[#{decl.tparams.join(", ")}]", "give the expected type, e.g. `let r: #{gname}[...] = ...`"))
+      targs.push(binding.at(tn))
+    let et = self.instantiate_type(n, gname, targs)?
+    let vi = variant_index(et, vname)
+    let v = et.variants[vi]
+    var vals: array[IExpr] = []
+    var stored = 0
+    for i in 0..(pre.len as int)
+      if v.voids[i]
+        continue
+      let e0 = pre[i] as IExpr
+      let cv = self.coerce(e0, v.fields[stored].ty)
+      if cv == NULL
+        return err(mismatch(args[i], "field of #{ty_name(et)}.#{vname}", v.fields[stored].ty, e0.ty as Ty))
+      vals.push(cv as IExpr)
+      stored += 1
+    return ok(self.variant_finish(n, et, vi, vals))
+
+  # `first(xs)` where `fn first[T](a: array[T]): T`: work out T from the arguments (and the expected result), make a copy
+  # of the function for those types, and call it.
+  fn generic_call(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let decl = self.generic_fns.at(n.kids[0].text)
+    let l = self.loc_of(n)
+    let params = decl.kids[0].kids
+    if (n.kids.len as int) - 1 != (params.len as int)
+      return err(bad(n, "`#{decl.text}` takes #{params.len} argument(s), found #{(n.kids.len as int) - 1}"))
+    let binding = Map[str, Ty].new()
+    var pre: array[IExpr] = []
+    for i in 0..(params.len as int)
+      let p = params[i]
+      if p.kids[0].kind == NodeKind.Empty
+        return err(bad(p, "parameter `#{p.text}` needs a type"))
+      let a = n.kids[i + 1]
+      if a.kind == NodeKind.NamedArg
+        return err(unsupported(a, "named arguments for generic functions"))
+      if p.kids[0].kind == NodeKind.TyFn
+        return err(unsupported(a, "function arguments to a generic function"))
+      let e = self.expr(a, NULL)?
+      pre.push(e)
+      self.unify(p.kids[0], e.ty as Ty, binding, decl.tparams)
+    if hint != NULL && decl.kids[1].kind != NodeKind.Empty
+      self.unify(decl.kids[1], hint as Ty, binding, decl.tparams)
+    var key = decl.text
+    for tn in decl.tparams
+      if !binding.has(tn)
+        return err(bad(n, "cannot tell what `#{tn}` is in #{decl.text}", "give the expected type of the result"))
+      key = key + "__" + mangle_ty(binding.at(tn))
+    if !self.funcs.has(key)
+      let saved = self.tp
+      self.tp = binding
+      self.register_fn(decl, key, NULL)?
+      self.tp = saved
+    let sig = self.funcs.at(key)
+    var args: array[IExpr] = []
+    for i in 0..(pre.len as int)
+      let e = pre[i]
+      let cv = self.coerce(e, sig.params[i].ty)
+      if cv == NULL
+        return err(mismatch(n.kids[i + 1], "argument #{i + 1} of `#{decl.text}`", sig.params[i].ty, e.ty as Ty))
+      args.push(self.stable_arg(cv as IExpr))
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    let r = call(key, sig.ret, as_opt, l)
+    r.owned = needs_rc(sig.ret)
+    return ok(r)
+
+  fn is_generic_ref(self, n: Node): bool
+    return n.kind == NodeKind.Index && n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
+
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let callee = n.kids[0]
     let l = self.loc_of(n)
+    if self.is_generic_ref(callee)             # Pair[int, str](first: 1, ...)
+      let t = self.type_of(to_type_node(callee))?
+      if t.kind == TyKind.Struct
+        return self.struct_literal(n, t)
+      return err(bad(callee, "`#{ty_name(t)}` is not a struct#{t.kind == TyKind.Class ? "; construct it with `#{ty_name(t)}.new(...)`" : ""}"))
     if callee.kind == NodeKind.Field
       let tn = callee.kids[0]
+      if self.is_generic_ref(tn)               # Box[int].new(...), Opt[int].Some(3)
+        let t = self.type_of(to_type_node(tn))?
+        if t.kind == TyKind.Class && callee.text == "new"
+          return self.struct_literal(n, t)
+        if t.kind == TyKind.Enum
+          let vi = variant_index(t, callee.text)
+          if vi < 0
+            return err(bad(callee, "#{ty_name(t)} has no variant `#{callee.text}`"))
+          var rest0: array[Node] = []
+          for i in 1..(n.kids.len as int)
+            rest0.push(n.kids[i])
+          return self.variant_value(n, t, vi, rest0)
+        return err(bad(callee, "#{ty_name(t)} has no function `#{callee.text}`"))
+      if tn.kind == NodeKind.Name && self.generics.has(tn.text) && self.generics.at(tn.text).kind == NodeKind.Enum && !self.scopes[(self.scopes.len as int) - 1].has(tn.text)
+        var rest1: array[Node] = []
+        for i in 1..(n.kids.len as int)
+          rest1.push(n.kids[i])
+        return self.generic_variant(n, tn.text, callee.text, rest1, hint)
+      if callee.text == "new" && tn.kind == NodeKind.Name && self.generics.has(tn.text) && hint != NULL && (hint as Ty).gname == tn.text && (hint as Ty).kind == TyKind.Class
+        return self.struct_literal(n, nullable_of(hint as Ty, false))
       if callee.text == "new" && tn.kind == NodeKind.Name && self.structs.has(tn.text) && self.structs.at(tn.text).kind == TyKind.Class && self.lookup(tn.text) == NULL
         return self.struct_literal(n, self.structs.at(tn.text))
       if self.is_enum_name(tn)
@@ -1548,6 +1752,8 @@ class Checker
       return self.method_call(n)
     if callee.kind != NodeKind.Name
       return err(unsupported(callee, "calling this kind of expression"))
+    if self.generic_fns.has(callee.text) && self.lookup(callee.text) == NULL
+      return self.generic_call(n, hint)
     if callee.text == "print"
       return self.print_call(n)
     if self.structs.has(callee.text)
@@ -1936,13 +2142,14 @@ class Checker
       if sig.ret.kind != TyKind.Void && !ty_eq(sig.ret, int_ty(32, true))
         return err(bad(n, "`main` must return nothing or int"))
     self.funcs.set(key, sig)
-    self.items.push(Item(node: n, key: key, self_ty: self_ty))
+    self.items.push(Item(node: n, key: key, self_ty: self_ty, tp: self.tp))
     return ok(true)
 
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
     self.self_ty = item.self_ty
+    self.tp = item.tp
     self.scopes = [Map[str, VarInfo].new()]      # the globals' scope
     self.frames = []
     self.loop_frames = []
@@ -2034,6 +2241,31 @@ fn decode_rune(s: str): Rune
     code = (code << 6) | ((s[i] as int64_t) & 63)
   return Rune(code: code, len: n)
 
+fn mangle_ty(t: Ty): str
+  var m = ""
+  let tn = ty_name(t)
+  for i in 0..tn.length()
+    let ch = tn[i]
+    if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
+      m = m + char_str(ch)
+    else if ch == '*'
+      m = m + "P"
+    else if ch == '['
+      m = m + "_of_"
+    else
+      m = m + "_"
+  return m
+
+fn to_type_node(n: Node): Node
+  if n.kind == NodeKind.Propagate
+    return new_node(NodeKind.TyNullable, n.lo, n.hi, "", [to_type_node(n.kids[0])])
+  if n.kind != NodeKind.Index
+    return n
+  var kids: array[Node] = []
+  for k in n.kids
+    kids.push(to_type_node(k))
+  return new_node(NodeKind.TyGeneric, n.lo, n.hi, "", kids)
+
 fn variant_index(t: Ty, name: str): int
   for i in 0..(t.variants.len as int)
     if t.variants[i].name == name
@@ -2086,7 +2318,10 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
       if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
         return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
       if n.tparams.len > 0
-        return err(unsupported(n, "generic structs and classes"))
+        if n.kind == NodeKind.Class && n.kids[0].kind != NodeKind.Empty
+          return err(unsupported(n.kids[0], "inheritance in a generic class"))
+        c.generics.set(n.text, n)
+        continue
       if n.kind != NodeKind.Enum && n.kids[0].kind != NodeKind.Empty
         return err(unsupported(n.kids[0], "inheritance and interfaces"))
       var kind = TyKind.Struct
@@ -2098,15 +2333,17 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
       c.structs.set(n.text, Ty.new(kind: kind, sname: n.text))
     else if n.kind == NodeKind.Fn
       if n.tparams.len > 0
-        return err(unsupported(n, "generic functions"))
+        c.generic_fns.set(n.text, n)
     else
       return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids
-    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum
+    if (n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum) && n.tparams.len == 0
       c.ensure_resolved(n.text)?
   # 3. function and method signatures
   for n in tree.kids
+    if n.kind == NodeKind.Fn && n.tparams.len > 0
+      continue
     if n.kind == NodeKind.Fn
       let ch = n.text.length() > 0 ? n.text[0] : '+'
       if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_')
@@ -2116,7 +2353,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
       if c.structs.has(n.text)
         return err(bad(n, "`#{n.text}` is already a type"))
       c.register_fn(n, n.text, NULL)?
-    else if n.kind != NodeKind.Enum
+    else if n.kind != NodeKind.Enum && n.tparams.len == 0
       for i in 1..(n.kids.len as int)
         let m = n.kids[i]
         if m.kind == NodeKind.Fn
