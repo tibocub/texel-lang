@@ -1,0 +1,16 @@
+class A < B, C
+  x: int = 1
+  fn m(self): int
+    self.x
+
+struct P[T]
+  a: T
+
+enum E
+  A(x: int)
+  B
+
+macro unless(c, body)
+  quote
+    if !($c)
+      $body

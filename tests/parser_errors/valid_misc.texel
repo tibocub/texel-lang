@@ -1,0 +1,19 @@
+import std/math as m
+import c "stdio.h"
+@export
+fn f[T](a: T, ref b: int, var c: str = "x"): (int, str)
+  let (x, y) = g()
+  for i, v in xs
+    h(i)
+  match v
+    | 1 => a
+    | _ => b
+  flags Perm
+    Read
+  x ?: y ?? z
+  a ? b : c
+  p->q.0
+  ...xs
+  do
+    unsafe
+      free(p)

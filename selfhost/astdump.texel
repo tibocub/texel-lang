@@ -1,0 +1,29 @@
+# Prints the syntax tree of a file in the format of `texel astdump` (compiler/texel.nim), so the two parsers can be compared.
+import std/str
+import std/os
+import diag
+import ast
+import parser
+import tokens_fmt
+
+fn full(n: Node): str
+  var s = "#{kind_name(n.kind)}@#{n.lo}-#{n.hi} #{q(n.text)} f#{n.flags}"
+  if n.tparams.len > 0
+    s = s + " <" + n.tparams.join(",") + ">"
+  if n.kids.len > 0
+    var parts: array[str] = []
+    for k in n.kids
+      parts.push(full(k))
+    s = s + " (" + parts.join(", ") + ")"
+  s
+
+fn main()
+  if arg_count() < 2
+    print("usage: astdump FILE")
+    exit(2)
+  let src = read_file(arg(1)) ?? ""
+  match parse_module(src)
+    | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
+    | ok(tree) =>
+      for s in tree.kids
+        print(full(s))

@@ -270,6 +270,27 @@ when isMainModule:
         echo line
     except TexelError as e:
       echo "ERROR " & q(e.msg) & " " & $e.lo & " " & $e.hi & " " & q(e.hint)
+  of "astdump":
+    # the syntax tree of FILE with spans and flags, one top-level statement per line: the reference for selfhost/parser.texel
+    proc q(s: string): string =
+      result = "\""
+      for ch in s:
+        if ch == '\\' or ch == '"': result.add '\\'; result.add ch
+        elif ch == '\n': result.add "\\n"
+        elif ch.ord < 32 or ch.ord >= 127: result.add "\\x" & toHex(ch.ord, 2).toLowerAscii
+        else: result.add ch
+      result.add '"'
+    proc full(n: Node): string =
+      result = kindName(n.kind) & "@" & $n.lo & "-" & $n.hi & " " & q(n.text) & " f" & $(cast[int](n.flags))
+      if n.tparams.len > 0: result.add " <" & n.tparams.join(",") & ">"
+      if n.kids.len > 0:
+        var parts: seq[string]
+        for k in n.kids: parts.add full(k)
+        result.add " (" & parts.join(", ") & ")"
+    try:
+      for s in parseModule(readFile(path)).kids: echo full(s)
+    except TexelError as e:
+      echo "ERROR " & q(e.msg) & " " & $e.lo & " " & $e.hi & " " & q(e.hint)
   of "print": stdout.write printNode(parseOnly(path))
   of "expand":      # your file after macros have run (what the compiler type checks)
     let (tree, _, sm) = frontEnd(path, false)

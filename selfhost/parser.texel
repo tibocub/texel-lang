@@ -1,0 +1,955 @@
+# Parser: tokens -> AST. A port of compiler/parser.nim. Blocks follow the offside rule (indentation), applied here
+# and not in the lexer so that a closure body can sit inside parentheses. Errors are `Result` values.
+import std/str
+import diag
+import lexer
+import ast
+
+# what an indented block holds, for `parse_block_of`
+const BM_STMT = 0
+const BM_IFACE = 1
+const BM_MEMBER = 2
+const BM_VARIANT = 3
+
+fn is_op(t: Token, s: str): bool = t.kind == TokKind.Op && t.text == s
+fn is_kw(t: Token, s: str): bool = t.kind == TokKind.Kw && t.text == s
+fn is_closer(t: Token): bool = t.kind == TokKind.Op && (t.text == ")" || t.text == "]" || t.text == "}")
+
+fn in_list(s: str, items: array[str]): bool
+  for x in items
+    if x == s
+      return true
+  false
+
+fn describe(t: Token): str
+  if t.kind == TokKind.Eof
+    return "end of file"
+  if t.kind == TokKind.Str
+    return "a string"
+  "`" + t.text + "`"
+
+fn fail_at(t: Token, msg: str, hint: str = ""): TexelError = new_err(msg, t.lo, t.hi, hint)
+
+fn is_infix_only(s: str): bool
+  in_list(s, ["|>", ".", "->", "&&", "||", "??", "?:", "==", "!=", "<=", ">=", "<", ">", "<<", ">>", "/", "%", "^", "|", "..", "..=",
+              "+%", "-%", "*%", "+|", "-|", "*|"])
+
+# (precedence, right associative); precedence -1: not a binary operator here
+fn bin_info(t: Token): (int, bool)
+  if t.is_kw("as") || t.is_kw("is")
+    return (130, false)
+  if t.kind != TokKind.Op
+    return (-1, false)
+  let o = t.text
+  if o == "|>"
+    return (10, false)
+  if o == "?"
+    return t.space_before ? (20, true) : (-1, false)
+  if o == "?:"
+    return (20, true)
+  if o == "??"
+    return (25, false)
+  if o == "||"
+    return (30, false)
+  if o == "&&"
+    return (40, false)
+  if o == ".." || o == "..="
+    return (45, false)
+  if o == "|"
+    return (50, false)
+  if o == "^"
+    return (60, false)
+  if o == "&"
+    return (70, false)
+  if o == "==" || o == "!="
+    return (80, false)
+  if o == "<" || o == "<=" || o == ">" || o == ">="
+    return (90, false)
+  if o == "<<" || o == ">>"
+    return (100, false)
+  if o == "+" || o == "-" || o == "+%" || o == "-%" || o == "+|" || o == "-|"
+    return (110, false)
+  if o == "*" || o == "/" || o == "%" || o == "*%" || o == "*|"
+    return (120, false)
+  (-1, false)
+
+enum OpClass
+  None
+  Logic
+  Cmp
+  Bit
+  Shift
+  Arith
+  Coalesce
+
+fn op_class(op: str): OpClass
+  if op == "&&" || op == "||"
+    return OpClass.Logic
+  if in_list(op, ["==", "!=", "<", "<=", ">", ">="])
+    return OpClass.Cmp
+  if op == "&" || op == "|" || op == "^"
+    return OpClass.Bit
+  if op == "<<" || op == ">>"
+    return OpClass.Shift
+  if in_list(op, ["+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "*|"])
+    return OpClass.Arith
+  if op == "??"
+    return OpClass.Coalesce
+  OpClass.None
+
+# True when C's precedence makes `a <parent> b <child> c` read differently from what most people expect.
+# texel requires parentheses there.
+fn ambiguous_mix(parent: str, child: str): bool
+  let a = op_class(parent)
+  let b = op_class(child)
+  if a == OpClass.None || b == OpClass.None
+    return false
+  if a == OpClass.Logic && b == OpClass.Logic
+    return parent != child
+  if a == OpClass.Cmp && b == OpClass.Cmp
+    return true
+  if a == OpClass.Bit && b == OpClass.Bit
+    return parent != child
+  if (a == OpClass.Cmp && b == OpClass.Bit) || (a == OpClass.Bit && b == OpClass.Cmp)
+    return true
+  if (a == OpClass.Arith && b == OpClass.Shift) || (a == OpClass.Shift && b == OpClass.Arith)
+    return true
+  if (a == OpClass.Bit && b == OpClass.Arith) || (a == OpClass.Arith && b == OpClass.Bit)
+    return true
+  if (a == OpClass.Coalesce && b == OpClass.Logic) || (a == OpClass.Logic && b == OpClass.Coalesce)
+    return true
+  false
+
+fn op_prec(op: str): int
+  let (prec, r) = bin_info(Token(kind: TokKind.Op, text: op, space_before: true))
+  prec
+
+fn cons(first: Node, rest: array[Node]): array[Node]
+  var out = [first]
+  for r in rest
+    out.push(r)
+  out
+
+class Parser
+  toks: array[Token]
+  pos: int = 0
+  indent: int = 1        # column of the current block's statements
+  nest: int = 0          # > 0 while inside ( [ { of the current block: newlines are insignificant
+
+  fn tk(self): Token = self.toks[self.pos]
+
+  fn advance(self): Token
+    let t = self.toks[self.pos]
+    if self.pos < self.toks.len as int - 1
+      self.pos += 1
+    t
+
+  fn peek(self, n: int = 1): Token
+    let last = self.toks.len as int - 1
+    self.toks[self.pos + n < last ? self.pos + n : last]
+
+  fn prev_hi(self): int = self.pos == 0 ? 0 : self.toks[self.pos - 1].hi
+
+  fn mk(self, kind: NodeKind, lo: int, text: str = "", kids: array[Node] = []): Node
+    let ph = self.prev_hi()
+    new_node(kind, lo, ph > lo ? ph : lo, text, kids)
+
+  # --- the expected token, or an error
+
+  fn expect_op(self, s: str): Result[Token, TexelError]
+    if !self.tk().is_op(s)
+      return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
+    ok(self.advance())
+
+  fn expect_kw(self, s: str): Result[bool, TexelError]
+    if !self.tk().is_kw(s)
+      return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
+    self.advance()
+    ok(true)
+
+  fn expect_ident(self, what: str = "a name"): Result[Token, TexelError]
+    if self.tk().kind != TokKind.Ident
+      return err(fail_at(self.tk(), "expected #{what}, found #{describe(self.tk())}"))
+    ok(self.advance())
+
+  fn check_mix(self, op_tok: Token, parent: str, child: Node): Result[bool, TexelError]
+    if child.kind == NodeKind.Binary && !child.has(FL_GROUPED) && ambiguous_mix(parent, child.text)
+      return err(fail_at(op_tok, "`#{parent}` mixed with `#{child.text}` needs parentheses",
+                         "C's precedence rules make this easy to misread; write (…) around one side"))
+    ok(true)
+
+  # May operator token `t` continue the expression being parsed? Inside brackets and on the same line: always.
+  # At the start of a new line: only when it is indented deeper than the block and cannot begin a statement itself.
+  fn continues(self, t: Token): bool
+    if self.nest > 0 || !t.first_on_line
+      return true
+    # a line starting with `|` is a `match` arm, never a continuation
+    t.col > self.indent && t.text != "|" && ((t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is"))
+
+  # ------------------------------------------------------------------ strings
+
+  # Parse the source of one `#{expr:spec}` hole into a Fmt node.
+  fn parse_hole(self, part: StrPart): Result[Node, TexelError]
+    var depth = 0
+    var ternary = 0
+    var cut = -1
+    var i = 0
+    let s = part.text
+    while i < s.length()
+      let c = s[i]
+      if c == '(' || c == '[' || c == '{'
+        depth += 1
+      else if c == ')' || c == ']' || c == '}'
+        depth -= 1
+      else if c == '"'
+        # skip a nested string literal
+        var k = i + 1
+        while k < s.length() && s[k] != '"'
+          if s[k] == '\\'
+            k += 1
+          k += 1
+        i = k
+      else if c == '?'
+        if depth == 0 && i > 0 && s[i - 1] == ' ' && i + 1 < s.length() && s[i + 1] == ' '
+          ternary += 1
+      else if c == ':'
+        if depth == 0
+          if ternary > 0
+            ternary -= 1
+          else
+            cut = i
+            break
+      i += 1
+    let expr_src = cut >= 0 ? s.slice(0, cut) : s
+    let spec = cut >= 0 ? s.tail(cut + 1) : ""
+    let sub = Parser.new(toks: lex(expr_src, part.lo, true)?, indent: 1, nest: 1)
+    let e = sub.parse_expr()?
+    if sub.tk().kind != TokKind.Eof
+      return err(fail_at(sub.tk(), "unexpected #{describe(sub.tk())} in interpolation"))
+    ok(new_node(NodeKind.Fmt, part.lo, part.lo + s.length(), spec, [e]))
+
+  fn str_node(self, t: Token): Result[Node, TexelError]
+    if t.parts.len == 0
+      return ok(new_node(NodeKind.Str, t.lo, t.hi, t.text))
+    var kids: array[Node] = []
+    for part in t.parts
+      if part.is_expr
+        kids.push(self.parse_hole(part)?)
+      else
+        kids.push(new_node(NodeKind.Str, t.lo, t.hi, part.text))
+    ok(new_node(NodeKind.Interp, t.lo, t.hi, "", kids))
+
+  # -------------------------------------------------------------------- types
+
+  fn parse_type(self): Result[Node, TexelError]
+    if self.tk().is_kw("fn") || (self.tk().kind == TokKind.Ident && self.tk().text == "fnptr" && self.peek().is_op("("))
+      let kw = self.advance()
+      self.expect_op("(")?
+      var kids: array[Node] = []
+      while !self.tk().is_op(")")
+        kids.push(self.parse_type()?)
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      self.expect_op(")")?
+      if self.tk().is_op(":")
+        self.advance()
+        kids.push(self.parse_type()?)
+      else
+        kids.push(empty_node(self.prev_hi()))
+      return ok(self.mk(NodeKind.TyFn, kw.lo, kw.text, kids))
+    if self.tk().is_op("(")                        # (A, B): a tuple type, the generic struct `Tuple2[A, B]`
+      let open = self.advance()
+      var kids: array[Node] = []
+      while !self.tk().is_op(")")
+        kids.push(self.parse_type()?)
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      self.expect_op(")")?
+      if kids.len < 2
+        return err(fail_at(open, "a tuple type has at least two members: `(A, B)`"))
+      return ok(self.mk(NodeKind.TyGeneric, open.lo, "", cons(new_node(NodeKind.Name, open.lo, open.hi, "Tuple#{kids.len}"), kids)))
+    let first = self.expect_ident("a type")?
+    var ty = new_node(NodeKind.Name, first.lo, first.hi, first.text)
+    while self.tk().is_op(".") && self.peek().kind == TokKind.Ident
+      self.advance()
+      let f = self.advance()
+      ty = new_node(NodeKind.Field, first.lo, f.hi, f.text, [ty])
+    if self.tk().is_op("[") && !self.tk().space_before
+      self.advance()
+      var args = [ty]
+      while true
+        args.push(self.parse_type()?)
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      self.expect_op("]")?
+      ty = self.mk(NodeKind.TyGeneric, first.lo, "", args)
+    while true
+      if self.tk().is_op("*") && !self.tk().space_before
+        self.advance()
+        ty = self.mk(NodeKind.TyPtr, first.lo, "", [ty])
+      else if self.tk().is_op("?") && !self.tk().space_before
+        self.advance()
+        ty = self.mk(NodeKind.TyNullable, first.lo, "", [ty])
+      else
+        break
+    ok(ty)
+
+  # -------------------------------------------------------------- expressions
+
+  fn parse_params(self): Result[Node, TexelError]
+    let open = self.expect_op("(")?
+    self.nest += 1
+    var kids: array[Node] = []
+    while !self.tk().is_op(")")
+      let is_var = self.tk().is_kw("var")
+      if is_var
+        self.advance()
+      # `ref` is a word only here, before a parameter name: `ref p: Big` (a variable called `ref` is still fine)
+      let is_ref = !is_var && self.tk().kind == TokKind.Ident && self.tk().text == "ref" && self.toks[self.pos + 1].kind == TokKind.Ident
+      if is_ref
+        self.advance()
+      let name = self.expect_ident("a parameter name")?
+      var ty = empty_node(name.hi)
+      var def = empty_node(name.hi)
+      if self.tk().is_op(":")
+        self.advance()
+        ty = self.parse_type()?
+      if self.tk().is_op("=")
+        self.advance()
+        def = self.parse_expr()?
+      let param = self.mk(NodeKind.Param, name.lo, name.text, [ty, def])
+      if is_var
+        param.set(FL_VAR)
+      if is_ref
+        param.set(FL_REF)
+      kids.push(param)
+      if self.tk().is_op(",")
+        self.advance()
+      else
+        break
+    self.expect_op(")")?
+    self.nest -= 1
+    ok(self.mk(NodeKind.Params, open.lo, "", kids))
+
+  # Body of a construct that takes either an inline expression or an indented block.
+  fn parse_body(self): Result[Node, TexelError]
+    if self.tk().first_on_line && self.tk().col > self.toks[self.pos - 1].indent
+      return self.parse_block()
+    self.parse_expr()
+
+  fn parse_args(self, callee: Node): Result[Node, TexelError]
+    self.advance()  # (
+    self.nest += 1
+    var kids = [callee]
+    while !self.tk().is_op(")")
+      if self.tk().kind == TokKind.Eof
+        return err(fail_at(self.tk(), "unclosed `(`"))
+      if self.tk().kind == TokKind.Ident && self.peek().is_op(":") && !self.peek().space_before
+        let name = self.advance()
+        self.advance()
+        let v = self.parse_expr()?
+        kids.push(new_node(NodeKind.NamedArg, name.lo, v.hi, name.text, [v]))
+      else
+        kids.push(self.parse_expr()?)
+      if self.tk().is_op(",")
+        self.advance()
+      else
+        break
+    self.expect_op(")")?
+    self.nest -= 1
+    ok(self.mk(NodeKind.Call, callee.lo, "", kids))
+
+  fn parse_if(self): Result[Node, TexelError]
+    let kw = self.advance()
+    let cond = self.parse_expr()?
+    let then = self.parse_block()?
+    var els = empty_node(self.prev_hi())
+    if self.tk().is_kw("else") && self.tk().first_on_line && self.tk().col == kw.indent
+      self.advance()
+      if self.tk().is_kw("if") && !self.tk().first_on_line     # `else if`, not an `if` on the next line
+        els = self.parse_if()?
+      else
+        els = self.parse_block()?
+    ok(self.mk(NodeKind.If, kw.lo, "", [cond, then, els]))
+
+  fn parse_match(self): Result[Node, TexelError]
+    let kw = self.advance()
+    let scrut = self.parse_expr()?
+    var kids = [scrut]
+    let hdr = self.toks[self.pos - 1].indent
+    if !(self.tk().first_on_line && self.tk().col > hdr)
+      return err(fail_at(self.tk(), "expected `| pattern => ...` arms on the next lines"))
+    let saved_indent = self.indent
+    let saved_nest = self.nest
+    self.indent = self.tk().col
+    self.nest = 0
+    while self.tk().is_op("|") && self.tk().first_on_line && self.tk().col == self.indent
+      let bar = self.advance()
+      let pat = self.parse_expr()?
+      self.expect_op("=>")?
+      let body = self.parse_body()?
+      kids.push(new_node(NodeKind.Arm, bar.lo, body.hi, "", [pat, empty_node(pat.hi), body]))
+    self.indent = saved_indent
+    self.nest = saved_nest
+    if kids.len == 1
+      return err(fail_at(self.tk(), "`match` needs at least one `| pattern => ...` arm"))
+    ok(self.mk(NodeKind.Match, kw.lo, "", kids))
+
+  fn parse_lambda(self): Result[Node, TexelError]
+    let kw = self.advance()  # fn
+    let params = self.parse_params()?
+    let body = self.parse_body()?
+    ok(self.mk(NodeKind.Lambda, kw.lo, "", [params, body]))
+
+  fn parse_primary(self): Result[Node, TexelError]
+    let t = self.tk()
+    if t.kind == TokKind.Int
+      self.advance()
+      return ok(new_node(NodeKind.Int, t.lo, t.hi, t.text))
+    if t.kind == TokKind.Float
+      self.advance()
+      return ok(new_node(NodeKind.Float, t.lo, t.hi, t.text))
+    if t.kind == TokKind.Str
+      self.advance()
+      return self.str_node(t)
+    if t.kind == TokKind.CStr
+      self.advance()
+      return ok(new_node(NodeKind.CStr, t.lo, t.hi, t.text))
+    if t.kind == TokKind.Char
+      self.advance()
+      let n = new_node(NodeKind.Char, t.lo, t.hi, t.text)
+      if t.wide
+        n.set(FL_WIDE)
+      return ok(n)
+    if t.kind == TokKind.Ident
+      self.advance()
+      return ok(new_node(NodeKind.Name, t.lo, t.hi, t.text))
+    if t.kind == TokKind.Kw
+      if t.text == "true" || t.text == "false"
+        self.advance()
+        return ok(new_node(NodeKind.Bool, t.lo, t.hi, t.text))
+      if t.text == "NULL"
+        self.advance()
+        return ok(new_node(NodeKind.Null, t.lo, t.hi))
+      if t.text == "fn"
+        return self.parse_lambda()
+      if t.text == "if"
+        return self.parse_if()
+      if t.text == "match"
+        return self.parse_match()
+      if t.text == "unsafe"
+        self.advance()
+        let body = self.parse_body()?
+        return ok(self.mk(NodeKind.Unsafe, t.lo, "", [body]))
+      if t.text == "comp"
+        self.advance()
+        let e = self.parse_expr()?
+        return ok(self.mk(NodeKind.Comp, t.lo, "", [e]))
+      if t.text == "quote"
+        self.advance()
+        let body = self.parse_body()?
+        return ok(self.mk(NodeKind.Quote, t.lo, "", [body]))
+      if t.text == "return"
+        self.advance()
+        var v = empty_node(t.hi)
+        if !self.tk().first_on_line && self.tk().kind != TokKind.Eof && !self.tk().is_closer() && !self.tk().is_op(",")
+          v = self.parse_expr()?
+        return ok(self.mk(NodeKind.Return, t.lo, "", [v]))
+      if t.text == "break"
+        self.advance()
+        return ok(self.mk(NodeKind.Break, t.lo))
+      if t.text == "continue"
+        self.advance()
+        return ok(self.mk(NodeKind.Continue, t.lo))
+    if t.kind == TokKind.Op
+      if t.text == "("
+        self.advance()
+        self.nest += 1
+        if self.tk().is_op(")")
+          self.advance()
+          self.nest -= 1
+          return ok(self.mk(NodeKind.Tuple, t.lo))
+        let e = self.parse_expr()?
+        if self.tk().is_op(",")                      # (a, b): a tuple
+          var items = [e]
+          while self.tk().is_op(",")
+            self.advance()
+            if self.tk().is_op(")")
+              break
+            items.push(self.parse_expr()?)
+          self.expect_op(")")?
+          self.nest -= 1
+          return ok(self.mk(NodeKind.Tuple, t.lo, "", items))
+        self.expect_op(")")?
+        self.nest -= 1
+        e.set(FL_GROUPED)
+        return ok(e)
+      if t.text == "["
+        self.advance()
+        self.nest += 1
+        var items: array[Node] = []
+        while !self.tk().is_op("]")
+          items.push(self.parse_expr()?)
+          if self.tk().is_op(",")
+            self.advance()
+          else
+            break
+        self.expect_op("]")?
+        self.nest -= 1
+        return ok(self.mk(NodeKind.Array, t.lo, "", items))
+      if t.text == "{"
+        self.advance()
+        self.nest += 1
+        var pairs: array[Node] = []
+        while !self.tk().is_op("}")
+          let k = self.parse_expr()?
+          self.expect_op(":")?
+          let v = self.parse_expr()?
+          pairs.push(new_node(NodeKind.Pair, k.lo, v.hi, "", [k, v]))
+          if self.tk().is_op(",")
+            self.advance()
+          else
+            break
+        self.expect_op("}")?
+        self.nest -= 1
+        return ok(self.mk(NodeKind.Map, t.lo, "", pairs))
+    err(fail_at(t, "expected an expression, found #{describe(t)}"))
+
+  fn parse_postfix(self, base: Node): Result[Node, TexelError]
+    var result = base
+    while true
+      let t = self.tk()
+      if t.kind != TokKind.Op
+        break
+      if t.text == "("
+        if t.first_on_line && self.nest == 0
+          break
+        result = self.parse_args(result)?
+      else if t.text == "["
+        if t.space_before || (t.first_on_line && self.nest == 0)
+          break
+        self.advance()
+        self.nest += 1
+        var idxs = [result]
+        idxs.push(self.parse_expr()?)
+        while self.tk().is_op(",")         # `Pair[int, str]`: several arguments name a generic type
+          self.advance()
+          idxs.push(self.parse_expr()?)
+        self.expect_op("]")?
+        self.nest -= 1
+        result = self.mk(NodeKind.Index, result.lo, "", idxs)
+      else if t.text == "." || t.text == "->"
+        if !self.continues(t)
+          break
+        self.advance()
+        let f = self.tk()
+        if f.kind != TokKind.Ident && f.kind != TokKind.Kw && f.kind != TokKind.Int
+          return err(fail_at(f, "expected a field name after `#{t.text}`"))
+        self.advance()
+        # `t.0` is the first member of a tuple: the field `_0`
+        result = self.mk(t.text == "." ? NodeKind.Field : NodeKind.Arrow, result.lo, f.kind == TokKind.Int ? "_" + f.text : f.text, [result])
+      else if t.text == "?"
+        if t.space_before
+          break
+        self.advance()
+        result = self.mk(NodeKind.Propagate, result.lo, "", [result])
+      else
+        break
+    ok(result)
+
+  fn parse_unary(self): Result[Node, TexelError]
+    let t = self.tk()
+    if t.kind == TokKind.Op
+      if t.text == "!" || t.text == "~" || t.text == "-" || t.text == "+" || t.text == "*" || t.text == "&" || t.text == "..."
+        self.advance()                 # `...xs` spreads inside an array or struct literal
+        let operand = self.parse_unary()?
+        return ok(self.mk(NodeKind.Unary, t.lo, t.text, [operand]))
+      if t.text == "$"
+        self.advance()
+        let n = self.tk()
+        if n.space_before
+          return err(fail_at(n, "`$` must touch the name or `(` it splices"))
+        if n.kind == TokKind.Ident
+          self.advance()
+          return ok(self.mk(NodeKind.Unquote, t.lo, "", [new_node(NodeKind.Name, n.lo, n.hi, n.text)]))
+        if n.is_op("(")
+          self.advance()
+          self.nest += 1
+          let e = self.parse_expr()?
+          self.expect_op(")")?
+          self.nest -= 1
+          return ok(self.mk(NodeKind.Unquote, t.lo, "", [e]))
+        return err(fail_at(n, "expected a name or `(` after `$`"))
+    let prim = self.parse_primary()?
+    self.parse_postfix(prim)
+
+  fn parse_expr(self, min_prec: int = 0): Result[Node, TexelError]
+    var left = self.parse_unary()?
+    while true
+      let t = self.tk()
+      let (prec, rassoc) = bin_info(t)
+      if prec < 0 || prec < min_prec || !self.continues(t)
+        break
+      self.advance()
+      if t.is_kw("as") || t.is_kw("is")
+        let ty = self.parse_type()?
+        left = self.mk(t.is_kw("as") ? NodeKind.Cast : NodeKind.Is, left.lo, "", [left, ty])
+      else if t.text == "?"
+        let mid = self.parse_expr()?
+        self.expect_op(":")?
+        let els = self.parse_expr(20)?
+        left = self.mk(NodeKind.Ternary, left.lo, "", [left, mid, els])
+      else if t.text == ".." || t.text == "..="
+        let rhs = self.parse_expr(prec + 1)?
+        left = self.mk(NodeKind.Range, left.lo, t.text, [left, rhs])
+      else
+        let rhs = self.parse_expr(rassoc ? prec : prec + 1)?
+        self.check_mix(t, t.text, left)?
+        self.check_mix(t, t.text, rhs)?
+        left = self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs])
+    ok(left)
+
+  # --------------------------------------------------------------- statements
+
+  fn parse_item(self, mode: int): Result[Node, TexelError]
+    if mode == BM_STMT
+      return self.parse_stmt()
+    if mode == BM_IFACE
+      return self.parse_interface_member()
+    if mode == BM_MEMBER
+      return self.parse_member()
+    self.parse_variant()
+
+  # Items of an indented block that must start on a new, deeper line.
+  fn parse_block_of(self, mode: int): Result[array[Node], TexelError]
+    var hdr = self.toks[self.pos - 1].indent
+    if self.nest == 0 && self.indent < hdr
+      hdr = self.indent       # a header that continues on deeper lines (an array over several lines) is still one statement
+    let t = self.tk()
+    if !(t.first_on_line && t.col > hdr)
+      return err(fail_at(t, "expected an indented block", "indent the next line by two spaces"))
+    let saved_indent = self.indent
+    let saved_nest = self.nest
+    self.indent = t.col
+    self.nest = 0
+    var items: array[Node] = []
+    while true
+      items.push(self.parse_item(mode)?)
+      let n = self.tk()
+      if n.kind == TokKind.Eof || n.is_closer() || n.is_op(",")
+        break
+      if n.first_on_line
+        if n.col == self.indent
+          continue
+        else if n.col < self.indent
+          break
+        else
+          return err(fail_at(n, "unexpected indent"))
+      else
+        return err(fail_at(n, "unexpected #{describe(n)}", "a statement ends at the end of its line"))
+    self.indent = saved_indent
+    self.nest = saved_nest
+    ok(items)
+
+  fn parse_block(self): Result[Node, TexelError]
+    let lo = self.tk().lo
+    let stmts = self.parse_block_of(BM_STMT)?
+    ok(self.mk(NodeKind.Block, lo, "", stmts))
+
+  fn parse_let(self): Result[Node, TexelError]
+    let kw = self.advance()
+    var target = empty_node(0)
+    if self.tk().is_op("$")                        # `let $name = ...` in quoted code: the name is spliced in
+      target = self.parse_unary()?
+    else if self.tk().is_op("(")                   # `let (a, b) = pair`
+      let open = self.advance()
+      var names: array[Node] = []
+      while !self.tk().is_op(")")
+        let n = self.expect_ident()?
+        names.push(new_node(NodeKind.Name, n.lo, n.hi, n.text))
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      self.expect_op(")")?
+      if names.len < 2
+        return err(fail_at(open, "a tuple pattern has at least two names: `let (a, b) = ...`"))
+      target = new_node(NodeKind.Tuple, open.lo, self.prev_hi(), "", names)
+    else
+      let n = self.expect_ident()?
+      target = new_node(NodeKind.Name, n.lo, n.hi, n.text)
+    var ty = empty_node(target.hi)
+    var init = empty_node(target.hi)
+    if self.tk().is_op(":")
+      self.advance()
+      ty = self.parse_type()?
+    if self.tk().is_op("=")
+      self.advance()
+      init = self.parse_expr()?
+    let kind = kw.text == "let" ? NodeKind.Let : (kw.text == "var" ? NodeKind.Var : NodeKind.Const)
+    ok(self.mk(kind, kw.lo, "", [target, ty, init]))
+
+  # Optional `[T, E]` right after a declaration's name.
+  fn parse_type_params(self): Result[array[str], TexelError]
+    var out: array[str] = []
+    if self.tk().is_op("[") && !self.tk().space_before
+      self.advance()
+      while !self.tk().is_op("]")
+        out.push(self.expect_ident("a type parameter name")?.text)
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      self.expect_op("]")?
+    ok(out)
+
+  # `bare`: an interface method, which may have no body
+  fn parse_fn_decl(self, bare: bool = false): Result[Node, TexelError]
+    let kw = self.advance()
+    # `fn +(a: Vec2, b: Vec2): Vec2` defines an operator for your own types
+    var name = self.tk()
+    if self.tk().kind == TokKind.Op && in_list(self.tk().text, ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "~"]) && self.peek().is_op("(")
+      name = self.advance()
+    else
+      name = self.expect_ident("a function name")?
+    let tps = self.parse_type_params()?
+    let params = self.parse_params()?
+    var ret = empty_node(self.prev_hi())
+    if self.tk().is_op(":")
+      self.advance()
+      ret = self.parse_type()?
+    var body = empty_node(self.prev_hi())
+    if self.tk().is_op("=")
+      self.advance()
+      body = self.parse_expr()?
+    else if self.tk().first_on_line && self.tk().col > kw.indent
+      body = self.parse_block()?
+    else if !bare
+      return err(fail_at(self.tk(), "function `#{name.text}` has no body", "write `= expression` or an indented block"))
+    let result = self.mk(NodeKind.Fn, kw.lo, name.text, [params, ret, body])
+    result.tparams = tps
+    ok(result)
+
+  fn parse_interface_member(self): Result[Node, TexelError]
+    if !self.tk().is_kw("fn")
+      return err(fail_at(self.tk(), "an interface holds only method signatures", "write `fn name(self, ...): Type`"))
+    self.parse_fn_decl(true)
+
+  fn parse_type_decl(self): Result[Node, TexelError]
+    let kw = self.advance()
+    let name = self.expect_ident("a type name")?
+    let tps = self.parse_type_params()?
+    var super = empty_node(name.hi)
+    if self.tk().is_op("<")
+      self.advance()
+      var bases: array[Node] = []
+      while true
+        let s = self.expect_ident("a base class or interface")?
+        bases.push(new_node(NodeKind.Name, s.lo, s.hi, s.text))
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      super = bases.len == 1 ? bases[0] : new_node(NodeKind.Tuple, bases[0].lo, bases[bases.len as int - 1].hi, "", bases)
+    var kids = [super]
+    if self.tk().first_on_line && self.tk().col > kw.indent
+      let members = self.parse_block_of(kw.text == "interface" ? BM_IFACE : BM_MEMBER)?
+      for m in members
+        kids.push(m)
+    let kind = kw.text == "struct" ? NodeKind.Struct : (kw.text == "interface" ? NodeKind.Interface : NodeKind.Class)
+    let result = self.mk(kind, kw.lo, name.text, kids)
+    result.tparams = tps
+    ok(result)
+
+  fn parse_variant(self): Result[Node, TexelError]
+    let name = self.expect_ident("a variant name")?
+    var fields = empty_node(name.hi)
+    if self.tk().is_op("(") && !self.tk().space_before
+      fields = self.parse_params()?
+    ok(self.mk(NodeKind.Variant, name.lo, name.text, [fields]))
+
+  fn parse_enum_decl(self, flags: bool = false): Result[Node, TexelError]
+    let kw = self.advance()
+    let name = self.expect_ident("an enum name")?
+    let tps = self.parse_type_params()?
+    if !(self.tk().first_on_line && self.tk().col > kw.indent)
+      return err(fail_at(self.tk(), "enum `#{name.text}` needs its variants on the following indented lines"))
+    let result = self.mk(NodeKind.Enum, kw.lo, name.text, self.parse_block_of(BM_VARIANT)?)
+    result.tparams = tps
+    if flags
+      result.set(FL_FLAGS)
+    ok(result)
+
+  fn parse_attrs(self, mode: int): Result[Node, TexelError]
+    let lo = self.tk().lo
+    var kids: array[Node] = []
+    while self.tk().is_op("@")
+      let at = self.advance()
+      let negated = self.tk().is_op("!") && !self.tk().space_before      # `@!windows`
+      if negated
+        self.advance()
+      let name = self.expect_ident("an attribute name")?
+      let text = negated ? "!" + name.text : name.text
+      var args: array[Node] = []
+      if self.tk().is_op("(") && !self.tk().space_before
+        self.advance()
+        self.nest += 1
+        while !self.tk().is_op(")")
+          args.push(self.parse_expr()?)
+          if self.tk().is_op(",")
+            self.advance()
+          else
+            break
+        self.expect_op(")")?
+        self.nest -= 1
+      kids.push(self.mk(NodeKind.Attr, at.lo, text, args))
+    kids.push(self.parse_item(mode)?)
+    ok(self.mk(NodeKind.Annotated, lo, "", kids))
+
+  fn parse_member(self): Result[Node, TexelError]
+    if self.tk().is_op("@")
+      return self.parse_attrs(BM_MEMBER)
+    if self.tk().is_kw("fn")
+      return self.parse_fn_decl()
+    if self.tk().kind == TokKind.Ident && self.peek().is_op(":")
+      let name = self.advance()
+      self.advance()
+      let ty = self.parse_type()?
+      var def = empty_node(self.prev_hi())
+      if self.tk().is_op("=")
+        self.advance()
+        def = self.parse_expr()?
+      return ok(self.mk(NodeKind.FieldDecl, name.lo, name.text, [ty, def]))
+    err(fail_at(self.tk(), "expected a field (`name: Type`) or a `fn`, found #{describe(self.tk())}"))
+
+  fn parse_import(self): Result[Node, TexelError]
+    let kw = self.advance()
+    var node = empty_node(0)
+    if self.tk().kind == TokKind.Ident && self.tk().text == "c" && self.peek().kind == TokKind.Str
+      self.advance()
+      let h = self.advance()
+      node = new_node(NodeKind.ImportC, kw.lo, h.hi, h.text)
+    else
+      var path = self.expect_ident("a module name")?.text
+      while self.tk().is_op("/")
+        self.advance()
+        path = path + "/" + self.expect_ident("a module name")?.text
+      node = new_node(NodeKind.Import, kw.lo, self.prev_hi(), path)
+    var alias = empty_node(self.prev_hi())
+    if self.tk().is_kw("as")
+      self.advance()
+      let a = self.expect_ident("an alias")?
+      alias = new_node(NodeKind.Name, a.lo, a.hi, a.text)
+    node.kids = [alias]
+    node.hi = self.prev_hi()
+    ok(node)
+
+  # `name arg` with no parentheses: a call written as a command (`test "x"`, `unless c`).
+  fn is_command_start(self): bool
+    let t = self.tk()
+    let n = self.peek()
+    if t.kind != TokKind.Ident || n.first_on_line || n.kind == TokKind.Eof
+      return false
+    if n.kind == TokKind.Ident || n.kind == TokKind.Int || n.kind == TokKind.Float || n.kind == TokKind.Str || n.kind == TokKind.CStr || n.kind == TokKind.Char
+      return true
+    if n.kind == TokKind.Kw
+      return in_list(n.text, ["true", "false", "NULL", "fn"])
+    if n.kind == TokKind.Op
+      return n.text == "$" && n.space_before
+    false
+
+  fn parse_expr_stmt(self): Result[Node, TexelError]
+    let start_tok = self.tk()
+    var e = empty_node(0)
+    if self.is_command_start()
+      let name = self.advance()
+      var kids = [new_node(NodeKind.Name, name.lo, name.hi, name.text)]
+      while true
+        kids.push(self.parse_expr()?)
+        if self.tk().is_op(",")
+          self.advance()
+        else
+          break
+      e = self.mk(NodeKind.Call, name.lo, "", kids)
+    else
+      e = self.parse_expr()?
+    if self.tk().kind == TokKind.Op && !self.tk().first_on_line && in_list(self.tk().text, ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="])
+      let op = self.advance()
+      let rhs = self.parse_expr()?
+      e = self.mk(NodeKind.Assign, e.lo, op.text, [e, rhs])
+    else if e.kind == NodeKind.Call && self.tk().first_on_line && self.tk().col > start_tok.indent && !(self.tk().kind == TokKind.Op && is_infix_only(self.tk().text))
+      e.kids.push(self.parse_block()?)
+      e.hi = self.prev_hi()
+    ok(e)
+
+  fn parse_stmt(self): Result[Node, TexelError]
+    let t = self.tk()
+    if t.is_op("@")
+      return self.parse_attrs(BM_STMT)
+    # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
+    if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
+      return self.parse_enum_decl(true)
+    if t.kind == TokKind.Kw
+      if t.text == "let" || t.text == "var" || t.text == "const"
+        return self.parse_let()
+      if t.text == "fn"
+        if self.peek().kind == TokKind.Ident || (self.peek().kind == TokKind.Op && !self.peek().is_op("("))
+          return self.parse_fn_decl()          # `fn +(a, b)` is an operator
+      if t.text == "struct" || t.text == "class" || t.text == "interface"
+        return self.parse_type_decl()
+      if t.text == "enum"
+        return self.parse_enum_decl()
+      if t.text == "macro"
+        self.advance()
+        let name = self.expect_ident("a macro name")?
+        let params = self.parse_params()?
+        let body = self.parse_block()?
+        return ok(self.mk(NodeKind.Macro, t.lo, name.text, [params, body]))
+      if t.text == "import"
+        return self.parse_import()
+      if t.text == "do"                         # a scope of its own: `do` and an indented block
+        self.advance()
+        return self.parse_block()
+      if t.text == "while"
+        self.advance()
+        let cond = self.parse_expr()?
+        let body = self.parse_block()?
+        return ok(self.mk(NodeKind.While, t.lo, "", [cond, body]))
+      if t.text == "for"
+        self.advance()
+        var names = [self.expect_ident()?]
+        while self.tk().is_op(",")
+          self.advance()
+          names.push(self.expect_ident()?)
+        self.expect_kw("in")?
+        let iter = self.parse_expr()?
+        let body = self.parse_block()?
+        var pat = new_node(NodeKind.Name, names[0].lo, names[0].hi, names[0].text)
+        if names.len > 1
+          var ns: array[Node] = []
+          for n in names
+            ns.push(new_node(NodeKind.Name, n.lo, n.hi, n.text))
+          pat = new_node(NodeKind.Tuple, names[0].lo, names[names.len as int - 1].hi, "", ns)
+        return ok(self.mk(NodeKind.For, t.lo, "", [pat, iter, body]))
+      if t.text == "defer"
+        self.advance()
+        let e = self.parse_expr()?
+        return ok(self.mk(NodeKind.Defer, t.lo, "", [e]))
+    self.parse_expr_stmt()
+
+# Parse a whole file. The error carries a span, for the first problem.
+fn parse_module(src: str): Result[Node, TexelError]
+  let p = Parser.new(toks: lex(src)?, indent: 1, nest: 0)
+  var stmts: array[Node] = []
+  while p.tk().kind != TokKind.Eof
+    if !(p.tk().first_on_line && p.tk().col == 1)
+      return err(fail_at(p.tk(), "unexpected #{describe(p.tk())} at the top level",
+                         p.tk().first_on_line ? "unexpected indent" : "a statement ends at the end of its line"))
+    stmts.push(p.parse_stmt()?)
+  ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))

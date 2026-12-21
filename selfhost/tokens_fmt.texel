@@ -1,0 +1,22 @@
+# Quoting of strings for the comparison dumps (selfhost/tokens.texel, selfhost/astdump.texel).
+import std/str
+
+fn q(s: str): str
+  let b = StringBuilder.new()
+  b.add("\"")
+  for i in 0..s.length()
+    let c = s[i]
+    if c == '\\' || c == '"'
+      b.add_byte('\\')
+      b.add_byte(c)
+    else if c == '\n'
+      b.add("\\n")
+    else if c < 32 || c >= 127
+      b.add("\\x")
+      let hex = "0123456789abcdef"
+      b.add_byte(hex[(c >> 4) as int])
+      b.add_byte(hex[(c & 15) as int])
+    else
+      b.add_byte(c)
+  b.add("\"")
+  b.to_str()
