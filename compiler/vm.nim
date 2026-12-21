@@ -962,6 +962,30 @@ proc evalBuiltin(f: Frame, e: IExpr, dst: pointer) =
     let b = strArg(1)
     let n = ld[int](a +! 8)
     ret bw(n == ld[int](b +! 8) and (n == 0 or equalMem(ld[pointer](a), ld[pointer](b), n)))
+  of bStrCmp:
+    let a = strArg(0)
+    let b = strArg(1)
+    let na = ld[int](a +! 8)
+    let nb = ld[int](b +! 8)
+    let n = min(na, nb)
+    var c = 0
+    if n > 0: c = cmpMem(ld[pointer](a), ld[pointer](b), n)
+    ret iw(if c != 0: (if c < 0: -1 else: 1) else: (if na < nb: -1 elif na > nb: 1 else: 0))
+  of bStrSlice:
+    let s = strArg(0)
+    let lo = wi(evalW(f, e.args[1]))
+    let hi = wi(evalW(f, e.args[2]))
+    if lo < 0 or hi < lo or hi > int64(ld[int](s +! 8)): panic("string slice out of bounds", e.loc)
+    let n = int(hi - lo)
+    var tmp = newString(n)
+    if n > 0: copyMem(addr tmp[0], ld[pointer](s) +! int(lo), n)
+    newStr(dst, tmp, e.loc)
+  of bStrFrom:
+    let p = ptrW(evalW(f, e.args[0]))
+    let n = int(evalW(f, e.args[1]))
+    var tmp = newString(n)
+    if n > 0: copyMem(addr tmp[0], p, n)
+    newStr(dst, tmp, e.loc)
   of bStrLen: ret W(ld[int](strArg(0) +! 8))
   of bStrAt:
     let s = strArg(0)

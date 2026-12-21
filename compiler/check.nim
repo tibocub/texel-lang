@@ -728,8 +728,12 @@ proc binPair(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr =
     of opEq: return IExpr(kind: ieBuiltin, builtin: bStrEq, ty: tBool, args: @[a, b], loc: l)
     of opNe: return unary(uoNot, tBool, IExpr(kind: ieBuiltin, builtin: bStrEq, ty: tBool, args: @[a, b], loc: l), l)
     of opAdd: return IExpr(kind: ieBuiltin, builtin: bStrCat, ty: tStr, args: @[a, b], loc: l, owned: true)
+    of opLt, opLe, opGt, opGe:
+      # byte order, like strcmp
+      let cmp = IExpr(kind: ieBuiltin, builtin: bStrCmp, ty: intTy(32, true), args: @[a, b], loc: l)
+      return binary(o, tBool, cmp, IExpr(kind: ieInt, ty: intTy(32, true), ival: 0, loc: l), l)
     else: bad(n, "the operator `" & op & "` cannot be applied to str",
-              "strings can be compared with `==` and joined with `+`")
+              "strings can be compared with `==`, `<` and the like, and joined with `+`")
   var okTypes = false
   case o
   of opAdd, opSub, opMul, opDiv: okTypes = t.isNumeric
@@ -1290,7 +1294,13 @@ proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
       continue
     let d = c.defaults[st.sname][f]
     if d.isNil: bad(n, "missing field `" & fl.name & "` of " & st.sname)
+    let savedTp = c.tp
+    if st.gname.len > 0 and st.gname in c.generics:       # a default may name the type parameters of its own generic type
+      var binding = initTable[string, Ty]()
+      for i, tn in c.generics[st.gname].tparams: binding[tn] = st.targs[i]
+      c.tp = binding
     let v0 = ownedExpr(c, d, fl.ty)
+    c.tp = savedTp
     let v = coerce(v0, fl.ty)
     if v.isNil: mismatch(d, "default of field `" & fl.name & "`", fl.ty, v0.ty)
     vals.add v
@@ -1775,6 +1785,29 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     let i = expr(c, n.kids[1], intTy(32, true))
     if not (i.ty == intTy(32, true)): mismatch(n.kids[1], "the argument number", intTy(32, true), i.ty)
     return IExpr(kind: ieBuiltin, builtin: bArg, ty: tStr, args: @[i], loc: l)
+  of "str_slice":
+    if n.kids.len != 4: bad(n, "`str_slice` takes a str and two positions", "str_slice(s, 1, 3) is bytes 1 and 2")
+    let s = expr(c, n.kids[1])
+    if s.ty.kind != tyStr: bad(n.kids[1], "`str_slice` needs a str, found " & s.ty.name)
+    var pos: seq[IExpr]
+    for k in 2 .. 3:
+      var v = expr(c, n.kids[k], intTy(64, true))
+      if v.ty.isInt and not (v.ty == intTy(64, true)):
+        let cv = coerce(v, intTy(64, true))
+        v = (if cv.isNil: castTo(intTy(64, true), v, v.loc) else: cv)
+      if not (v.ty == intTy(64, true)): mismatch(n.kids[k], "a position of `str_slice`", intTy(64, true), v.ty)
+      pos.add v
+    return IExpr(kind: ieBuiltin, builtin: bStrSlice, ty: tStr, args: @[s, pos[0], pos[1]], loc: l, owned: true)
+  of "str_from":
+    needUnsafe(c, callee, "`str_from`")
+    if n.kids.len != 3: bad(n, "`str_from` takes a pointer and a length", "str_from(bytes, n)")
+    let p = expr(c, n.kids[1])
+    if not (p.ty.isPtr and p.ty.elem.kind == tyInt and p.ty.elem.bits == 8 and not p.ty.elem.signed):
+      bad(n.kids[1], "`str_from` needs a `uint8_t*`, found " & p.ty.name)
+    let cnt = expr(c, n.kids[2], sizeTy(c.target))
+    let cc = coerce(cnt, sizeTy(c.target))
+    if cc.isNil: mismatch(n.kids[2], "the length of `str_from`", sizeTy(c.target), cnt.ty)
+    return IExpr(kind: ieBuiltin, builtin: bStrFrom, ty: tStr, args: @[p, cc], loc: l, owned: true)
   of "hash":
     if n.kids.len != 2: bad(n, "`hash` takes one value")
     let h = expr(c, n.kids[1])
@@ -2614,7 +2647,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg"]
+const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg", "str_slice", "str_from"]
 
 const opWords = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "&": "and", "|": "or", "^": "xor",
                  "<<": "shl", ">>": "shr", "==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge",

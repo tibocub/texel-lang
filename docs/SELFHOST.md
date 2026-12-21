@@ -14,8 +14,8 @@ things land. Probed on 2026-12-21 against the compiler at commit `769672b`.
 | L3 | Mutable top-level variables | "only functions, structs and C imports at the top level" | **done**: `var x = 0` / `var x: T = ...`, set by `__init_globals` before `main`, released after it |
 | L4 | Nested functions | "only allowed at the top level" | **done**: lifted to `outer__inner`; they cannot use the outer function's variables (use a closure for that) |
 | L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name | **done**: a name two modules define is renamed `module__name` in each; `m.name` picks one; the plain name is an error when two imported modules define it |
-| L6 | Ordering on `str` (`<`, `>`) | "cannot be applied to str" | todo (needed by sorting, maps) |
-| L7 | Methods on `str` (`s.len`, `s.slice`) | "a str has no methods" | todo (functions in `std/str`) |
+| L6 | Ordering on `str` (`<`, `>`) | "cannot be applied to str" | **done**: `<` `<=` `>` `>=` compare bytes (like `strcmp`), through the `str_cmp` builtin |
+| L7 | Methods on `str` (`s.len`, `s.slice`) | "a str has no methods" | **done** as functions callable with method syntax: `import std/str`, then `s.split(",")`, `s.starts_with(p)`, `s.trim()`; builtins `str_slice` and (unsafe) `str_from` |
 
 Works already: `for x in array`, `match` on strings, C file I/O through `import c "stdio.h"`, closures, generics,
 enums with payloads, classes with inheritance, interfaces, `Result`/`Option` with `?`.
@@ -44,7 +44,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 ## Order
 
 1. L1 to L5, one at a time, each with tests on every backend.
-2. `std/str`, `std/file`, `std/os`, `std/sort`, `std/set`.
+2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
 3. Port `lexer.nim` and `diag.nim`; the token stream must equal the Nim lexer's on the whole corpus.
 4. Port `parser.nim`, `printer.nim`, `ast.nim` (round-trip test already exists).
 5. `ir.nim`, `layout.nim`, `check.nim`, `backend_c.nim`, `modules.nim`, `macros.nim`, `cimport.nim`.

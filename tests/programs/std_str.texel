@@ -1,0 +1,29 @@
+# expect: ell hello,wor 5 yes
+# expect: 2 -1 9 true false
+# expect: 1|bb|c|| 4
+# expect: a-b-c x b,c
+# expect: HELLO hello 42 -7 -1 -1
+# expect: [a, b, c] 3
+# expect: abc 3 6
+# expect: true true false
+# Text helpers of `std/str`, called as functions and as methods; ordering of strings.
+import std/str
+
+fn main()
+  let s = "hello,world"
+  print("#{s.slice(1, 4)} #{s.slice(0, 9)} #{"hello".length()} #{s.starts_with("hell") ? "yes" : "no"}")
+  print("#{s.find("l")} #{s.find("z")} #{s.rfind("l")} #{s.contains("world")} #{s.ends_with("x")}")
+  let parts = "1,bb,c,".split(",")
+  var line = ""
+  for p in parts
+    line = line + p + "|"
+  print("#{line} #{parts.len + 0}")
+  print("#{"a,b,c".replace(",", "-")} #{"x".repeat(1)} #{"  b,c ".trim()}")
+  print("#{"Hello".to_upper()} #{"HeLLo".to_lower()} #{"42".parse_int() ?? 0} #{"-7".parse_int() ?? 0} #{"12x".parse_int() ?? -1} #{"".parse_int() ?? -1}")
+  let b = StringBuilder.new()
+  b.add("a")
+  b.add_byte('b')
+  b.add("c")
+  print("#{"a b c".split(" ")} #{"a b c".count(" ") + 1}")
+  print("#{b.to_str()} #{b.length()} #{"abcabc".count("bc") * 3}")
+  print("#{"apple" < "banana"} #{"abc" < "abd" && "ab" < "abc"} #{"b" < "a"}")

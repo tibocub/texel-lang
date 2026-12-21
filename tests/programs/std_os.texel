@@ -1,0 +1,31 @@
+# expect: wrote ok
+# expect: line one|line two||
+# expect: true false
+# expect: hi there
+# expect: 0 3
+# expect: lib/a.txt a.txt lib .txt lib/a
+# expect: cannot open missing_file_for_test.txt
+# expect: HOME set: true
+# Files, processes, the environment and paths of `std/os`.
+import std/str
+import std/os
+
+fn main()
+  let path = "texel_os_test.tmp"
+  match write_file(path, "line one\nline two\n")
+    | ok(_) => print("wrote ok")
+    | err(e) => print("error " + e)
+  let text = read_file(path) ?? ""
+  var shown = ""
+  for l in text.split("\n")
+    shown = shown + l + "|"
+  print(shown)
+  print("#{file_exists(path)} #{file_exists("nope_for_test.tmp")}")
+  remove_file(path)
+  print("#{capture("echo hi there") ?? "?"}".trim())
+  print("#{run("exit 0")} #{run("exit 3")}")
+  print("#{join_path("lib", "a.txt")} #{base_name("lib/a.txt")} #{dir_name("lib/a.txt")} #{extension("lib/a.txt")} #{without_extension("lib/a.txt")}")
+  match read_file("missing_file_for_test.txt")
+    | ok(_) => print("unexpected")
+    | err(e) => print(e)
+  print("HOME set: #{(getenv("HOME") ?? "") != ""}")

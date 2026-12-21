@@ -365,6 +365,16 @@ static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {
   d[a.n + b.n] = 0;
   return (tx_str){ d, a.n + b.n, o };
 }
+static inline int32_t tx_str_cmp(tx_str a, tx_str b) {
+  size_t n = a.n < b.n ? a.n : b.n;
+  int c = n ? memcmp(a.p, b.p, n) : 0;
+  if (c) return c < 0 ? -1 : 1;
+  return a.n < b.n ? -1 : a.n > b.n;
+}
+static inline tx_str tx_str_slice(tx_str s, int64_t lo, int64_t hi, const char *loc) {
+  if (lo < 0 || hi < lo || (uint64_t)hi > s.n) tx_panic("string slice out of bounds", loc);
+  return tx_str_new(s.p + lo, (size_t)(hi - lo), loc);
+}
 static inline void *tx_nn(void *p, const char *loc) {
   if (!p) tx_panic("null reference", loc);
   return p;

@@ -136,8 +136,14 @@ a closure through it; there is no helper for that yet.
 ## Programs made of several files
 
 - `import a/b` (a file next to this one) and `import std/math` (texel's own library, embedded in the
-  compiler). One flat namespace for now; the prelude (`Result`, `Option`, `Map`, `map`, `filter`...)
-  is imported by every program, and a declaration of yours replaces a prelude one.
+  compiler). The prelude (`Result`, `Option`, `Map`, `Set`, `map`, `filter`, `sort`...) is imported by every
+  program, and a declaration of yours replaces a prelude one.
+- Each module has its own names. When two modules define the same name (a type, function, variable or
+  `_private` helper), each stays inside its module: write `import lib/a as a` and `a.name` to pick one. The plain
+  name works when only one imported module has it, and is an error saying how to qualify it when several do.
+  (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
+- `std/str` (text helpers and `StringBuilder`) and `std/os` (files, processes, environment, paths) are written in
+  texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 
 ## Memory tools
 

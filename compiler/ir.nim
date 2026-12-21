@@ -108,6 +108,9 @@ type
     bStrLen        ## (str) -> size_t
     bStrAt         ## (str, int64) -> uint8_t; aborts "index out of bounds" unless 0 <= i < len
     bStrCat        ## (str, str) -> str, a new owned string
+    bStrCmp        ## (str, str) -> int32_t: <0, 0 or >0, comparing the bytes (as memcmp does), then the lengths
+    bStrSlice      ## (str, int64 lo, int64 hi) -> str: a new owned copy of bytes lo..hi; aborts unless 0 <= lo <= hi <= len
+    bStrFrom       ## (uint8_t*, size_t n) -> str: a new owned copy of n bytes (unsafe: the pointer must be valid)
     bArrLen        ## (array) -> size_t
     bArrPtr        ## (array) -> T*: the elements, valid until the array grows or dies (NULL when empty)
     bStrCStr       ## (str) -> c.char*: the NUL-terminated bytes, valid while the str lives
