@@ -13,11 +13,23 @@ class VarInfo
   ty: Ty
   mut: bool
   loop_depth: int
+  by_ref: bool = false          # `var self`: stored as a pointer, used as the value
 
 class Sig
   params: array[Param] = []
   ret: Ty
   defaults: array[Node?] = []
+  is_method: bool = false
+  mut_self: bool = false
+  refs: array[bool] = []
+
+class FieldDefaults
+  list: array[Node?] = []
+
+struct Item                     # a function or method whose body is still to be lowered
+  node: Node
+  key: str
+  self_ty: Ty?
 
 struct Saved                    # the statement list being built, set aside while a branch is lowered
   outp: array[IStmt]
@@ -138,7 +150,14 @@ class Checker
   sm: SourceMap
   target: Target
   funcs: Map[str, Sig] = Map[str, Sig].new()
-  order: array[Node] = []                       # function declarations, in source order
+  items: array[Item] = []                       # functions and methods to lower, in source order
+  struct_nodes: Map[str, Node] = Map[str, Node].new()
+  structs: Map[str, Ty] = Map[str, Ty].new()
+  defaults: Map[str, FieldDefaults] = Map[str, FieldDefaults].new()   # field defaults of each struct
+  visiting: Map[str, bool] = Map[str, bool].new()
+  done: Map[str, bool] = Map[str, bool].new()
+  out_structs: array[Ty] = []                   # every struct, dependencies first
+  self_ty: Ty? = NULL
   scopes: array[Map[str, VarInfo]] = []
   frames: array[array[FrameItem]] = []        # what runs when each scope ends: releases of counted values
   loop_frames: array[int] = []                # frames.len when each enclosing loop's body began
@@ -291,6 +310,46 @@ class Checker
       i -= 1
     self.emit(stmt(StmtKind.Return, l, a: rv))
 
+  fn ensure_resolved(self, name: str): Result[bool, TexelError]
+    if self.done.has(name)
+      return ok(true)
+    let n = self.struct_nodes.at(name)
+    if self.visiting.has(name)
+      return err(bad(n, "struct #{name} contains itself", "hold a pointer instead: #{name}*"))
+    self.visiting.set(name, true)
+    self.fill_type(n, self.structs.at(name))?
+    self.visiting.remove(name)
+    self.done.set(name, true)
+    self.out_structs.push(self.structs.at(name))
+    return ok(true)
+
+  # Resolve the fields of the struct declaration `n` into `st`.
+  fn fill_type(self, n: Node, st: Ty): Result[bool, TexelError]
+    var defaults: array[Node?] = []
+    for i in 1..(n.kids.len as int)
+      let m = n.kids[i]
+      if m.kind == NodeKind.FieldDecl
+        if m.kids[0].kind == NodeKind.Empty
+          return err(bad(m, "field `#{m.text}` needs a type"))
+        for f in st.fields
+          if f.name == m.text
+            return err(bad(m, "field `#{m.text}` is declared twice (or already in the base class)"))
+        let ft = self.type_of(m.kids[0])?
+        if moves_only(ft)
+          return err(bad(m.kids[0], "a struct cannot hold an `own` value", "structs are copied; hold it in a class instead"))
+        if ft.kind == TyKind.Struct && ft.cname.length() == 0 && ft.gname.length() == 0
+          self.ensure_resolved(ft.sname)?
+        if ft.kind == TyKind.Void
+          return err(bad(m.kids[0], "a field cannot be void"))
+        st.fields.push(Field(name: m.text, ty: ft))
+        defaults.push(m.kids[1].kind == NodeKind.Empty ? NULL : m.kids[1])
+      else if m.kind != NodeKind.Fn
+        return err(unsupported(m, "`#{kind_name(m.kind)}` inside a struct"))
+    if st.fields.len == 0
+      return err(bad(n, "struct #{n.text} needs at least one field"))
+    self.defaults.set(st.sname, FieldDefaults.new(list: defaults))
+    return ok(true)
+
   fn declare(self, n: Node, name: str, ty: Ty, mut: bool): Result[bool, TexelError]
     reserved(n, name)?
     if self.scopes[self.scopes.len as int - 1].has(name)
@@ -302,6 +361,8 @@ class Checker
     if n.kind != NodeKind.Name
       return err(unsupported(n, "this kind of type"))
     let t = n.text
+    if self.structs.has(t)
+      return ok(self.structs.at(t))
     if t == "int" || t == "int32_t"
       return ok(int_ty(32, true))
     if t == "int8_t"
@@ -628,13 +689,74 @@ class Checker
         next += 1
     return ok(IExpr.new(kind: ExprKind.Interp, ty: t_str(), args: calls, loc: l, owned: true))
 
+  fn var_of(self, name: str, info: VarInfo, l: Loc): IExpr
+    if info.by_ref
+      return deref(var_ref(name, ptr_to(info.ty), l), l)
+    return var_ref(name, info.ty, l)
+
+  fn is_lvalue(self, e: IExpr): bool
+    if e.kind == ExprKind.Var || e.kind == ExprKind.Deref || e.kind == ExprKind.Index || e.kind == ExprKind.ArrAt
+      return true
+    if e.kind == ExprKind.Field
+      let b = e.args[0] as IExpr
+      return (b.ty as Ty).kind == TyKind.Class || self.is_lvalue(b)
+    return false
+
+  # No side effects and no checked operation: safe to evaluate twice.
+  fn is_pure(self, e: IExpr): bool
+    if e.kind == ExprKind.Var || e.kind == ExprKind.Int
+      return true
+    if e.kind == ExprKind.Field || e.kind == ExprKind.Deref
+      return self.is_pure(e.args[0] as IExpr)
+    if e.kind == ExprKind.Index
+      return self.is_pure(e.args[0] as IExpr) && self.is_pure(e.args[1] as IExpr)
+    return false
+
+  # May the place `e` be changed? Variables must be `var`; a struct inside is as mutable as its owner.
+  fn check_mutable(self, e: IExpr, at: Node): Result[bool, TexelError]
+    if e.kind == ExprKind.Var
+      let info = self.lookup(e.sval)
+      if info != NULL && !(info as VarInfo).mut
+        var hint = "declare it with `var`"
+        if e.sval == "self"
+          hint = "write `var self` to let this method change the struct"
+        return err(bad(at, "cannot assign to `#{e.sval}`, which is not mutable", hint))
+    else if e.kind == ExprKind.Field
+      if ((e.args[0] as IExpr).ty as Ty).kind != TyKind.Class
+        self.check_mutable(e.args[0] as IExpr, at)?
+    else if e.kind == ExprKind.Deref
+      let p = e.args[0] as IExpr
+      if p.kind == ExprKind.Var
+        let info = self.lookup(p.sval)
+        if info != NULL && (info as VarInfo).by_ref && !(info as VarInfo).mut
+          return err(bad(at, "cannot assign to `#{p.sval}`, which is not mutable"))
+    return ok(true)
+
+  # A name for a lowered value, so synthesized syntax can mention it: the variable itself, or a temporary that lives to
+  # the end of the scope.
+  fn park_name(self, e: IExpr, lo: int, hi: int): Node
+    if e.kind == ExprKind.Var && self.lookup(e.sval) != NULL
+      return new_node(NodeKind.Name, lo, hi, e.sval)
+    let t = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: self.own(e)))
+    self.track(t, e.ty as Ty)
+    self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: e.ty as Ty, mut: false, loop_depth: self.loops))
+    return new_node(NodeKind.Name, lo, hi, t)
+
   fn field_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
+    if n.kind == NodeKind.Arrow
+      return err(unsupported(n, "`->`"))
     let obj = self.expr(n.kids[0], NULL)?
     let t = obj.ty as Ty
     if t.kind == TyKind.Str && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size_ty(self.target), args: [obj], loc: l))
-    return err(unsupported(n, "the field access on a #{ty_name(t)}"))
+    if t.kind != TyKind.Struct
+      return err(unsupported(n, "the field access on a #{ty_name(t)}"))
+    for f in field_list(t)
+      if f.name == n.text
+        return ok(field(obj, f.name, f.ty, l))
+    return err(bad(n, "#{ty_name(t)} has no field `#{n.text}`"))
 
   fn index_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -802,8 +924,8 @@ class Checker
 
   # ---------------------------------------------------------------- calls
 
-  fn check_args(self, n: Node, what: str, sig: Sig, from_arg: int): Result[array[IExpr], TexelError]
-    let want = sig.params.len as int
+  fn check_args(self, n: Node, what: str, sig: Sig, first: int, from_arg: int): Result[array[IExpr], TexelError]
+    let want = (sig.params.len as int) - first
     var arg_nodes: array[Node] = []
     for i in from_arg..(n.kids.len as int)
       arg_nodes.push(n.kids[i])
@@ -823,7 +945,7 @@ class Checker
           seen_named = true
           var idx = -1
           for k in 0..want
-            if sig.params[k].name == a.text
+            if sig.params[first + k].name == a.text
               idx = k
           if idx < 0
             return err(bad(a, "`#{what}` has no parameter `#{a.text}`"))
@@ -840,19 +962,19 @@ class Checker
       var filled: array[Node] = []
       for k in 0..want
         if slots[k] == NULL
-          if k < (sig.defaults.len as int) && sig.defaults[k] != NULL
-            filled.push(clone_node(sig.defaults[k] as Node))
+          if first + k < (sig.defaults.len as int) && sig.defaults[first + k] != NULL
+            filled.push(clone_node(sig.defaults[first + k] as Node))
           else
-            return err(bad(n, "missing the argument `#{sig.params[k].name}` of `#{what}`"))
+            return err(bad(n, "missing the argument `#{sig.params[first + k].name}` of `#{what}`"))
         else
           filled.push(slots[k] as Node)
       arg_nodes = filled
     var required = want
-    while required > 0 && required - 1 < (sig.defaults.len as int) && sig.defaults[required - 1] != NULL
+    while required > 0 && first + required - 1 < (sig.defaults.len as int) && sig.defaults[first + required - 1] != NULL
       required -= 1
     if (arg_nodes.len as int) < want && (arg_nodes.len as int) >= required
       for k in (arg_nodes.len as int)..want
-        arg_nodes.push(clone_node(sig.defaults[k] as Node))
+        arg_nodes.push(clone_node(sig.defaults[first + k] as Node))
     let got = arg_nodes.len as int
     if got != want
       var range = "#{want}"
@@ -864,7 +986,7 @@ class Checker
       let an = arg_nodes[i]
       if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
         return err(unsupported(an, "named and block arguments"))
-      let pt = sig.params[i].ty
+      let pt = sig.params[first + i].ty
       let e0 = self.expr(an, pt)?
       let e = self.coerce(e0, pt)
       if e == NULL
@@ -872,17 +994,145 @@ class Checker
       out.push(self.stable_arg(e as IExpr))
     return ok(out)
 
+  fn struct_literal(self, n: Node, st: Ty): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let fl = field_list(st)
+    var vals: array[IExpr] = []          # in source order, defaults last
+    var idx: array[int] = []             # field index of each entry of vals
+    var seen: array[bool] = []
+    for f in fl
+      seen.push(false)
+    var base: Node? = NULL               # `Point(...p, x: 1)`: the fields not named come from p
+    for i in 1..(n.kids.len as int)
+      let a = n.kids[i]
+      if a.kind == NodeKind.Unary && a.text == "..."
+        if i != 1
+          return err(bad(a, "`...` goes first: later fields override what it copies"))
+        if st.cname.length() > 0
+          return err(bad(a, "`...` copies the fields of a struct written in texel"))
+        let b = self.expr(a.kids[0], st)?
+        if !ty_eq(b.ty as Ty, st)
+          return err(mismatch(a.kids[0], "the struct to spread", st, b.ty as Ty))
+        base = self.park_name(b, a.lo, a.hi)
+        continue
+      if a.kind != NodeKind.NamedArg
+        return err(bad(a, "struct fields are written `name: value`", "e.g. #{st.sname}(#{st.fields.len > 0 ? st.fields[0].name : "x"}: ...)"))
+      var f = -1
+      for k in 0..(fl.len as int)
+        if fl[k].name == a.text
+          f = k
+      if f < 0
+        return err(bad(a, "#{st.sname} has no field `#{a.text}`"))
+      if seen[f]
+        return err(bad(a, "field `#{a.text}` is given twice"))
+      seen[f] = true
+      let want = fl[f].ty
+      let v0 = self.owned_expr(a.kids[0], want)?
+      let v = self.coerce(v0, want)
+      if v == NULL
+        return err(mismatch(a.kids[0], "field `#{a.text}`", want, v0.ty as Ty))
+      vals.push(v as IExpr)
+      idx.push(f)
+    for f in 0..(fl.len as int)
+      if seen[f]
+        continue
+      if base != NULL
+        let b = base as Node
+        let v0 = self.owned_expr(new_node(NodeKind.Field, n.lo, n.hi, fl[f].name, [b]), fl[f].ty)?
+        vals.push(v0)
+        idx.push(f)
+        continue
+      let d = self.defaults.at(st.sname).list[f]
+      if d == NULL
+        return err(bad(n, "missing field `#{fl[f].name}` of #{st.sname}"))
+      let v0 = self.owned_expr(d as Node, fl[f].ty)?
+      let v = self.coerce(v0, fl[f].ty)
+      if v == NULL
+        return err(mismatch(d as Node, "default of field `#{fl[f].name}`", fl[f].ty, v0.ty as Ty))
+      vals.push(v as IExpr)
+      idx.push(f)
+    self.sequenced(vals)
+    var by_field: array[IExpr?] = []
+    for f in fl
+      by_field.push(NULL)
+    for k in 0..(idx.len as int)
+      by_field[idx[k]] = vals[k]
+    let r = struct_lit(st, by_field, l)
+    r.owned = needs_rc(st)
+    return ok(r)
+
+  # Key of the method `name` of the struct `t`; "" if none.
+  fn find_method(self, t: Ty, name: str): str
+    let key = t.sname + "__" + name
+    if self.funcs.has(key)
+      return key
+    return ""
+
+  # `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`.
+  fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
+    let callee = n.kids[0]
+    if !self.funcs.has(callee.text)
+      return ok(NULL)
+    let me = self.park_name(obj, callee.kids[0].lo, callee.kids[0].hi)
+    var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, callee.text), me]
+    for i in 1..(n.kids.len as int)
+      kids.push(n.kids[i])
+    let r = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", kids), NULL)?
+    return ok(r)
+
+  fn method_call(self, n: Node): Result[IExpr, TexelError]
+    let callee = n.kids[0]
+    let l = self.loc_of(n)
+    let obj_node = callee.kids[0]
+    if obj_node.kind == NodeKind.Name && self.lookup(obj_node.text) == NULL && self.structs.has(obj_node.text)
+      return err(unsupported(callee, "calling `#{obj_node.text}.#{callee.text}` (functions on a type)"))
+    let obj = self.expr(obj_node, NULL)?
+    let ot = obj.ty as Ty
+    if ot.kind != TyKind.Struct
+      let u = self.ufcs(n, obj)?
+      if u != NULL
+        return ok(u as IExpr)
+      return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
+    let key = self.find_method(ot, callee.text)
+    if key.length() == 0
+      let u = self.ufcs(n, obj)?
+      if u != NULL
+        return ok(u as IExpr)
+      return err(bad(callee, "#{ot.sname} has no method `#{callee.text}`"))
+    let sig = self.funcs.at(key)
+    var args: array[IExpr] = []
+    if sig.mut_self
+      if !self.is_lvalue(obj)
+        return err(bad(obj_node, "`#{callee.text}` changes its receiver, which must be a variable or a field"))
+      self.check_mutable(obj, obj_node)?
+      args.push(addr_of(obj, l))
+    else
+      args.push(obj)
+    for a in self.check_args(n, callee.text, sig, 1, 1)?
+      args.push(a)
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    let r = call(key, sig.ret, as_opt, l)
+    r.owned = needs_rc(sig.ret)
+    return ok(r)
+
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let callee = n.kids[0]
     let l = self.loc_of(n)
+    if callee.kind == NodeKind.Field
+      return self.method_call(n)
     if callee.kind != NodeKind.Name
       return err(unsupported(callee, "calling this kind of expression"))
     if callee.text == "print"
       return self.print_call(n)
+    if self.structs.has(callee.text)
+      return self.struct_literal(n, self.structs.at(callee.text))
     if !self.funcs.has(callee.text)
       return err(bad(callee, "unknown function `#{callee.text}`"))
     let sig = self.funcs.at(callee.text)
-    let args = self.check_args(n, callee.text, sig, 1)?
+    let args = self.check_args(n, callee.text, sig, 0, 1)?
     self.sequenced(args)
     var as_opt: array[IExpr?] = []
     for a in args
@@ -914,7 +1164,7 @@ class Checker
       let info = self.lookup(n.text)
       if info == NULL
         return err(bad(n, "unknown name `#{n.text}`"))
-      return ok(var_ref(n.text, (info as VarInfo).ty, l))
+      return ok(self.var_of(n.text, info as VarInfo, l))
     if k == NodeKind.Unary
       return self.unary_expr(n, hint)
     if k == NodeKind.Binary
@@ -1004,37 +1254,52 @@ class Checker
 
   fn assign_stmt(self, n: Node, l: Loc): Result[bool, TexelError]
     let t = n.kids[0]
-    if t.kind != NodeKind.Name
+    var lhs = void_expr()
+    if t.kind == NodeKind.Name
+      let info = self.lookup(t.text)
+      if info == NULL
+        return err(bad(t, "unknown name `#{t.text}`"))
+      lhs = self.var_of(t.text, info as VarInfo, self.loc_of(t))
+    else if t.kind == NodeKind.Field
+      lhs = self.field_expr(t)?
+    else
       return err(unsupported(t, "assigning to this kind of target"))
-    let info = self.lookup(t.text)
-    if info == NULL
-      return err(bad(t, "unknown name `#{t.text}`"))
-    let vi = info as VarInfo
-    let lhs = var_ref(t.text, vi.ty, self.loc_of(t))
-    if !vi.mut
-      return err(bad(t, "cannot assign to `#{t.text}`, which is not mutable", "declare it with `var`"))
-    let what = "assignment to `#{t.text}`"
+    if !self.is_lvalue(lhs)
+      return err(bad(t, "cannot assign to this expression"))
+    self.check_mutable(lhs, t)?
+    let lt = lhs.ty as Ty
+    let what = t.kind == NodeKind.Name ? "assignment to `#{t.text}`" : "assignment"
     var v = lhs
     if n.text == "="
-      let v0 = self.owned_expr(n.kids[1], vi.ty)?
-      let cv = self.coerce(v0, vi.ty)
+      let v0 = self.owned_expr(n.kids[1], lt)?
+      let cv = self.coerce(v0, lt)
       if cv == NULL
-        return err(mismatch(n.kids[1], what, vi.ty, v0.ty as Ty))
+        return err(mismatch(n.kids[1], what, lt, v0.ty as Ty))
       v = cv as IExpr
-      if needs_rc(vi.ty)
+      if needs_rc(lt)
         # take the new value first, store it, then release what the place held before
+        if !self.is_pure(lhs)           # evaluate the target's address once
+          let pt = self.new_tmp()
+          self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
+          lhs = deref(var_ref(pt, ptr_to(lt), l), l)
         let tn = self.new_tmp()
         let to = self.new_tmp()
-        self.emit(stmt(StmtKind.Var, l, name: tn, ty: lhs.ty, a: v))
-        self.emit(stmt(StmtKind.Var, l, name: to, ty: lhs.ty, a: lhs))
-        self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, vi.ty, l)))
-        self.emit(stmt(StmtKind.Release, l, a: var_ref(to, vi.ty, l)))
+        self.emit(stmt(StmtKind.Var, l, name: tn, ty: lt, a: v))
+        self.emit(stmt(StmtKind.Var, l, name: to, ty: lt, a: lhs))
+        self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, lt, l)))
+        self.emit(stmt(StmtKind.Release, l, a: var_ref(to, lt, l)))
         return ok(true)
     else
-      let rhs = self.expr(n.kids[1], vi.ty)?
-      v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), lhs, rhs)?
-      if !ty_eq(v.ty as Ty, vi.ty)
-        return err(mismatch(n.kids[1], what, vi.ty, v.ty as Ty))
+      var target = lhs
+      if !self.is_pure(lhs)             # evaluate the target's address once
+        let pt = self.new_tmp()
+        self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
+        target = deref(var_ref(pt, ptr_to(lt), l), l)
+      let rhs = self.expr(n.kids[1], lt)?
+      v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), target, rhs)?
+      lhs = target
+      if !ty_eq(v.ty as Ty, lt)
+        return err(mismatch(n.kids[1], what, lt, v.ty as Ty))
     self.emit(stmt(StmtKind.Assign, l, a: lhs, b: v))
     return ok(true)
 
@@ -1124,14 +1389,28 @@ class Checker
 
   # ---------------------------------------------------------------- functions
 
-  fn register_fn(self, n: Node): Result[bool, TexelError]
+  fn register_fn(self, n: Node, key: str, self_ty: Ty?): Result[bool, TexelError]
     reserved(n, n.text)?
-    if self.funcs.has(n.text)
+    if self.funcs.has(key)
       return err(bad(n, "`#{n.text}` is declared twice"))
     var sig = Sig.new(ret: t_void())
+    var i = 0
     for p in n.kids[0].kids
+      if i == 0 && self_ty != NULL
+        if p.text != "self"
+          return err(bad(p, "the first parameter of a method must be `self`", "functions on a type itself are not supported yet"))
+        sig.is_method = true
+        sig.mut_self = p.has(FL_VAR)
+        if p.kids[0].kind != NodeKind.Empty
+          return err(bad(p, "`self` takes its type from the struct; remove the annotation"))
+        sig.params.push(Param(name: "self", ty: sig.mut_self ? ptr_to(self_ty as Ty) : self_ty as Ty))
+        sig.defaults.push(NULL)
+        sig.refs.push(false)
+        i += 1
+        continue
+      i += 1
       if p.text == "self"
-        return err(unsupported(p, "methods"))
+        return err(bad(p, "`self` can only be the first parameter of a method"))
       if p.kids[0].kind == NodeKind.Empty
         return err(bad(p, "parameter `#{p.text}` needs a type"))
       if p.kids[1].kind != NodeKind.Empty
@@ -1148,23 +1427,31 @@ class Checker
       sig.ret = self.type_of(n.kids[1])?
     if n.kids[2].kind == NodeKind.Empty
       return err(bad(n, "`#{n.text}` has no body"))
-    if n.text == "main" && n.tparams.len == 0
+    if self_ty == NULL && n.text == "main" && n.tparams.len == 0
       if sig.params.len > 0
         return err(unsupported(n, "`main` with parameters"))
       if sig.ret.kind != TyKind.Void && !ty_eq(sig.ret, int_ty(32, true))
         return err(bad(n, "`main` must return nothing or int"))
-    self.funcs.set(n.text, sig)
-    self.order.push(n)
+    self.funcs.set(key, sig)
+    self.items.push(Item(node: n, key: key, self_ty: self_ty))
     return ok(true)
 
-  fn lower_fn(self, n: Node): Result[IFunc, TexelError]
-    let sig = self.funcs.at(n.text)
+  fn lower_fn(self, item: Item): Result[IFunc, TexelError]
+    let n = item.node
+    let sig = self.funcs.at(item.key)
+    self.self_ty = item.self_ty
     self.scopes = [Map[str, VarInfo].new()]      # the globals' scope
     self.frames = []
     self.loop_frames = []
     self.push_scope()
+    var pi = 0
     for p in sig.params
-      self.scopes[1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+      if pi == 0 && sig.is_method
+        let st = item.self_ty as Ty
+        self.scopes[1].set("self", VarInfo.new(ty: st, mut: sig.mut_self, loop_depth: 0, by_ref: sig.mut_self))
+      else
+        self.scopes[1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+      pi += 1
     self.ret_ty = sig.ret
     self.tmp_n = 0
     self.loops = 0
@@ -1195,7 +1482,7 @@ class Checker
           return err(mismatch(body, "the value of `#{n.text}`", sig.ret, v.ty as Ty))
         self.emit_return(v.loc, cv)
     let stmts = self.finish(saved)
-    return ok(IFunc.new(name: n.text, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+    return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
 
 fn cat(a: array[IStmt], b: array[IStmt]): array[IStmt]
   var out = a
@@ -1264,18 +1551,50 @@ fn new_checker(sm: SourceMap, file: str): Checker
     c.ops.set(names[i], ops[i])
   return c
 
-# Check one parsed program. For now: top-level functions only.
+fn type_names(): array[str]
+  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
+fn builtin_names(): array[str]
+  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg", "str_slice", "str_from"]
+
+# Check one parsed program. For now: top-level functions and structs.
 fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelError]
   let c = new_checker(sm, file)
+  # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids
-    if n.kind != NodeKind.Fn
+    if n.kind == NodeKind.Struct
+      reserved(n, n.text)?
+      if type_names().has(n.text) || c.struct_nodes.has(n.text)
+        return err(bad(n, "the type name `#{n.text}` is already taken"))
+      if n.kids[0].kind != NodeKind.Empty
+        return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
+      if n.tparams.len > 0
+        return err(unsupported(n, "generic structs"))
+      c.struct_nodes.set(n.text, n)
+      c.structs.set(n.text, Ty.new(kind: TyKind.Struct, sname: n.text))
+    else if n.kind == NodeKind.Fn
+      if n.tparams.len > 0
+        return err(unsupported(n, "generic functions"))
+    else
       return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
-    if n.tparams.len > 0
-      return err(unsupported(n, "generic functions"))
-    if n.text == "print" || n.text == "sizeof" || n.text == "alloc" || n.text == "box" || n.text == "free" || n.text == "c_str" || n.text == "weak" || n.text == "hash" || n.text == "panic" || n.text == "lift" || n.text == "arg_count" || n.text == "arg" || n.text == "str_slice" || n.text == "str_from"
-      return err(bad(n, "`#{n.text}` is a built-in function"))
-    c.register_fn(n)?
+  # 2. struct fields, in dependency order (a struct holds earlier structs by value)
+  for n in tree.kids
+    if n.kind == NodeKind.Struct
+      c.ensure_resolved(n.text)?
+  # 3. function and method signatures
+  for n in tree.kids
+    if n.kind == NodeKind.Fn
+      if builtin_names().has(n.text)
+        return err(bad(n, "`#{n.text}` is a built-in function"))
+      if c.structs.has(n.text)
+        return err(bad(n, "`#{n.text}` is already a type"))
+      c.register_fn(n, n.text, NULL)?
+    else
+      for i in 1..(n.kids.len as int)
+        let m = n.kids[i]
+        if m.kind == NodeKind.Fn
+          c.register_fn(m, n.text + "__" + m.text, c.structs.at(n.text))?
   let prog = IProgram.new(file: file, target: c.target)
-  for n in c.order
-    prog.funcs.push(c.lower_fn(n)?)
+  prog.structs = c.out_structs
+  for it in c.items
+    prog.funcs.push(c.lower_fn(it)?)
   return ok(prog)

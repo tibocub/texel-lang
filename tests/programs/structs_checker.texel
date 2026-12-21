@@ -1,0 +1,44 @@
+# expect: Ada 36 (1, 2) 6
+# expect: 4 4 Ada!! 1
+# expect: Bob 36 (1, 2)
+# expect: 14 0
+# Structs: counted fields, nested structs, defaults, spread, methods (also `var self`), field assignment, UFCS.
+struct Point
+  x: int = 0
+  y: int = 0
+
+  fn sum(self): int
+    return self.x + self.y
+
+  fn shift(var self, dx: int, dy: int = 1)
+    self.x += dx
+    self.y += dy
+
+struct Person
+  name: str
+  age: int = 30
+  at: Point = Point(x: 1, y: 2)
+
+  fn label(self): str
+    return "#{self.name} #{self.age} (#{self.at.x}, #{self.at.y})"
+
+  fn rename(var self, to: str)
+    self.name = to
+
+fn twice(p: Person): int
+  return p.age * 2
+
+fn bang(s: str): str
+  return s + "!"
+
+fn main()
+  var a = Person(name: "Ada", age: 36)
+  print("#{a.label()} #{a.at.sum() + a.at.sum()}")
+  a.at.shift(2)
+  a.at.shift(dx: 0, dy: 1)
+  print("#{a.at.x + 1} #{a.at.y} #{a.name.bang().bang()} #{a.at.sum() - 6}")
+  var b = Person(...a, name: "Bob")
+  b.at = Point(x: 1, y: 2)
+  b.rename("Bob")
+  print(b.label())
+  print("#{twice(a) - 58} #{Point().sum()}")

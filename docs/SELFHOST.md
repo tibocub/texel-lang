@@ -82,3 +82,10 @@ Added to `selfhost/check.texel`: the reference-counting frames (`track`, `own`, 
 `emit_return`, scope-end releases, `break`/`continue` releases), `str` as a type for locals, parameters, results and branches,
 `+ == != < <= > >=` on strings, `s.len`, `s[i]`, `"#{..}"` as a value, and character literals. The new test program
 `strings_ownership` exercises these and its IR equals the Nim checker's (32 programs equal, 0 differ).
+
+### Checker, layer 3 (done): structs and methods
+Struct declarations (fields, defaults, dependency order), struct literals (named fields, defaults, `...` spread), field
+access and assignment (with the mutability rules), methods including `var self`, `x.f()` as `f(x)` (UFCS), named and default
+arguments on methods. `structs_checker` exercises them: 37 programs equal, 0 differ.
+Texel limits met while writing it: `Map[str, array[T]]` is not accepted as a type (wrapped in a small class), and top-level
+`const` cannot be an array (a function returns it instead).
