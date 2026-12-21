@@ -1,8 +1,8 @@
 # The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
 # program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
-# --lib (a shared library plus its header, see tests/export.sh). Macros are expanded (selfhost/macros.texel).
+# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, and `layout-check`. Macros are expanded (selfhost/macros.texel).
 #
-# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger, `same`, `layout-check` or `--tag`; the runtime header
+# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
 # and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
 # $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
@@ -29,6 +29,7 @@ class Opts
   lib_dirs: array[str] = []
   libs: array[str] = []
   defines: array[str] = []
+  tags: array[str] = []
   rest: array[str] = []
 
 fn eprint(s: str)
@@ -56,7 +57,7 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
@@ -67,6 +68,8 @@ fn parse_opts(first: int): Opts
         o.opt = v
       else if a == "-D"
         o.defines.push(v)
+      else if a == "--tag"
+        o.tags.push(v)
       else if a == "-I"
         o.inc_dirs.push(v)
       else if a == "-L"
@@ -114,7 +117,7 @@ fn front_end(path: str, o: Opts): IProgram
   if !src_ok
     die("cannot read #{path}")
   let sm = SourceMap.new()
-  match load_program(sm, path)
+  match load_program(sm, path, "", o.tags)
     | err(e) =>
       fail_at(sm, e)
     | ok(loaded) =>
@@ -249,6 +252,9 @@ fn main()
       die("error: --lib builds a library; use `build --lib`")
     if exports == 0
       die("error: #{path} exports nothing: mark functions or classes with `@export`")
+  if cmd == "layout-check"
+    print(emit_c(prog, false, false, true))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
+    return
   var csrc = emit_c(prog, !o.no_line, o.lib)
   if cmd == "emit-c"
     if o.output.length() > 0

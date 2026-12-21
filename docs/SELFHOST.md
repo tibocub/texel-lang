@@ -47,8 +47,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
 3. **Done:** `selfhost/diag.texel` and `selfhost/lexer.texel` (errors are `Result` values). `tests/lexer_same.sh` compiles `selfhost/tokens.texel` and compares its token dump with `texel tokens FILE` (the Nim lexer) on every `.texel` file of the repository plus 11 error samples (`tests/lexer_errors/`): 296 files, 0 differ; also checked under the interpreter. Found on the way: a header spanning several lines could not be followed by a block (parser fixed); a plain enum can be cast to its number with `as`; `texel run FILE args...` passes arguments to the program; defaults of a generic class can name its type parameters.
 4. `ast.nim` and `parser.nim` **done** (`selfhost/ast.texel`, `selfhost/parser.texel`); `tests/parser_same.sh` compares the full tree (kinds, text, spans, flags, type parameters) and the errors with the Nim parser on 326 files, including 24 syntax-error samples (`tests/parser_errors/`): 0 differ. `printer.nim` **done** too (`selfhost/printer.texel`, `tests/printer_same.sh`: identical output on 292 files).
-5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Left:** `layout.nim` (only the
-   interpreter and `layout-check` use it), `vm.nim`/`ffi.nim`/`repl.nim`/`dbg.nim`/`tccjit.nim` (the interpreter side), embedding `rt.h` and `std/`
+5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Done too:** `layout` (`selfhost/layout.texel`, `texelc layout-check`, `tests/layout_same.sh`: identical asserts on 103 programs). **Left:** `vm.nim`/`ffi.nim`/`repl.nim`/`dbg.nim`/`tccjit.nim` (the interpreter side), embedding `rt.h` and `std/`
    in the binary, lazy libclang, real host tags.
 6. **Done:** the bootstrap loop (`tests/bootstrap.sh`). **Left:** shipping the generated C of a known-good stage so users need only a C compiler.
 
@@ -189,6 +188,6 @@ compilers and requires the same output and exit status. shortcut: the macro driv
 ## What is left (the state after macros and `--lib`)
 The texel compiler is feature-complete for compiling programs to C and matches the Nim compiler on the whole corpus (`tests/check_same.sh`,
 `tests/backend_same.sh`, `tests/macros_same.sh`, `tests/export.sh`, `tests/bootstrap.sh`). What `texelc` still lacks compared with `texel`:
-the interpreter, REPL, debugger and JIT (`--interp`, `--jit`, `repl`, `dbg`, `same`), `layout-check`, `--tag`, the mingw/Windows targets,
+the interpreter, REPL, debugger and JIT (`--interp`, `--jit`, `repl`, `dbg`, `same`), the mingw/Windows targets (host tags are fixed to Linux x86_64; `--tag NAME` works),
 and the Nim compiler's embedded copies of `rt.h` and `std/` (texelc reads them from disk). Porting the interpreter is the largest piece
-(`vm.nim` is about 1,550 lines on top of `ffi.nim`, `layout.nim`); it is also the part that needs the layout and libffi bindings written in texel.
+(`vm.nim` is about 1,550 lines on top of `ffi.nim`); it needs libffi and `dlopen` bindings written in texel.

@@ -1,0 +1,126 @@
+# Where every texel value lives in memory (port of compiler/layout.nim): the sizes, alignments and field offsets that the C compiler gives
+# the structs the C backend writes. The interpreter keeps its values in memory laid out exactly like this, so a struct, an array or an object
+# means the same bytes to the interpreter, to compiled code, to a jitted C file and to a C library. `texelc layout-check` has the C compiler
+# verify every number here against the real C for a program (`_Static_assert`s from backend_c.layout_check_text).
+# shortcut: 64-bit targets only (PTR_SIZE), as in the Nim version.
+import ir
+
+const PTR_SIZE = 8
+
+class Layout
+  size: int = 0
+  align: int = 1
+  offsets: array[int] = []   # struct/class: the offset of each field of `field_list` (inherited ones first); data enum: the offset of the union (index 0)
+
+fn align_up(n: int, a: int): int = (n + a - 1) / a * a
+
+var cache: Map[str, Layout] = Map[str, Layout].new()
+
+fn scalar(n: int): Layout = Layout.new(size: n, align: n)
+
+fn imax(a: int, b: int): int = a > b ? a : b
+
+# Members in order, each at the next multiple of its alignment; the size is padded to the largest alignment.
+fn struct_of(fields: array[Ty], start: int = 0, start_align: int = 1): Layout
+  var off = start
+  var al = start_align
+  var offs: array[int] = []
+  for ft in fields
+    let l = layout_of(ft)
+    off = align_up(off, l.align)
+    offs.push(off)
+    off += l.size
+    al = imax(al, l.align)
+  return Layout.new(size: align_up(off, al), align: al, offsets: offs)
+
+fn types_of(fs: array[Field]): array[Ty]
+  var out: array[Ty] = []
+  for f in fs
+    out.push(f.ty)
+  return out
+
+fn layout_of(t: Ty): Layout
+  if t.kind == TyKind.Void
+    return Layout.new(size: 0, align: 1)
+  if t.kind == TyKind.Bool
+    return scalar(1)
+  if t.kind == TyKind.Int
+    return scalar(t.size_t ? PTR_SIZE : t.bits / 8)
+  if t.kind == TyKind.Float
+    return scalar(t.bits / 8)
+  if t.kind == TyKind.Str
+    return Layout.new(size: 3 * PTR_SIZE, align: PTR_SIZE)      # tx_str { const char *p; size_t n; tx_obj *own; }
+  if t.kind != TyKind.Struct && t.kind != TyKind.Enum
+    return scalar(PTR_SIZE)         # pointers, class and array references, closures, weak, own, function pointers
+  let key = "#{t.sname}/#{t.kind as int}"
+  if cache.has(key)
+    return cache.at(key)
+  var res = Layout.new()
+  if t.kind == TyKind.Struct
+    res = struct_of(types_of(t.fields))
+    if t.fields.len == 0
+      res = Layout.new(size: 1, align: 1)       # C has no empty struct; an opaque C struct has no known size
+  else if is_plain_enum(t)
+    res = scalar(4)
+  else
+    # struct { int32_t tag; union { struct { ... } v_A; ... } u; }
+    var u_align = 1
+    var u_size = 0
+    for v in t.variants
+      if v.fields.len == 0
+        continue
+      let l = struct_of(types_of(v.fields))
+      u_align = imax(u_align, l.align)
+      u_size = imax(u_size, l.size)
+    u_size = align_up(u_size, u_align)
+    let u_off = align_up(4, u_align)
+    let al = imax(4, u_align)
+    res = Layout.new(size: align_up(u_off + u_size, al), align: al, offsets: [u_off])
+  cache.set(key, res)
+  return res
+
+# The object a class reference points to (a class value itself is only a pointer, see `layout_of`).
+fn instance_layout(t: Ty): Layout
+  let p = plain_class(t)
+  let key = "#{p.sname}/instance"
+  if cache.has(key)
+    return cache.at(key)
+  # tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } first (as `tx_hdr`, or the base class's whole struct as `tx_base`)
+  var start = 2 * PTR_SIZE
+  var al = PTR_SIZE
+  var offs: array[int] = []
+  if p.super != NULL
+    let b = instance_layout(p.super as Ty)
+    start = b.size
+    al = b.align
+    for o in b.offsets
+      offs.push(o)
+  let own = struct_of(types_of(p.fields), start, al)
+  for o in own.offsets
+    offs.push(o)
+  let res = Layout.new(size: own.size, align: own.align, offsets: offs)
+  cache.set(key, res)
+  return res
+
+fn field_offset(t: Ty, idx: int): int = t.kind == TyKind.Class ? instance_layout(t).offsets[idx] : layout_of(t).offsets[idx]
+
+# Offset of a payload field inside a data enum value (the union starts at `layout_of(t).offsets[0]`).
+fn variant_field_offset(t: Ty, variant: int, field: int): int
+  return layout_of(t).offsets[0] + struct_of(types_of(t.variants[variant].fields)).offsets[field]
+
+# Counted objects: the header every class, array and closure starts with.
+const OBJ_RC = 0                # int32_t
+const OBJ_WEAK = 4              # int32_t
+const OBJ_DROP = 8              # void (*)(void *)
+const OBJ_HEADER = 16
+# an array is `struct { tx_obj tx_hdr; size_t len, cap; T *data; }`
+const ARR_LEN = 16
+const ARR_CAP = 24
+const ARR_DATA = 32
+const ARR_SIZE = 40
+# a closure environment is `{ tx_clo base (tx_obj + fn); captured values... }`
+const CLO_FN = 16
+const CLO_HEADER = 24
+
+# `typedef struct tx_env_N { tx_clo base; T0 c0; T1 c1; ... }`
+fn closure_layout(captures: array[Field]): Layout = struct_of(types_of(captures), CLO_HEADER, PTR_SIZE)

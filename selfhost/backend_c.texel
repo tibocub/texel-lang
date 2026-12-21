@@ -1,9 +1,9 @@
 # The C backend in texel: IR -> C11 source. A port of compiler/backend_c.nim; it imports `ir` only, so it knows nothing
 # about the parser or the AST. Output must equal the Nim backend's byte for byte (tests/backend_same.sh).
-# shortcut: the `--layout` static asserts are not ported; the compiler needs them only for the interpreter checks.
 import std/str
 import std/fmt
 import ir
+import layout
 
 const C_RESERVED = ["auto", "break", "case", "char", "const", "continue", "default", "do",
   "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
@@ -699,7 +699,7 @@ fn find_func(prog: IProgram, name: str): IFunc?
   return found
 
 # C11 source text for the whole program.
-fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false): str
+fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layout_checks: bool = false): str
   fn_types = []
   arr_types = []
   arr_tags_seen = Map[str, bool].new()
@@ -1036,6 +1036,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false): str
       else
         result.add("  return " + c_fn("main") + "();\n")
       result.add("}\n")
+  if layout_checks
+    result.add("\n" + layout_check_text(prog))
   return result.to_str()
 
 # The C header other languages include (or read) for a library built with `texelc build --lib`.
@@ -1072,3 +1074,61 @@ fn header_type(t: Ty, hclasses: array[Ty]): str
   if t.kind == TyKind.Enum
     return "int32_t"
   return c_type(t)
+
+fn lc_eq(what: str, c: str, want: int): str = "_Static_assert(#{c} == #{want}, \"layout: #{what}\");\n"
+
+# `_Static_assert`s of every size and offset that selfhost/layout.texel computes: the C compiler checks the interpreter's idea of where
+# things are in memory against the real structs, for this program.
+fn layout_check_text(prog: IProgram): str
+  var o = "#include <stddef.h>\n"
+  o += lc_eq("tx_obj size", "sizeof(tx_obj)", OBJ_HEADER)
+  o += lc_eq("tx_obj.rc", "offsetof(tx_obj, rc)", OBJ_RC)
+  o += lc_eq("tx_obj.weak", "offsetof(tx_obj, weak)", OBJ_WEAK)
+  o += lc_eq("tx_obj.drop", "offsetof(tx_obj, drop)", OBJ_DROP)
+  o += lc_eq("tx_str size", "sizeof(tx_str)", layout_of(Ty.new(kind: TyKind.Str)).size)
+  o += lc_eq("tx_clo.fn", "offsetof(tx_clo, fn)", CLO_FN)
+  o += lc_eq("tx_clo size", "sizeof(tx_clo)", CLO_HEADER)
+  for st in prog.structs
+    if st.cname.length() > 0 || st.opaque
+      continue            # imported from C: the C compiler's own layout, read from the header
+    if st.kind == TyKind.Struct && st.fields.len == 0
+      continue
+    let tag = tag_of(st)
+    let l = st.kind == TyKind.Class ? instance_layout(st) : layout_of(st)
+    if st.kind == TyKind.Enum
+      if is_plain_enum(st)
+        continue
+      o += lc_eq("#{tag} size", "sizeof(struct #{tag})", l.size)
+      o += lc_eq("#{tag} align", "_Alignof(struct #{tag})", l.align)
+      o += lc_eq("#{tag}.u", "offsetof(struct #{tag}, u)", l.offsets[0])
+      var vi = 0
+      for v in st.variants
+        var fi = 0
+        for f in v.fields
+          o += lc_eq("#{tag}.#{v.name}.#{f.name}", "offsetof(struct #{tag}, u.v_#{c_name(v.name)}.#{c_name(f.name)})", variant_field_offset(st, vi, fi))
+          fi += 1
+        vi += 1
+      continue
+    o += lc_eq("#{tag} size", "sizeof(struct #{tag})", l.size)
+    o += lc_eq("#{tag} align", "_Alignof(struct #{tag})", l.align)
+    var i = 0
+    for f in field_list(st)
+      o += lc_eq("#{tag}.#{f.name}", "offsetof(struct #{tag}, #{fpath(st, f.name)})", l.offsets[i])
+      i += 1
+  for el in arr_types
+    let tag = arr_tag(el)
+    o += lc_eq("#{tag} size", "sizeof(#{tag})", ARR_SIZE)
+    o += lc_eq("#{tag}.len", "offsetof(#{tag}, len)", ARR_LEN)
+    o += lc_eq("#{tag}.cap", "offsetof(#{tag}, cap)", ARR_CAP)
+    o += lc_eq("#{tag}.data", "offsetof(#{tag}, data)", ARR_DATA)
+  var k = 0
+  for cl in prog.closures
+    let id = "#{k + 1}"
+    let l = closure_layout(cl.captures)
+    o += lc_eq("tx_env_#{id} size", "sizeof(tx_env_#{id})", l.size)
+    var j = 0
+    for cf in cl.captures
+      o += lc_eq("tx_env_#{id}.c#{j}", "offsetof(tx_env_#{id}, c#{j})", l.offsets[j])
+      j += 1
+    k += 1
+  return o
