@@ -1,0 +1,7 @@
+# expect-error: has no flag `Delete`
+flags Perm
+  Read
+  Write
+fn main()
+  let p = Perm.Read | Perm.Delete
+  print(p.names())

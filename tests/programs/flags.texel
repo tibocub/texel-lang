@@ -1,0 +1,30 @@
+# expect: Read|Write
+# expect: true false true
+# expect: Read|Exec
+# expect: Write
+# expect: true true false
+# expect: empty: true, none: true
+# expect: Read|Write|Exec
+# expect: 5
+# expect: ok
+# `flags` is a set of named bits: `|` combines, `&` intersects, `^` toggles, `~` complements, `has` and `any` ask.
+flags Perm
+  Read
+  Write
+  Exec
+
+fn describe(p: Perm): str = p.is_empty() ? "none" : p.names()
+
+fn main()
+  var p = Perm.Read | Perm.Write
+  print(p.names())
+  print("#{p.has(Perm.Read)} #{p.has(Perm.Exec)} #{p.any(Perm.Exec | Perm.Write)}")
+  p = (p ^ Perm.Write) | Perm.Exec            # toggle Write off, add Exec
+  print(p.names())
+  print((~p & (Perm.Write | Perm.Exec)).names())
+  print("#{(p & Perm.Read) == Perm.Read} #{p == (Perm.Read | Perm.Exec)} #{p == Perm.Read}")
+  let e = Perm()
+  print("empty: #{e.is_empty()}, #{describe(e) == "none" ? "none: true" : "?"}")
+  print(describe(Perm.Read | Perm.Write | Perm.Exec))
+  print("#{p.bits}")
+  print("ok")

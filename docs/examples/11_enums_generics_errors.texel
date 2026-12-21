@@ -4,6 +4,7 @@
 #   match       takes a value apart; the compiler checks that every variant is handled
 #   [T]         generics: one copy of the code is made for each concrete type that is used
 #   Result[T, E], Option[T]    errors and absence are values, not exceptions
+#   flags       a set of named bits: `|` combines, `&` intersects, `^` toggles, `~` complements
 #   f()?        returns the error to the caller at once;   a ?? b   the value, or b when it failed
 #
 # expect: red green
@@ -20,10 +21,17 @@
 # expect: nothing
 # expect: Box of 7: 7 and of hi: hi
 # expect: both ways: 7
+# expect: Read|Exec true false Write
 
 enum Color
   Red
   Green
+
+# `flags` is for C-style option sets: each name is one bit, and values combine
+flags Perm
+  Read
+  Write
+  Exec
 
 enum Shape
   Circle(r: double)
@@ -121,3 +129,5 @@ fn main()
     | Leaf(v) => v
     | Two(a, c) => a + c
   print("both ways: #{total}")
+  let perm = Perm.Read | Perm.Exec
+  print("#{perm.names()} #{perm.has(Perm.Exec)} #{perm.has(Perm.Write)} #{(~perm).names()}")

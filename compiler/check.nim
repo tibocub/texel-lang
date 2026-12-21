@@ -40,6 +40,7 @@ type
   Ctx = ref object
     ops: Table[string, seq[OpFn]]      ## operator symbol -> its definitions (overloaded by operand types)
     structNodes: Table[string, Node]   ## declarations of plain (non-generic) types
+    flagSets: Table[string, seq[string]]  ## `flags` types and their names, in bit order
     captures: seq[CaptureCtx]      ## lambdas being lowered, outermost first
     closures: seq[IClosure]
     lambdas: seq[IFunc]
@@ -445,6 +446,7 @@ proc arrayOp(c: Ctx, n: Node, op: string, a, b: IExpr): IExpr
 proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr
 proc propagateExpr(c: Ctx, n: Node): IExpr
 proc lambdaExpr(c: Ctx, n: Node, hint: Ty): IExpr
+proc synth(src: string, at: Node): Node
 proc fnRefClosure(c: Ctx, n: Node, name: string, want: Ty): IExpr
 proc ownedExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr
 proc stmt(c: Ctx, n: Node)
@@ -460,6 +462,11 @@ proc isEnumName(c: Ctx, n: Node): bool =
   for sc in c.scopes:
     if n.text in sc: return false
   true
+
+proc isShadowed(c: Ctx, name: string): bool =
+  for sc in c.scopes:
+    if name in sc: return true
+  false
 
 proc isNs(c: Ctx, n: Node): bool =
   ## Is `n` the name of an imported header (and not shadowed by a variable)?
@@ -878,6 +885,13 @@ proc checkMutable(c: Ctx, e: IExpr, at: Node) =
 
 proc fieldExpr(c: Ctx, n: Node): IExpr =
   let l = locOf(c, n)
+  if n.kind == nkField and n.kids[0].kind == nkName and n.kids[0].text in c.flagSets and n.kids[0].text in c.structs and
+     not isShadowed(c, n.kids[0].text):
+    # `Perm.Read`: the flag's bit as a value of the flag type
+    let names = c.flagSets[n.kids[0].text]
+    let bit = names.find(n.text)
+    if bit < 0: bad(n, n.kids[0].text & " has no flag `" & n.text & "`", "flags: " & names.join(", "))
+    return expr(c, synth(n.kids[0].text & "(bits: " & $(1'u64 shl bit) & "u)", n))
   if n.kind == nkField and isEnumName(c, n.kids[0]):
     let et = c.structs[n.kids[0].text]
     let vi = variantIndex(et, n.text)
@@ -2891,6 +2905,43 @@ proc cloneNode(n: Node): Node =
   result = Node(kind: n.kind, text: n.text, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
   for k in n.kids: result.kids.add cloneNode(k)
 
+proc desugarFlags(c: Ctx, tree: Node) =
+  ## `flags Perm` (names on the lines below) is a struct holding a `uint32_t` of bits, with operators `| & ^ ~ ==` and
+  ## the methods `has`, `any`, `is_empty` and `names`; `Perm.Read` is the value with that flag's bit set. Written as
+  ## texel source and parsed, so both backends need nothing new.
+  var res: seq[Node]
+  for n in tree.kids:
+    if n.kind != nkEnum or nfFlags notin n.flags:
+      res.add n
+      continue
+    if n.tparams.len > 0: unsupported(n, "generic flags")
+    if n.kids.len > 32: bad(n, "`flags " & n.text & "` has " & $n.kids.len & " names", "at most 32 fit in one value")
+    var names: seq[string]
+    for v in n.kids:
+      if v.kids[0].kind != nkEmpty: bad(v, "a flag carries no values", "use `enum` for variants with fields")
+      if v.text in names: bad(v, "flag `" & v.text & "` is declared twice")
+      names.add v.text
+    let T = n.text
+    var src = "struct " & T & "\n  bits: uint32_t = 0\n"
+    src.add "  fn has(self, f: " & T & "): bool = (self.bits & f.bits) == f.bits\n"
+    src.add "  fn any(self, f: " & T & "): bool = (self.bits & f.bits) != 0\n"
+    src.add "  fn is_empty(self): bool = self.bits == 0\n"
+    src.add "  fn names(self): str\n    var parts: array[str] = []\n"
+    for i, nm in names:
+      src.add "    if (self.bits & " & $(1'u64 shl i) & "u) != 0\n      parts.push(\"" & nm & "\")\n"
+    src.add "    parts.join(\"|\")\n"
+    for op in ["|", "&", "^"]:
+      src.add "fn " & op & "(a: " & T & ", b: " & T & "): " & T & " = " & T & "(bits: a.bits " & op & " b.bits)\n"
+    let mask = (1'u64 shl names.len) - 1
+    src.add "fn ~(a: " & T & "): " & T & " = " & T & "(bits: ~a.bits & " & $mask & "u)\n"
+    src.add "fn ==(a: " & T & ", b: " & T & "): bool = a.bits == b.bits\n"
+    let m = parseModule(src)
+    for k in m.kids:
+      setSpan(k, n.lo, n.hi)
+      res.add k
+    c.flagSets[T] = names
+  tree.kids = res
+
 proc addInterfaceDefaults(tree: Node) =
   ## An interface method written with a body is a default: every class that lists the interface (directly, or through
   ## an interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the
@@ -2990,6 +3041,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
     c.variantAlias[nm] = (g, v)
   const typeNames = ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
                      "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
+  desugarFlags(c, tree)
   addInterfaceDefaults(tree)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids:

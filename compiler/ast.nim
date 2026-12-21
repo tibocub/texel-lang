@@ -86,6 +86,7 @@ type
     nfWide         ## char literal written U'x'
     nfVar          ## parameter written `var name` (a mutable reference, used for `var self`)
     nfRef          ## parameter written `ref name`: a read-only reference, no copy
+    nfFlags        ## nkEnum written `flags Name`: a set of bit flags (the checker turns it into a struct and operators)
 
   Node* = ref object
     kind*: NodeKind

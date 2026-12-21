@@ -306,7 +306,7 @@ proc pStmt(w: var W, n: Node) =
       w.put " = "
       pExpr(w, body)
   of nkEnum:
-    w.put "enum " & n.text & tparamText(n)
+    w.put (if nfFlags in n.flags: "flags " else: "enum ") & n.text & tparamText(n)
     w.ind += 2
     for v in n.kids:
       w.nl

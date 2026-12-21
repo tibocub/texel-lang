@@ -679,3 +679,35 @@ things). Ordinary functions are not, for these costs and this gain:
   and pipes/UFCS make `x.show()` read well.
 Revisit if real programs keep reaching for `print_int` / `print_float`-style names.
 
+
+## Flag enums and interface defaults (implemented)
+
+- `flags Perm` + one name per line: desugared before type checking into a struct with a `uint32_t bits`, the operators
+  `| & ^ ~ ==` and the methods `has`, `any`, `is_empty`, `names`; `Perm.Read` is the value with bit 0 set (names take
+  bits in order, at most 32). No backend work: it is texel source generated and parsed (idea from Rift). Not done:
+  explicit values (`Read = 0x10`) for wrapping existing C flag constants, other widths, `match` on flags.
+- An interface method with a body is a default: classes that list the interface (directly or through an extending
+  interface) and have no method of that name, own or inherited, get a copy of it before type checking. A class with two
+  defaults of one name from unrelated interfaces must choose (error otherwise). The body is only checked in the classes
+  that receive it, so an unused default is not type-checked.
+
+## Embedding the interpreter in a C program (plan)
+
+Question: can texel be embedded the way Lua is (a C host loads scripts, registers C functions, calls script
+functions), with decent speed? Yes, and static types plus C's memory layout make the wiring simpler than Lua's stack API.
+Measured today (fib(30), one run, this machine): Lua 5.4 0.16 s, texel interpreter 2.2 s (a tree walker written in Nim),
+texel compiled to C about 0.05 s of run time. So the current interpreter is about 14x slower than Lua on call-heavy code,
+and it is a Nim program, not a C library.
+
+What embedding needs, in order:
+1. **C layout in the interpreter** (next step): values live in C memory with the compiled program's layout, so the host
+   and the script share structs and arrays with no marshalling, and a pointer from either side means the same thing.
+2. **A C API** (`texel.h`): `tx_open`, `tx_load(source or file)`, `tx_call(fn, args)`, `tx_retain/tx_release` for objects
+   the host keeps, and `tx_register(name, fnptr, signature)`. Because texel is typed, a registered C function is declared
+   once with its signature (or imported from its header with `import c`), no push/pop stack as in Lua.
+3. **Speed:** replace the tree walker with a compact register bytecode in C with untagged 8-byte slots (types are known
+   statically, so no tags and no table lookups), directly threaded. I expect Lua-class speed, but that is an estimate.
+4. **Two tiers, which Lua does not have:** hot modules compile ahead to a shared library (`@export`, already working) and
+   the host loads them next to interpreted scripts; both share the layout from step 1.
+5. **Small targets:** the host needs the interpreter as plain C, which means the self-hosted compiler (or a hand-written
+   C core) rather than the Nim bootstrap. An embedded build would drop libffi and the parser, and load precompiled bytecode.

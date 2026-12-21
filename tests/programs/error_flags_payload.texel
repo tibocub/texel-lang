@@ -1,0 +1,5 @@
+# expect-error: a flag carries no values
+flags Perm
+  Read(x: int)
+fn main()
+  print("x")

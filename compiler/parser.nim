@@ -605,7 +605,7 @@ proc parseVariant(p: var Parser): Node =
   if p.tk.isOp("(") and not p.tk.spaceBefore: fields = parseParams(p)
   mk(p, nkVariant, name.lo, name.text, @[fields])
 
-proc parseEnumDecl(p: var Parser): Node =
+proc parseEnumDecl(p: var Parser, flags = false): Node =
   let kw = next(p)
   let name = expectIdent(p, "an enum name")
   let tps = parseTypeParams(p)
@@ -613,6 +613,7 @@ proc parseEnumDecl(p: var Parser): Node =
     fail(p.tk, "enum `" & name.text & "` needs its variants on the following indented lines")
   result = mk(p, nkEnum, kw.lo, name.text, parseBlockOf(p, parseVariant))
   result.tparams = tps
+  if flags: result.flags.incl nfFlags
 
 proc parseAttrs(p: var Parser, decl: proc(p: var Parser): Node {.nimcall.}): Node =
   let lo = p.tk.lo
@@ -709,6 +710,9 @@ proc parseExprStmt(p: var Parser): Node =
 proc parseStmt(p: var Parser): Node =
   let t = p.tk
   if t.isOp("@"): return parseAttrs(p, parseStmt)
+  # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
+  if t.kind == tkIdent and t.text == "flags" and peek(p).kind == tkIdent and p.toks[p.pos + 2].firstOnLine and p.toks[p.pos + 2].col > t.indent:
+    return parseEnumDecl(p, flags = true)
   if t.kind == tkKw:
     case t.text
     of "let", "var", "const": return parseLet(p)
