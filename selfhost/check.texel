@@ -158,6 +158,7 @@ class Checker
   done: Map[str, bool] = Map[str, bool].new()
   out_structs: array[Ty] = []                   # every struct, dependencies first
   self_ty: Ty? = NULL
+  lambdas: array[IFunc] = []                    # helper functions made while lowering (array printers)
   scopes: array[Map[str, VarInfo]] = []
   frames: array[array[FrameItem]] = []        # what runs when each scope ends: releases of counted values
   loop_frames: array[int] = []                # frames.len when each enclosing loop's body began
@@ -358,6 +359,13 @@ class Checker
     return ok(true)
 
   fn type_of(self, n: Node): Result[Ty, TexelError]
+    if n.kind == NodeKind.TyGeneric
+      if n.kids[0].kind != NodeKind.Name || n.kids[0].text != "array" || n.kids.len != 2
+        return err(unsupported(n, "generic types other than `array[T]` and your own"))
+      let el = self.type_of(n.kids[1])?
+      if el.kind == TyKind.Void
+        return err(bad(n.kids[1], "an array of void makes no sense"))
+      return ok(Ty.new(kind: TyKind.Array, elem: el))
     if n.kind != NodeKind.Name
       return err(unsupported(n, "this kind of type"))
     let t = n.text
@@ -562,6 +570,8 @@ class Checker
     let is_shift = o == Op.Shl || o == Op.Shr
     let t = a.ty as Ty
     let bt = b.ty as Ty
+    if t.kind == TyKind.Array || bt.kind == TyKind.Array
+      return err(unsupported(n, "an operator on an array"))
     if !is_shift && !ty_eq(t, bt)
       var hint = ""
       if is_numeric(t) && is_numeric(bt)
@@ -661,6 +671,32 @@ class Checker
       return ok(unary(UnOp.BitNot, e.ty as Ty, e, l))
     return err(unsupported(n, "the prefix operator `#{n.text}`"))
 
+  fn array_literal(self, n: Node, hint: Ty?, l: Loc): Result[IExpr, TexelError]
+    var want: Ty? = NULL
+    if hint != NULL && (hint as Ty).kind == TyKind.Array
+      want = (hint as Ty).elem
+    var vals: array[IExpr] = []
+    for i in 0..(n.kids.len as int)
+      let k = n.kids[i]
+      if k.kind == NodeKind.Unary && k.text == "..."
+        return err(unsupported(k, "`...` in an array literal"))
+      let v0 = self.owned_expr(k, want)?
+      if want == NULL
+        want = v0.ty
+      if (v0.ty as Ty).kind == TyKind.Void
+        return err(bad(k, "this expression has no value"))
+      let v = self.coerce(v0, want as Ty)
+      if v == NULL
+        return err(mismatch(k, "array element #{i + 1}", want as Ty, v0.ty as Ty))
+      vals.push(v as IExpr)
+    if want == NULL
+      return err(bad(n, "an empty array needs a type", "write `let a: array[int] = []`"))
+    self.sequenced(vals)
+    var args: array[IExpr?] = []
+    for v in vals
+      args.push(v)
+    return ok(IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: want), args: args, loc: l, owned: true))
+
   fn char_literal(self, n: Node, l: Loc): Result[IExpr, TexelError]
     if n.has(FL_WIDE)
       let r = decode_rune(n.text)
@@ -751,6 +787,8 @@ class Checker
     let t = obj.ty as Ty
     if t.kind == TyKind.Str && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size_ty(self.target), args: [obj], loc: l))
+    if t.kind == TyKind.Array && n.text == "len"
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: size_ty(self.target), args: [obj], loc: l))
     if t.kind != TyKind.Struct
       return err(unsupported(n, "the field access on a #{ty_name(t)}"))
     for f in field_list(t)
@@ -758,17 +796,23 @@ class Checker
         return ok(field(obj, f.name, f.ty, l))
     return err(bad(n, "#{ty_name(t)} has no field `#{n.text}`"))
 
-  fn index_expr(self, n: Node): Result[IExpr, TexelError]
+  fn index_expr(self, n: Node, pre: IExpr?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
-    let base = self.expr(n.kids[0], NULL)?
+    var base = void_expr()
+    if pre != NULL
+      base = pre as IExpr
+    else
+      base = self.expr(n.kids[0], NULL)?
     let bt = base.ty as Ty
-    if bt.kind != TyKind.Str
+    if bt.kind != TyKind.Str && bt.kind != TyKind.Array
       return err(unsupported(n, "indexing a #{ty_name(bt)}"))
     let i = self.expr(n.kids[1], NULL)?
     let it = i.ty as Ty
     if !is_int(it)
       return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(it)}"))
     let wide = (it.bits == 64 && it.signed) ? i : cast_to(int_ty(64, true), i, l)
+    if bt.kind == TyKind.Array
+      return ok(IExpr.new(kind: ExprKind.ArrAt, ty: bt.elem, args: [self.stable_arg(base), wide], loc: l))
     return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrAt, ty: int_ty(8, false), args: [base, wide], loc: l))
 
   fn cast_expr(self, n: Node): Result[IExpr, TexelError]
@@ -897,7 +941,40 @@ class Checker
       return ok(builtin_call(Builtin.WriteFloat, [t.bits == 64 ? e : cast_to(t_f64(), e, l)], l, digits as int64_t))
     if t.kind == TyKind.Void
       return err(bad(n, "this has no value to print"))
+    if t.kind == TyKind.Array
+      let name = self.array_writer(t, n)?
+      return ok(call(name, t_void(), [e], l))
     return err(bad(n, "a #{ty_name(t)} cannot be printed yet"))
+
+  # The name of a generated function that prints an array of this type as `[a, b, c]`.
+  fn array_writer(self, ty: Ty, n: Node): Result[str, TexelError]
+    var m = ""
+    let tn = ty_name(ty)
+    for ci in 0..tn.length()
+      let ch = tn[ci]
+      m = m + ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ? char_str(ch) : "_")
+    let name = "tx_wr_" + m
+    for f in self.lambdas
+      if f.name == name
+        return ok(name)
+    let l = Loc(file: self.file, line: 1)
+    let v = var_ref("v", ty, l)
+    let wf = IFunc.new(name: name, params: [Param(name: "v", ty: ty)], ret: t_void(), loc: l)
+    self.lambdas.push(wf)               # registered first: element types may recurse
+    let sz = size_ty(self.target)
+    let i = var_ref("i", sz, l)
+    let elem = IExpr.new(kind: ExprKind.ArrAt, ty: ty.elem, loc: l, args: [v, cast_to(int_ty(64, true), i, l)])
+    let sep = stmt(StmtKind.If, l, a: binary(Op.Gt, t_bool(), i, int_lit(sz, 0, l), l),
+                   body: [stmt(StmtKind.Expr, l, a: builtin_call(Builtin.WriteStr, [str_lit(", ", l)], l))])
+    let len = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: sz, args: [v], loc: l)
+    let one = self.write_call(elem, "", n)?
+    let loop = stmt(StmtKind.While, l, a: binary(Op.Lt, t_bool(), i, len, l),
+                    body: [sep, stmt(StmtKind.Expr, l, a: one),
+                           stmt(StmtKind.Assign, l, a: i, b: binary(Op.Add, sz, i, int_lit(sz, 1, l), l))])
+    wf.body = [stmt(StmtKind.Expr, l, a: builtin_call(Builtin.WriteStr, [str_lit("[", l)], l)),
+               stmt(StmtKind.Var, l, name: "i", ty: sz, a: int_lit(sz, 0, l)), loop,
+               stmt(StmtKind.Expr, l, a: builtin_call(Builtin.WriteStr, [str_lit("]", l)], l))]
+    return ok(name)
 
   fn write_value(self, e: IExpr, spec: str, n: Node): Result[bool, TexelError]
     self.emit(stmt(StmtKind.Expr, e.loc, a: self.write_call(e, spec, n)?))
@@ -1088,6 +1165,20 @@ class Checker
       return err(unsupported(callee, "calling `#{obj_node.text}.#{callee.text}` (functions on a type)"))
     let obj = self.expr(obj_node, NULL)?
     let ot = obj.ty as Ty
+    if ot.kind == TyKind.Array && callee.text == "push"
+      if n.kids.len != 2
+        return err(bad(n, "`push` takes one value"))
+      let v0 = self.owned_expr(n.kids[1], ot.elem)?
+      let v = self.coerce(v0, ot.elem as Ty)
+      if v == NULL
+        return err(mismatch(n.kids[1], "the value pushed", ot.elem as Ty, v0.ty as Ty))
+      var args = [self.stable_arg(obj), v as IExpr]
+      self.sequenced(args)
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPush, ty: t_void(), args: [args[0], args[1]], loc: l))
+    if ot.kind == TyKind.Array && callee.text == "pop"
+      if n.kids.len != 1
+        return err(bad(n, "`pop` takes no arguments"))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPop, ty: ot.elem, args: [self.stable_arg(obj)], loc: l, owned: true))
     if ot.kind != TyKind.Struct
       let u = self.ufcs(n, obj)?
       if u != NULL
@@ -1152,6 +1243,8 @@ class Checker
       return ok(bool_lit(n.text == "true", l))
     if k == NodeKind.Str
       return ok(str_lit(n.text, l))
+    if k == NodeKind.Array
+      return self.array_literal(n, hint, l)
     if k == NodeKind.Char
       return self.char_literal(n, l)
     if k == NodeKind.Interp
@@ -1159,7 +1252,7 @@ class Checker
     if k == NodeKind.Field
       return self.field_expr(n)
     if k == NodeKind.Index
-      return self.index_expr(n)
+      return self.index_expr(n, NULL)
     if k == NodeKind.Name
       let info = self.lookup(n.text)
       if info == NULL
@@ -1182,6 +1275,61 @@ class Checker
     return err(unsupported(n, "`#{kind_name(k)}`"))
 
   # ---------------------------------------------------------------- statements
+
+  # `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array
+  fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
+    let it = n.kids[1]
+    let arr = self.expr(it, NULL)?
+    let at_ty = arr.ty as Ty
+    if at_ty.kind != TyKind.Array
+      return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays and ranges `a..b` for now)"))
+    let pat = n.kids[0]
+    var idx_name = ""
+    var val_name = ""
+    if pat.kind == NodeKind.Name
+      val_name = pat.text
+    else if pat.kind == NodeKind.Tuple && pat.kids.len == 2 && pat.kids[0].kind == NodeKind.Name && pat.kids[1].kind == NodeKind.Name
+      idx_name = pat.kids[0].text
+      val_name = pat.kids[1].text
+    else
+      return err(unsupported(pat, "this loop pattern over an array (`x` or `i, x`)"))
+    let sz = size_ty(self.target)
+    self.push_scope()                   # holds the array and the position for the whole loop
+    let at = self.new_tmp()
+    let pos = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: at, ty: arr.ty, a: self.own(arr)))
+    self.track(at, at_ty)
+    self.emit(stmt(StmtKind.Var, l, name: pos, ty: sz, a: int_lit(sz, 0, l)))
+    let arr_ref = var_ref(at, at_ty, l)
+    let pos_ref = var_ref(pos, sz, l)
+    let len = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: sz, args: [arr_ref], loc: l)
+    let cnd = binary(Op.Lt, t_bool(), pos_ref, len, l)
+    self.loops += 1
+    self.loop_frames.push(self.frames.len as int)
+    let saved = self.begin()
+    self.push_scope()
+    let cur = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: cur, ty: sz, a: pos_ref))
+    self.emit(stmt(StmtKind.Assign, l, a: pos_ref, b: binary(Op.Add, sz, pos_ref, int_lit(sz, 1, l), l)))
+    let cur_ref = var_ref(cur, sz, l)
+    if idx_name.length() > 0
+      reserved(pat.kids[0], idx_name)?
+      self.declare(pat.kids[0], idx_name, sz, false)?
+      self.emit(stmt(StmtKind.Var, l, name: idx_name, ty: sz, a: cur_ref))
+    let val_node = pat.kind == NodeKind.Name ? pat : pat.kids[1]
+    let elem = IExpr.new(kind: ExprKind.ArrAt, ty: at_ty.elem, loc: l, args: [arr_ref, cast_to(int_ty(64, true), cur_ref, l)])
+    self.declare(val_node, val_name, at_ty.elem as Ty, false)?
+    self.emit(stmt(StmtKind.Var, l, name: val_name, ty: at_ty.elem, a: self.own(elem)))
+    self.track(val_name, at_ty.elem as Ty)
+    for st in n.kids[2].kids
+      self.stmt(st)?
+    self.pop_scope()
+    let body = self.finish(saved)
+    self.loop_frames.pop()
+    self.loops -= 1
+    self.emit(stmt(StmtKind.While, l, a: cnd, body: body))
+    self.pop_scope()
+    return ok(true)
 
   fn release_to_loop(self, l: Loc)
     var i = (self.frames.len as int) - 1
@@ -1262,6 +1410,9 @@ class Checker
       lhs = self.var_of(t.text, info as VarInfo, self.loc_of(t))
     else if t.kind == NodeKind.Field
       lhs = self.field_expr(t)?
+    else if t.kind == NodeKind.Index
+      let b = self.expr(t.kids[0], NULL)?
+      lhs = self.index_expr(t, b)?
     else
       return err(unsupported(t, "assigning to this kind of target"))
     if !self.is_lvalue(lhs)
@@ -1329,7 +1480,7 @@ class Checker
     if k == NodeKind.For
       let it = n.kids[1]
       if it.kind != NodeKind.Range
-        return err(unsupported(it, "looping over this (only ranges `a..b` for now)"))
+        return self.for_array(n, l)
       if n.kids[0].kind != NodeKind.Name
         return err(unsupported(n.kids[0], "a loop pattern with several names"))
       var lo = void_expr()
@@ -1594,7 +1745,11 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
         if m.kind == NodeKind.Fn
           c.register_fn(m, n.text + "__" + m.text, c.structs.at(n.text))?
   let prog = IProgram.new(file: file, target: c.target)
+  var k = 0
+  while k < (c.items.len as int)           # lowering may add more functions
+    prog.funcs.push(c.lower_fn(c.items[k])?)
+    k += 1
   prog.structs = c.out_structs
-  for it in c.items
-    prog.funcs.push(c.lower_fn(it)?)
+  for f in c.lambdas
+    prog.funcs.push(f)
   return ok(prog)

@@ -1,0 +1,41 @@
+# expect: [1, 2, 3] 3 2
+# expect: [a, bb] 0:a 1:bb
+# expect: [[1, 2], [3]] 9
+# expect: 7 [10, 20, 30] x!
+# Arrays: literals, index (read and write), len, push, pop, for-in with and without the index, nesting, printing.
+struct Item
+  name: str
+  qty: int = 1
+
+fn total(xs: array[int]): int
+  var t = 0
+  for x in xs
+    t += x
+  return t
+
+fn names(items: array[Item]): array[str]
+  var out: array[str] = []
+  for it in items
+    out.push(it.name)
+  return out
+
+fn main()
+  var a = [1, 2, 3]
+  print("#{a} #{a.len} #{a[1]}")
+  let ns = names([Item(name: "a"), Item(name: "bb", qty: 2)])
+  print("#{ns} #{"0:" + ns[0]} #{"1:" + ns[1]}")
+  let nest = [[1, 2], [3]]
+  print("#{nest} #{total(nest[0]) + total(nest[1]) + total(a) - total(a) + total(a) - 3}")
+  var b: array[int] = []
+  b.push(10)
+  b.push(20)
+  b.push(30)
+  b[0] = 10
+  b[1] += 0
+  let last = a.pop()
+  var words = ["x"]
+  words[0] = words[0] + "!"
+  var s = 0
+  for i, v in b
+    s += (i as int) + v - v
+  print("#{last + 4} #{b} #{words[0]}")

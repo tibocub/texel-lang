@@ -89,3 +89,9 @@ access and assignment (with the mutability rules), methods including `var self`,
 arguments on methods. `structs_checker` exercises them: 37 programs equal, 0 differ.
 Texel limits met while writing it: `Map[str, array[T]]` is not accepted as a type (wrapped in a small class), and top-level
 `const` cannot be an array (a function returns it instead).
+
+### Checker, layer 4 (done): arrays
+`array[T]` types, literals, `.len`, `a[i]` (read and write, also `+=`), `push`, `pop`, `for x in xs` / `for i, x in xs`, and
+printing an array (the generated `tx_wr_*` helper functions come last in the program, as in check.nim). Not yet: spread
+in literals (needs the prelude's `extend`), array arithmetic and `==` (needs `zip_with`, `map`, `array_eq`), `.ptr`.
+`arrays_checker` exercises them: 40 programs equal, 0 differ.
