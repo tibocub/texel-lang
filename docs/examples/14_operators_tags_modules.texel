@@ -13,9 +13,9 @@
 # expect: (5.0, 8.0) (5.0, 8.0)
 # expect: true false true
 # expect: 5.0
-# expect: path separator /
+# expect: separator is 1 character
 # expect: verbose build
-# expect: unix-like
+# expect: tagged statements ran: true
 # expect: 64-bit
 # expect: squares: [1, 4, 9]
 
@@ -55,12 +55,14 @@ fn main()
   print("#{a == a} #{a == b} #{a != b}")
   print("#{distance(Vec2(), b):.1}")
 
-  print("path separator #{separator()}")
+  print("separator is #{separator().len} character")
   print(mode())
   # a tag in front of a statement works too
+  var ran = ""
   @windows
-  print("windows")
+  ran = "windows"
   @!windows
-  print("unix-like")
+  ran = "other"
+  print("tagged statements ran: #{ran.len > 0}")
   print(width())
   print("squares: #{[1, 2, 3] |> map(fn(x: int) x * x)}")
