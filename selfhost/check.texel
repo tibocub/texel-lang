@@ -14,6 +14,7 @@ class VarInfo
   mut: bool
   loop_depth: int
   by_ref: bool = false          # `var self`: stored as a pointer, used as the value
+  global: bool = false          # a top-level `var`: static storage
 
 class Sig
   params: array[Param] = []
@@ -186,6 +187,11 @@ class Checker
   tmp_n: int = 0
   loops: int = 0
   param_scope: int = 0                          # index of the scope that holds the current function's parameters
+  consts: Map[str, Node] = Map[str, Node].new()          # top-level constants: their value is written out at each use
+  const_depth: int = 0
+  global_decls: array[Node] = []                         # top-level `var` declarations, in order
+  global_scope: Map[str, VarInfo] = Map[str, VarInfo].new()
+  globals: array[Global] = []
   ops: Map[str, Op] = Map[str, Op].new()
 
   fn loc_of(self, n: Node): Loc
@@ -611,6 +617,30 @@ class Checker
       if sc.has(n.text)
         return false
     return true
+
+  # A top-level `const` is its value written out at the use, so it has no storage and no order.
+  fn const_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let d = self.consts.at(n.text)
+    if self.const_depth > 16
+      return err(bad(n, "constants refer to each other in a circle"))
+    var ann: Ty? = NULL
+    if d.kids[1].kind != NodeKind.Empty
+      ann = self.type_of(d.kids[1])?
+    self.const_depth += 1
+    let v0 = self.expr_raw(d.kids[2], ann != NULL ? ann : hint)?
+    self.const_depth -= 1
+    var v = v0
+    if ann != NULL
+      let cv = self.coerce(v0, ann as Ty)
+      if cv == NULL
+        return err(mismatch(d.kids[2], "value of constant `#{n.text}`", ann as Ty, v0.ty as Ty))
+      v = cv as IExpr
+    let vk = (v.ty as Ty).kind
+    if vk == TyKind.Array && const_literal(v)
+      return ok(v)                   # a fresh array at every use
+    if !(vk == TyKind.Int || vk == TyKind.Float || vk == TyKind.Bool || vk == TyKind.Str) || v.owned
+      return err(bad(d.kids[2], "a top-level constant must be a number, bool, string or array of those", "its value is copied into every use"))
+    return ok(v)
 
   fn lit_like(self, n: Node): bool
     let k = lit_kind(n)
@@ -1936,6 +1966,8 @@ class Checker
         if ga.length() > 0 && self.generics.has(ga) && !self.funcs.has(n.text)
           var none_args: array[Node] = []
           return self.generic_variant(n, ga, n.text, none_args, hint)
+        if self.consts.has(n.text)
+          return self.const_expr(n, hint)
         return err(bad(n, "unknown name `#{n.text}`"))
       return ok(self.var_of(n.text, info as VarInfo, l))
     if k == NodeKind.Unary
@@ -2282,7 +2314,7 @@ class Checker
     let sig = self.funcs.at(item.key)
     self.self_ty = item.self_ty
     self.tp = item.tp
-    self.scopes = [Map[str, VarInfo].new()]      # the globals' scope
+    self.scopes = [self.global_scope]      # the globals' scope
     self.frames = []
     self.loop_frames = []
     self.push_scope()
@@ -2389,6 +2421,19 @@ fn mangle_ty(t: Ty): str
   return m
 
 # `ok`, `err`, `some`, `none` are the prelude's variants, usable without `Result.` / `Option.`
+# Is `e` made only of literals (numbers, bools, strings, arrays of those)?
+fn const_literal(e: IExpr): bool
+  if e.kind == ExprKind.Int || e.kind == ExprKind.Float || e.kind == ExprKind.Bool || e.kind == ExprKind.Str
+    return true
+  if e.kind == ExprKind.Retain
+    return const_literal(e.args[0] as IExpr)
+  if e.kind == ExprKind.ArrayLit
+    for a in e.args
+      if !const_literal(a as IExpr)
+        return false
+    return true
+  return false
+
 fn variant_alias(name: str): str
   if name == "ok" || name == "err"
     return "Result"
@@ -2474,12 +2519,61 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
     else if n.kind == NodeKind.Fn
       if n.tparams.len > 0
         c.generic_fns.set(n.text, n)
+    else if n.kind == NodeKind.Const
+      let cn = n.kids[0].text
+      reserved(n, cn)?
+      if c.consts.has(cn) || c.struct_nodes.has(cn) || c.generics.has(cn)
+        return err(bad(n, "the name `#{cn}` is already defined"))
+      c.consts.set(cn, n)
+    else if n.kind == NodeKind.Var
+      let vn = n.kids[0].text
+      reserved(n, vn)?
+      var dup = false
+      for g in c.global_decls
+        if g.kids[0].text == vn
+          dup = true
+      if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || dup
+        return err(bad(n, "the name `#{vn}` is already defined"))
+      c.global_decls.push(n)
+    else if n.kind == NodeKind.Let
+      return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))
     else
       return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids
     if (n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum) && n.tparams.len == 0
       c.ensure_resolved(n.text)?
+  # top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values
+  var init_body: array[Node] = []
+  for n in c.global_decls
+    let name = n.kids[0].text
+    var gty: Ty? = NULL
+    if n.kids[1].kind != NodeKind.Empty
+      gty = c.type_of(n.kids[1])?
+    else if n.kids[2].kind != NodeKind.Empty
+      let ik = n.kids[2].kind
+      if ik == NodeKind.Int
+        gty = int_ty(32, true)
+      else if ik == NodeKind.Float
+        gty = t_f64()
+      else if ik == NodeKind.Str
+        gty = t_str()
+      else if ik == NodeKind.Bool
+        gty = t_bool()
+    if gty == NULL
+      return err(bad(n, "the type of the variable `#{name}` is not known", "write it: `var #{name}: T = ...`"))
+    let gk = (gty as Ty).kind
+    if gk == TyKind.Void || gk == TyKind.Own
+      return err(bad(n, "a top-level variable cannot be #{ty_name(gty as Ty)}"))
+    c.global_scope.set(name, VarInfo.new(ty: gty as Ty, mut: true, loop_depth: 0, global: true))
+    c.globals.push(Global(name: name, ty: gty as Ty))
+    if n.kids[2].kind != NodeKind.Empty
+      init_body.push(new_node(NodeKind.Assign, n.lo, n.hi, "=", [new_node(NodeKind.Name, n.lo, n.hi, name), n.kids[2]]))
+  if c.globals.len > 0
+    let at = c.global_decls[0]
+    let init_fn = new_node(NodeKind.Fn, at.lo, at.hi, "__init_globals",
+                           [new_node(NodeKind.Params, at.lo, at.lo), new_node(NodeKind.Empty, at.lo, at.lo), new_node(NodeKind.Block, at.lo, at.hi, "", init_body)])
+    c.register_fn(init_fn, "__init_globals", NULL)?
   # 3. function and method signatures
   for n in tree.kids
     if n.kind == NodeKind.Fn && n.tparams.len > 0
@@ -2503,6 +2597,27 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
   while k < (c.items.len as int)           # lowering may add more functions
     prog.funcs.push(c.lower_fn(c.items[k])?)
     k += 1
+  if c.globals.len > 0
+    # `main` becomes `tx_user_main`; the new `main` sets the globals up, runs it, and releases what the globals hold
+    for f in prog.funcs
+      if f.name == "main"
+        f.name = "tx_user_main"
+        let l = f.loc
+        var body: array[IStmt] = [stmt(StmtKind.Expr, l, a: call("__init_globals", t_void(), [], l))]
+        if f.ret.kind == TyKind.Void
+          body.push(stmt(StmtKind.Expr, l, a: call("tx_user_main", t_void(), [], l)))
+        else
+          body.push(stmt(StmtKind.Var, l, name: "tx_result", ty: f.ret, a: call("tx_user_main", f.ret, [], l)))
+        var gi = (c.globals.len as int) - 1
+        while gi >= 0
+          if needs_rc(c.globals[gi].ty)
+            body.push(stmt(StmtKind.Release, l, a: var_ref(c.globals[gi].name, c.globals[gi].ty, l)))
+          gi -= 1
+        if f.ret.kind != TyKind.Void
+          body.push(stmt(StmtKind.Return, l, a: var_ref("tx_result", f.ret, l)))
+        prog.funcs.push(IFunc.new(name: "main", ret: f.ret, body: body, loc: l))
+        break
+  prog.globals = c.globals
   prog.structs = c.out_structs
   for f in c.lambdas
     prog.funcs.push(f)

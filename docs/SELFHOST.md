@@ -133,3 +133,7 @@ The checker now gets the merged tree, so the prelude is in scope: `ok/err/some/n
 `arg_count`, `arg`, `str_slice`, `hash`, `panic`. 61 programs equal, 0 differ.
 What blocks most of the rest: C imports and `unsafe` (31 + 8 programs: `std/str`, `std/os` and the C tests), then
 `Annotated` (`@export`, `@nogc`), closures and `|>`, top-level `const`/`var`, interfaces and inheritance, macros.
+
+### Checker: top-level `const` and `var` (done)
+`const` (a number, bool, string or array of literals, written out at each use) and `var` (static storage; `__init_globals`
+runs before `main`, counted globals are released after it). `globals_checker`: 64 programs equal, 0 differ.

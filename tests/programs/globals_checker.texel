@@ -1,0 +1,25 @@
+# expect: 3 hello 7
+# expect: [1, 2, 3] 6
+# expect: 11 world
+# Top-level `const` (written out at each use, arrays of literals too) and `var` (static storage, set up before main runs,
+# a counted one is released at the end).
+const LIMIT = 3
+const GREETING = "hello"
+const PRIMES = [1, 2, 3]
+
+var counter = 7
+var message: str = "world"
+var history: array[int] = []
+
+fn bump(n: int)
+  counter += n
+  history.push(n)
+
+fn main()
+  print("#{LIMIT} #{GREETING} #{counter}")
+  var sum = 0
+  for p in PRIMES
+    sum += p
+  print("#{PRIMES} #{sum}")
+  bump(4)
+  print("#{counter} #{message}")
