@@ -11,6 +11,7 @@ import ast
 import ir
 import nogc
 import cimport
+import parser
 
 class VarInfo
   ty: Ty
@@ -29,6 +30,11 @@ class Sig
   mut_self: bool = false
   refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
   ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
+
+class OpFn                       # a user-defined operator: `fn +(a: Vec2, b: Vec2): Vec2`
+  key: str                       # the function's name in the IR
+  params: array[Ty] = []
+  ret: Ty
 
 struct MoveKey
   scope: int
@@ -208,6 +214,8 @@ class Checker
   include_dirs: array[str] = []
   cflags: array[str] = []
   includes: array[Include] = []
+  flag_sets: Map[str, array[str]] = Map[str, array[str]].new()    # `flags` types and their names, in bit order
+  user_ops: Map[str, array[OpFn]] = Map[str, array[OpFn]].new()   # operator symbol -> its definitions (overloaded by operand types)
   out_ifaces: array[Ty] = []                    # every interface
   iface_fns: array[IFunc] = []                  # their methods (signatures only)
   move_err: array[TexelError] = []                       # the first move error `own` met (it cannot return one); surfaced by expr_raw and stmt
@@ -1031,6 +1039,14 @@ class Checker
       return err(unsupported(n, "the operator `#{op}`"))
     let o = self.ops.at(op)
     let is_shift = o == Op.Shl || o == Op.Shr
+    if is_user_ty(a0.ty as Ty) || is_user_ty(b0.ty as Ty)
+      let r = self.user_op(n, op, a0, b0)?
+      if r != NULL
+        return ok(r as IExpr)
+      if op == "!="                           # `a != b` is `!(a == b)` when only `==` is defined
+        let eq = self.user_op(n, "==", a0, b0)?
+        if eq != NULL
+          return ok(unary(UnOp.Not, t_bool(), eq as IExpr, l))
     if (a0.ty as Ty).kind == TyKind.Array || (b0.ty as Ty).kind == TyKind.Array
       return err(unsupported(n, "an operator on an array"))
     var a = a0
@@ -1227,6 +1243,10 @@ class Checker
       if k.kind == NodeKind.Float
         return self.float_literal(k, hint, true, n)
       let e = self.expr(k, hint)?
+      if is_user_ty(e.ty as Ty)
+        let r = self.user_op(n, "-", e, NULL)?
+        if r != NULL
+          return ok(r as IExpr)
       if !is_numeric(e.ty as Ty)
         return err(bad(n, "cannot negate a #{ty_name(e.ty as Ty)}"))
       return ok(unary(UnOp.Neg, e.ty as Ty, e, l))
@@ -1239,6 +1259,10 @@ class Checker
       return ok(unary(UnOp.Not, t_bool(), self.cond(k)?, l))
     if n.text == "~"
       let e = self.expr(k, hint)?
+      if is_user_ty(e.ty as Ty)
+        let r = self.user_op(n, "~", e, NULL)?
+        if r != NULL
+          return ok(r as IExpr)
       if !is_int(e.ty as Ty)
         return err(bad(n, "`~` needs an integer, found #{ty_name(e.ty as Ty)}"))
       return ok(unary(UnOp.BitNot, e.ty as Ty, e, l))
@@ -1524,6 +1548,18 @@ class Checker
 
   fn field_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
+    if n.kind == NodeKind.Field && n.kids[0].kind == NodeKind.Name && self.flag_sets.has(n.kids[0].text) && self.structs.has(n.kids[0].text) && !self.is_shadowed(n.kids[0].text)
+      # `Perm.Read`: the flag's bit as a value of the flag type
+      let fnames = self.flag_sets.at(n.kids[0].text)
+      var bit = -1
+      var fi = 0
+      for fnm in fnames
+        if fnm == n.text && bit < 0
+          bit = fi
+        fi += 1
+      if bit < 0
+        return err(bad(n, "#{n.kids[0].text} has no flag `#{n.text}`", "flags: #{fnames.join(", ")}"))
+      return self.expr(self.synth("#{n.kids[0].text}(bits: #{1ull << bit}u)", n)?, NULL)
     if n.kind == NodeKind.Field && self.is_enum_name(n.kids[0])
       let et = self.structs.at(n.kids[0].text)
       let vi = variant_index(et, n.text)
@@ -1556,7 +1592,7 @@ class Checker
     if t.kind == TyKind.Array && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: size_ty(self.target), args: [obj], loc: l))
     if t.kind != TyKind.Struct && t.kind != TyKind.Class
-      return err(unsupported(n, "the field access on a #{ty_name(t)}"))
+      return err(bad(n, "a #{ty_name(t)} has no fields"))
     var o = obj
     if t.kind == TyKind.Class && t.nullable
       o = IExpr.new(kind: ExprKind.NullCheck, ty: nullable_of(t, false), args: [obj], loc: l)
@@ -3235,6 +3271,123 @@ class Checker
             return err(bad(n, "`#{m}` in class #{n.text} does not match #{ifc.sname}.#{m}", "the interface asks for `#{hint}`"))
     return ok(true)
 
+  # `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand types, so several can
+  # coexist; `bin_pair` and `unary_expr` look them up in `user_ops`.
+  fn register_operator(self, n: Node): Result[bool, TexelError]
+    let op = n.text
+    let ps = n.kids[0].kids
+    if n.tparams.len > 0
+      return err(unsupported(n, "generic operator functions"))
+    if ps.len != 1 && ps.len != 2
+      return err(bad(n, "an operator takes one or two parameters, found #{ps.len}"))
+    if ps.len == 1 && op != "-" && op != "~"
+      return err(bad(n, "`#{op}` is a binary operator: it needs two parameters"))
+    if ps.len == 2 && op == "~"
+      return err(bad(n, "`~` is a unary operator: it takes one parameter"))
+    var tys: array[Ty] = []
+    for p in ps
+      if p.kids[0].kind == NodeKind.Empty
+        return err(bad(p, "parameter `#{p.text}` needs a type"))
+      if p.text == "self"
+        return err(bad(p, "operators are written as functions outside the type", "fn #{op}(a: Vec2, b: Vec2): Vec2"))
+      tys.push(self.type_of(p.kids[0])?)
+    var any_user = false
+    for t in tys
+      if is_user_ty(t)
+        any_user = true
+    if !any_user
+      return err(bad(n, "an operator needs at least one operand of your own type (a struct, class or enum)", "texel does not let programs change what `#{op}` means for numbers or strings"))
+    var ret = t_void()
+    if n.kids[1].kind != NodeKind.Empty
+      ret = self.type_of(n.kids[1])?
+    if (op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">=") && ret.kind != TyKind.Bool
+      return err(bad(n.kids[1], "the operator `#{op}` must return bool, not #{ty_name(ret)}"))
+    var key = "op_" + op_word(op) + (tys.len == 1 ? "1" : "")
+    for t in tys
+      key += "__" + mangle_ty(t)
+    if self.user_ops.has(op)
+      for o in self.user_ops.at(op)
+        if tys_equal(o.params, tys)
+          var names: array[str] = []
+          for t in tys
+            names.push(ty_name(t))
+          return err(bad(n, "the operator `#{op}` for #{names.join(" and ")} is defined twice"))
+    else
+      self.user_ops.set(op, [])
+    self.user_ops.at(op).push(OpFn.new(key: key, params: tys, ret: ret))
+    self.register_fn(n, key, NULL)?
+    return ok(true)
+
+  # `a <op> b` (or `<op> a` when b is NULL) through a user-defined operator, or NULL if there is none.
+  fn user_op(self, n: Node, op: str, a: IExpr, b: IExpr?): Result[IExpr?, TexelError]
+    if !self.user_ops.has(op)
+      return ok(NULL)
+    for o in self.user_ops.at(op)
+      if o.params.len == (b == NULL ? 1 : 2) && ty_eq(o.params[0], a.ty as Ty) && (b == NULL || ty_eq(o.params[1], (b as IExpr).ty as Ty))
+        var kids: array[Node] = [new_node(NodeKind.Name, n.lo, n.hi, o.key), self.park_name(a, n.lo, n.hi)]
+        if b != NULL
+          kids.push(self.park_name(b as IExpr, n.lo, n.hi))
+        let r = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", kids), NULL)?
+        return ok(r)
+    return ok(NULL)
+
+  # `flags Perm` (names on the lines below) is a struct holding a `uint32_t` of bits, with operators `| & ^ ~ ==` and the
+  # methods `has`, `any`, `is_empty` and `names`; `Perm.Read` is the value with that flag's bit set. Written as texel source
+  # and parsed, so both backends need nothing new.
+  fn desugar_flags(self, tree: Node): Result[bool, TexelError]
+    var res: array[Node] = []
+    for n in tree.kids
+      if n.kind != NodeKind.Enum || !n.has(FL_FLAGS)
+        res.push(n)
+        continue
+      if n.tparams.len > 0
+        return err(unsupported(n, "generic flags"))
+      if n.kids.len > 32
+        return err(bad(n, "`flags #{n.text}` has #{n.kids.len} names", "at most 32 fit in one value"))
+      var names: array[str] = []
+      for v in n.kids
+        if v.kids[0].kind != NodeKind.Empty
+          return err(bad(v, "a flag carries no values", "use `enum` for variants with fields"))
+        if names.has(v.text)
+          return err(bad(v, "flag `#{v.text}` is declared twice"))
+        names.push(v.text)
+      let T = n.text
+      var src = "struct #{T}\n  bits: uint32_t = 0\n"
+      src += "  fn has(self, f: #{T}): bool = (self.bits & f.bits) == f.bits\n"
+      src += "  fn any(self, f: #{T}): bool = (self.bits & f.bits) != 0\n"
+      src += "  fn is_empty(self): bool = self.bits == 0\n"
+      src += "  fn names(self): str\n    var parts: array[str] = []\n"
+      var bi = 0
+      for nm in names
+        src += "    if (self.bits & #{1ull << bi}u) != 0\n      parts.push(\"#{nm}\")\n"
+        bi += 1
+      src += "    parts.join(\"|\")\n"
+      for op in ["|", "&", "^"]
+        src += "fn #{op}(a: #{T}, b: #{T}): #{T} = #{T}(bits: a.bits #{op} b.bits)\n"
+      let mask = (1ull << (names.len as int)) - 1ull
+      src += "fn ~(a: #{T}): #{T} = #{T}(bits: ~a.bits & #{mask}u)\n"
+      src += "fn ==(a: #{T}, b: #{T}): bool = a.bits == b.bits\n"
+      let m = parse_module(src)?
+      for k in m.kids
+        set_span(k, n.lo, n.hi)
+        res.push(k)
+      self.flag_sets.set(T, names)
+    tree.kids = res
+    return ok(true)
+
+  # A small piece of syntax written as text, with the position of `at` (for error messages).
+  fn synth(self, src: str, at: Node): Result[Node, TexelError]
+    let m = parse_module(src + "\n")?
+    let r = m.kids[0]
+    set_span(r, at.lo, at.hi)
+    return ok(r)
+
+  fn is_shadowed(self, name: str): bool
+    for sc in self.scopes
+      if sc.has(name)
+        return true
+    return false
+
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
@@ -3540,6 +3693,102 @@ fn add_interface_defaults(tree: Node): Result[bool, TexelError]
     fill_defaults(name, classes, ifaces, done)?
   return ok(true)
 
+# A function declared inside another is an ordinary top-level function named `outer__inner`; every use of its name inside the
+# outer function (and inside itself) is renamed. It cannot see the outer function's variables: for that, write a closure.
+# shortcut: the rename is by name, so a local variable called like a nested function is renamed too.
+fn rename_name(n: Node, from0: str, to: str)
+  if n.kind == NodeKind.Name && n.text == from0
+    n.text = to
+  for k in n.kids
+    rename_name(k, from0, to)
+
+# take each nested function out of `n` (any depth of blocks)
+fn walk_nested(n: Node, found: array[Node])
+  var i = 0
+  while i < (n.kids.len as int)
+    if n.kids[i].kind == NodeKind.Fn
+      found.push(n.kids[i])
+      n.kids.remove_at(i)
+    else
+      walk_nested(n.kids[i], found)
+      i += 1
+
+fn collect_nested(owner: str, body: Node, lifted: array[Node])
+  let found: array[Node] = []
+  walk_nested(body, found)
+  for g in found
+    let old = g.text
+    let name = owner + "__" + old
+    rename_name(body, old, name)
+    for h in found
+      rename_name(h, old, name)
+    g.text = name
+    lifted.push(g)
+  for g in found
+    if g.kids.len > 2 && g.kids[2].kind != NodeKind.Empty
+      collect_nested(g.text, g.kids[2], lifted)
+
+fn lift_nested(tree: Node)
+  let lifted: array[Node] = []
+  for n in tree.kids
+    var d = n
+    if d.kind == NodeKind.Annotated
+      d = d.kids[(d.kids.len as int) - 1]
+    if d.kind == NodeKind.Fn
+      if d.tparams.len == 0 && d.kids.len > 2 && d.kids[2].kind != NodeKind.Empty
+        collect_nested(d.text, d.kids[2], lifted)
+    else if d.kind == NodeKind.Struct || d.kind == NodeKind.Class
+      if d.tparams.len == 0
+        for i in 1..(d.kids.len as int)
+          let m = d.kids[i]
+          if m.kind == NodeKind.Fn && m.tparams.len == 0 && m.kids.len > 2 && m.kids[2].kind != NodeKind.Empty
+            collect_nested(d.text + "__" + m.text, m.kids[2], lifted)
+  for g in lifted
+    tree.kids.push(g)
+
+fn set_span(n: Node, lo: int, hi: int)
+  n.lo = lo
+  n.hi = hi
+  for k in n.kids
+    set_span(k, lo, hi)
+
+fn is_user_ty(t: Ty): bool = t.kind == TyKind.Struct || t.kind == TyKind.Class || t.kind == TyKind.Enum
+
+fn op_word(op: str): str
+  if op == "+"
+    return "add"
+  if op == "-"
+    return "sub"
+  if op == "*"
+    return "mul"
+  if op == "/"
+    return "div"
+  if op == "%"
+    return "mod"
+  if op == "&"
+    return "and"
+  if op == "|"
+    return "or"
+  if op == "^"
+    return "xor"
+  if op == "<<"
+    return "shl"
+  if op == ">>"
+    return "shr"
+  if op == "=="
+    return "eq"
+  if op == "!="
+    return "ne"
+  if op == "<"
+    return "lt"
+  if op == "<="
+    return "le"
+  if op == ">"
+    return "gt"
+  if op == ">="
+    return "ge"
+  return "not"
+
 fn snake_case(s: str): str
   var out = StringBuilder.new()
   var i = 0
@@ -3633,19 +3882,19 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()
   let nogc_generic: array[str] = []
-  unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
-  add_interface_defaults(tree)?
   let c = new_checker(sm, file)
   c.include_dirs = include_dirs
   c.cflags = cflags
+  unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
+  c.desugar_flags(tree)?
+  add_interface_defaults(tree)?
+  lift_nested(tree)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids
     if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface
       reserved(n, n.text)?
       if type_names().has(n.text) || c.struct_nodes.has(n.text)
         return err(bad(n, "the type name `#{n.text}` is already taken"))
-      if n.kind == NodeKind.Enum && n.has(FL_FLAGS)
-        return err(unsupported(n, "`flags` enums"))
       if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
         return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
       if n.kind == NodeKind.Interface && n.tparams.len > 0
@@ -3740,17 +3989,19 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
     c.register_fn(init_fn, "__init_globals", NULL)?
   # 3. function and method signatures
   for n in tree.kids
-    if n.kind == NodeKind.Fn && n.tparams.len > 0
+    let ch0 = n.kind == NodeKind.Fn && n.text.length() > 0 ? n.text[0] : 'a'
+    let is_op = !((ch0 >= 'a' && ch0 <= 'z') || (ch0 >= 'A' && ch0 <= 'Z') || ch0 == '_')
+    if n.kind == NodeKind.Fn && n.tparams.len > 0 && !is_op
       continue
     if n.kind == NodeKind.Fn
-      let ch = n.text.length() > 0 ? n.text[0] : '+'
-      if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_')
-        return err(unsupported(n, "operator functions"))
       if builtin_names().has(n.text)
         return err(bad(n, "`#{n.text}` is a built-in function"))
-      if c.structs.has(n.text)
+      if c.structs.has(n.text) || c.generics.has(n.text)
         return err(bad(n, "`#{n.text}` is already a type"))
-      c.register_fn(n, n.text, NULL)?
+      if is_op
+        c.register_operator(n)?
+      else
+        c.register_fn(n, n.text, NULL)?
     else if n.kind != NodeKind.Enum && n.tparams.len == 0
       for i in 1..(n.kids.len as int)
         let m = n.kids[i]
