@@ -114,6 +114,9 @@ a closure through it; there is no helper for that yet.
   error, because silently turning code off would be worse. The same function may be defined once per tag. In C:
   `#if defined(__linux__)`; here the compiler drops the other versions before checking, so they need not even compile.
 - `|>` pipes: `x |> f(a)` is `f(x, a)`, `_` marks where `x` goes.
+- `embed("path")` is the text of a file, read when compiling and kept in the program as a string literal, so the program needs
+  no data file at run time. The path is relative to the source file that writes the call (a string literal, not an expression).
+  In C: C23's `#embed`, or a generated array. The texel compiler uses it to carry `runtime/rt.h` and `std/` inside its own binary.
 - `const NAME = literal` is written out at every use; there are no global variables.
 
 ## Running without compiling

@@ -31,8 +31,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 
 ## Compiler-specific work
 
-- **Embedded files.** The Nim compiler embeds `runtime/rt.h` and `std/*.texel` with `staticRead`. Texel needs an
-  equivalent (a compile-time file include, or a generated texel source file with string constants).
+- **Embedded files.** Done: the `embed("path")` builtin (a compile-time file include) puts `runtime/rt.h` and `std/*.texel` into the binary.
 - **libclang.** `cimport.nim` (419 lines) moves to texel code calling libclang through the C interop.
 - **Errors.** `check.nim` reports errors by raising a Nim exception. In texel that becomes `Result` and `?`, or an
   abort carrying a diagnostic.
@@ -47,7 +46,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
 3. **Done:** `selfhost/diag.texel` and `selfhost/lexer.texel` (errors are `Result` values). `tests/lexer_same.sh` compiles `selfhost/tokens.texel` and compares its token dump with `texel tokens FILE` (the Nim lexer) on every `.texel` file of the repository plus 11 error samples (`tests/lexer_errors/`): 296 files, 0 differ; also checked under the interpreter. Found on the way: a header spanning several lines could not be followed by a block (parser fixed); a plain enum can be cast to its number with `as`; `texel run FILE args...` passes arguments to the program; defaults of a generic class can name its type parameters.
 4. `ast.nim` and `parser.nim` **done** (`selfhost/ast.texel`, `selfhost/parser.texel`); `tests/parser_same.sh` compares the full tree (kinds, text, spans, flags, type parameters) and the errors with the Nim parser on 326 files, including 24 syntax-error samples (`tests/parser_errors/`): 0 differ. `printer.nim` **done** too (`selfhost/printer.texel`, `tests/printer_same.sh`: identical output on 292 files).
-5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Done too:** `layout` (`selfhost/layout.texel`, `texelc layout-check`, `tests/layout_same.sh`: identical asserts on 103 programs). **Done too:** the interpreter core (`selfhost/vm.texel` + `selfhost/ffi_shim.h`: `texelc run --interp`; 137 corpus programs give the same output and exit status as the Nim interpreter, and it runs `fib(25)` about 3 times faster than the Nim one, being compiled C). **Done too:** `tccjit` (`selfhost/tcc.texel` + `tcc_shim.h`: `texelc run --jit`, and `import c "x.c"` under `--interp`) and `repl` (`selfhost/repl.texel`: `texelc repl`; `tests/repl_same.sh` feeds the same 6 sessions to both REPLs and requires identical output). **Done too:** the debugger (`selfhost/dbg.texel` + the hooks in `vm.texel`: `texelc dbg FILE`, and the REPL's `:break`/`:breaks`/`:delete`/`:debug`; `tests/debug_same.sh` pipes 8 command scripts into both debuggers and requires identical output). **Left:** embedding `rt.h` and `std/`
+5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Done too:** `layout` (`selfhost/layout.texel`, `texelc layout-check`, `tests/layout_same.sh`: identical asserts on 103 programs). **Done too:** the interpreter core (`selfhost/vm.texel` + `selfhost/ffi_shim.h`: `texelc run --interp`; 137 corpus programs give the same output and exit status as the Nim interpreter, and it runs `fib(25)` about 3 times faster than the Nim one, being compiled C). **Done too:** `tccjit` (`selfhost/tcc.texel` + `tcc_shim.h`: `texelc run --jit`, and `import c "x.c"` under `--interp`) and `repl` (`selfhost/repl.texel`: `texelc repl`; `tests/repl_same.sh` feeds the same 6 sessions to both REPLs and requires identical output). **Done too:** the debugger (`selfhost/dbg.texel` + the hooks in `vm.texel`: `texelc dbg FILE`, and the REPL's `:break`/`:breaks`/`:delete`/`:debug`; `tests/debug_same.sh` pipes 8 command scripts into both debuggers and requires identical output). **Done too:** `rt.h` and `std/` are part of the `texelc` binary: the new `embed("path")` builtin (both checkers, `tests/programs/embed.texel`) reads a file when compiling and keeps it as a string literal, so `texelc` runs from any folder (`TEXEL_STD` / `TEXEL_RUNTIME` still name a folder to read instead). **Left:** embedding `rt.h` and `std/`
    in the binary, lazy libclang, real host tags.
 6. **Done:** the bootstrap loop (`tests/bootstrap.sh`). **Left:** shipping the generated C of a known-good stage so users need only a C compiler.
 
@@ -128,8 +127,7 @@ the same way as `check.nim`; generic functions with inference from arguments and
 A port of `compiler/modules.nim`: `import a/b` and `import std/x`, `as` aliases, `alias.name` rewriting, renames when two
 modules define one name, `_private` names, tag filtering (`@linux`, `@!windows`, `@any(..)`, typo detection), and the implicit
 prelude (a declaration of your own replaces the prelude's). `tests/modules_same.sh` compares the merged declarations with
-`texel expand` on 286 programs: 0 differ. Shortcuts for the bootstrap: `std/x` is read from `std/` (or `$TEXEL_STD`) instead
-of being embedded, and the host tags are fixed to Linux x86_64.
+`texel expand` on 286 programs: 0 differ. `std/x` is embedded in the binary (`$TEXEL_STD` reads a folder instead); the host tags are fixed to Linux x86_64 (`--tag` adds more).
 The checker now gets the merged tree, so the prelude is in scope: `ok/err/some/none`, `?`, `??`/`?:`, and the builtins
 `arg_count`, `arg`, `str_slice`, `hash`, `panic`. 61 programs equal, 0 differ.
 What blocks most of the rest: C imports and `unsafe` (31 + 8 programs: `std/str`, `std/os` and the C tests), then
@@ -178,8 +176,8 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 3. stage 3: stage 2 compiles `selfhost/texelc.texel` again.
 
 The C of stages 1 and 2 must be identical, and equal to what the Nim compiler writes for the same source (50,740 lines, about 80 s with
-the C compile). shortcuts of the texel driver: no `same` or `debug`; it reads `runtime/rt.h`
-and `std/` from above the folder it runs from (else the current directory, or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does
+the C compile). shortcuts of the texel driver: no `same` or `debug`; it embeds `runtime/rt.h`
+and `std/` (`$TEXEL_RUNTIME` and `$TEXEL_STD` name a folder to read instead); it does
 not know mingw targets. `--lib` works: `texelc build --lib FILE` writes `libNAME.so` and `NAME.h`, and `tests/export.sh` checks that its header equals the Nim compiler's and that Python can call the library.
 Macros work in `texelc` (`selfhost/macros.texel`, a port of `compiler/macros.nim`): the compile-time program is built by the texel compiler
 and run as a compiled program, as the Nim compiler's default path does. `tests/macros_same.sh` runs all 7 macro programs through both
@@ -188,7 +186,6 @@ compilers and requires the same output and exit status. shortcut: the macro driv
 ## What is left (the state after the interpreter core)
 The texel compiler matches the Nim compiler on the whole corpus (`tests/check_same.sh`, `backend_same.sh`, `macros_same.sh`, `layout_same.sh`,
 `export.sh`, `bootstrap.sh`), and `texelc run --interp` runs every program that does not import a `.c` file with the same output and exit status
-as the Nim interpreter. What `texelc` still lacks compared with `texel`: `same` (and `debug`, gdb on the compiled program), the mingw/Windows targets, and the Nim compiler's
-embedded copies of `rt.h` and `std/` (texelc reads them from disk). shortcuts of `selfhost/vm.texel`: an abort unwinds with `setjmp`/`longjmp` (`ffi_shim.h`'s `tx_catch`,
+as the Nim interpreter. What `texelc` still lacks compared with `texel`: `same` (and `debug`, gdb on the compiled program) and the mingw/Windows targets. shortcuts of `selfhost/vm.texel`: an abort unwinds with `setjmp`/`longjmp` (`ffi_shim.h`'s `tx_catch`,
 used by the REPL and the macro runner) and exits at once otherwise, a macro run nested inside a debugged program would reset its session (the Nim one saves and restores it), and the libffi/`dlopen` calls go through `selfhost/ffi_shim.h`, which hides
 libffi's structs from texel. shortcut of `selfhost/tcc.texel`: a C file that changed is not compiled again (the REPL here does not watch `.c` files).

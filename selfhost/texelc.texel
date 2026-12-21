@@ -191,15 +191,17 @@ fn run_driver(driver: str, what: str): str
   run("rm -rf " + quote_shell(dir))
   return out
 
+# The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
 fn runtime_header(): str
-  let home = getenv("TEXEL_RUNTIME") ?? texel_home() + "/runtime"
-  var text = ""
+  let home = getenv("TEXEL_RUNTIME") ?? ""
+  if home.length() == 0
+    return embed("../runtime/rt.h")
   match read_file("#{home}/rt.h")
     | err(e) =>
       die("cannot read the runtime header: #{e}")
     | ok(t) =>
-      text = t
-  return text
+      return t
+  return ""
 
 # Write the generated C and the runtime header to a temp dir and invoke the C compiler.
 fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool

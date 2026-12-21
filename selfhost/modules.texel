@@ -26,16 +26,29 @@ var host_interp: bool = false          # tags: `interp` instead of `compiled` wh
 fn host_tags(interp: bool): array[str]
   return ["linux", "posix", "x86_64", "bits64", interp ? "interp" : "compiled"]
 
-# The folder holding `std/` and `runtime/`: the one above the folder this program runs from (build/texelc -> the repo), else here.
-fn texel_home(): str
-  let up = dir_name(arg(0)) + "/.."
-  if file_exists(up + "/std/prelude.texel")
-    return up
-  return "."
-
+# The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
+# folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here and in compiler/modules.nim.
 fn std_source(name: str): Result[str, str]
-  let home = getenv("TEXEL_STD") ?? texel_home() + "/std"
-  return read_file("#{home}/#{name}.texel")
+  let dir = getenv("TEXEL_STD") ?? ""
+  if dir.length() > 0
+    return read_file("#{dir}/#{name}.texel")
+  if name == "prelude"
+    return ok(embed("../std/prelude.texel"))
+  if name == "math"
+    return ok(embed("../std/math.texel"))
+  if name == "ast"
+    return ok(embed("../std/ast.texel"))
+  if name == "build"
+    return ok(embed("../std/build.texel"))
+  if name == "arena"
+    return ok(embed("../std/arena.texel"))
+  if name == "str"
+    return ok(embed("../std/str.texel"))
+  if name == "os"
+    return ok(embed("../std/os.texel"))
+  if name == "fmt"
+    return ok(embed("../std/fmt.texel"))
+  return err("no standard library module `#{name}`")
 
 fn edit_distance(a: str, b: str): int
   var prev: array[int] = []

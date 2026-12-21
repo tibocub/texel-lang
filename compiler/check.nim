@@ -1809,6 +1809,15 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
       return closureCall(c, n, varOf(callee.text, info, l))
   case callee.text
   of "print": return printCall(c, n)
+  of "embed":
+    # the text of a file, read when compiling and kept in the program as a string literal (like C23's #embed); the path is
+    # relative to the source file that writes the call
+    if n.kids.len != 2 or n.kids[1].kind != nkStr: bad(n, "`embed` takes the path of a file as a string literal", "embed(\"data.txt\")")
+    let src = c.sm.files[c.sm.fileAt(n.lo)]
+    if src.shown.startsWith("std/"): bad(n, "`embed` is not available in the standard library")
+    let path = parentDir(src.shown) / n.kids[1].text
+    if not fileExists(path): bad(n.kids[1], "cannot read `" & path & "`")
+    return strLit(readFile(path), l)
   of "lift":
     # a value as syntax (for macros): an Ast stays itself, str/bool/numbers become literals
     if n.kids.len != 2: bad(n, "`lift` takes one value")
@@ -2711,7 +2720,7 @@ proc mangleTy(t: Ty): string =
     elif ch == '[' : result.add "_of_"
     else: result.add "_"
 
-const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg", "str_slice", "str_from"]
+const builtinNames = ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from"]
 
 const opWords = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "mod", "&": "and", "|": "or", "^": "xor",
                  "<<": "shl", ">>": "shr", "==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge",

@@ -1,0 +1,21 @@
+# expect: 3 lines, 69 bytes
+# expect: line one
+# expect: line "two" with #{braces} and \ backslash
+# expect: first byte 105
+# `embed("file")` is the text of a file, read when compiling and kept in the program as a string literal (like C23's #embed); the path is
+# relative to the source file. Quotes, braces, backslashes, tabs and non-ASCII bytes come through unchanged.
+import std/str
+
+const NOTE = embed("embed_data.txt")
+
+fn main()
+  let text = embed("embed_data.txt")
+  var lines = 0
+  for ch in text
+    if ch == '\n'
+      lines += 1
+  print("#{lines} lines, #{text.len} bytes")
+  let rows = text.split("\n")
+  print(rows[0])
+  print(rows[1])
+  print("first byte #{text[1] as int}")
