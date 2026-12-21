@@ -1,21 +1,42 @@
 # texel-lang
 
-A very high-level language that can be both interpreted or transpiled to C.
+> Let's normalize making high-level languages fast.
 
-It's mostly a language that tries to be as simple and high-level as possible without
-hiding too much of what's going on.
+A high-level language that can be both interpreted and transpiled to C.
 
-We try to stay much closer to C than C++ in terms of complexity and features, so we keep the
-language as minimal as possible while bringing some features we'd expect any modern language
-to have (such as object-oriented programming).
+Focus on strong 2-way interop with C, so your texel code runs with C code as smoothly as
+Clojure runs with Java or Kotlin code.
 
-## TLDR
 
-It's similar to Nim, but even simpler and runs interpreted as well as transpiled to C.
+## Description
 
-Texel focus a lot on C (2-way) interop, meaning you can use any C library in your texel programs
+We try to stay as close to C as possible to keep the language as minimal as possible while
+bringing some features that can be cleanly translated to C.
+
+It can be as interractive as smalltalk in the interpretter, and as fast as C when compiled.
+(and somewhere in the middle with the JIT)
+
+Chosing an interractive language that's easy and fast to iterate with shouldn't sacrifice
+your codebase's performance. Just develop interactively and compile when you want to ship
+fast binaries for production.
+
+It's similar to ClojureNative or Nim, runs interpreted as well as transpiled to C.
+
+Texel focuses a lot on 2-way C interop, meaning you can use any C library in your texel programs,
 and you can export your texel code as C libraries you can use in C or any language with an FFI
-(pretty much any programming language).
+(that means pretty much any language).
+
+It's also a different take on the "Write once, runs everywhere" approach. I doesn't rely on an
+interpreter or a bytecode VM, it mostly focus on translating to portable C code and allowing
+easy platform-specific declarations with tags (like @Linux), similarily to the #ifndef hack in C.
+
+
+## TODO
+
+- docs system inspired by nimdocs and jsdocs
+- static site builder inspired by hugo
+- Build documentation website from this codebase's texel docs (so it's possible to point a line of the compiler's code when talking about a feature)
+- embed code examples in the docs and a wasm build of the interpreter to test texel on the website
 
 
 ## Goals and philosophy
@@ -24,6 +45,7 @@ and you can export your texel code as C libraries you can use in C or any langua
 - Stay very close to C under the hood
 - full 2-ways C interop
 - Easy to export C modules for other languages
+- High-level yet predictable (no js-style crazy auto type conversion).
 - The syntax should be flexible enough so it's possible to make concise lua/ruby-like code just like
 it should be possible to manage everything by hand like in C when desired
 - Extensive macro system (homoiconicity)
@@ -36,11 +58,12 @@ it should be possible to manage everything by hand like in C when desired
 
 ## Who it is for
 
-> Just **conceptually**, right now texel is **far from ready for production**.
-
-- **Nim/Crystal users**, and people that want the **native speed without the complexity** of a low-level language like C or Rust.
-- People that needs **portable/cross-platform code**
-- 
+- **Nim/Crystal users** and people that want the **native speed without the complexity** of a
+low-level language like C or Rust.
+- People that needs **portable/cross-platform code** with few or no platform-specific code and without
+running as slow as python
+- People that are jealous of clojurists because they want a nerdy language they can use in a strong
+ecosystem too, but don't like lisp that much
 
 
 ## Notable features
@@ -63,6 +86,7 @@ talking to C code through the FFI.
 
 For now, we aim at only targetting C and supporting it very well rather than supporting
 poorly many targets.
+
 
 ## Interpreter
 
