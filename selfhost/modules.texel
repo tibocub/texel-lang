@@ -1,10 +1,9 @@
 # Finding, parsing and merging the files of one program. A port of compiler/modules.nim (read its header for the rules).
 #
-# Differences while bootstrapping, all marked `shortcut:` below:
-#  - `std/x` is read from the `std/` folder (or $TEXEL_STD) at run time instead of being embedded in the binary;
-#  - the host tags are fixed to Linux x86_64 compiled code.
 import std/str
 import std/os
+import c "host_shim.h" as hs
+import c "string.h" as cs
 import diag
 import ast
 import parser
@@ -20,11 +19,42 @@ fn builtin_tags(): array[str]
 fn real_attrs(): array[str]
   return ["export", "cabi", "nogc"]
 
-# shortcut: Linux x86_64 only; the driver port reads the real target from the C compiler.
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
+var host_cc: str = "cc"                # the C compiler: a cross compiler (mingw, emcc, android) changes the target
 
+fn host_cstr(p: c.char*): str
+  var s = ""
+  unsafe
+    s = str_from(p as uint8_t*, cs.strlen(p) as size_t)
+  return s
+
+# The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.
 fn host_tags(interp: bool): array[str]
-  return ["linux", "posix", "x86_64", "bits64", interp ? "interp" : "compiled"]
+  var os = ""
+  var arch = ""
+  if host_cc.contains("mingw") || host_cc.ends_with(".exe")
+    os = "windows"
+    arch = "x86_64"
+  else if host_cc.contains("emcc")
+    os = "wasm"
+    arch = "wasm"
+  else if host_cc.contains("android")
+    os = "android"
+  if os == ""
+    unsafe
+      os = host_cstr(hs.tx_host_os())
+  var out: array[str] = [os]
+  if os == "freebsd" || os == "openbsd" || os == "netbsd"
+    out.push("bsd")
+  if os != "windows" && os != "wasm"
+    out.push("posix")
+  if arch == ""
+    unsafe
+      arch = host_cstr(hs.tx_host_arch())
+  out.push(arch)
+  out.push(arch == "x86" || arch == "arm" || arch == "wasm32" ? "bits32" : "bits64")
+  out.push(interp ? "interp" : "compiled")
+  return out
 
 # The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
 # folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here and in compiler/modules.nim.

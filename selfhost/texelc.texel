@@ -28,6 +28,8 @@ class Opts
   lib: bool = false
   interp: bool = false
   jit: bool = false
+  runner: str = ""
+  debug_info: bool = false
   opt: str = "1"
   output: str = ""
   inc_dirs: array[str] = []
@@ -62,13 +64,15 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--runner"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
       let v = arg(i)
       if a == "--cc"
         o.cc = v
+      else if a == "--runner"
+        o.runner = v
       else if a == "-O"
         o.opt = v
       else if a == "-D"
@@ -112,12 +116,28 @@ fn parse_opts(first: int): Opts
     i += 1
   return o
 
-# Flags for libclang when it reads C headers: the defines.
-# shortcut: no cross-compiler (mingw) target flags.
+# Flags for libclang when it reads C headers: the defines, and for a cross compiler (mingw) its target and its own header directories, so the
+# declarations are those of the system being built for.
 fn clang_flags(o: Opts): array[str]
   var out: array[str] = []
   for d in o.defines
     out.push("-D" + d)
+  if o.cc.contains("mingw")
+    let arch = base_name(o.cc).split("-")[0]
+    out.push("--target=#{arch}-w64-mingw32")
+    match capture("{ " + quote_shell(o.cc) + " -E -Wp,-v -x c /dev/null 2>&1; }")      # the search list goes to stderr
+      | err(e) =>
+        out.push("-U__texelc_none")
+      | ok(txt) =>
+        var in_list = false
+        for line in txt.split("\n")
+          if line.starts_with("#include <...>")
+            in_list = true
+          else if line.starts_with("End of search")
+            in_list = false
+          else if in_list && line.starts_with(" ")
+            out.push("-isystem")
+            out.push(line.trim())
   return out
 
 # the last front end's tree and source map (`texelc dbg` needs them)
@@ -218,6 +238,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   var cmd = quote_shell(o.cc) + " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + quote_shell(dir) + " " + quote_shell(cfile) + " -o " + quote_shell(exe)
   if o.sanitize
     cmd += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+  if o.debug_info
+    cmd += " -g -fno-omit-frame-pointer"
   if o.lib
     cmd += " -shared -fPIC -fvisibility=hidden"
   if o.werror
@@ -228,7 +250,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     cmd += " -L" + quote_shell(d)
   for l in o.libs
     cmd += " -l" + quote_shell(l)
-  cmd += " -lm"
+  if !o.cc.contains("mingw") && !o.cc.ends_with(".exe")
+    cmd += " -lm"                          # std/math; mingw has it in libc
   for d in o.defines
     cmd += " -D" + quote_shell(d)
   let code = run(cmd)
@@ -239,6 +262,91 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   if code != 0
     print("texelc: internal error: the generated C did not compile (exit #{code})")
   return code == 0
+
+# Nim's `escape` for a string shown in a message: quotes, backslashes and control characters spelled out
+fn nim_escape(s: str): str
+  var out = "\""
+  var i = 0
+  while i < s.length()
+    let ch = s[i]
+    if ch == '\n'
+      out += "\\n"
+    else if ch == '\r'
+      out += "\\r"
+    else if ch == '\t'
+      out += "\\t"
+    else if ch == '"'
+      out += "\\\""
+    else if ch == '\\'
+      out += "\\\\"
+    else if ch == '\''
+      out += "\\'"
+    else if ch < ' ' || ch > '~'
+      out += "\\x#{"0123456789ABCDEF".slice((ch >> 4) as int, (ch >> 4) as int + 1)}#{"0123456789ABCDEF".slice((ch & 15) as int, (ch & 15) as int + 1)}"
+    else
+      out += s.slice(i, i + 1)
+    i += 1
+  return out + "\""
+
+struct SameRun
+  mode: str
+  out: str
+  last_err: str
+  code: int
+
+# `texelc same FILE`: the backends must agree: the same program through the C compiler, through the interpreter, and (if libtcc is there)
+# jitted by TinyCC. Everything the program prints and its exit status must match; of stderr, the last line.
+fn same_main(path: str): int
+  let me = arg(0)
+  var modes: array[str] = ["compiled", "interpreted"]
+  var flags: array[str] = ["-O 0", "--interp"]
+  if jit_available()
+    modes.push("jitted")
+    flags.push("--jit")
+  var dir = ""
+  match capture("mktemp -d")
+    | err(e) =>
+      die("cannot make a temp directory: #{e}")
+    | ok(d) =>
+      dir = d.trim()
+  var runs: array[SameRun] = []
+  var k = 0
+  for name in modes
+    let code = run(quote_shell(me) + " run " + flags[k] + " " + quote_shell(path) + " > " + quote_shell("#{dir}/out") + " 2> " + quote_shell("#{dir}/err"))
+    let so = read_file("#{dir}/out") ?? ""
+    let es = (read_file("#{dir}/err") ?? "").trim().split("\n")
+    runs.push(SameRun(mode: name, out: so, last_err: es[(es.len as int) - 1], code: code))
+    k += 1
+  run("rm -rf " + quote_shell(dir))
+  var differ = false
+  for i in 1..(runs.len as int)
+    let r = runs[i]
+    let r0 = runs[0]
+    if r.out != r0.out || r.code != r0.code || r.last_err != r0.last_err
+      if !differ
+        print("DIFFERENT: #{path}")
+      differ = true
+      if r.out != r0.out
+        let a = r0.out.split("\n")
+        let b = r.out.split("\n")
+        let n = a.len > b.len ? a.len : b.len
+        for j in 0..(n as int)
+          let x = j < (a.len as int) ? a[j] : "<end>"
+          let y = j < (b.len as int) ? b[j] : "<end>"
+          if x != y
+            print("  stdout line #{j + 1}: #{r0.mode} #{nim_escape(x)} / #{r.mode} #{nim_escape(y)}")
+            break
+      if r.code != r0.code
+        print("  exit status: #{r0.mode} #{r0.code} / #{r.mode} #{r.code}")
+      if r.last_err != r0.last_err
+        print("  stderr: #{r0.mode} #{nim_escape(r0.last_err)} / #{r.mode} #{nim_escape(r.last_err)}")
+  if differ
+    return 1
+  var names: array[str] = []
+  for r in runs
+    names.push(r.mode)
+  print("same: #{path} (#{names.join(", ")})")
+  return 0
 
 fn main()
   if arg_count() >= 1 && arg(1) == "repl"
@@ -253,9 +361,12 @@ fn main()
   let o = parse_opts(2)
   g_opts = o
   host_interp = o.interp
+  host_cc = o.cc
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]
+  if cmd == "same"
+    exit(same_main(path))
   var stem = base_name(path)
   if stem.ends_with(".texel")
     stem = stem.slice(0, stem.length() - 6)
@@ -313,15 +424,32 @@ fn main()
     else
       print(csrc)
     return
-  if cmd != "build" && cmd != "run"
+  if cmd != "build" && cmd != "run" && cmd != "debug"
     die("unknown command: #{cmd}")
   if !has_main && !o.lib
     die("error: #{path} has no `main` function, so it cannot be run or built as a program")
+  let win_exe = o.cc.contains("mingw") || o.cc.ends_with(".exe") ? ".exe" : ""
+  var ext = ".so"
+  unsafe
+    let hos = host_cstr(hs.tx_host_os())
+    if hos == "macos"
+      ext = ".dylib"
+    else if hos == "windows"
+      ext = ".dll"
+  var run_dir = ""
   var exe = o.output.length() > 0 ? o.output : stem
   if o.lib && o.output.length() == 0
-    exe = "lib#{stem}.so"                    # shortcut: Linux only (.dylib on macOS, .dll on Windows in the Nim driver)
-  if cmd == "run"
-    exe = "/tmp/texelc-run-#{stem}"
+    exe = "lib#{stem}#{ext}"
+  if cmd == "run" || cmd == "debug"
+    match capture("mktemp -d")
+      | err(e) =>
+        die("cannot make a temp directory: #{e}")
+      | ok(d) =>
+        run_dir = d.trim()
+    exe = "#{run_dir}/run#{win_exe}"
+  if cmd == "debug"
+    o.debug_info = true
+    o.opt = "0"
   o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
   if o.jit
     if cmd != "run"
@@ -349,10 +477,28 @@ fn main()
     let header = dir_name(exe) + "/" + stem + ".h"
     write_file(header, emit_header(prog, stem))
     eprint("texelc: wrote #{exe} and #{header}")
+  if cmd == "debug"
+    # gdb on the compiled program: its source is your .texel file (the generated C carries `#line`), and str and array values are printed as text
+    # and lists (runtime/texel-gdb.py)
+    write_file("#{run_dir}/texel-gdb.py", embed("../runtime/texel-gdb.py"))
+    var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (dir_name(path).length() > 0 ? dir_name(path) : "."))
+    gcmd += " -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args " + quote_shell(exe)
+    for i in 1..(o.rest.len as int)
+      gcmd += " " + quote_shell(o.rest[i])
+    let gcode = run(gcmd)
+    run("rm -rf " + quote_shell(run_dir))
+    exit(gcode)
   if cmd == "run"
-    var run_cmd = quote_shell(exe)
+    var run_cmd = ""
+    if o.sanitize
+      # under ASan a huge allocation would abort the process; let alloc see NULL and report it
+      let mine = getenv("ASAN_OPTIONS") ?? ""
+      run_cmd = "ASAN_OPTIONS=" + quote_shell((mine.length() > 0 ? mine + ":" : "") + "allocator_may_return_null=1") + " "
+    if o.runner.length() > 0
+      run_cmd += quote_shell(o.runner) + " "
+    run_cmd += quote_shell(exe)
     for i in 1..(o.rest.len as int)
       run_cmd += " " + quote_shell(o.rest[i])
     let code = run(run_cmd)
-    run("rm -f " + quote_shell(exe))
+    run("rm -rf " + quote_shell(run_dir))
     exit(code)

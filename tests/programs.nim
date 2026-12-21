@@ -19,14 +19,20 @@ var configs: seq[Config] = @[
 let mingw = "x86_64-w64-mingw32-gcc"
 # opt in with TEXEL_WINDOWS=1: about 4 minutes, mostly wine starting for every program
 let windows = getEnv("TEXEL_WINDOWS") == "1" and findExe(mingw).len > 0 and findExe("wine").len > 0
+let winFlags = @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"]
 if windows:
-  configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"])
+  configs.add ("mingw -O1 under wine +leakcheck", mingw, winFlags)
 # the interpreter runs the same programs and must give the same answers (it is the other backend)
 configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
 # ... and so must the interpreter written in texel, run by the compiler written in texel (build/texelc, see tests/bootstrap.sh)
 let texelc = getAppDir() / "texelc"
 if fileExists(texelc):
   configs.add ("texel interpreter (texelc) +leakcheck", "tinterp", @["-D", "TX_LEAKCHECK"])
+# the compiler written in texel drives the C compiler too ("texelc:" in front of the compiler name selects it): its own host tags, header flags, runner
+if fileExists(texelc):
+  configs.add ("texelc: gcc -O0 +ubsan/asan +leakcheck", "texelc:gcc", @["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"])
+  if windows:
+    configs.add ("texelc: mingw -O1 under wine +leakcheck", "texelc:" & mingw, winFlags)
 # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
 let jitThere = execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0
 if jitThere:
@@ -99,7 +105,9 @@ for path in files:
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
     inc checks
-    var cmd = quoteShell(if cfg.cc in ["tinterp", "tjit"]: texelc else: texel) & " run " & (if cfg.cc in ["interp", "tinterp"]: "--interp" elif cfg.cc in ["jit", "tjit"]: "--jit" else: "--cc " & cfg.cc)
+    let byTexelc = cfg.cc in ["tinterp", "tjit"] or cfg.cc.startsWith("texelc:")
+    let ccName = if cfg.cc.startsWith("texelc:"): cfg.cc[7 .. ^1] else: cfg.cc
+    var cmd = quoteShell(if byTexelc: texelc else: texel) & " run " & (if cfg.cc in ["interp", "tinterp"]: "--interp" elif cfg.cc in ["jit", "tjit"]: "--jit" else: "--cc " & ccName)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     # a program that aborts on purpose leaves its objects alive; that is not a leak

@@ -6,10 +6,10 @@
 # The C of stage 2 and stage 3 must be identical, and equal to what the Nim compiler writes for the same source.
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build
-./build/texel build -l clang -l ffi selfhost/texelc.texel -o build/texelc > /dev/null 2>&1 || { echo "FAIL: could not build stage 1 (selfhost/texelc.texel)"; exit 1; }
+./build/texel build -l ffi selfhost/texelc.texel -o build/texelc > /dev/null 2>&1 || { echo "FAIL: could not build stage 1 (selfhost/texelc.texel)"; exit 1; }
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-./build/texelc build -l clang -l ffi selfhost/texelc.texel -O 0 -o "$T/stage2" || { echo "FAIL: stage 1 could not build stage 2"; exit 1; }
+./build/texelc build -l ffi selfhost/texelc.texel -O 0 -o "$T/stage2" || { echo "FAIL: stage 1 could not build stage 2"; exit 1; }
 ./build/texelc emit-c selfhost/texelc.texel -o "$T/c1.c" || { echo "FAIL: stage 1 could not emit C"; exit 1; }
 "$T/stage2" emit-c selfhost/texelc.texel -o "$T/c2.c" || { echo "FAIL: stage 2 could not emit C"; exit 1; }
 ./build/texel emit-c selfhost/texelc.texel -o "$T/c0.c"

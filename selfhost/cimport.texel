@@ -2,8 +2,8 @@
 # (read its header for what maps to what).
 #
 # Differences while bootstrapping:
-#  - libclang is linked when this module is built (`-l clang`), not loaded on first use; a program that imports no C header
-#    still needs the library to start. shortcut: load it with dlopen when the first header is imported.
+#  - libclang is loaded with dlopen when the first header is imported (clang_shim.h), as the Nim compiler does: a program that imports no C
+#    header never needs the library, and the texel compiler is not linked against it.
 #  - errors are values (`Result[.., str]`), not exceptions; libclang's visitor callbacks keep their state in globals,
 #    saved and restored around the one nested visit (a struct field that is itself a struct).
 import c "clang_shim.h" as cl
@@ -55,10 +55,10 @@ var resource_done = false
 fn spell(s: cl.CXString): str
   var r = ""
   unsafe
-    let p = cl.clang_getCString(s)
+    let p = cl.tx_clang_getCString(s)
     if p != NULL
       r = str_from(p as uint8_t*, cstr.strlen(p))
-    cl.clang_disposeString(s)
+    cl.tx_clang_disposeString(s)
   return r
 
 # libclang may not find its own builtin headers (stddef.h): ask `clang` where they are
@@ -126,7 +126,7 @@ fn stdint_type(h: Header, name: str): Ty?
 
 fn null_cursor(): cl.CXCursor
   unsafe
-    cl.clang_getNullCursor()
+    cl.tx_clang_getNullCursor()
 
 fn null_type(): cl.CXType
   unsafe
@@ -145,16 +145,16 @@ fn fn_ty(h: Header, ft: cl.CXType): Result[Ty, str]
   var variadic = false
   var n = 0
   unsafe
-    ret = cvt(h, cl.clang_getResultType(ft), "")?
-    variadic = cl.clang_isFunctionTypeVariadic(ft) != 0
-    n = cl.clang_getNumArgTypes(ft) as int
+    ret = cvt(h, cl.tx_clang_getResultType(ft), "")?
+    variadic = cl.tx_clang_isFunctionTypeVariadic(ft) != 0
+    n = cl.tx_clang_getNumArgTypes(ft) as int
   let r = Ty.new(kind: TyKind.Fn, ret: ret, variadic: variadic)
   for i in 0..n
     var at = ft
     var sp = ""
     unsafe
-      at = cl.clang_getArgType(ft, i as c.uint)
-      sp = spell(cl.clang_getTypeSpelling(at))
+      at = cl.tx_clang_getArgType(ft, i as c.uint)
+      sp = spell(cl.tx_clang_getTypeSpelling(at))
     let pt = cvt(h, at, "")?
     r.params.push(pt)
     # remember C's own spelling of pointer parameters with a `const` inside (`const char **`), so the call can cast to
@@ -169,18 +169,18 @@ var fa_fields: array[Field] = []
 
 fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   unsafe
-    let k = cl.clang_getCursorKind(cur) as int
+    let k = cl.tx_clang_getCursorKind(cur) as int
     if k != CK_FIELD
       # anonymous struct/union members, static asserts, ...: fields we cannot list
-      if (k == CK_STRUCT || k == CK_UNION) && cl.clang_Cursor_isAnonymous(cur) != 0
+      if (k == CK_STRUCT || k == CK_UNION) && cl.tx_clang_Cursor_isAnonymous(cur) != 0
         fa_ok = false
     else if fa_ok
-      if cl.clang_Cursor_isBitField(cur) != 0
+      if cl.tx_clang_Cursor_isBitField(cur) != 0
         fa_ok = false
       else
-        match cvt(fa_h as Header, cl.clang_getCursorType(cur), "")
+        match cvt(fa_h as Header, cl.tx_clang_getCursorType(cur), "")
           | ok(t) =>
-            fa_fields.push(Field(name: spell(cl.clang_getCursorSpelling(cur)), ty: t))
+            fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t))
           | err(e) =>
             fa_ok = false
   return cl.CXChildVisit_Continue
@@ -194,13 +194,13 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   var sp = ""
   var size = 0
   unsafe
-    decl = cl.clang_getTypeDeclaration(t)
-    anon = cl.clang_Cursor_isAnonymous(decl) != 0
-    canon = spell(cl.clang_getTypeSpelling(cl.clang_getCanonicalType(t)))
-    tag = spell(cl.clang_getCursorSpelling(decl))
-    is_union = (cl.clang_getCursorKind(decl) as int) == CK_UNION
-    sp = spell(cl.clang_getTypeSpelling(t))
-    size = cl.clang_Type_getSizeOf(t) as int
+    decl = cl.tx_clang_getTypeDeclaration(t)
+    anon = cl.tx_clang_Cursor_isAnonymous(decl) != 0
+    canon = spell(cl.tx_clang_getTypeSpelling(cl.tx_clang_getCanonicalType(t)))
+    tag = spell(cl.tx_clang_getCursorSpelling(decl))
+    is_union = (cl.tx_clang_getCursorKind(decl) as int) == CK_UNION
+    sp = spell(cl.tx_clang_getTypeSpelling(t))
+    size = cl.tx_clang_Type_getSizeOf(t) as int
   let key = anon ? "anon:#{hint}:#{canon}" : canon
   if h.records.has(key)
     return ok(h.records.at(key))
@@ -222,7 +222,7 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   fa_ok = true
   fa_fields = []
   unsafe
-    cl.clang_visitChildren(decl, field_visitor, NULL)
+    cl.tx_clang_visitChildren(decl, field_visitor, NULL)
   let fields = fa_fields
   let all_ok = fa_ok
   fa_h = saved_h
@@ -243,7 +243,7 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   if k == 4 || k == 5 || k == 8 || k == 9 || k == 10 || k == 11 || k == 13 || k == 14 || k == 16 || k == 17 || k == 18 || k == 19
     var bits = 0
     unsafe
-      bits = (cl.clang_Type_getSizeOf(t) as int) * 8
+      bits = (cl.tx_clang_Type_getSizeOf(t) as int) * 8
     return ok(Ty.new(kind: TyKind.Int, bits: bits, signed: c_int_signed(k), cname: c_int_name(k)))
   if k == 21
     return ok(t_f32())
@@ -254,9 +254,9 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
     var pc = t
     var spelled = ""
     unsafe
-      p = cl.clang_getPointeeType(t)
-      pc = cl.clang_getCanonicalType(p)
-      spelled = spell(cl.clang_getTypeSpelling(t))
+      p = cl.tx_clang_getPointeeType(t)
+      pc = cl.tx_clang_getCanonicalType(p)
+      spelled = spell(cl.tx_clang_getTypeSpelling(t))
     if type_kind(pc) == 111 || type_kind(pc) == 110
       let f = fn_ty(h, pc)?
       f.cname = spelled                # exact C spelling, with its `const`s
@@ -266,22 +266,22 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   if k == 119
     var named = t
     unsafe
-      named = cl.clang_Type_getNamedType(t)
+      named = cl.tx_clang_Type_getNamedType(t)
     return cvt(h, named, hint)
   if k == 107
     var decl = null_cursor()
     var name = ""
     var under = t
     unsafe
-      decl = cl.clang_getTypeDeclaration(t)
-      name = spell(cl.clang_getCursorSpelling(decl))
-      under = cl.clang_getTypedefDeclUnderlyingType(decl)
+      decl = cl.tx_clang_getTypeDeclaration(t)
+      name = spell(cl.tx_clang_getCursorSpelling(decl))
+      under = cl.tx_clang_getTypedefDeclUnderlyingType(decl)
     let known = stdint_type(h, name)
     if known != NULL
       return ok(known as Ty)
     if type_kind(under) == 119
       unsafe
-        under = cl.clang_Type_getNamedType(under)
+        under = cl.tx_clang_Type_getNamedType(under)
     if type_kind(under) == 105
       return record_ty(h, under, name)
     let r = cvt(h, under, name)?
@@ -293,15 +293,15 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   if k == 106
     var it = t
     unsafe
-      it = cl.clang_getEnumDeclIntegerType(cl.clang_getTypeDeclaration(t))
+      it = cl.tx_clang_getEnumDeclIntegerType(cl.tx_clang_getTypeDeclaration(t))
     return cvt(h, it, "")
   if k == 111
     return err("a bare function type is not supported here")
   var spelled = ""
   var canon = t
   unsafe
-    spelled = spell(cl.clang_getTypeSpelling(t))
-    canon = cl.clang_getCanonicalType(t)
+    spelled = spell(cl.tx_clang_getTypeSpelling(t))
+    canon = cl.tx_clang_getCanonicalType(t)
   let named = stdint_type(h, spelled)          # e.g. size_t behind an attribute
   if named != NULL
     return ok(named as Ty)
@@ -316,12 +316,12 @@ fn macro_tokens(h: Header, cur: cl.CXCursor): array[str]
   unsafe
     var toks: cl.CXToken* = NULL
     var n: c.uint = 0
-    cl.clang_tokenize(h.tu, cl.clang_getCursorExtent(cur), &toks, &n)
+    cl.tx_clang_tokenize(h.tu, cl.tx_clang_getCursorExtent(cur), &toks, &n)
     let count = n as int
     for i in 1..count                          # token 0 is the macro's own name
-      out.push(spell(cl.clang_getTokenSpelling(h.tu, cl.tx_token_at(toks, i as c.uint))))
+      out.push(spell(cl.tx_clang_getTokenSpelling(h.tu, cl.tx_token_at(toks, i as c.uint))))
     if count > 0
-      cl.clang_disposeTokens(h.tu, toks, n)
+      cl.tx_clang_disposeTokens(h.tu, toks, n)
   return out
 
 class ConstVal
@@ -462,7 +462,7 @@ fn const_of(h: Header, name: str): Result[ConstVal, str]
   if h.consts.has(name)
     var v: int64_t = 0
     unsafe
-      v = cl.clang_getEnumConstantDeclValue(h.consts.at(name)) as int64_t
+      v = cl.tx_clang_getEnumConstantDeclValue(h.consts.at(name)) as int64_t
     return ok(ConstVal.new(i: v))
   if h.macros.has(name)
     if h.macro_depth > 20
@@ -480,15 +480,15 @@ var ix_h: Header? = NULL
 
 fn enum_consts(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   unsafe
-    if (cl.clang_getCursorKind(cur) as int) == CK_ENUM_CONST
-      (ix_h as Header).consts.set(spell(cl.clang_getCursorSpelling(cur)), cur)
+    if (cl.tx_clang_getCursorKind(cur) as int) == CK_ENUM_CONST
+      (ix_h as Header).consts.set(spell(cl.tx_clang_getCursorSpelling(cur)), cur)
   return cl.CXChildVisit_Continue
 
 fn index_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   let h = ix_h as Header
   unsafe
-    let k = cl.clang_getCursorKind(cur) as int
-    let name = spell(cl.clang_getCursorSpelling(cur))
+    let k = cl.tx_clang_getCursorKind(cur) as int
+    let name = spell(cl.tx_clang_getCursorSpelling(cur))
     if name.length() == 0
       return cl.CXChildVisit_Continue
     if k == CK_FUNCTION
@@ -503,14 +503,19 @@ fn index_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       if !h.types.has(name)
         h.types.set(name, cur)
     else if k == CK_MACRO_DEF
-      if cl.clang_Cursor_isMacroFunctionLike(cur) == 0 && !h.macros.has(name)
+      if cl.tx_clang_Cursor_isMacroFunctionLike(cur) == 0 && !h.macros.has(name)
         h.macros.set(name, cur)
     if k == CK_ENUM
-      cl.clang_visitChildren(cur, enum_consts, NULL)
+      cl.tx_clang_visitChildren(cur, enum_consts, NULL)
   return cl.CXChildVisit_Continue
 
 # Parse `#include <name>` (or "name") and index its declarations.
 fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target, cflags: array[str]): Result[Header, str]
+  var found = false
+  unsafe
+    found = cl.tx_cl_loaded() != 0
+  if !found
+    return err("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")
   ensure_libclang()
   # the same language mode as the final compile, or the header would declare other things
   var args: array[str] = ["-x", "c", "-std=c11"]
@@ -526,7 +531,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   var tu: cl.CXTranslationUnit = NULL
   var failure = ""
   unsafe
-    let idx = cl.clang_createIndex(0, 0)
+    let idx = cl.tx_clang_createIndex(0, 0)
     let cargs = alloc(uint64_t, args.len) as c.char**
     for i in 0..args.len
       cargs[i] = c_str(args[i])
@@ -535,15 +540,15 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
     unsaved[0].Contents = c_str(src)
     unsaved[0].Length = src.len as c.ulong
     # 0x01 = keep macro definitions, 0x40 = skip function bodies
-    tu = cl.clang_parseTranslationUnit(idx, c"texel_import.c", cargs, args.len as c.int, unsaved, 1, 0x41)
+    tu = cl.tx_clang_parseTranslationUnit(idx, c"texel_import.c", cargs, args.len as c.int, unsaved, 1, 0x41)
     free(cargs)
     free(unsaved)
     if tu != NULL
-      let nd = cl.clang_getNumDiagnostics(tu) as int
+      let nd = cl.tx_clang_getNumDiagnostics(tu) as int
       for i in 0..nd
-        let d = cl.clang_getDiagnostic(tu, i as c.uint)
-        if (cl.clang_getDiagnosticSeverity(d) as int) >= 3 && failure.length() == 0
-          failure = "while reading #{name}: #{spell(cl.clang_formatDiagnostic(d, 0))}"
+        let d = cl.tx_clang_getDiagnostic(tu, i as c.uint)
+        if (cl.tx_clang_getDiagnosticSeverity(d) as int) >= 3 && failure.length() == 0
+          failure = "while reading #{name}: #{spell(cl.tx_clang_formatDiagnostic(d, 0))}"
   if tu == NULL
     return err("libclang could not read #{name}")
   if failure.length() > 0
@@ -551,7 +556,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   let h = Header.new(name: name, target: target, tu: tu)
   ix_h = h
   unsafe
-    cl.clang_visitChildren(cl.clang_getTranslationUnitCursor(tu), index_visitor, NULL)
+    cl.tx_clang_visitChildren(cl.tx_clang_getTranslationUnitCursor(tu), index_visitor, NULL)
   return ok(h)
 
 # What `ns.name` means. An error when the header has no such name or the declaration uses something texel cannot express.
@@ -560,12 +565,12 @@ fn member(h: Header, name: str): Result[CMember, str]
     var ct = h.funcs.at(name)
     var t = t_void()
     unsafe
-      t = fn_ty(h, cl.clang_getCursorType(ct))?
+      t = fn_ty(h, cl.tx_clang_getCursorType(ct))?
     return ok(CMember.new(kind: MemberKind.Func, ty: t))
   if h.vars.has(name)
     var t = t_void()
     unsafe
-      t = cvt(h, cl.clang_getCursorType(h.vars.at(name)), "")?
+      t = cvt(h, cl.tx_clang_getCursorType(h.vars.at(name)), "")?
     return ok(CMember.new(kind: MemberKind.Var, ty: t))
   if h.consts.has(name) || h.macros.has(name)
     let v = const_of(h, name)?
@@ -581,22 +586,22 @@ fn type_named(h: Header, name: str): Result[Ty?, str]
   let cur = h.types.at(name)
   var k = 0
   unsafe
-    k = cl.clang_getCursorKind(cur) as int
+    k = cl.tx_clang_getCursorKind(cur) as int
   if k == CK_TYPEDEF
     var ct = null_type()
     unsafe
-      ct = cl.clang_getCursorType(cur)
+      ct = cl.tx_clang_getCursorType(cur)
     let t = cvt(h, ct, "")?
     return ok(t)
   if k == CK_ENUM
     var it = null_type()
     unsafe
-      it = cl.clang_getEnumDeclIntegerType(cur)
+      it = cl.tx_clang_getEnumDeclIntegerType(cur)
     let t = cvt(h, it, "")?
     return ok(t)
   var rt = null_type()
   unsafe
-    rt = cl.clang_getCursorType(cur)
+    rt = cl.tx_clang_getCursorType(cur)
   let t = record_ty(h, rt, "")?
   return ok(t)
 
