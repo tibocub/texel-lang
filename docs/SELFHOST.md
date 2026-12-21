@@ -142,3 +142,8 @@ runs before `main`, counted globals are released after it). `globals_checker`: 6
 `unsafe` blocks, `T*` types, `&x`, `*p`, `p[i]`, `p->f`, assignment through them, pointer casts, `NULL` for pointers,
 `==`/`!=` and conditions on pointers, `T*` to `void*`, `alloc`, `free`, `sizeof`, `str_from`, `arena.alloc(T, n)`, `a.ptr`.
 `std/str` and `selfhost/ast.texel` now check completely. 78 programs equal, 0 differ.
+
+### Checker: tuples (done)
+`(a, b)` values (the prelude's `TupleN` structs), `let (x, y) = pair`, `t.0`. With this, `selfhost/ast`, `diag`, `lexer`,
+`parser`, `printer` and `tokens_fmt` check completely and match the Nim IR. 84 programs equal, 0 differ.
+Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fmt`, `std/math`, `std/build`).

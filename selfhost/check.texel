@@ -2044,6 +2044,39 @@ class Checker
       return ok(bool_lit(n.text == "true", l))
     if k == NodeKind.Str
       return ok(str_lit(n.text, l))
+    if k == NodeKind.Tuple
+      if n.kids.len == 0
+        return ok(void_expr())
+      # (a, b): the generic struct `Tuple2[A, B]` of the prelude, with the members' types
+      if n.kids.len > 6
+        return err(unsupported(n, "tuples of more than six members"))
+      var want: array[Ty] = []
+      if hint != NULL && (hint as Ty).gname == "Tuple#{n.kids.len}"
+        want = (hint as Ty).targs
+      var tvals: array[IExpr] = []
+      for i in 0..(n.kids.len as int)
+        let k0 = n.kids[i]
+        let v0 = self.owned_expr(k0, want.len > 0 ? want[i] : NULL)?
+        if (v0.ty as Ty).kind == TyKind.Void
+          return err(bad(k0, "this expression has no value"))
+        var tv = v0
+        if want.len > 0
+          let cv = self.coerce(v0, want[i])
+          if cv == NULL
+            return err(mismatch(k0, "tuple member #{i + 1}", want[i], v0.ty as Ty))
+          tv = cv as IExpr
+        tvals.push(tv)
+      self.sequenced(tvals)
+      var targs: array[Ty] = []
+      for v in tvals
+        targs.push(v.ty as Ty)
+      let st = self.instantiate_type(n, "Tuple#{n.kids.len}", targs)?
+      var topt: array[IExpr?] = []
+      for v in tvals
+        topt.push(v)
+      let tup = struct_lit(st, topt, l)
+      tup.owned = needs_rc(st)
+      return ok(tup)
     if k == NodeKind.Unsafe
       self.unsafe_depth += 1
       var uv: Result[IExpr, TexelError] = err(bad(n, "unreachable"))
@@ -2211,7 +2244,32 @@ class Checker
 
   fn declare_local(self, n: Node, l: Loc): Result[bool, TexelError]
     if n.kids[0].kind == NodeKind.Tuple
-      return err(unsupported(n, "a tuple pattern"))
+      # `let (a, b) = pair`: the pair is held in a hidden variable and each name takes a member of it
+      if n.kind == NodeKind.Const
+        return err(bad(n, "a constant cannot be taken apart; write `const` for one name"))
+      if n.kids[2].kind == NodeKind.Empty
+        return err(bad(n, "a tuple pattern needs a value: `let (a, b) = ...`"))
+      let pat = n.kids[0]
+      var pann: Ty? = NULL
+      if n.kids[1].kind != NodeKind.Empty
+        pann = self.type_of(n.kids[1])?
+      let pv = self.owned_expr(n.kids[2], pann)?
+      let pvt = pv.ty as Ty
+      let want_name = "Tuple#{pat.kids.len}"
+      if pvt.gname != want_name
+        let what = pvt.gname.starts_with("Tuple") ? "a tuple of #{pvt.gname.tail(5)}" : "a #{ty_name(pvt)}"
+        return err(bad(n.kids[2], "this is #{what}, not a tuple of #{pat.kids.len}", "write one name for each member"))
+      let t = self.new_tmp()
+      self.emit(stmt(StmtKind.Var, pv.loc, name: t, ty: pv.ty, a: self.own(pv)))
+      self.track(t, pvt)
+      self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: pvt, mut: false, loop_depth: self.loops))
+      for i in 0..(pat.kids.len as int)
+        let nm = pat.kids[i]
+        if nm.text == "_"
+          continue
+        let src = new_node(NodeKind.Field, nm.lo, nm.hi, "_#{i}", [new_node(NodeKind.Name, nm.lo, nm.hi, t)])
+        self.stmt(new_node(n.kind, nm.lo, nm.hi, "", [nm, new_node(NodeKind.Empty, nm.hi, nm.hi), src]))?
+      return ok(true)
     let name_node = n.kids[0]
     var ann: Ty? = NULL
     if n.kids[1].kind != NodeKind.Empty

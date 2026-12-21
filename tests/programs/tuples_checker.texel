@@ -1,0 +1,15 @@
+# expect: 3 a 7
+# expect: 4 6
+# Tuples: `(a, b)` values, `let (x, y) = pair`, members `t.0`, `t.1`, in parameters and results.
+fn pair(n: int): (int, str)
+  return (n, "a")
+
+fn swap(p: (int, int)): (int, int)
+  return (p.1, p.0)
+
+fn main()
+  let (n, s) = pair(3)
+  let t = (7, 2)
+  print("#{n} #{s} #{t.0}")
+  let (a, b) = swap((6, 4))
+  print("#{a} #{b}")
