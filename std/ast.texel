@@ -14,7 +14,7 @@ class Ast
   kids: array[Ast] = []
 
 fn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast
-  Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)
+  return Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)
 
 # `ident("it")`: a name node. Quoted code renames the locals it introduces so they cannot capture the
 # caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.
@@ -26,7 +26,7 @@ fn source(a: Ast): str = a.src
 fn as_block(a: Ast): Ast
   if a.kind == "Block"
     return a
-  node("Block", 0, 0, 0, "", "", "", [a])
+  return node("Block", 0, 0, 0, "", "", "", [a])
 
 # `$stmts` among the statements of a quoted block: its statements join the block
 fn splice(a: Ast): Ast = node("Splice", 0, 0, 0, "", "", "", [a])
@@ -42,7 +42,7 @@ fn flat(kids: array[Ast]): array[Ast]
         out.push(inner)
     else
       out.push(k)
-  out
+  return out
 
 # values become syntax: `$x` inside `quote` is `lift(x)`
 fn ast_str(s: str): Ast = node("Str", 0, 0, 0, s, "", "", [])
@@ -50,11 +50,11 @@ fn ast_bool(b: bool): Ast = node("Bool", 0, 0, 0, b ? "true" : "false", "", "", 
 fn ast_int(n: int64_t): Ast
   if n < 0
     return node("Unary", 0, 0, 0, "-", "", "", [node("Int", 0, 0, 0, "#{-n}", "", "", [])])
-  node("Int", 0, 0, 0, "#{n}", "", "", [])
+  return node("Int", 0, 0, 0, "#{n}", "", "", [])
 fn ast_float(x: double): Ast
   if x < 0.0
     return node("Unary", 0, 0, 0, "-", "", "", [node("Float", 0, 0, 0, "#{-x:.9}", "", "", [])])
-  node("Float", 0, 0, 0, "#{x:.9}", "", "", [])
+  return node("Float", 0, 0, 0, "#{x:.9}", "", "", [])
 
 # the tree as `texel dump` prints it: Binary(+, Int(1), Name(x))
 fn ast_dump(a: Ast): str
@@ -77,7 +77,7 @@ fn ast_dump(a: Ast): str
   var out = a.kind + (a.flags == 1 ? "U" : "")
   if n > 0
     out = out + "(" + parts + ")"
-  out
+  return out
 
 # one node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then
 # each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).
@@ -85,4 +85,4 @@ fn ast_write(a: Ast): str
   var out = "#{a.kind} #{a.lo} #{a.hi} #{a.flags} #{a.text.len}:#{a.text} #{a.extra.len}:#{a.extra} #{a.kids.len}"
   for k in a.kids
     out = out + " " + ast_write(k)
-  out
+  return out

@@ -19,14 +19,14 @@ fn in_list(s: str, items: array[str]): bool
   for x in items
     if x == s
       return true
-  false
+  return false
 
 fn describe(t: Token): str
   if t.kind == TokKind.Eof
     return "end of file"
   if t.kind == TokKind.Str
     return "a string"
-  "`" + t.text + "`"
+  return "`" + t.text + "`"
 
 fn fail_at(t: Token, msg: str, hint: str = ""): TexelError = new_err(msg, t.lo, t.hi, hint)
 
@@ -71,7 +71,7 @@ fn bin_info(t: Token): (int, bool)
     return (110, false)
   if o == "*" || o == "/" || o == "%" || o == "*%" || o == "*|"
     return (120, false)
-  (-1, false)
+  return (-1, false)
 
 enum OpClass
   None
@@ -95,7 +95,7 @@ fn op_class(op: str): OpClass
     return OpClass.Arith
   if op == "??"
     return OpClass.Coalesce
-  OpClass.None
+  return OpClass.None
 
 # True when C's precedence makes `a <parent> b <child> c` read differently from what most people expect.
 # texel requires parentheses there.
@@ -118,17 +118,17 @@ fn ambiguous_mix(parent: str, child: str): bool
     return true
   if (a == OpClass.Coalesce && b == OpClass.Logic) || (a == OpClass.Logic && b == OpClass.Coalesce)
     return true
-  false
+  return false
 
 fn op_prec(op: str): int
   let (prec, r) = bin_info(Token(kind: TokKind.Op, text: op, space_before: true))
-  prec
+  return prec
 
 fn cons(first: Node, rest: array[Node]): array[Node]
   var out = [first]
   for r in rest
     out.push(r)
-  out
+  return out
 
 class Parser
   toks: array[Token]
@@ -142,41 +142,41 @@ class Parser
     let t = self.toks[self.pos]
     if self.pos < self.toks.len as int - 1
       self.pos += 1
-    t
+    return t
 
   fn peek(self, n: int = 1): Token
     let last = self.toks.len as int - 1
-    self.toks[self.pos + n < last ? self.pos + n : last]
+    return self.toks[self.pos + n < last ? self.pos + n : last]
 
   fn prev_hi(self): int = self.pos == 0 ? 0 : self.toks[self.pos - 1].hi
 
   fn mk(self, kind: NodeKind, lo: int, text: str = "", kids: array[Node] = []): Node
     let ph = self.prev_hi()
-    new_node(kind, lo, ph > lo ? ph : lo, text, kids)
+    return new_node(kind, lo, ph > lo ? ph : lo, text, kids)
 
   # --- the expected token, or an error
 
   fn expect_op(self, s: str): Result[Token, TexelError]
     if !self.tk().is_op(s)
       return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
-    ok(self.advance())
+    return ok(self.advance())
 
   fn expect_kw(self, s: str): Result[bool, TexelError]
     if !self.tk().is_kw(s)
       return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
     self.advance()
-    ok(true)
+    return ok(true)
 
   fn expect_ident(self, what: str = "a name"): Result[Token, TexelError]
     if self.tk().kind != TokKind.Ident
       return err(fail_at(self.tk(), "expected #{what}, found #{describe(self.tk())}"))
-    ok(self.advance())
+    return ok(self.advance())
 
   fn check_mix(self, op_tok: Token, parent: str, child: Node): Result[bool, TexelError]
     if child.kind == NodeKind.Binary && !child.has(FL_GROUPED) && ambiguous_mix(parent, child.text)
       return err(fail_at(op_tok, "`#{parent}` mixed with `#{child.text}` needs parentheses",
                          "C's precedence rules make this easy to misread; write (…) around one side"))
-    ok(true)
+    return ok(true)
 
   # May operator token `t` continue the expression being parsed? Inside brackets and on the same line: always.
   # At the start of a new line: only when it is indented deeper than the block and cannot begin a statement itself.
@@ -184,7 +184,7 @@ class Parser
     if self.nest > 0 || !t.first_on_line
       return true
     # a line starting with `|` is a `match` arm, never a continuation
-    t.col > self.indent && t.text != "|" && ((t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is"))
+    return t.col > self.indent && t.text != "|" && ((t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is"))
 
   # ------------------------------------------------------------------ strings
 
@@ -226,7 +226,7 @@ class Parser
     let e = sub.parse_expr()?
     if sub.tk().kind != TokKind.Eof
       return err(fail_at(sub.tk(), "unexpected #{describe(sub.tk())} in interpolation"))
-    ok(new_node(NodeKind.Fmt, part.lo, part.lo + s.length(), spec, [e]))
+    return ok(new_node(NodeKind.Fmt, part.lo, part.lo + s.length(), spec, [e]))
 
   fn str_node(self, t: Token): Result[Node, TexelError]
     if t.parts.len == 0
@@ -237,7 +237,7 @@ class Parser
         kids.push(self.parse_hole(part)?)
       else
         kids.push(new_node(NodeKind.Str, t.lo, t.hi, part.text))
-    ok(new_node(NodeKind.Interp, t.lo, t.hi, "", kids))
+    return ok(new_node(NodeKind.Interp, t.lo, t.hi, "", kids))
 
   # -------------------------------------------------------------------- types
 
@@ -298,7 +298,7 @@ class Parser
         ty = self.mk(NodeKind.TyNullable, first.lo, "", [ty])
       else
         break
-    ok(ty)
+    return ok(ty)
 
   # -------------------------------------------------------------- expressions
 
@@ -335,13 +335,13 @@ class Parser
         break
     self.expect_op(")")?
     self.nest -= 1
-    ok(self.mk(NodeKind.Params, open.lo, "", kids))
+    return ok(self.mk(NodeKind.Params, open.lo, "", kids))
 
   # Body of a construct that takes either an inline expression or an indented block.
   fn parse_body(self): Result[Node, TexelError]
     if self.tk().first_on_line && self.tk().col > self.toks[self.pos - 1].indent
       return self.parse_block()
-    self.parse_expr()
+    return self.parse_expr()
 
   fn parse_args(self, callee: Node): Result[Node, TexelError]
     self.advance()  # (
@@ -363,7 +363,7 @@ class Parser
         break
     self.expect_op(")")?
     self.nest -= 1
-    ok(self.mk(NodeKind.Call, callee.lo, "", kids))
+    return ok(self.mk(NodeKind.Call, callee.lo, "", kids))
 
   fn parse_if(self): Result[Node, TexelError]
     let kw = self.advance()
@@ -376,7 +376,7 @@ class Parser
         els = self.parse_if()?
       else
         els = self.parse_block()?
-    ok(self.mk(NodeKind.If, kw.lo, "", [cond, then, els]))
+    return ok(self.mk(NodeKind.If, kw.lo, "", [cond, then, els]))
 
   fn parse_match(self): Result[Node, TexelError]
     let kw = self.advance()
@@ -399,13 +399,13 @@ class Parser
     self.nest = saved_nest
     if kids.len == 1
       return err(fail_at(self.tk(), "`match` needs at least one `| pattern => ...` arm"))
-    ok(self.mk(NodeKind.Match, kw.lo, "", kids))
+    return ok(self.mk(NodeKind.Match, kw.lo, "", kids))
 
   fn parse_lambda(self): Result[Node, TexelError]
     let kw = self.advance()  # fn
     let params = self.parse_params()?
     let body = self.parse_body()?
-    ok(self.mk(NodeKind.Lambda, kw.lo, "", [params, body]))
+    return ok(self.mk(NodeKind.Lambda, kw.lo, "", [params, body]))
 
   fn parse_primary(self): Result[Node, TexelError]
     let t = self.tk()
@@ -519,7 +519,7 @@ class Parser
         self.expect_op("}")?
         self.nest -= 1
         return ok(self.mk(NodeKind.Map, t.lo, "", pairs))
-    err(fail_at(t, "expected an expression, found #{describe(t)}"))
+    return err(fail_at(t, "expected an expression, found #{describe(t)}"))
 
   fn parse_postfix(self, base: Node): Result[Node, TexelError]
     var result = base
@@ -561,7 +561,7 @@ class Parser
         result = self.mk(NodeKind.Propagate, result.lo, "", [result])
       else
         break
-    ok(result)
+    return ok(result)
 
   fn parse_unary(self): Result[Node, TexelError]
     let t = self.tk()
@@ -587,7 +587,7 @@ class Parser
           return ok(self.mk(NodeKind.Unquote, t.lo, "", [e]))
         return err(fail_at(n, "expected a name or `(` after `$`"))
     let prim = self.parse_primary()?
-    self.parse_postfix(prim)
+    return self.parse_postfix(prim)
 
   fn parse_expr(self, min_prec: int = 0): Result[Node, TexelError]
     var left = self.parse_unary()?
@@ -613,7 +613,7 @@ class Parser
         self.check_mix(t, t.text, left)?
         self.check_mix(t, t.text, rhs)?
         left = self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs])
-    ok(left)
+    return ok(left)
 
   # --------------------------------------------------------------- statements
 
@@ -624,7 +624,7 @@ class Parser
       return self.parse_interface_member()
     if mode == BM_MEMBER
       return self.parse_member()
-    self.parse_variant()
+    return self.parse_variant()
 
   # Items of an indented block that must start on a new, deeper line.
   fn parse_block_of(self, mode: int): Result[array[Node], TexelError]
@@ -655,12 +655,12 @@ class Parser
         return err(fail_at(n, "unexpected #{describe(n)}", "a statement ends at the end of its line"))
     self.indent = saved_indent
     self.nest = saved_nest
-    ok(items)
+    return ok(items)
 
   fn parse_block(self): Result[Node, TexelError]
     let lo = self.tk().lo
     let stmts = self.parse_block_of(BM_STMT)?
-    ok(self.mk(NodeKind.Block, lo, "", stmts))
+    return ok(self.mk(NodeKind.Block, lo, "", stmts))
 
   fn parse_let(self): Result[Node, TexelError]
     let kw = self.advance()
@@ -693,7 +693,7 @@ class Parser
       self.advance()
       init = self.parse_expr()?
     let kind = kw.text == "let" ? NodeKind.Let : (kw.text == "var" ? NodeKind.Var : NodeKind.Const)
-    ok(self.mk(kind, kw.lo, "", [target, ty, init]))
+    return ok(self.mk(kind, kw.lo, "", [target, ty, init]))
 
   # Optional `[T, E]` right after a declaration's name.
   fn parse_type_params(self): Result[array[str], TexelError]
@@ -707,7 +707,7 @@ class Parser
         else
           break
       self.expect_op("]")?
-    ok(out)
+    return ok(out)
 
   # `bare`: an interface method, which may have no body
   fn parse_fn_decl(self, bare: bool = false): Result[Node, TexelError]
@@ -734,12 +734,12 @@ class Parser
       return err(fail_at(self.tk(), "function `#{name.text}` has no body", "write `= expression` or an indented block"))
     let result = self.mk(NodeKind.Fn, kw.lo, name.text, [params, ret, body])
     result.tparams = tps
-    ok(result)
+    return ok(result)
 
   fn parse_interface_member(self): Result[Node, TexelError]
     if !self.tk().is_kw("fn")
       return err(fail_at(self.tk(), "an interface holds only method signatures", "write `fn name(self, ...): Type`"))
-    self.parse_fn_decl(true)
+    return self.parse_fn_decl(true)
 
   fn parse_type_decl(self): Result[Node, TexelError]
     let kw = self.advance()
@@ -765,14 +765,14 @@ class Parser
     let kind = kw.text == "struct" ? NodeKind.Struct : (kw.text == "interface" ? NodeKind.Interface : NodeKind.Class)
     let result = self.mk(kind, kw.lo, name.text, kids)
     result.tparams = tps
-    ok(result)
+    return ok(result)
 
   fn parse_variant(self): Result[Node, TexelError]
     let name = self.expect_ident("a variant name")?
     var fields = empty_node(name.hi)
     if self.tk().is_op("(") && !self.tk().space_before
       fields = self.parse_params()?
-    ok(self.mk(NodeKind.Variant, name.lo, name.text, [fields]))
+    return ok(self.mk(NodeKind.Variant, name.lo, name.text, [fields]))
 
   fn parse_enum_decl(self, flags: bool = false): Result[Node, TexelError]
     let kw = self.advance()
@@ -784,7 +784,7 @@ class Parser
     result.tparams = tps
     if flags
       result.set(FL_FLAGS)
-    ok(result)
+    return ok(result)
 
   fn parse_attrs(self, mode: int): Result[Node, TexelError]
     let lo = self.tk().lo
@@ -810,7 +810,7 @@ class Parser
         self.nest -= 1
       kids.push(self.mk(NodeKind.Attr, at.lo, text, args))
     kids.push(self.parse_item(mode)?)
-    ok(self.mk(NodeKind.Annotated, lo, "", kids))
+    return ok(self.mk(NodeKind.Annotated, lo, "", kids))
 
   fn parse_member(self): Result[Node, TexelError]
     if self.tk().is_op("@")
@@ -826,7 +826,7 @@ class Parser
         self.advance()
         def = self.parse_expr()?
       return ok(self.mk(NodeKind.FieldDecl, name.lo, name.text, [ty, def]))
-    err(fail_at(self.tk(), "expected a field (`name: Type`) or a `fn`, found #{describe(self.tk())}"))
+    return err(fail_at(self.tk(), "expected a field (`name: Type`) or a `fn`, found #{describe(self.tk())}"))
 
   fn parse_import(self): Result[Node, TexelError]
     let kw = self.advance()
@@ -848,7 +848,7 @@ class Parser
       alias = new_node(NodeKind.Name, a.lo, a.hi, a.text)
     node.kids = [alias]
     node.hi = self.prev_hi()
-    ok(node)
+    return ok(node)
 
   # `name arg` with no parentheses: a call written as a command (`test "x"`, `unless c`).
   fn is_command_start(self): bool
@@ -862,7 +862,7 @@ class Parser
       return in_list(n.text, ["true", "false", "NULL", "fn"])
     if n.kind == TokKind.Op
       return n.text == "$" && n.space_before
-    false
+    return false
 
   fn parse_expr_stmt(self): Result[Node, TexelError]
     let start_tok = self.tk()
@@ -886,7 +886,7 @@ class Parser
     else if e.kind == NodeKind.Call && self.tk().first_on_line && self.tk().col > start_tok.indent && !(self.tk().kind == TokKind.Op && is_infix_only(self.tk().text))
       e.kids.push(self.parse_block()?)
       e.hi = self.prev_hi()
-    ok(e)
+    return ok(e)
 
   fn parse_stmt(self): Result[Node, TexelError]
     let t = self.tk()
@@ -941,7 +941,7 @@ class Parser
         self.advance()
         let e = self.parse_expr()?
         return ok(self.mk(NodeKind.Defer, t.lo, "", [e]))
-    self.parse_expr_stmt()
+    return self.parse_expr_stmt()
 
 # Parse a whole file. The error carries a span, for the first problem.
 fn parse_module(src: str): Result[Node, TexelError]
@@ -952,4 +952,4 @@ fn parse_module(src: str): Result[Node, TexelError]
       return err(fail_at(p.tk(), "unexpected #{describe(p.tk())} at the top level",
                          p.tk().first_on_line ? "unexpected indent" : "a statement ends at the end of its line"))
     stmts.push(p.parse_stmt()?)
-  ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))
+  return ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))

@@ -19,4 +19,4 @@ fn q(s: str): str
     else
       b.add_byte(c)
   b.add("\"")
-  b.to_str()
+  return b.to_str()

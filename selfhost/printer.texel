@@ -31,7 +31,7 @@ fn prec_of(n: Node): int
     return 150
   if k == NodeKind.Assign || k == NodeKind.Lambda || k == NodeKind.If || k == NodeKind.Match || k == NodeKind.Unsafe || k == NodeKind.Comp || k == NodeKind.Quote || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue
     return 0
-  200
+  return 200
 
 # Statements of a Block, one per line, indented one level.
 fn p_block(w: W, n: Node)
@@ -301,7 +301,7 @@ fn names_of(n: Node): str
   var parts: array[str] = []
   for kid in n.kids
     parts.push(kid.text)
-  parts.join(", ")
+  return parts.join(", ")
 
 fn p_stmt(w: W, n: Node)
   let k = n.kind
@@ -403,4 +403,4 @@ fn print_node(n: Node): str
       w.put("\n")
   else
     p_stmt(w, n)
-  w.b.to_str()
+  return w.b.to_str()

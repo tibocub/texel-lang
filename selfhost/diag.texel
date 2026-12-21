@@ -9,7 +9,7 @@ struct TexelError
   hint: str
 
 fn new_err(msg: str, lo: int, hi: int, hint: str = ""): TexelError
-  TexelError(msg: msg, lo: lo, hi: hi > lo ? hi : lo + 1, hint: hint)
+  return TexelError(msg: msg, lo: lo, hi: hi > lo ? hi : lo + 1, hint: hint)
 
 # 1-based line and column (in bytes) of a byte offset
 fn line_col(src: str, pos: int): (int, int)
@@ -20,7 +20,7 @@ fn line_col(src: str, pos: int): (int, int)
     if src[i] == '\n'
       line += 1
       start = i + 1
-  (line, pos - start + 1)
+  return (line, pos - start + 1)
 
 fn render(file: str, src: str, e: TexelError): str
   let (line, col) = line_col(src, e.lo)
@@ -39,7 +39,7 @@ fn render(file: str, src: str, e: TexelError): str
   out = out + " ".repeat(gutter + 1) + "| " + " ".repeat(col - 1) + "^".repeat(width)
   if e.hint.length() > 0
     out = out + " " + e.hint
-  out
+  return out
 
 # ---- several source files in one address space ----
 # Every node's byte offsets are global: file k covers [base, base + len]. This lets a tree built from
@@ -59,7 +59,7 @@ class SourceMap
     let n = self.files.len as int
     let base = n == 0 ? 0 : self.files[n - 1].base + self.files[n - 1].src.length() + 1
     self.files.push(SourceFile(name: name, shown: shown, src: src, base: base))
-    base
+    return base
 
   fn file_at(self, pos: int): int
     var i = self.files.len as int - 1
@@ -67,13 +67,13 @@ class SourceMap
       if pos >= self.files[i].base
         return i
       i -= 1
-    0
+    return 0
 
   fn line_at(self, pos: int): (str, int)
     let f = self.files[self.file_at(pos)]
     let (line, col) = line_col(f.src, pos - f.base)
-    (f.name, line)
+    return (f.name, line)
 
   fn render_error(self, e: TexelError): str
     let f = self.files[self.file_at(e.lo)]
-    render(f.shown, f.src, new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint))
+    return render(f.shown, f.src, new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint))

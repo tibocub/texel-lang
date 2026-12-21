@@ -49,3 +49,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 4. `ast.nim` and `parser.nim` **done** (`selfhost/ast.texel`, `selfhost/parser.texel`); `tests/parser_same.sh` compares the full tree (kinds, text, spans, flags, type parameters) and the errors with the Nim parser on 326 files, including 24 syntax-error samples (`tests/parser_errors/`): 0 differ. `printer.nim` **done** too (`selfhost/printer.texel`, `tests/printer_same.sh`: identical output on 292 files).
 5. `ir.nim`, `layout.nim`, `check.nim`, `backend_c.nim`, `modules.nim`, `macros.nim`, `cimport.nim`.
 6. Bootstrap loop and the generated-C release.
+
+## Style of the texel code in this repository
+A function ends with an explicit `return x` (the language also allows a bare tail value, but `return` reads better).
+`selfhost/`, `std/` and the new test programs follow this; the examples in `docs/examples/` may still show the tail form.

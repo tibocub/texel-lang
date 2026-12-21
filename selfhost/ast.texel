@@ -91,7 +91,7 @@ class Node
     self.flags = self.flags | flag
 
 fn new_node(kind: NodeKind, lo: int, hi: int, text: str = "", kids: array[Node] = []): Node
-  Node.new(kind: kind, text: text, kids: kids, lo: lo, hi: hi)
+  return Node.new(kind: kind, text: text, kids: kids, lo: lo, hi: hi)
 
 fn empty_node(at: int): Node = new_node(NodeKind.Empty, at, at)
 
@@ -130,7 +130,7 @@ fn escape_str(s: str, q: uint8_t = '"'): str
       b.add_byte(hex[(c & 15) as int])
     else
       b.add_byte(c)
-  b.to_str()
+  return b.to_str()
 
 # Canonical one-line form, e.g. Binary(+, Int(1), Binary(*, Int(2), Name(x))). Ignores spans and flags:
 # two trees are "the same program" iff their dumps match.
@@ -151,4 +151,4 @@ fn dump(n: Node): str
     result = result + "U"
   if parts.len > 0
     result = result + "(" + parts.join(", ") + ")"
-  result
+  return result

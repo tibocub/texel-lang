@@ -155,7 +155,10 @@ proc pushScope(c: Ctx) =
 
 proc popScope(c: Ctx, loc = Loc()) =
   discard c.scopes.pop()
-  c.outp.add popFrameStmts(c, loc)
+  let cleanup = popFrameStmts(c, loc)
+  # after a `return`, `break` or `continue` that ends the block nothing runs: the cleanup was already done at the jump
+  if c.outp.len > 0 and c.outp[^1].kind in {isReturn, isBreak, isContinue}: return
+  c.outp.add cleanup
 
 proc badAt(loc: Loc, msg: string, hint = "") {.noreturn.} =
   raise newErr(msg, loc.lo, loc.hi, hint)

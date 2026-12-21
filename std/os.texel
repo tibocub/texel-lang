@@ -50,7 +50,7 @@ fn remove_file(path: str): bool
 fn _exit_status(raw: int): int
   if raw < 0
     return -1
-  (raw & 0x7f) != 0 ? 128 + (raw & 0x7f) : (raw >> 8) & 0xff
+  return (raw & 0x7f) != 0 ? 128 + (raw & 0x7f) : (raw >> 8) & 0xff
 
 @windows
 fn _exit_status(raw: int): int = raw
@@ -67,7 +67,7 @@ fn capture(cmd: str): Result[str, str]
   run(cmd + " > " + tmp)
   let out = read_file(tmp)
   remove_file(tmp)
-  out
+  return out
 
 # the environment variable, or none
 fn getenv(name: str): Option[str]
@@ -90,24 +90,24 @@ fn join_path(a: str, b: str): str
     return a
   if b[0] == '/'
     return b
-  a.ends_with("/") ? a + b : a + "/" + b
+  return a.ends_with("/") ? a + b : a + "/" + b
 
 fn base_name(p: str): str
   let i = p.rfind("/")
-  i < 0 ? p : p.tail(i + 1)
+  return i < 0 ? p : p.tail(i + 1)
 
 fn dir_name(p: str): str
   let i = p.rfind("/")
   if i < 0
     return "."
-  i == 0 ? "/" : p.slice(0, i)
+  return i == 0 ? "/" : p.slice(0, i)
 
 # the extension with its dot ("a/b.txt" -> ".txt"), or ""
 fn extension(p: str): str
   let b = base_name(p)
   let i = b.rfind(".")
-  i <= 0 ? "" : b.tail(i)
+  return i <= 0 ? "" : b.tail(i)
 
 fn without_extension(p: str): str
   let e = extension(p)
-  p.slice(0, p.length() - e.length())
+  return p.slice(0, p.length() - e.length())

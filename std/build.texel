@@ -24,7 +24,7 @@ fn command_ok(cmd: str): bool
   unsafe
     io.fflush(NULL)              # our own output first, or it would come after the command's when piped
     rc = libc.system(c_str(cmd))
-  rc == 0
+  return rc == 0
 
 fn shell(cmd: str)
   print("  " + cmd)
@@ -48,13 +48,13 @@ class Target
     self.flags.push(f)
 
   fn path(self): str
-    self.shared ? "build/lib" + self.name + ".so" : "build/" + self.name
+    return self.shared ? "build/lib" + self.name + ".so" : "build/" + self.name
 
   fn flag_text(self): str
     var s = ""
     for i in 0..self.flags.len
       s = s + " " + self.flags[i as int64_t]
-    s
+    return s
 
   fn build(self)
     shell("mkdir -p build")
@@ -77,19 +77,19 @@ class Builder
   fn exe(self, name: str, src: str): Target
     let t = Target.new(texel: self.texel, name: name, src: src)
     self.targets.push(t)
-    t
+    return t
 
   fn shared_lib(self, name: str, src: str): Target
     let t = Target.new(texel: self.texel, name: name, src: src, shared: true)
     self.targets.push(t)
-    t
+    return t
 
   # a library found through pkg-config; a clear error if it is missing
   fn system_lib(self, pkg: str): Lib
     if !command_ok("pkg-config --exists " + pkg)
       fail("the library `" + pkg + "` was not found by pkg-config; install its development package (dnf: " +
            pkg + "-devel, apt: lib" + pkg + "-dev)")
-    Lib.new(pkg: pkg)
+    return Lib.new(pkg: pkg)
 
   fn step(self, name: str, action: fn())
     self.names.push(name)

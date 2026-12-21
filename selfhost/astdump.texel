@@ -15,7 +15,7 @@ fn full(n: Node): str
     for k in n.kids
       parts.push(full(k))
     s = s + " (" + parts.join(", ") + ")"
-  s
+  return s
 
 fn main()
   if arg_count() < 2

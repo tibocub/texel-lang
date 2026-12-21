@@ -32,7 +32,7 @@ fn has_at(s: str, p: str, at: int): bool
   for i in 0..p.length()
     if s[at + i] != p[i]
       return false
-  true
+  return true
 
 fn starts_with(s: str, p: str): bool = has_at(s, p, 0)
 fn ends_with(s: str, p: str): bool = has_at(s, p, s.length() - p.length())
@@ -44,7 +44,7 @@ fn find(s: str, p: str, from: int = 0): int
     if has_at(s, p, i)
       return i
     i += 1
-  -1
+  return -1
 
 # the last position of p in s, or -1
 fn rfind(s: str, p: str): int
@@ -53,7 +53,7 @@ fn rfind(s: str, p: str): int
     if has_at(s, p, i)
       return i
     i -= 1
-  -1
+  return -1
 
 fn contains(s: str, p: str): bool = find(s, p) >= 0
 
@@ -65,7 +65,7 @@ fn count(s: str, p: str): int
   while i >= 0
     n += 1
     i = find(s, p, i + p.length())
-  n
+  return n
 
 fn replace(s: str, a: str, b: str): str
   if a.length() == 0
@@ -77,7 +77,7 @@ fn replace(s: str, a: str, b: str): str
     out = out + slice(s, from, i) + b
     from = i + a.length()
     i = find(s, a, from)
-  out + tail(s, from)
+  return out + tail(s, from)
 
 # the pieces of s between the separators; split("a,b", ",") is ["a", "b"], and an empty s gives [""]
 fn split(s: str, sep: str): array[str]
@@ -92,7 +92,7 @@ fn split(s: str, sep: str): array[str]
     from = i + sep.length()
     i = find(s, sep, from)
   parts.push(tail(s, from))
-  parts
+  return parts
 
 fn lines(s: str): array[str] = s.split("\n")
 
@@ -100,13 +100,13 @@ fn trim_start(s: str): str
   var i = 0
   while i < s.length() && is_space(s[i])
     i += 1
-  tail(s, i)
+  return tail(s, i)
 
 fn trim_end(s: str): str
   var j = s.length()
   while j > 0 && is_space(s[j - 1])
     j -= 1
-  slice(s, 0, j)
+  return slice(s, 0, j)
 
 fn trim(s: str): str = s.trim_start().trim_end()
 
@@ -114,19 +114,19 @@ fn repeat(s: str, n: int): str
   var out = ""
   for i in 0..n
     out = out + s
-  out
+  return out
 
 fn to_lower(s: str): str
   var b = StringBuilder.new()
   for i in 0..s.length()
     b.add_byte(to_lower_char(s[i]))
-  b.to_str()
+  return b.to_str()
 
 fn to_upper(s: str): str
   var b = StringBuilder.new()
   for i in 0..s.length()
     b.add_byte(to_upper_char(s[i]))
-  b.to_str()
+  return b.to_str()
 
 # the integer written in s (optional leading '-', then decimal digits), or none
 fn parse_int(s: str): Option[int64_t]
@@ -146,7 +146,7 @@ fn parse_int(s: str): Option[int64_t]
       return none
     v = v * 10 + d
     i += 1
-  some(neg ? -v : v)
+  return some(neg ? -v : v)
 
 # the value of a hexadecimal digit
 fn hex_value(c: uint8_t): int
@@ -154,7 +154,7 @@ fn hex_value(c: uint8_t): int
     return (c - '0') as int
   if c >= 'a' && c <= 'f'
     return (c - 'a') as int + 10
-  (c - 'A') as int + 10
+  return (c - 'A') as int + 10
 
 # A growing text: add pieces, then take the string.
 class StringBuilder

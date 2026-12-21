@@ -86,7 +86,7 @@ fn utf8(code: int): str
     b.add_byte((0x80 | ((code >> 12) & 0x3F)) as uint8_t)
     b.add_byte((0x80 | ((code >> 6) & 0x3F)) as uint8_t)
     b.add_byte((0x80 | (code & 0x3F)) as uint8_t)
-  b.to_str()
+  return b.to_str()
 
 # `i` is on an opening quote; the position after the matching closing quote,
 # stepping over escapes and nested #{...} holes.
@@ -109,7 +109,7 @@ fn skip_string(s: str, from: int): int
         i += 1
     else
       i += 1
-  i + 1
+  return i + 1
 
 fn operator_at(text: str, i: int): str
   for o in ["...", "..=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]
@@ -122,7 +122,7 @@ fn operator_at(text: str, i: int): str
   let c = text[i]
   if "+-*/%&|^~!<>=?:.,()[]{}@$;".contains(char_str(c))
     return char_str(c)
-  ""
+  return ""
 
 class Lexer
   text: str
@@ -136,7 +136,7 @@ class Lexer
   toks: array[Token] = []
 
   fn fail(self, msg: str, lo: int, hi: int, hint: str = ""): TexelError
-    new_err(msg, self.base + lo, self.base + hi, hint)
+    return new_err(msg, self.base + lo, self.base + hi, hint)
 
   fn add(self, kind: TokKind, s: str, lo: int, hi: int, parts: array[StrPart], wide: bool)
     let col = lo - self.line_start + 1
@@ -188,7 +188,7 @@ class Lexer
         code = code * 16 + hex_value(text[k])
       self.i = close + 1
       return ok(utf8(code))
-    err(self.fail("unknown escape `\\#{char_str(c)}`", self.i - 2, self.i))
+    return err(self.fail("unknown escape `\\#{char_str(c)}`", self.i - 2, self.i))
 
   fn newline(self)
     self.i += 1
@@ -368,8 +368,8 @@ class Lexer
         self.toks[self.toks.len as int - 1].space_after = self.i >= text.length() || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
     self.toks.push(Token(kind: TokKind.Eof, lo: self.base + text.length(), hi: self.base + text.length(), col: 1,
                          indent: 1, first_on_line: true, space_before: true, space_after: true))
-    ok(self.toks)
+    return ok(self.toks)
 
 fn lex(text: str, base: int = 0, sub: bool = false): Result[array[Token], TexelError]
   let lx = Lexer.new(text: text, base: base, sub: sub, first: !sub)
-  lx.run()
+  return lx.run()

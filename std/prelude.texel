@@ -44,7 +44,7 @@ fn map[T, U](a: array[T], f: fn(T): U): array[U]
   var res: array[U] = []
   for x in a
     res.push(f(x))
-  res
+  return res
 
 fn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]
   if a.len != b.len
@@ -52,7 +52,7 @@ fn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]
   var res: array[T] = []
   for i in 0..a.len
     res.push(f(a[i], b[i]))
-  res
+  return res
 
 fn array_eq[T](a: array[T], b: array[T]): bool
   if a.len != b.len
@@ -60,7 +60,7 @@ fn array_eq[T](a: array[T], b: array[T]): bool
   for i in 0..a.len
     if a[i] != b[i]
       return false
-  true
+  return true
 
 fn extend[T](dst: array[T], src: array[T])
   for x in src
@@ -71,7 +71,7 @@ fn filter[T](a: array[T], f: fn(T): bool): array[T]
   for x in a
     if f(x)
       res.push(x)
-  res
+  return res
 
 fn each[T](a: array[T], f: fn(T))
   for x in a
@@ -81,13 +81,13 @@ fn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A
   var acc = init
   for x in a
     acc = f(acc, x)
-  acc
+  return acc
 
 fn sum[T](a: array[T]): T
   var s = 0 as T
   for x in a
     s += x
-  s
+  return s
 
 fn take[T](a: array[T], n: int): array[T]
   var res: array[T] = []
@@ -95,7 +95,7 @@ fn take[T](a: array[T], n: int): array[T]
     if i >= n as size_t
       break
     res.push(x)
-  res
+  return res
 
 # An insertion-ordered hash map: iteration visits keys in the order they were first added, on
 # every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over
@@ -126,7 +126,7 @@ class Map[K, V]
             done = true
           else
             i = (i + 1) & mask
-    found
+    return found
 
   fn place(self, e: int, k: K)
     let mask = (self.slots.len as uint64_t) - 1
@@ -176,13 +176,13 @@ class Map[K, V]
     let e = self.find(k)
     if e < 0
       panic("key not found in map")
-    self.vals[e]
+    return self.vals[e]
 
   fn get(self, k: K): Option[V]
     let e = self.find(k)
     if e < 0
       return none
-    some(self.vals[e])
+    return some(self.vals[e])
 
   fn has(self, k: K): bool = self.find(k) >= 0
 
@@ -192,7 +192,7 @@ class Map[K, V]
       self.alive[e] = false
       self.count -= 1
       self.changes += 1
-    e >= 0
+    return e >= 0
 
 # ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)
 
@@ -201,7 +201,7 @@ fn index_of[T](a: array[T], x: T): int
   for i in 0..a.len
     if a[i] == x
       return i as int
-  -1
+  return -1
 
 fn has[T](a: array[T], x: T): bool = index_of(a, x) >= 0
 
@@ -222,7 +222,7 @@ fn sub[T](a: array[T], lo: int, hi: int): array[T]
     panic("sub: range out of bounds")
   for i in lo..hi
     out.push(a[i])
-  out
+  return out
 
 # puts x at position i, moving the later elements up
 fn insert_at[T](a: array[T], i: int, x: T)
@@ -245,7 +245,7 @@ fn remove_at[T](a: array[T], i: int): T
     a[j] = a[j + 1]
     j += 1
   a.pop()
-  x
+  return x
 
 fn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): bool)
   if hi - lo < 2
@@ -296,7 +296,7 @@ class Set[T]
     if self.m.has(x)
       return false
     self.m.set(x, true)
-    true
+    return true
 
   fn has(self, x: T): bool = self.m.has(x)
   fn remove(self, x: T): bool = self.m.remove(x)
@@ -306,7 +306,7 @@ class Set[T]
     var out: array[T] = []
     for k in self.m
       out.push(k)
-    out
+    return out
 
 # `parts.join(", ")`: the strings of an array, with `sep` between them
 fn join(parts: array[str], sep: str): str
@@ -315,4 +315,4 @@ fn join(parts: array[str], sep: str): str
     if i > 0
       acc = acc + sep
     acc = acc + parts[i as int64_t]
-  acc
+  return acc
