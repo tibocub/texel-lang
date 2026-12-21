@@ -1,0 +1,8 @@
+# expect-error: a generator cannot take a `var` or `ref` parameter
+gen fn bump(var n: int): int
+  yield n
+
+fn main()
+  var x = 1
+  for v in bump(x)
+    print("#{v}")

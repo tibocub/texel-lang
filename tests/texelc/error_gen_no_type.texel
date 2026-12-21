@@ -1,0 +1,6 @@
+# expect-error: a generator needs the type it yields
+gen fn nothing()
+  yield 1
+
+fn main()
+  print("x")

@@ -49,6 +49,7 @@ fn is_keyword(w: str): bool
     | "break" => true
     | "continue" => true
     | "defer" => true
+    | "yield" => true
     | "do" => true
     | "unsafe" => true
     | "comp" => true

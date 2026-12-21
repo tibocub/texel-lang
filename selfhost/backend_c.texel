@@ -469,6 +469,12 @@ fn ex(e: IExpr): str
   if k == ExprKind.Index
     return ex(arg_of(e, 0)) + "[" + ex(arg_of(e, 1)) + "]"
   if k == ExprKind.Null
+    # NULL for the pointer types; a Null of any other type is its zero value (the slots of a coroutine's frame start so)
+    let nk = ty_of(e).kind
+    if nk == TyKind.Int || nk == TyKind.Float || nk == TyKind.Bool || (nk == TyKind.Enum && is_plain_enum(ty_of(e)))
+      return "((" + c_type(ty_of(e)) + ")0)"
+    if nk == TyKind.Str || nk == TyKind.Struct || nk == TyKind.Enum
+      return "((" + c_type(ty_of(e)) + "){ 0 })"
     return "((" + c_type(ty_of(e)) + ")NULL)"
   if k == ExprKind.Sizeof
     return "((size_t)sizeof(" + c_type(e.ty_arg as Ty) + "))"

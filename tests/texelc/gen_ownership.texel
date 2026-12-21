@@ -1,0 +1,37 @@
+# expect: leaving 3
+# expect: take 0 take 1 take 2
+# expect: t2 hits 2
+# expect: drop t2
+# expect: drop t1
+import std/str
+
+class Tracker
+  name: str
+  hits: int = 0
+
+  fn drop(self)
+    print("drop #{self.name}")
+
+# `prefix` and `t` live across the yields: they are kept in the generator's frame and let go of when it ends or is dropped.
+gen fn labelled(t: Tracker, n: int): str
+  let prefix = "take "
+  var i = 0
+  while i < n
+    t.hits += 1
+    yield prefix + "#{i}"
+    i += 1
+  print("leaving #{t.hits}")
+
+fn main()
+  let t = Tracker.new(name: "t1")
+  var line = ""
+  for s in labelled(t, 3)
+    line = line + s + " "
+  print(line.trim())
+  let t2 = Tracker.new(name: "t2")
+  do
+    # dropped half-way: it holds `t2`, its `prefix` and the string it last yielded
+    let g = labelled(t2, 5)
+    g.advance()
+    g.advance()
+  print("t2 hits #{t2.hits}")

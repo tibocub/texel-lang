@@ -1,0 +1,54 @@
+# expect: 0 1 2 3 4
+# expect: 10 20 30
+# expect: 6
+# expect: a-b-c
+# expect: 3 4 6 7 8
+import std/str
+
+# A generator is a function with `gen fn` that hands out values with `yield`. It runs only as far as the loop asks.
+gen fn count(n: int): int
+  var i = 0
+  while i < n
+    yield i
+    i += 1
+
+gen fn tens(): int
+  yield 10
+  yield 20
+  yield 30
+
+gen fn letters(): str
+  let parts = ["a", "b", "c"]
+  for p in parts
+    yield p
+
+# a generator can use ranges, conditions, break and continue around its yields
+gen fn window(lo: int, hi: int): int
+  for i in lo..=hi
+    if i == lo + 2
+      continue
+    yield i
+
+fn main()
+  var line = ""
+  for x in count(5)
+    line = line + "#{x} "
+  print(line.trim())
+  var t = ""
+  for x in tens()
+    t = t + "#{x} "
+  print(t.trim())
+  var sum = 0
+  for x in count(4)
+    sum += x
+  print("#{sum}")
+  var s = ""
+  for l in letters()
+    if s.len > 0
+      s = s + "-"
+    s = s + l
+  print(s)
+  var w = ""
+  for x in window(3, 8)
+    w = w + "#{x} "
+  print(w.trim())

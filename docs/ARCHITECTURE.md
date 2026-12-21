@@ -169,5 +169,10 @@ Each stage is kept equal to its Nim counterpart by a comparison test, so the two
 | `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
 | the seed | `seed.sh` | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources |
 | whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, equal to the Nim compiler's |
+| features only texelc has (`gen fn`; later `async`) | `tests/texelc/*.texel` through `programs.nim` | there is no Nim counterpart to compare with, so each program must give the same output compiled (sanitizers, leak check), interpreted and jitted |
+
+`selfhost/coro.texel` is such a feature's lowering pass: it turns a checked `gen fn` body into a frame class and a `resume`
+function over the ordinary IR (see "Built so far" under Concurrency in `docs/DESIGN.md`), so the backends, the interpreter, the
+JIT and the debugger did not change.
 
 When you change the language in the Nim compiler, change the texel one in the same commit and run these; `tests/run.sh` does.

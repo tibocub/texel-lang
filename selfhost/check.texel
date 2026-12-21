@@ -9,6 +9,7 @@ import std/os
 import diag
 import ast
 import ir
+import coro
 import nogc
 import cimport
 import parser
@@ -30,6 +31,7 @@ class Sig
   mut_self: bool = false
   refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
   ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
+  gen_elem: Ty? = NULL          # a `gen fn`: the type it yields (`ret` is then `Gen[that]`)
 
 class CaptureCtx                  # a lambda being lowered
   base: int = 0                  # scopes.len when it began: variables below that are outside it
@@ -224,6 +226,7 @@ class Checker
   loop_frames: array[int] = []                # frames.len when each enclosing loop's body began
   outp: array[IStmt] = []
   ret_ty: Ty = t_void()
+  gen_elem: Ty? = NULL                          # inside a `gen fn`: the type `yield` takes
   tmp_n: int = 0
   loops: int = 0
   param_scope: int = 0                          # index of the scope that holds the current function's parameters
@@ -2858,6 +2861,23 @@ class Checker
     self.pop_scope()
     return ok(true)
 
+  # `for x in g` over a generator: `while g.advance()`, with `x` bound to `g.value()` in each pass
+  fn gen_for(self, n: Node, g: IExpr): Result[bool, TexelError]
+    let pat = n.kids[0]
+    if pat.kind != NodeKind.Name
+      return err(unsupported(pat, "this loop pattern over a generator (one name)"))
+    self.push_scope()
+    let it = n.kids[1]
+    let nm = self.park_name(g, it.lo, it.hi)
+    let advance = new_node(NodeKind.Call, it.lo, it.hi, "", [new_node(NodeKind.Field, it.lo, it.hi, "advance", [nm])])
+    let value = new_node(NodeKind.Call, it.lo, it.hi, "", [new_node(NodeKind.Field, it.lo, it.hi, "value", [nm])])
+    var body: array[Node] = [new_node(NodeKind.Let, pat.lo, pat.hi, "", [pat, new_node(NodeKind.Empty, pat.lo, pat.lo), value])]
+    for s in n.kids[2].kids
+      body.push(s)
+    self.stmt(new_node(NodeKind.While, n.lo, n.hi, "", [advance, new_node(NodeKind.Block, n.kids[2].lo, n.kids[2].hi, "", body)]))?
+    self.pop_scope()
+    return ok(true)
+
   # `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
@@ -2865,6 +2885,8 @@ class Checker
     let at_ty = arr.ty as Ty
     if is_map(at_ty)
       return self.map_for(n, arr)
+    if at_ty.kind == TyKind.Class && !at_ty.nullable && at_ty.gname == "Gen"
+      return self.gen_for(n, arr)
     if at_ty.kind != TyKind.Array && at_ty.kind != TyKind.Str
       return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays, strings and ranges `a..b` for now)"))
     let is_str = at_ty.kind == TyKind.Str
@@ -3108,6 +3130,18 @@ class Checker
       return self.declare_local(n, l)
     if k == NodeKind.Assign
       return self.assign_stmt(n, l)
+    if k == NodeKind.Yield
+      if self.gen_elem == NULL
+        return err(bad(n, "`yield` is only for a `gen fn`", "it hands a value to whoever is looping over the generator"))
+      let opt = self.instantiate_type(n, "Option", [self.gen_elem as Ty])?
+      let want = self.gen_elem as Ty
+      let v = self.owned_expr(n.kids[0], want)?
+      let cv = self.coerce(v, want)
+      if cv == NULL
+        return err(mismatch(n.kids[0], "the value yielded", want, v.ty as Ty))
+      let wrapped = self.variant_finish(n, opt, variant_index(opt, "some"), [cv as IExpr])
+      self.emit(stmt(StmtKind.Expr, l, a: call("__yield", t_void(), [wrapped], l)))
+      return ok(true)
     if k == NodeKind.Defer
       # runs when the enclosing scope ends, on every way out (end, return, break, continue)
       let saved = self.begin()
@@ -3257,6 +3291,21 @@ class Checker
         sig.params.push(Param(name: p.text, ty: pty))
     if n.kids[1].kind != NodeKind.Empty
       sig.ret = self.type_of(n.kids[1])?
+    if n.has(FL_GEN)
+      # `gen fn f(...): T` is called like any function and gives a `Gen[T]`; its body is lowered by lower_gen
+      if self_ty != NULL
+        return err(unsupported(n, "a generator method"))
+      if n.tparams.len > 0
+        return err(unsupported(n, "a generic generator"))
+      if n.kids[1].kind == NodeKind.Empty || sig.ret.kind == TyKind.Void
+        return err(bad(n, "a generator needs the type it yields: `gen fn #{n.text}(...): int`"))
+      for pi in 0..(sig.params.len as int)
+        if sig.refs[pi]
+          return err(bad(n, "a generator cannot take a `var` or `ref` parameter", "it would point into a caller's frame that may be gone when the generator resumes; pass the value itself"))
+        if moves_only(sig.params[pi].ty)
+          return err(unsupported(n, "an `own` parameter of a generator"))
+      sig.gen_elem = sig.ret
+      sig.ret = self.instantiate_type(n, "Gen", [sig.ret])?
     let bare = self_ty != NULL && (self_ty as Ty).iface
     if n.kids[2].kind == NodeKind.Empty && !bare
       return err(bad(n, "`#{n.text}` has no body"))
@@ -3631,6 +3680,8 @@ class Checker
     let s_loops = self.loops
     let s_tmp = self.tmp_n
     let s_unsafe = self.unsafe_depth
+    let s_gen = self.gen_elem
+    self.gen_elem = NULL                # a `yield` inside a closure would not belong to the generator around it
     let cx = CaptureCtx.new(base: self.scopes.len as int)
     self.captures.push(cx)
     self.outp = []
@@ -3680,6 +3731,7 @@ class Checker
     self.loops = s_loops
     self.tmp_n = s_tmp
     self.unsafe_depth = s_unsafe
+    self.gen_elem = s_gen
     self.lam_n += 1
     if as_ptr
       if caps.len > 0
@@ -3844,7 +3896,8 @@ class Checker
         if moves_only(p.ty)
           self.track(p.name, p.ty)          # the callee owns it and frees it at the end
       pi += 1
-    self.ret_ty = sig.ret
+    self.ret_ty = sig.gen_elem != NULL ? t_void() : sig.ret
+    self.gen_elem = sig.gen_elem
     self.tmp_n = 0
     self.loops = 0
     let is_repl = self.repl != NULL && item.key == "repl_input"
@@ -3869,7 +3922,7 @@ class Checker
       info.vars = []
       for name, vi in sc
         info.vars.push(ReplVar(name: name, ty: vi.ty, mut: vi.mut))
-    else if sig.ret.kind == TyKind.Void
+    else if sig.ret.kind == TyKind.Void || sig.gen_elem != NULL
       if body.kind == NodeKind.Block
         self.push_scope()
         for s in body.kids
@@ -3894,7 +3947,46 @@ class Checker
           return err(mismatch(body, "the value of `#{n.text}`", sig.ret, v.ty as Ty))
         self.emit_return(v.loc, cv)
     let stmts = self.finish(saved)
+    if sig.gen_elem != NULL
+      self.gen_elem = NULL
+      return self.lower_gen(item, sig, n, stmts)
     return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+
+  # A generator becomes three things: a frame class (the parameters, the locals that live across a yield, and a `tx_state`), a
+  # `resume` function that runs the body up to the next `yield` (see coro.texel), and the function itself, which builds the frame and
+  # wraps `resume` in the closure a `Gen[T]` calls. Nothing after this point knows what a generator is.
+  fn lower_gen(self, item: Item, sig: Sig, n: Node, stmts: array[IStmt]): Result[IFunc, TexelError]
+    let l = self.loc_of(n)
+    let elem = sig.gen_elem as Ty
+    let opt = self.instantiate_type(n, "Option", [elem])?
+    let none_ret = IExpr.new(kind: ExprKind.VariantNew, ty: opt, ival: variant_index(opt, "none") as int64_t, loc: l)
+    let fname = item.key + "__Frame"
+    let frame = Ty.new(kind: TyKind.Class, sname: fname)
+    let low = lower_coroutine(frame, sig.params, stmts, none_ret, l)
+    frame.fields.push(Field(name: "tx_state", ty: int_ty(32, true)))
+    for s in low.slots
+      frame.fields.push(Field(name: s.name, ty: s.ty))
+    self.structs.set(fname, frame)
+    self.out_structs.push(frame)
+    let resume = item.key + "__resume"
+    self.lambdas.push(IFunc.new(name: resume, params: [Param(name: "tx_f", ty: frame)], ret: opt, body: low.body, loc: l))
+    # the closure `Gen[T]` calls to step: it holds the frame and calls `resume` on it
+    let env = IExpr.new(kind: ExprKind.EnvField, ty: frame, sval: "0", loc: l)
+    self.lam_n += 1
+    let lam = "tx_lam#{self.lam_n}"
+    let id = self.add_closure(lam, [Field(name: "frame", ty: frame)], [], opt, [stmt(StmtKind.Return, l, a: call(resume, opt, [env], l))], l)
+    env.ival = id as int64_t
+    let cl = Ty.new(kind: TyKind.Closure, ret: opt)
+    var vals: array[IExpr?] = [int_lit(int_ty(32, true), 0, l)]
+    for p in sig.params
+      vals.push(self.own(var_ref(p.name, p.ty, l)))
+    for i in (sig.params.len as int)..(low.slots.len as int)
+      vals.push(null_lit(low.slots[i].ty, l))
+    let fr = IExpr.new(kind: ExprKind.New, ty: frame, args: vals, loc: l, owned: true)
+    let clo = IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: [fr], loc: l, owned: true)
+    let none_cur = IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: elem), args: [], loc: l, owned: true)
+    let g = IExpr.new(kind: ExprKind.New, ty: sig.ret, args: [clo, none_cur], loc: l, owned: true)
+    return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: [stmt(StmtKind.Return, l, a: g)], loc: l))
 
 fn cat_moves(a: array[MoveKey], b: array[MoveKey]): array[MoveKey]
   var out: array[MoveKey] = []
@@ -4009,7 +4101,7 @@ fn variant_names(t: Ty): str
   return names.join(", ")
 
 fn is_stmt_kind(k: NodeKind): bool
-  return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer
+  return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer || k == NodeKind.Yield
 
 fn divergent(n: Node): bool
   if n.kind == NodeKind.Return
@@ -4510,7 +4602,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
     for f in info.lams
       prog.funcs.push(f)
     for f in c.lambdas
-      if f.name.starts_with("tx_lam")
+      if f.name.starts_with("tx_lam") || f.name.ends_with("__resume")
         info.lams.push(f)
     info.closures = c.closures
     info.lam_n = c.lam_n

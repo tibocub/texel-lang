@@ -70,6 +70,32 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
 
+## Generators (`gen fn`, `yield`)
+
+A function written `gen fn name(params): T` hands out values of type `T` one at a time with `yield v`, and runs only as far as
+whoever asks for the next one. Calling it gives a `Gen[T]` and runs nothing yet:
+
+```
+gen fn count(n: int): int
+  var i = 0
+  while i < n
+    yield i
+    i += 1
+
+for x in count(3)        # 0 1 2
+  print("#{x}")
+let g = count(2)
+g.next()                 # some(0); then some(1); then none, for ever
+```
+
+`for x in g` is `while g.advance()` with `x = g.value()`; `g.next()` gives an `Option[T]`. A `return` (no value) ends the
+generator. Everything that lives across a `yield` (parameters, locals, loop variables, strings, objects) is kept in a
+hidden object that the generator owns, so a generator that is dropped half-way lets go of exactly what it holds.
+Not C: this is the one place where the compiler rewrites a function into a state machine (it is ordinary texel code
+afterwards, so it behaves the same compiled, interpreted and jitted). A generator cannot take `var`/`ref`/`own` parameters
+(they would point into a caller's frame that may be gone), cannot be generic or a method yet, and `yield` is not allowed in a
+closure. A `match` arm takes an expression, so a `yield` goes in an `if`/`else` chain, a loop or a block. `gen` and `yield` are only in the self-hosted compiler (`texelc`), not in the frozen Nim one.
+
 ## Named arguments
 `f(1, c: 3)`: positional arguments first, then `name: value` for the rest, in any order; a parameter you leave out takes
 its default (see default values in the function's declaration). Works for functions and methods; C functions have no

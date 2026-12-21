@@ -1,0 +1,3 @@
+# expect-error: `yield` is only for a `gen fn`
+fn main()
+  yield 1

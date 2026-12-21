@@ -1,0 +1,10 @@
+# expect-error: `yield` is only for a `gen fn`
+gen fn count(): int
+  let f = fn()
+    yield 1
+  f()
+  yield 2
+
+fn main()
+  for s in count()
+    print("#{s}")

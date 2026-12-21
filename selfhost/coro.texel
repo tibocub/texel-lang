@@ -1,0 +1,341 @@
+# Resumable functions (`gen fn`, later `async fn`): the pass that turns a function body, already checked and lowered to the core IR,
+# into a frame class and a `resume` function. The IR has no new statement kinds: the body becomes a loop over a `state` field,
+#
+#     while true
+#       if tx_f.tx_state == 0 { ... tx_f.tx_state = 3; return some(v) }      # a block per state; a yield ends one
+#       else if tx_f.tx_state == 1 { ... }
+#       else return none
+#
+# Every local of the flattened part of the body lives in the frame (a slot, zero until its declaration runs, zeroed again when its
+# scope releases it), so dropping a suspended function releases exactly what is live. A statement with no yield inside stays as it
+# is, apart from the names of the locals it reads and the `return`/`break`/`continue` that leave the flattened part.
+import ir
+
+struct CoSlot
+  name: str
+  ty: Ty
+
+class CoBlock
+  stmts: array[IStmt] = []
+
+struct LoopCtx
+  brk: int        # the state to go to for `break`
+  cont: int       # ... and for `continue`
+
+class Coro
+  frame_ty: Ty
+  state_ty: Ty
+  none_ret: IExpr              # the value a finished function returns
+  loc: Loc
+  slots: array[CoSlot] = []      # the frame's fields after `tx_state`, in order
+  used: Map[str, bool] = Map[str, bool].new()
+  scopes: array[Map[str, str]] = []   # original name -> slot name; "" = a plain local of the resume function
+  blocks: array[CoBlock] = []
+  cur: int = 0
+  loops: array[LoopCtx] = []
+  tmp_n: int = 0
+
+  fn frame_ref(self): IExpr = var_ref("tx_f", self.frame_ty, self.loc)
+
+  fn slot_ref(self, name: str, ty: Ty): IExpr = field(self.frame_ref(), name, ty, self.loc)
+
+  fn state_ref(self): IExpr = self.slot_ref("tx_state", self.state_ty)
+
+  fn state_lit(self, k: int): IExpr = int_lit(self.state_ty, k as int64_t, self.loc)
+
+  fn new_block(self): int
+    self.blocks.push(CoBlock.new())
+    return (self.blocks.len as int) - 1
+
+  fn put(self, s: IStmt)
+    self.blocks[self.cur].stmts.push(s)
+
+  # a fresh frame slot; `want` is the name the program used (or the start of one for a made-up slot)
+  fn add_slot(self, want: str, ty: Ty): str
+    var name = want
+    var k = 1
+    while self.used.has(name) || name == "tx_state"
+      name = "#{want}_#{k}"
+      k += 1
+    self.used.set(name, true)
+    self.slots.push(CoSlot(name: name, ty: ty))
+    return name
+
+  fn push_scope(self)
+    self.scopes.push(Map[str, str].new())
+
+  fn pop_scope(self)
+    self.scopes.pop()
+
+  # the slot a name stands for; "" for a plain local, "!" for a name that is not declared here (a global)
+  fn resolve(self, name: str): str
+    var i = (self.scopes.len as int) - 1
+    while i >= 0
+      if self.scopes[i].has(name)
+        return self.scopes[i].at(name)
+      i -= 1
+    return "!"
+
+  # `go k`: the next state is k; the dispatcher loop runs again
+  fn go(self, k: int, l: Loc): array[IStmt]
+    return [stmt(StmtKind.Assign, l, a: self.state_ref(), b: self.state_lit(k)), stmt(StmtKind.Continue, l)]
+
+  # the function is over: state -1 and `none`
+  fn finish_stmts(self, l: Loc): array[IStmt]
+    return [stmt(StmtKind.Assign, l, a: self.state_ref(), b: self.state_lit(-1)), stmt(StmtKind.Return, l, a: self.none_ret)]
+
+  # --------------------------------------------------------------- names
+
+  fn rewrite(self, e: IExpr?)
+    if e == NULL
+      return
+    let x = e as IExpr
+    if x.kind == ExprKind.Var
+      let t = self.resolve(x.sval)
+      if t != "!" && t.length() > 0
+        let ty = x.ty as Ty
+        x.kind = ExprKind.Field
+        x.sval = t
+        x.args = [self.frame_ref()]
+        x.ty = ty
+      return
+    for a in x.args
+      self.rewrite(a)
+
+  # a statement with no yield inside: kept as it is. Names are rewritten, and a `break`/`continue`/`return` that leaves
+  # the flattened part becomes a jump. `native_loops` counts the plain loops between here and the statement.
+  fn native(self, list: array[IStmt], native_loops: int): array[IStmt]
+    var out: array[IStmt] = []
+    for s in list
+      let k = s.kind
+      if k == StmtKind.Var
+        self.rewrite(s.a)
+        self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
+        out.push(s)
+      else if k == StmtKind.Assign
+        self.rewrite(s.a)
+        self.rewrite(s.b)
+        out.push(s)
+      else if k == StmtKind.If
+        self.rewrite(s.a)
+        self.push_scope()
+        s.body = self.native(s.body, native_loops)
+        self.pop_scope()
+        self.push_scope()
+        s.els = self.native(s.els, native_loops)
+        self.pop_scope()
+        out.push(s)
+      else if k == StmtKind.While
+        self.rewrite(s.a)
+        self.push_scope()
+        s.body = self.native(s.body, native_loops + 1)
+        self.pop_scope()
+        out.push(s)
+      else if k == StmtKind.ForRange
+        self.rewrite(s.a)
+        self.rewrite(s.b)
+        self.push_scope()
+        self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
+        s.body = self.native(s.body, native_loops + 1)
+        self.pop_scope()
+        out.push(s)
+      else if k == StmtKind.Block
+        self.push_scope()
+        s.body = self.native(s.body, native_loops)
+        self.pop_scope()
+        out.push(s)
+      else if k == StmtKind.Break || k == StmtKind.Continue
+        if native_loops == 0 && self.loops.len > 0
+          let lc = self.loops[(self.loops.len as int) - 1]
+          for t in self.go(k == StmtKind.Break ? lc.brk : lc.cont, s.loc)
+            out.push(t)
+        else
+          out.push(s)
+      else if k == StmtKind.Return
+        for t in self.finish_stmts(s.loc)
+          out.push(t)
+      else if k == StmtKind.Release
+        for t in self.release(s)
+          out.push(t)
+      else
+        self.rewrite(s.a)
+        self.rewrite(s.b)
+        out.push(s)
+    return out
+
+  # a release of a frame slot also clears it, so the frame's own drop cannot release it again
+  fn release(self, s: IStmt): array[IStmt]
+    let a = s.a as IExpr
+    var slot = false
+    if a.kind == ExprKind.Var
+      let t = self.resolve(a.sval)
+      slot = t != "!" && t.length() > 0
+    self.rewrite(a)
+    if !slot
+      return [s]
+    return [s, stmt(StmtKind.Assign, s.loc, a: a, b: null_lit(a.ty as Ty, s.loc))]
+
+  # --------------------------------------------------------------- the flattened part
+
+  fn flat(self, list: array[IStmt])
+    for s in list
+      let k = s.kind
+      if k == StmtKind.Var
+        self.rewrite(s.a)
+        let name = self.add_slot(s.name, s.ty as Ty)
+        self.scopes[(self.scopes.len as int) - 1].set(s.name, name)
+        if s.a != NULL
+          self.put(stmt(StmtKind.Assign, s.loc, a: self.slot_ref(name, s.ty as Ty), b: s.a))
+      else if !has_yield(s)
+        for t in self.native([s], 0)
+          self.put(t)
+      else if k == StmtKind.Expr
+        # `yield v`: remember where to go on, and hand `v` (an `Option` already) to the caller
+        let after = self.new_block()
+        self.rewrite(s.a)
+        self.put(stmt(StmtKind.Assign, s.loc, a: self.state_ref(), b: self.state_lit(after)))
+        self.put(stmt(StmtKind.Return, s.loc, a: (s.a as IExpr).args[0]))
+        self.cur = after
+      else if k == StmtKind.Block
+        self.push_scope()
+        self.flat(s.body)
+        self.pop_scope()
+      else if k == StmtKind.If
+        self.flat_if(s)
+      else if k == StmtKind.While
+        self.flat_while(s)
+      else if k == StmtKind.ForRange
+        self.flat_range(s)
+
+  fn goto_stmts(self, k: int, l: Loc)
+    for t in self.go(k, l)
+      self.put(t)
+
+  fn flat_if(self, s: IStmt)
+    let l = s.loc
+    self.rewrite(s.a)
+    let tb = self.new_block()
+    let eb = self.new_block()
+    let join = self.new_block()
+    self.put(stmt(StmtKind.If, l, a: s.a, body: self.go(tb, l), els: self.go(eb, l)))
+    self.cur = tb
+    self.push_scope()
+    self.flat(s.body)
+    self.pop_scope()
+    self.goto_stmts(join, l)
+    self.cur = eb
+    self.push_scope()
+    self.flat(s.els)
+    self.pop_scope()
+    self.goto_stmts(join, l)
+    self.cur = join
+
+  fn flat_while(self, s: IStmt)
+    let l = s.loc
+    let head = self.new_block()
+    let body = self.new_block()
+    let out = self.new_block()
+    self.goto_stmts(head, l)
+    self.cur = head
+    self.rewrite(s.a)
+    self.put(stmt(StmtKind.If, l, a: s.a, body: self.go(body, l), els: self.go(out, l)))
+    self.loops.push(LoopCtx(brk: out, cont: head))
+    self.cur = body
+    self.push_scope()
+    self.flat(s.body)
+    self.pop_scope()
+    self.goto_stmts(head, l)
+    self.loops.pop()
+    self.cur = out
+
+  # `for i in lo..hi` becomes: i = lo; hi = ...; head: if i < hi { body; step: i += 1; goto head }. `lo..=hi` keeps a `done`
+  # flag so that it also works when hi is the largest value of the type.
+  fn flat_range(self, s: IStmt)
+    let l = s.loc
+    let ty = s.ty as Ty
+    self.rewrite(s.a)
+    self.rewrite(s.b)
+    self.push_scope()
+    let iv = self.add_slot(s.name, ty)
+    self.scopes[(self.scopes.len as int) - 1].set(s.name, iv)
+    self.tmp_n += 1
+    let hv = self.add_slot("tx_hi#{self.tmp_n}", ty)
+    var dv = ""
+    let i_ref = self.slot_ref(iv, ty)
+    let h_ref = self.slot_ref(hv, ty)
+    self.put(stmt(StmtKind.Assign, l, a: i_ref, b: s.a))
+    self.put(stmt(StmtKind.Assign, l, a: h_ref, b: s.b))
+    var d_ref: IExpr? = NULL
+    if s.inclusive
+      dv = self.add_slot("tx_done#{self.tmp_n}", t_bool())
+      d_ref = self.slot_ref(dv, t_bool())
+      self.put(stmt(StmtKind.Assign, l, a: d_ref, b: binary(Op.Gt, t_bool(), i_ref, h_ref, l)))
+    let head = self.new_block()
+    let body = self.new_block()
+    let step = self.new_block()
+    let out = self.new_block()
+    self.goto_stmts(head, l)
+    self.cur = head
+    var more = binary(Op.Lt, t_bool(), i_ref, h_ref, l)
+    if s.inclusive
+      more = unary(UnOp.Not, t_bool(), d_ref as IExpr, l)
+    self.put(stmt(StmtKind.If, l, a: more, body: self.go(body, l), els: self.go(out, l)))
+    self.loops.push(LoopCtx(brk: out, cont: step))
+    self.cur = body
+    self.push_scope()
+    self.flat(s.body)
+    self.pop_scope()
+    self.goto_stmts(step, l)
+    self.loops.pop()
+    self.cur = step
+    let inc = stmt(StmtKind.Assign, l, a: i_ref, b: binary(Op.Add, ty, i_ref, int_lit(ty, 1, l), l))
+    if s.inclusive
+      self.put(stmt(StmtKind.If, l, a: binary(Op.Eq, t_bool(), i_ref, h_ref, l),
+                    body: [stmt(StmtKind.Assign, l, a: d_ref, b: bool_lit(true, l))], els: [inc]))
+    else
+      self.put(inc)
+    self.goto_stmts(head, l)
+    self.pop_scope()
+    self.cur = out
+
+fn is_yield_marker(s: IStmt): bool
+  if s.kind != StmtKind.Expr || s.a == NULL
+    return false
+  let e = s.a as IExpr
+  return e.kind == ExprKind.Call && e.sval == "__yield"
+
+fn has_yield(s: IStmt): bool
+  if is_yield_marker(s)
+    return true
+  for t in s.body
+    if has_yield(t)
+      return true
+  for t in s.els
+    if has_yield(t)
+      return true
+  return false
+
+# What the pass makes: the frame's slots (after `tx_state`) and the body of `resume(tx_f)`.
+struct Lowered
+  slots: array[CoSlot]
+  body: array[IStmt]
+
+# `params` are the function's parameters (they become the first slots, under their own names); `body` is its checked body;
+# `none_ret` is the value that ends it.
+fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_ret: IExpr, l: Loc): Lowered
+  let c = Coro.new(frame_ty: frame_ty, state_ty: int_ty(32, true), none_ret: none_ret, loc: l)
+  c.push_scope()
+  for p in params
+    c.used.set(p.name, true)
+    c.slots.push(CoSlot(name: p.name, ty: p.ty))
+    c.scopes[0].set(p.name, p.name)
+  c.new_block()
+  c.flat(body)
+  c.goto_stmts(-1, l)
+  # the dispatcher: one `if` per state, in order
+  var chain: array[IStmt] = c.finish_stmts(l)
+  var i = (c.blocks.len as int) - 1
+  while i >= 0
+    chain = [stmt(StmtKind.If, l, a: binary(Op.Eq, t_bool(), c.state_ref(), c.state_lit(i), l), body: c.blocks[i].stmts, els: chain)]
+    i -= 1
+  return Lowered(slots: c.slots, body: [stmt(StmtKind.While, l, a: bool_lit(true, l), body: chain), stmt(StmtKind.Return, l, a: none_ret)])

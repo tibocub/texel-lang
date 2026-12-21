@@ -301,6 +301,8 @@ fn opens_block(src: str): bool
   for w in ["if", "while", "for", "match", "class", "struct", "enum", "interface", "macro", "unsafe", "do", "quote"]
     if word == w
       return true
+  if word == "gen" && first.starts_with("gen fn ")
+    return !first.contains(" = ")
   return word == "fn" && !first.contains(" = ")
 
 # Does the input stop where more is expected (an indented block, an open bracket)?

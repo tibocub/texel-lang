@@ -9,6 +9,30 @@ enum Option[T]
   some(value: T)
   none
 
+# What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
+# `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
+class Gen[T]
+  step: fn(): Option[T]
+  cur: array[T]            # what `advance` found: one value, or nothing once the generator is over
+
+  fn advance(self): bool
+    self.cur = []
+    let f = self.step
+    match f()
+      | some(v) => self.cur.push(v)
+      | none => self.finished()
+    return self.cur.len > 0
+
+  fn finished(self)
+    self.cur = []
+
+  fn value(self): T
+    return self.cur[0]
+
+  fn next(self): Option[T]
+    let f = self.step
+    return f()
+
 # Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...
 struct Tuple2[A, B]
   _0: A

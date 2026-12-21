@@ -268,6 +268,17 @@ must not depend on the order of messages from different senders.
   sanitizer, mingw under wine, the TinyCC refusal) and by `tests/programs/threads_raw.texel` (four pthreads through C interop). gcc's thread
   sanitizer is not installed here.
 - `Map.remove` releases the removed key and value at once (`tests/programs/map_remove_releases.texel`).
+- **C1, generators (texelc only, per D2):** `gen fn f(...): T` and `yield v`. The checker (`lower_gen` in `selfhost/check.texel`) checks the
+  body as a void function in which `yield v` emits a marker `__yield(some(v))`, then hands the IR to `selfhost/coro.texel`, which makes
+  the frame class (`f__Frame`: `tx_state`, the parameters, then one slot per local of the flattened part), the function
+  `f__resume(tx_f): Option[T]` (a `while true` dispatcher over `tx_state`), and `f` itself, which builds the frame and wraps
+  `f__resume` in the closure a prelude `Gen[T]` calls. The IR got no new statement or expression kinds; the only backend change
+  is that a `Null` of a non-pointer type is its zero value (the C backend; the interpreter already did that). A statement with no
+  `yield` inside stays native code; `if`, `while`, range-`for` and blocks that contain one are flattened into states, `break`
+  and `continue` that leave the flattened part become jumps, and a scope-end release of a slot also clears it, so the frame's own
+  drop never releases twice. `for x in g` over a `Gen` is desugared in `gen_for`. Tests: `tests/texelc/gen_*.texel` (compiled
+  with sanitizers and the leak check, interpreted, jitted) and `tests/texelc/error_*.texel`. Not done: generator methods, generic
+  generators, `@export`/`@nogc` on a generator, and `async fn`/`await` (the same pass, next).
 
 Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
 `elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a

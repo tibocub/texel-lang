@@ -1,0 +1,7 @@
+# expect-error: the value yielded
+gen fn names(): str
+  yield 5
+
+fn main()
+  for s in names()
+    print(s)

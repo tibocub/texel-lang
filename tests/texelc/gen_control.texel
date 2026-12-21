@@ -1,0 +1,125 @@
+# expect: nested 0 1 2 20 21 22 30
+# expect: top 253 254 255
+# expect: both yes end | no no-again end
+# expect: relay 0 2 4 100
+# expect: drain 6 106
+# expect: points 0:0 1:1 2:4
+# expect: next some 0 some 1 none none
+# expect: walk 1 2 3 4 5
+import std/str
+
+struct Pt
+  x: int
+  y: int
+
+class Node
+  val: int
+  left: Node? = NULL
+  right: Node? = NULL
+
+gen fn count(n: int): int
+  var i = 0
+  while i < n
+    yield i
+    i += 1
+
+# `continue`, `break` and `return` around yields, through nested loops and a plain `while true`
+gen fn nested(): int
+  for i in 0..4
+    if i == 1
+      continue
+    var j = 0
+    while true
+      if j >= 3
+        break
+      if i == 3 && j == 1
+        return
+      yield i * 10 + j
+      j += 1
+
+# an inclusive range that ends at the largest value of its type
+gen fn top(): uint8_t
+  let last: uint8_t = 255
+  for b in 253..=last
+    yield b
+
+gen fn both(flag: bool): str
+  if flag
+    yield "yes"
+  else
+    yield "no"
+    yield "no-again"
+  yield "end"
+
+# a generator that loops over another
+gen fn relay(): int
+  for x in count(3)
+    yield x * 2
+  yield 100
+
+gen fn points(n: int): Pt
+  for i in 0..n
+    yield Pt(x: i, y: i * i)
+
+# a generator that calls itself on the two sides of a tree
+gen fn walk(n: Node?): int
+  if n != NULL
+    for v in walk(n.left)
+      yield v
+    yield n.val
+    for v in walk(n.right)
+      yield v
+
+fn drain(g: Gen[int]): int
+  var total = 0
+  for x in g
+    total += x
+  return total
+
+fn show(o: Option[int]): str
+  return match o
+    | some(v) => "some #{v}"
+    | none => "none"
+
+fn joined[T](parts: array[T]): str
+  var s = ""
+  for p in parts
+    s = s + "#{p} "
+  return s.trim()
+
+fn main()
+  var a: array[int] = []
+  for x in nested()
+    a.push(x)
+  print("nested #{joined(a)}")
+  var b: array[uint8_t] = []
+  for x in top()
+    b.push(x)
+  print("top #{joined(b)}")
+  var c: array[str] = []
+  for s in both(true)
+    c.push(s)
+  var d: array[str] = []
+  for s in both(false)
+    d.push(s)
+  print("both #{joined(c)} | #{joined(d)}")
+  var r: array[int] = []
+  for x in relay()
+    r.push(x)
+  print("relay #{joined(r)}")
+  print("drain #{drain(count(4))} #{drain(relay())}")
+  var p: array[str] = []
+  for pt in points(3)
+    p.push("#{pt.x}:#{pt.y}")
+  print("points #{joined(p)}")
+  let g = count(2)
+  let n0 = show(g.next())
+  let n1 = show(g.next())
+  let n2 = show(g.next())
+  let n3 = show(g.next())
+  print("next #{n0} #{n1} #{n2} #{n3}")
+  let root = Node.new(val: 2, left: Node.new(val: 1), right: Node.new(val: 3, right: Node.new(val: 4, right: Node.new(val: 5))))
+  var w: array[int] = []
+  for v in walk(root)
+    w.push(v)
+  print("walk #{joined(w)}")
