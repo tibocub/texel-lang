@@ -245,6 +245,9 @@ when isMainModule:
     let cerr = loadCSources(r.prog.includes, @[parentDir(absolutePath(path))] & o.incDirs, o.incDirs, o.libDirs, o.libs, o.defines)
     if cerr.len > 0: die("error: " & cerr)
     quit debugMain(r.tree, r.prog, r.sm, path, scriptArgs)
+  of "layout-check":
+    # the C text of FILE plus a _Static_assert for every size and offset the interpreter assumes (compiler/layout.nim)
+    stdout.write emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog, false, false, true)
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
   of "print": stdout.write printNode(parseOnly(path))

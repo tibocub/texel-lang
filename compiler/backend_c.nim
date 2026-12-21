@@ -2,7 +2,7 @@
 ## parser or the AST, so another backend (C++, an interpreter, ...) can sit
 ## beside it and consume the same IR.
 import std/[strutils, sets]
-import ir
+import ir, layout
 
 const cReserved = ["auto", "break", "case", "char", "const", "continue", "default", "do",
   "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
@@ -504,7 +504,9 @@ proc stmt1(em: var Em, s: IStmt, directive = true) =
 proc stmts(em: var Em, body: seq[IStmt]) =
   for s in body: stmt1(em, s)
 
-proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
+proc layoutCheckText(prog: IProgram): string
+
+proc emitC*(prog: IProgram, lineDirectives = true, lib = false, layoutChecks = false): string =
   ## C11 source text for the whole program.
   fnTypes = @[]
   arrTypes = @[]
@@ -799,6 +801,53 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false): string =
       if f.ret.kind == tyVoid: result.add "  " & cFn("main") & "();\n  return 0;\n"
       else: result.add "  return " & cFn("main") & "();\n"
       result.add "}\n"
+  if layoutChecks: result.add "\n" & layoutCheckText(prog)
+
+proc layoutCheckText(prog: IProgram): string =
+  ## `_Static_assert`s of every size and offset that compiler/layout.nim computes: the C compiler checks the interpreter's
+  ## idea of where things are in memory against the real structs, for this program.
+  var o = "#include <stddef.h>\n"
+  proc eq(what: string, c: string, want: int) =
+    o.add "_Static_assert(" & c & " == " & $want & ", \"layout: " & what & "\");\n"
+  eq("tx_obj size", "sizeof(tx_obj)", objHeader)
+  eq("tx_obj.rc", "offsetof(tx_obj, rc)", objRc)
+  eq("tx_obj.weak", "offsetof(tx_obj, weak)", objWeak)
+  eq("tx_obj.drop", "offsetof(tx_obj, drop)", objDrop)
+  eq("tx_str size", "sizeof(tx_str)", layoutOf(Ty(kind: tyStr)).size)
+  eq("tx_clo.fn", "offsetof(tx_clo, fn)", cloFn)
+  eq("tx_clo size", "sizeof(tx_clo)", cloHeader)
+  for st in prog.structs:
+    if st.cname.len > 0 or st.opaque: continue            # imported from C: the C compiler's own layout, read from the header
+    if st.kind == tyStruct and st.fields.len == 0: continue
+    let tag = tagOf(st)
+    let l = (if st.kind == tyClass: instanceLayout(st) else: layoutOf(st))
+    if st.kind == tyEnum:
+      if isPlainEnum(st): continue
+      eq(tag & " size", "sizeof(struct " & tag & ")", l.size)
+      eq(tag & " align", "_Alignof(struct " & tag & ")", l.align)
+      eq(tag & ".u", "offsetof(struct " & tag & ", u)", l.offsets[0])
+      for vi, v in st.variants:
+        for fi, (fname, _) in v.fields:
+          eq(tag & "." & v.name & "." & fname, "offsetof(struct " & tag & ", u.v_" & cName(v.name) & "." & cName(fname) & ")",
+             variantFieldOffset(st, vi, fi))
+      continue
+    eq(tag & " size", "sizeof(struct " & tag & ")", l.size)
+    eq(tag & " align", "_Alignof(struct " & tag & ")", l.align)
+    for i, f in fieldList(st):
+      eq(tag & "." & f.name, "offsetof(struct " & tag & ", " & fpath(st, f.name) & ")", l.offsets[i])
+  for el in arrTypes:
+    let tag = arrTag(el)
+    eq(tag & " size", "sizeof(" & tag & ")", arrSize)
+    eq(tag & ".len", "offsetof(" & tag & ", len)", arrLen)
+    eq(tag & ".cap", "offsetof(" & tag & ", cap)", arrCap)
+    eq(tag & ".data", "offsetof(" & tag & ", data)", arrData)
+  for k, cl in prog.closures:
+    let id = $(k + 1)
+    let l = closureLayout(cl.captures)
+    eq("tx_env_" & id & " size", "sizeof(tx_env_" & id & ")", l.size)
+    for j in 0 ..< cl.captures.len:
+      eq("tx_env_" & id & ".c" & $j, "offsetof(tx_env_" & id & ", c" & $j & ")", l.offsets[j])
+  o
 
 proc emitHeader*(prog: IProgram, libName: string): string =
   ## The C header other languages include (or read) for a library built with `texel build --lib`.
