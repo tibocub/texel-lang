@@ -1,0 +1,97 @@
+# 13: who owns what: counted classes, weak references, own[T], borrowed parameters, defer, @nogc
+#
+#   class        counted: freed when the last reference goes away (a cycle would never be freed)
+#   weak[T]      a reference that does not keep the object alive; `.get()` gives T? (NULL if it is gone)
+#   own[T]       a heap value with exactly one owner: no counting; moving it hands it over; freed at scope end
+#   var p: T     the caller's variable itself (C: a pointer): the function can change it
+#   ref p: T     read-only and not copied (C: const pointer)
+#   defer        runs when the scope ends, however it ends
+#   @nogc        the compiler checks that the function never touches a counted reference
+#
+# expect: child sees parent 1
+# expect: kids 2
+# expect: parent gone: true
+# expect: 5 1 7
+# expect: 4
+# expect: moved: 7
+# expect: lent: 3 and still mine: 3
+# expect: 104
+# expect: first
+# expect: cleanup runs last
+
+struct Big
+  a: int = 1
+  b: int = 2
+  c: int = 3
+
+class Node
+  v: int
+  parent: weak[Node] = NULL        # does not keep the parent alive: no cycle, nothing leaks
+  kids: array[Node] = []
+
+fn add_child(p: Node, v: int): Node
+  let k = Node.new(v: v, parent: weak(p))
+  p.kids.push(k)
+  k
+
+# `var`: this changes the caller's variable
+fn bump(var n: int)
+  n += 1
+
+fn grow(var b: Big)
+  b.a += 4
+
+# `ref`: reads the caller's struct, no copy, cannot change it
+fn total(ref b: Big): int = b.a + b.b + b.c
+
+# own[T]: the parameter takes the value over (and frees it at the end)
+fn consume(b: own[Big]): int = b.a + b.b
+
+# @nogc: this function cannot create, copy or drop a counted reference. It may read the objects it gets.
+@nogc
+fn sum_raw(data: int32_t*, n: size_t): int64_t
+  unsafe
+    var t: int64_t = 0
+    for i in 0..n
+      t += data[i] as int64_t
+    t
+
+# the parent of the node it returns goes away when this function ends: nobody else refers to it
+fn orphaned_child(): Node
+  let parent = Node.new(v: 7)
+  add_child(parent, 8)
+
+fn with_cleanup()
+  defer print("cleanup runs last")        # runs when the function ends, however it ends
+  print("first")
+
+fn main()
+  # a tree whose children point back weakly
+  let root = Node.new(v: 1)
+  let a = add_child(root, 10)
+  add_child(root, 20)
+  let p = a.parent.get()
+  print("child sees parent #{p == NULL ? 0 : p.v}")
+  print("kids #{root.kids.len}")
+  let child = orphaned_child()
+  print("parent gone: #{child.parent.get() == NULL}")
+
+  var n = 4
+  bump(n)
+  var big = Big()
+  grow(big)
+  print("#{n} #{big.b - 1} #{big.a + 2}")      # n is 5; big.a is 5
+  print("#{total(Big(a: 0, b: 1, c: 3))}")
+
+  let boxed = box(Big(a: 3, b: 4, c: 0))        # one owner, no counting
+  print("moved: #{consume(boxed)}")
+  let lent = box(Big(a: 1, b: 1, c: 1))
+  print("lent: #{total(lent)} and still mine: #{lent.a + lent.b + lent.c}")
+
+  unsafe
+    let buf = alloc(int32_t, 4)                 # raw memory: yours to free
+    for i in 0..4
+      buf[i] = (i as int32_t) + 10
+    print("#{sum_raw(buf, 4) + 58}")
+    free(buf)
+  with_cleanup()

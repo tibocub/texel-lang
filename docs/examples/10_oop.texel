@@ -1,0 +1,99 @@
+# 10: classes, inheritance, interfaces, and checking what an object really is
+#
+#   class       a shared object: `b = a` makes both names refer to the same object
+#   class B < A single inheritance; a call through an `A` runs the real class's version
+#   super.m()   the base class's version, called on purpose
+#   interface   a list of method signatures; any class that has them all can be used as that interface
+#   x is T      is the object a T?      x as T  checked downcast      x as T?  NULL instead of aborting
+#
+# expect: Rex says woof, legs 4
+# expect: Tweety says tweet, legs 2
+# expect: Rex fetches
+# expect: 3 animals, 1 can be petted
+# expect: area 12.6, perimeter 12.6
+# expect: area 4.0, perimeter 8.0
+# expect: total area 16.6
+# expect: Rex is a Dog: true, a Bird: false
+# expect: Rex barks 2 times
+# expect: not a Bird
+# expect: both share one object: 5
+
+class Animal
+  name: str
+  legs: int = 4
+  fn sound(self): str = "..."
+  fn describe(self): str = "#{self.name} says #{self.sound()}, legs #{self.legs}"
+
+class Dog < Animal
+  tricks: int = 2
+  fn sound(self): str = "woof"
+  fn fetch(self): str = "#{self.name} fetches"
+
+class Bird < Animal
+  fn sound(self): str = "tweet"
+
+# An interface is only signatures. A class says which ones it has after `<`, after its base class.
+interface Pettable
+  fn pet(self): str
+
+interface Shape
+  fn area(self): double
+  fn perimeter(self): double
+
+# An interface can extend others: a Solid has everything a Shape has, and more.
+interface Solid < Shape
+  fn volume(self, height: double): double
+
+class Cat < Animal, Pettable
+  fn sound(self): str = "meow"
+  fn pet(self): str = "purr"
+
+class Circle < Shape
+  r: double = 2.0
+  fn area(self): double = 3.14159 * self.r * self.r
+  fn perimeter(self): double = 2.0 * 3.14159 * self.r
+
+class Square < Solid
+  s: double = 2.0
+  fn area(self): double = self.s * self.s
+  fn perimeter(self): double = 4.0 * self.s
+  fn volume(self, height: double): double = self.area() * height
+
+fn report(s: Shape)
+  print("area #{s.area():.1}, perimeter #{s.perimeter():.1}")
+
+fn main()
+  # a call through the base type runs the version of the real class
+  let animals: array[Animal] = [Dog.new(name: "Rex"), Bird.new(name: "Tweety", legs: 2), Cat.new(name: "Tom")]
+  print(animals[0].describe())
+  print(animals[1].describe())
+
+  # `as Dog` gives the object back as a Dog; it aborts if it is not one
+  let rex = animals[0] as Dog
+  print(rex.fetch())
+
+  var pettable = 0
+  for a in animals
+    if a is Pettable
+      pettable += 1
+  print("#{animals.len} animals, #{pettable} can be petted")
+
+  # a Square is a Solid, a Solid is a Shape: it can go wherever a Shape is wanted
+  let shapes: array[Shape] = [Circle.new(r: 2.0), Square.new()]
+  var total = 0.0
+  for s in shapes
+    report(s)
+    total += s.area()
+  print("total area #{total:.1}")
+
+  print("Rex is a Dog: #{animals[0] is Dog}, a Bird: #{animals[0] is Bird}")
+  print("Rex barks #{rex.tricks} times")
+  let maybe_bird = animals[0] as Bird?             # NULL instead of an abort
+  if maybe_bird == NULL
+    print("not a Bird")
+
+  # classes are shared, structs are copied
+  let a = Dog.new(name: "A")
+  let b = a
+  b.legs = 5
+  print("both share one object: #{a.legs}")

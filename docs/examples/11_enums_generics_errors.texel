@@ -1,0 +1,123 @@
+# 11: enums that carry data, match, generics, and errors as values
+#
+#   enum        a value that is one of several variants, each with its own fields (a tagged union)
+#   match       takes a value apart; the compiler checks that every variant is handled
+#   [T]         generics: one copy of the code is made for each concrete type that is used
+#   Result[T, E], Option[T]    errors and absence are values, not exceptions
+#   f()?        returns the error to the caller at once;   a ?? b   the value, or b when it failed
+#
+# expect: red green
+# expect: area 12.6 6.0 0.0
+# expect: small
+# expect: big
+# expect: 3 first, 9 larger
+# expect: pair (1, b)
+# expect: ok 16
+# expect: failed: not a number: x
+# expect: 12
+# expect: 0
+# expect: found 42
+# expect: nothing
+# expect: Box of 7: 7 and of hi: hi
+# expect: both ways: 7
+
+enum Color
+  Red
+  Green
+
+enum Shape
+  Circle(r: double)
+  Rect(w: double, h: double)
+  Empty
+
+fn name(c: Color): str
+  match c
+    | Red => "red"
+    | Green => "green"
+
+fn area(s: Shape): double
+  match s
+    | Circle(r) => 3.14159 * r * r
+    | Rect(w, h) => w * h
+    | Empty => 0.0
+
+# `match` also works on numbers; `_` is "anything else"
+fn size(n: int): str
+  match n
+    | 0 => "zero"
+    | 1 => "one"
+    | _ => n > 100 ? "big" : "small"
+
+# generic functions: T is whatever the caller uses
+fn first[T](a: array[T]): T
+  a[0]
+
+fn larger[T](a: T, b: T): T
+  a > b ? a : b
+
+# generic struct, class and enum
+struct Pair[A, B]
+  first: A
+  second: B
+
+class Box[T]
+  v: T
+  fn get(self): T = self.v
+
+enum Tree[T]
+  Leaf(v: T)
+  Two(a: T, b: T)
+
+# errors as values: this either gives an int or says why not
+fn parse(s: str): Result[int, str]
+  if s == "x"
+    return err("not a number: x")
+  ok(s.len as int * 4)
+
+# `?` returns early with the error: no exceptions, but no pyramid of ifs either
+fn add_parsed(a: str, b: str): Result[int, str]
+  let x = parse(a)?
+  let y = parse(b)?
+  ok(x + y)
+
+fn find(n: int): Option[int]
+  if n > 40
+    return some(n)
+  none
+
+fn main()
+  print("#{name(Color.Red)} #{name(Color.Green)}")
+  print("area #{area(Shape.Circle(r: 2.0)):.1} #{area(Shape.Rect(2.0, 3.0)):.1} #{area(Shape.Empty):.1}")
+  print(size(5))
+  print(size(500))
+  print("#{first([3, 4])} first, #{larger(4, 9)} larger")
+
+  let p = Pair[int, str](first: 1, second: "b")
+  print("pair (#{p.first}, #{p.second})")
+
+  match add_parsed("ab", "cd")
+    | ok(v) => print("ok #{v}")
+    | err(e) => print("failed: #{e}")
+  match add_parsed("ab", "x")
+    | ok(v) => print("ok #{v}")
+    | err(e) => print("failed: #{e}")
+
+  # `??` : the value, or the fallback when it is an error or NULL
+  print("#{parse("abc") ?? 0}")
+  print("#{parse("x") ?? 0}")
+
+  match find(42)
+    | some(v) => print("found #{v}")
+    | none => print("nothing")
+  match find(1)
+    | some(v) => print("found #{v}")
+    | none => print("nothing")
+
+  let b = Box[int].new(v: 7)
+  let s = Box[str].new(v: "hi")
+  print("Box of #{b.get()}: #{b.get()} and of hi: #{s.get()}")
+  let t = Tree[int].Two(3, 4)
+  let total = match t
+    | Leaf(v) => v
+    | Two(a, c) => a + c
+  print("both ways: #{total}")

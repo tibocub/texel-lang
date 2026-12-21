@@ -1,4 +1,30 @@
-# Draft examples (v2)
+# Examples
+
+Every example runs (`texel run FILE`, or `texel run --interp FILE` without a C compiler) and its `# expect:` lines are
+checked by `tests/run.sh` on both backends. Read them in order; each starts with a comment saying what it shows.
+
+| file | shows |
+|---|---|
+| `01_basics` | functions, loops, checked integers, wrapping and saturating operators, bit operations, casts |
+| `02_types` | structs (copied) and classes (shared), methods, inheritance |
+| `03_pipes_collections` | `\|>` pipes, closures, maps and arrays |
+| `04_memory` | the memory tiers: counted classes, raw `alloc`/`free`, `Arena`, `@nogc` |
+| `05_macros` | `quote` and `$`, a DSL built from a macro, hygiene |
+| `06_c_callback` | calling libc (`qsort` with a callback written in texel) |
+| `07_c_library_and_errors` | a real C library (SQLite) and `Result` with `?` (needs `-l sqlite3`) |
+| `08_export` | a library callable from C and Python (`@export`, generated header) |
+| `09_build` | the build script, written in texel |
+| `10_oop` | classes, inheritance, `super`, interfaces and interface inheritance, `is` and `as` |
+| `11_enums_generics_errors` | enums with data, `match`, generics, `Result`/`Option`, `?` and `??` |
+| `12_closures_collections` | closures, pipes, spread, array arithmetic, maps, `+%` and `+\|` |
+| `13_ownership` | `weak[T]`, `own[T]`, `var` and `ref` parameters, `defer`, `@nogc`, raw memory |
+| `14_operators_tags_modules` | operators for your own types, tags (`@linux`, `--tag`), modules and `import` |
+
+Debugging and the REPL are in `../DEBUGGING.md`; every non-C feature is listed in `../FEATURES.md`.
+
+---
+
+## Design notes from the drafts (history)
 
 Syntax drafts for review. Everything marked `# ?` is a guess. `# expect:` lines are
 the expected output, so these can become the test corpus for both backends.

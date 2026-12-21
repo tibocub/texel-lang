@@ -1,0 +1,85 @@
+# 12: closures, arrays, maps, pipes, and arithmetic you choose
+#
+#   fn(x: int) x * 2     a closure: code plus the variables it used (copied when it is made)
+#   a |> f(_, 2)         pipe: `_` marks where the left side goes (without `_` it is the first argument)
+#   [a, ...b, c]         spread: build an array from pieces
+#   [1, 2] + [3, 4]      array arithmetic, element by element
+#   {"k": v}             a map that remembers insertion order
+#   +% -% *%             wrap around on purpose;   +| -| *|   stop at the type's limits
+#
+# expect: 15 7
+# expect: 11 16
+# expect: 5
+# expect: [2, 4, 6]
+# expect: 9
+# expect: [0, 1, 2, 3, 9]
+# expect: [5, 7, 9] [2, 4, 6]
+# expect: apple 3
+# expect: pear 5
+# expect: fig 7
+# expect: 3 true
+# expect: the 2
+# expect: wrapped 4, saturated 255
+# expect: unsigned wraps: 4294967295
+# expect: counter 9
+
+class Counter
+  n: int = 0
+
+fn apply(f: fn(int): int, x: int): int
+  f(x)
+
+# a function that returns a closure: `k` lives on inside it
+fn make_adder(k: int): fn(int): int
+  fn(x: int) x + k
+
+fn double_it(x: int): int = x * 2
+
+fn main()
+  let base = 10
+  let add_base = fn(x: int) x + base          # captures a copy of base
+  print("#{add_base(5)} #{apply(fn(x: int) x + 2, 5)}")
+  let add5 = make_adder(5)
+  print("#{apply(add5, 6)} #{apply(add5, add5(6))}")
+
+  # a closure cannot change what it copied; share state through an object instead
+  let ctr = Counter.new()
+  let bump = fn(by: int)
+    ctr.n += by
+  bump(4)
+  bump(5)
+
+  let nums = [1, 2, 3]
+  print("#{nums.len + 2}")
+  print("#{nums |> map(double_it)}")
+  let sum = nums |> fold(0, fn(a: int, x: int) a + x)
+  print("#{sum + 3}")
+
+  # spread builds a new array; arrays add element by element
+  let more = [0, ...nums, 9]
+  print("#{more}")
+  print("#{[1, 2, 4] + [4, 5, 5]} #{nums * 2}")
+
+  # maps keep insertion order
+  var stock = {"apple": 3, "pear": 5}
+  stock["fig"] = 7
+  for k, v in stock
+    print("#{k} #{v}")
+  print("#{stock.count} #{stock.has("pear")}")
+  var counts: Map[str, int] = {}
+  for w in ["the", "cat", "the"]
+    if counts.has(w)
+      counts[w] += 1
+    else
+      counts[w] = 1
+  print("the #{counts["the"]}")
+
+  # integer overflow is never silent: `+` aborts. Say what you want instead:
+  let big: uint8_t = 250
+  let wrapped = big +% 10                      # 260 wraps to 4
+  let saturated = big +| 10                    # 260 stops at 255
+  print("wrapped #{wrapped}, saturated #{saturated}")
+  var u: uint32_t = 0
+  u = u - 1                                      # unsigned arithmetic wraps, as in C
+  print("unsigned wraps: #{u}")
+  print("counter #{ctr.n}")

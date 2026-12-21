@@ -1,0 +1,66 @@
+# flags: --tag verbose
+# 14: operators on your own types, tags instead of #ifdef, and modules
+#
+#   fn +(a: V, b: V): V        an operator is a function named by it; overloaded by operand types
+#   @linux fn f()              a tag keeps a declaration or statement only where it holds
+#   @!windows  @any(a, b)  @all(a, b)    not / either / both
+#   --tag NAME                 your own tags, switched on when you build
+#   import lib/geometry        another file (relative to this one); `import std/math` is the standard library
+#   import lib/geometry as g   the names can also be written `g.Vec2`
+#
+# expect: (4.0, 6.0)
+# expect: (2.0, 2.0)
+# expect: (5.0, 8.0) (5.0, 8.0)
+# expect: true false true
+# expect: 5.0
+# expect: path separator /
+# expect: verbose build
+# expect: unix-like
+# expect: 64-bit
+# expect: squares: [1, 4, 9]
+
+import lib/geometry
+import std/math
+
+# a tag chooses between declarations; only the one that holds exists in the program
+@windows
+fn separator(): str = "\\"
+
+@!windows
+fn separator(): str = "/"
+
+# your own tag: this one exists only when built with `--tag verbose`
+@verbose
+fn mode(): str = "verbose build"
+
+@!verbose
+fn mode(): str = "quiet build"
+
+@all(bits64, !wasm)
+fn width(): str = "64-bit"
+
+@any(bits32, wasm)
+fn width(): str = "32-bit or wasm"
+
+# `interp` and `compiled` say which backend runs the program (`@interp` code exists only in the interpreter)
+
+fn show(v: Vec2): str = "(#{v.x:.1}, #{v.y:.1})"
+
+fn main()
+  let a = Vec2(x: 1.0, y: 2.0)
+  let b = Vec2(x: 3.0, y: 4.0)
+  print(show(a + b))
+  print(show(b - a))
+  print("#{show(a * 2.0 + b)} #{show(2.0 * a + b)}")
+  print("#{a == a} #{a == b} #{a != b}")
+  print("#{distance(Vec2(), b):.1}")
+
+  print("path separator #{separator()}")
+  print(mode())
+  # a tag in front of a statement works too
+  @windows
+  print("windows")
+  @!windows
+  print("unix-like")
+  print(width())
+  print("squares: #{[1, 2, 3] |> map(fn(x: int) x * x)}")
