@@ -1352,8 +1352,10 @@ class Checker
     let it = n.kids[1]
     let arr = self.expr(it, NULL)?
     let at_ty = arr.ty as Ty
-    if at_ty.kind != TyKind.Array
-      return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays and ranges `a..b` for now)"))
+    if at_ty.kind != TyKind.Array && at_ty.kind != TyKind.Str
+      return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays, strings and ranges `a..b` for now)"))
+    let is_str = at_ty.kind == TyKind.Str
+    let elem_ty = is_str ? int_ty(8, false) : at_ty.elem as Ty
     let pat = n.kids[0]
     var idx_name = ""
     var val_name = ""
@@ -1373,7 +1375,7 @@ class Checker
     self.emit(stmt(StmtKind.Var, l, name: pos, ty: sz, a: int_lit(sz, 0, l)))
     let arr_ref = var_ref(at, at_ty, l)
     let pos_ref = var_ref(pos, sz, l)
-    let len = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: sz, args: [arr_ref], loc: l)
+    let len = IExpr.new(kind: ExprKind.Builtin, builtin: is_str ? Builtin.StrLen : Builtin.ArrLen, ty: sz, args: [arr_ref], loc: l)
     let cnd = binary(Op.Lt, t_bool(), pos_ref, len, l)
     self.loops += 1
     self.loop_frames.push(self.frames.len as int)
@@ -1388,10 +1390,11 @@ class Checker
       self.declare(pat.kids[0], idx_name, sz, false)?
       self.emit(stmt(StmtKind.Var, l, name: idx_name, ty: sz, a: cur_ref))
     let val_node = pat.kind == NodeKind.Name ? pat : pat.kids[1]
-    let elem = IExpr.new(kind: ExprKind.ArrAt, ty: at_ty.elem, loc: l, args: [arr_ref, cast_to(int_ty(64, true), cur_ref, l)])
-    self.declare(val_node, val_name, at_ty.elem as Ty, false)?
-    self.emit(stmt(StmtKind.Var, l, name: val_name, ty: at_ty.elem, a: self.own(elem)))
-    self.track(val_name, at_ty.elem as Ty)
+    let elem = IExpr.new(kind: is_str ? ExprKind.Builtin : ExprKind.ArrAt, builtin: Builtin.StrAt, ty: elem_ty, loc: l,
+                         args: [arr_ref, cast_to(int_ty(64, true), cur_ref, l)])
+    self.declare(val_node, val_name, elem_ty, false)?
+    self.emit(stmt(StmtKind.Var, l, name: val_name, ty: elem_ty, a: self.own(elem)))
+    self.track(val_name, elem_ty)
     for st in n.kids[2].kids
       self.stmt(st)?
     self.pop_scope()

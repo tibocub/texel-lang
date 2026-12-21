@@ -1,0 +1,14 @@
+# expect: 209 2 hi
+# `for ch in text` walks the bytes (uint8_t); `for i, ch in text` also gives the position (size_t).
+fn byte_sum(s: str): int
+  var t = 0
+  for ch in s
+    t += ch as int
+  return t
+
+fn main()
+  let w = "hi"
+  var n = 0
+  for i, ch in w
+    n = n + (i as int) * 0 + 1
+  print("#{byte_sum(w)} #{n} #{w}")

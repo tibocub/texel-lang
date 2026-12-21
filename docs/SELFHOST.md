@@ -87,8 +87,8 @@ Added to `selfhost/check.texel`: the reference-counting frames (`track`, `own`, 
 Struct declarations (fields, defaults, dependency order), struct literals (named fields, defaults, `...` spread), field
 access and assignment (with the mutability rules), methods including `var self`, `x.f()` as `f(x)` (UFCS), named and default
 arguments on methods. `structs_checker` exercises them: 37 programs equal, 0 differ.
-Texel limits met while writing it: `Map[str, array[T]]` is not accepted as a type (wrapped in a small class), and top-level
-`const` cannot be an array (a function returns it instead).
+Texel limits met while writing it (all fixed afterwards, see layer 5 notes): `Map[str, array[T?]]` written as a type in an
+expression, array `const`s, and `for ch in text`.
 
 ### Checker, layer 4 (done): arrays
 `array[T]` types, literals, `.len`, `a[i]` (read and write, also `+=`), `push`, `pop`, `for x in xs` / `for i, x in xs`, and
@@ -104,3 +104,8 @@ Class declarations (fields, defaults, `T?` nullable types), `Class.new(...)`, `N
 Bugs found by the port and fixed in both checkers: `cond` now evaluates a value that depends on counted temporaries into a
 temporary (the texel version had lost this step); a local that reuses a parameter's name (`var a = a + 1`) produced C that
 did not compile, it is now the error "is already declared in this scope" (test `error_shadow_param`).
+
+### Compiler gaps closed (found by the port)
+- `Map[str, array[Node?]].new()`: a `T?` inside a generic written in an expression is now read as a type.
+- `const NAMES = ["a", "b"]`: a top-level constant may be an array of literals (a fresh array at each use).
+- `for ch in text` / `for i, ch in text` walks the bytes as `uint8_t` (and `size_t` positions). Tests `nim_gaps`, `for_str`.

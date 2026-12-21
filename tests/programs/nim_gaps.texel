@@ -1,0 +1,34 @@
+# expect: 3 5 a-b-c
+# expect: 0:h
+# expect: 1:i
+# expect: 105 ok
+# expect: 2
+# Three gaps found while porting the checker: Map[str, array[T?]] written as a type in an expression, array constants,
+# and `for ch in some_string` (bytes as uint8_t).
+import std/str
+
+class Node
+  v: int
+
+const PRIMES = [2, 3, 5]
+const NAMES = ["a", "b", "c"]
+
+class Registry
+  lists: Map[str, array[Node?]] = Map[str, array[Node?]].new()
+
+fn main()
+  let r = Registry.new()
+  var xs: array[Node?] = []
+  xs.push(Node.new(v: 1))
+  xs.push(NULL)
+  r.lists.set("a", xs)
+  var total = 0
+  for p in PRIMES
+    total += p
+  print("#{PRIMES.len} #{PRIMES[2]} #{NAMES.join("-")}")
+  var sum = 0
+  for i, ch in "hi"
+    sum += ch as int
+    print("#{i}:#{char_str(ch)}")
+  print("#{sum - 104} ok")
+  print("#{r.lists.at("a").len}")

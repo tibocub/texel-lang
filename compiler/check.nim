@@ -1384,6 +1384,7 @@ proc variantValue(c: Ctx, n: Node, et: Ty, vi: int, args: seq[Node]): IExpr =
 
 proc toTypeNode(n: Node): Node =
   ## `Pair[int, str]` written in an expression is an index; as a type it is a generic.
+  if n.kind == nkPropagate: return newNode(nkTyNullable, n.lo, n.hi, "", @[toTypeNode(n.kids[0])])   # `Map[str, Node?]`
   if n.kind != nkIndex: return n
   var kids: seq[Node]
   for k in n.kids: kids.add toTypeNode(k)
@@ -1906,6 +1907,17 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   result = call(callee.text, sig.ret, args, l)
   result.owned = needsRc(sig.ret)
 
+proc constLiteral(e: IExpr): bool =
+  ## Is `e` made only of literals (numbers, bools, strings, arrays of those)?
+  case e.kind
+  of ieInt, ieFloat, ieBool, ieStr: true
+  of ieRetain: constLiteral(e.args[0])
+  of ieArrayLit:
+    for a in e.args:
+      if not constLiteral(a): return false
+    true
+  else: false
+
 proc constExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   ## A top-level `const` is its value written out at the use, so it has no storage and no order.
   let d = c.consts[n.text]
@@ -1919,8 +1931,9 @@ proc constExpr(c: Ctx, n: Node, hint: Ty): IExpr =
     let cv = coerce(v, ann)
     if cv.isNil: mismatch(d.kids[2], "value of constant `" & n.text & "`", ann, v.ty)
     v = cv
+  if v.ty.kind == tyArray and constLiteral(v): return v        # a fresh array at every use
   if v.ty.kind notin {tyInt, tyFloat, tyBool, tyStr} or v.owned:
-    bad(d.kids[2], "a top-level constant must be a number, bool or string literal", "its value is copied into every use")
+    bad(d.kids[2], "a top-level constant must be a number, bool, string or array of those", "its value is copied into every use")
   v
 
 proc mapLiteral(c: Ctx, n: Node, hint: Ty): IExpr =
@@ -2578,7 +2591,9 @@ proc stmt(c: Ctx, n: Node) =
       if isMap(arr.ty):
         mapFor(c, n, arr)
         return
-      if arr.ty.kind != tyArray: unsupported(it, "looping over a " & arr.ty.name & " (arrays and ranges `a..b` for now)")
+      if arr.ty.kind notin {tyArray, tyStr}: unsupported(it, "looping over a " & arr.ty.name & " (arrays, strings and ranges `a..b` for now)")
+      let isStr = arr.ty.kind == tyStr
+      let elemTy = (if isStr: intTy(8, false) else: arr.ty.elem)
       let pat = n.kids[0]
       var idxName = ""
       var valName = ""
@@ -2596,7 +2611,7 @@ proc stmt(c: Ctx, n: Node) =
       emit(c, stmt(isVar, l, name = pos, ty = sz, a = intLit(sz, 0, l)))
       let arrRef = varRef(at, arr.ty, l)
       let posRef = varRef(pos, sz, l)
-      let cnd = binary(opLt, tBool, posRef, IExpr(kind: ieBuiltin, builtin: bArrLen, ty: sz, args: @[arrRef], loc: l), l)
+      let cnd = binary(opLt, tBool, posRef, IExpr(kind: ieBuiltin, builtin: (if isStr: bStrLen else: bArrLen), ty: sz, args: @[arrRef], loc: l), l)
       inc c.loops
       c.loopFrames.add c.frames.len
       let body = capture(c):
@@ -2610,11 +2625,11 @@ proc stmt(c: Ctx, n: Node) =
           declare(c, pat.kids[0], idxName, sz, false)
           emit(c, stmt(isVar, l, name = idxName, ty = sz, a = curRef))
         let valNode = (if pat.kind == nkName: pat else: pat.kids[1])
-        let elem = IExpr(kind: ieArrAt, ty: arr.ty.elem, loc: l,
-                         args: @[arrRef, castTo(intTy(64, true), curRef, l)])
-        declare(c, valNode, valName, arr.ty.elem, false)
-        emit(c, stmt(isVar, l, name = valName, ty = arr.ty.elem, a = own(c, elem)))
-        track(c, valName, arr.ty.elem)
+        let elem = (if isStr: IExpr(kind: ieBuiltin, builtin: bStrAt, ty: elemTy, loc: l, args: @[arrRef, castTo(intTy(64, true), curRef, l)])
+                    else: IExpr(kind: ieArrAt, ty: elemTy, loc: l, args: @[arrRef, castTo(intTy(64, true), curRef, l)]))
+        declare(c, valNode, valName, elemTy, false)
+        emit(c, stmt(isVar, l, name = valName, ty = elemTy, a = own(c, elem)))
+        track(c, valName, elemTy)
         for s in n.kids[2].kids: stmt(c, s)
         popScope(c)
       discard c.loopFrames.pop()

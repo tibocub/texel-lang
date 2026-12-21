@@ -1,4 +1,5 @@
-# expect-error: a top-level constant must be a number, bool or string literal
-const NAMES = ["a", "b"]
+# expect-error: a top-level constant must be a number, bool, string or array of those
+fn one(): int = 1
+const NAMES = [one(), 2]
 fn main()
   print("#{NAMES.len}")
