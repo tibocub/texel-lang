@@ -30,9 +30,9 @@ fn wide(): bool = false
 
 struct Counter
   n: int = 0
-  @posix
+  @bits64
   fn speed(self): str = "fast"
-  @!posix
+  @!bits64
   fn speed(self): str = "slow"
 
 fn main()
