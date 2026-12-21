@@ -1428,6 +1428,11 @@ class Checker
     else
       base = self.expr(n.kids[0], NULL)?
     let bt = base.ty as Ty
+    if is_map(bt)                      # m[k] is m.at(k)
+      let key = self.expr(n.kids[1], bt.targs[0])?
+      let nm = self.park_name(base, n.kids[0].lo, n.kids[0].hi)
+      let kn = self.park_name(key, n.kids[1].lo, n.kids[1].hi)
+      return self.expr_raw(method_node(nm, "at", [kn], n), NULL)
     if bt.kind == TyKind.Ptr && (bt.elem as Ty).kind != TyKind.Void
       self.need_unsafe(n, "indexing a pointer")?
       let pi = self.expr(n.kids[1], NULL)?
@@ -1816,7 +1821,7 @@ class Checker
   # `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`.
   fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
     let callee = n.kids[0]
-    if !self.funcs.has(callee.text)
+    if !self.funcs.has(callee.text) && !self.generic_fns.has(callee.text)
       return ok(NULL)
     let me = self.park_name(obj, callee.kids[0].lo, callee.kids[0].hi)
     var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, callee.text), me]
@@ -2342,11 +2347,51 @@ class Checker
 
   # ---------------------------------------------------------------- statements
 
+  # `for k, v in m` (or `for k in m`) walks the entries in insertion order; it is a loop over the key array that skips removed entries.
+  fn map_for(self, n: Node, m: IExpr): Result[bool, TexelError]
+    let pat = n.kids[0]
+    var k_name: Node? = NULL
+    var v_name: Node? = NULL
+    if pat.kind == NodeKind.Name
+      k_name = pat
+    else if pat.kind == NodeKind.Tuple && pat.kids.len == 2 && pat.kids[0].kind == NodeKind.Name && pat.kids[1].kind == NodeKind.Name
+      k_name = pat.kids[0]
+      v_name = pat.kids[1]
+    else
+      return err(unsupported(pat, "this loop pattern over a map (`k` or `k, v`)"))
+    self.push_scope()
+    let it = n.kids[1]
+    let nm = self.park_name(m, it.lo, it.hi)
+    let idx = new_node(NodeKind.Name, it.lo, it.hi, "i__map")
+    var body: array[Node] = []
+    if v_name != NULL
+      let vn = v_name as Node
+      body.push(new_node(NodeKind.Let, vn.lo, vn.hi, "", [vn, new_node(NodeKind.Empty, vn.lo, vn.lo), new_node(NodeKind.Index, vn.lo, vn.hi, "", [map_fld(nm, it, "vals"), idx])]))
+    for s in n.kids[2].kids
+      body.push(s)
+    let live = new_node(NodeKind.If, n.lo, n.hi, "", [new_node(NodeKind.Index, it.lo, it.hi, "", [map_fld(nm, it, "alive"), idx]),
+                        new_node(NodeKind.Block, n.kids[2].lo, n.kids[2].hi, "", body), new_node(NodeKind.Empty, n.hi, n.hi)])
+    # adding or removing a key while the loop walks the map would shift what the loop indexes: abort instead
+    self.tmp_n += 1
+    let ver_name = new_node(NodeKind.Name, it.lo, it.hi, "ver__map#{self.tmp_n}")
+    self.stmt(new_node(NodeKind.Let, it.lo, it.hi, "", [ver_name, new_node(NodeKind.Empty, it.lo, it.lo), map_fld(nm, it, "changes")]))?
+    let msg = new_node(NodeKind.Str, it.lo, it.hi, "a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop")
+    let check = new_node(NodeKind.If, it.lo, it.hi, "", [new_node(NodeKind.Binary, it.lo, it.hi, "!=", [map_fld(nm, it, "changes"), ver_name]),
+                         new_node(NodeKind.Block, it.lo, it.hi, "", [new_node(NodeKind.Call, it.lo, it.hi, "", [new_node(NodeKind.Name, it.lo, it.hi, "panic"), msg])]),
+                         new_node(NodeKind.Empty, it.hi, it.hi)])
+    let lp = new_node(NodeKind.For, n.lo, n.hi, "", [new_node(NodeKind.Tuple, pat.lo, pat.hi, "", [idx, k_name as Node]), map_fld(nm, it, "keys"),
+                      new_node(NodeKind.Block, n.kids[2].lo, n.kids[2].hi, "", [check, live])])
+    self.stmt(lp)?
+    self.pop_scope()
+    return ok(true)
+
   # `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
     let arr = self.expr(it, NULL)?
     let at_ty = arr.ty as Ty
+    if is_map(at_ty)
+      return self.map_for(n, arr)
     if at_ty.kind != TyKind.Array && at_ty.kind != TyKind.Str
       return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays, strings and ranges `a..b` for now)"))
     let is_str = at_ty.kind == TyKind.Str
@@ -2506,8 +2551,15 @@ class Checker
       lhs = self.field_expr(t)?
     else if t.kind == NodeKind.Index
       let b = self.expr(t.kids[0], NULL)?
-      if (b.ty as Ty).gname == "Map"
-        return err(unsupported(t, "assigning to a map element"))
+      if is_map(b.ty as Ty)             # m[k] = v is m.set(k, v); m[k] += v is m.set(k, m.at(k) + v)
+        let key = self.expr(t.kids[1], (b.ty as Ty).targs[0])?
+        let nm = self.park_name(b, t.kids[0].lo, t.kids[0].hi)
+        let kn = self.park_name(key, t.kids[1].lo, t.kids[1].hi)
+        var val = n.kids[1]
+        if n.text != "="
+          val = new_node(NodeKind.Binary, n.lo, n.hi, n.text.slice(0, n.text.length() - 1), [method_node(nm, "at", [kn], t), n.kids[1]])
+        self.stmt(method_node(nm, "set", [kn, val], n))?
+        return ok(true)
       lhs = self.index_expr(t, b)?
     else if t.kind == NodeKind.Unary
       if t.text != "*"
@@ -2860,6 +2912,16 @@ fn divergent(n: Node): bool
   if n.kind == NodeKind.If
     return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
   return false
+
+fn is_map(t: Ty): bool = t.kind == TyKind.Class && !t.nullable && t.gname == "Map"
+
+fn method_node(obj: Node, meth: str, args: array[Node], at: Node): Node
+  var kids: array[Node] = [new_node(NodeKind.Field, at.lo, at.hi, meth, [obj])]
+  for a in args
+    kids.push(a)
+  return new_node(NodeKind.Call, at.lo, at.hi, "", kids)
+
+fn map_fld(nm: Node, it: Node, f: str): Node = new_node(NodeKind.Field, it.lo, it.hi, f, [nm])
 
 fn new_checker(sm: SourceMap, file: str): Checker
   let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64))
