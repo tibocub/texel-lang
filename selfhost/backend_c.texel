@@ -1,0 +1,1039 @@
+# The C backend in texel: IR -> C11 source. A port of compiler/backend_c.nim; it imports `ir` only, so it knows nothing
+# about the parser or the AST. Output must equal the Nim backend's byte for byte (tests/backend_same.sh).
+# shortcut: `--lib` headers (emit_header) and the `--layout` static asserts are not ported; the compiler needs neither to bootstrap.
+import std/str
+import std/fmt
+import ir
+
+const C_RESERVED = ["auto", "break", "case", "char", "const", "continue", "default", "do",
+  "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
+  "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch",
+  "typedef", "union", "unsigned", "void", "volatile", "while", "bool", "true", "false",
+  "main", "exit", "printf", "puts", "putchar", "stdin", "stdout", "stderr", "errno", "NULL",
+  "EOF", "abs", "free", "malloc", "calloc", "realloc", "abort", "assert", "alignas", "alignof",
+  "atomic", "complex", "imaginary", "noreturn", "static_assert", "thread_local", "int8_t",
+  "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t"]
+
+# Output being built: indentation, the last `#line` written, and whether to write them.
+class Em
+  o: StringBuilder = StringBuilder.new()
+  ind: int = 0
+  last_line: int = 0
+  lines: bool = true
+
+# Variables keep their texel names unless C would misread them.
+fn c_name(name: str): str
+  if C_RESERVED.has(name)
+    return name + "_"
+  return name
+
+fn c_fn(name: str): str = "u_" + name
+
+var classes: array[Ty] = []                       # every class of the program, base classes before the classes derived from them
+var func_names: Map[str, bool] = Map[str, bool].new()   # texel function names, to find which classes define a method
+var iface_tys: array[Ty] = []                     # the interfaces of the program
+var is_tys: array[Ty] = []                        # class/interface types asked about with `is` or a downcast (each gets a `tx_is_*` helper)
+var move_tys: array[Ty] = []                      # enum types moved out of a variable (each gets a `tx_move_*` helper)
+var own_elems: array[Ty] = []                     # element types of `own[T]` met so far (each gets box/take/free helpers)
+var arr_tags_seen: Map[str, bool] = Map[str, bool].new()
+var arr_types: array[Ty] = []                     # array element types met so far (one set of generated functions each)
+var fn_types: array[Ty] = []                      # function-pointer types met so far; each gets a typedef `tx_fn_N`
+
+fn arg_of(e: IExpr, i: int): IExpr = e.args[i] as IExpr
+fn ty_of(e: IExpr): Ty = e.ty as Ty
+
+# C member path of field `fname` in class `cls`: each step up the inheritance chain is `tx_base.`
+fn fpath(cls: Ty, fname: str): str
+  var cur: Ty? = plain_class(cls)
+  var path = ""
+  while cur != NULL
+    let c = cur as Ty
+    for f in c.fields
+      if f.name == fname
+        return path + c_name(fname)
+    path += "tx_base."
+    cur = c.super
+  return c_name(fname)
+
+# Name of the function that runs method `m` for an object of class `k` ("" if there is none).
+fn impl_of(k: Ty, m: str): str
+  var cur: Ty? = plain_class(k)
+  while cur != NULL
+    let c = cur as Ty
+    if func_names.has(c.sname + "__" + m)
+      return c.sname + "__" + m
+    cur = c.super
+  return ""
+
+fn class_named(name: str): Ty?
+  for k in classes
+    if k.sname == name
+      return k
+  return NULL
+
+# Does some class derived from `sname` run a different function for `m` than `sname` does?
+fn needs_dispatch(sname: str, m: str): bool
+  let s0 = class_named(sname)
+  if s0 == NULL
+    return false
+  let s = s0 as Ty
+  let base = impl_of(s, m)
+  for k in classes
+    if is_subclass(k, s) && impl_of(k, m) != base
+      return true
+  return false
+
+fn note_is(t: Ty)
+  for x in is_tys
+    if x.sname == t.sname
+      return
+  is_tys.push(t)
+
+fn mangle(s: str): str
+  let b = StringBuilder.new()
+  for i in 0..s.length()
+    let ch = s[i]
+    if is_alnum(ch) || ch == '_'
+      b.add_byte(ch)
+    else if ch == '*'
+      b.add("P")
+    else
+      b.add("_")
+  return b.to_str()
+
+fn tag_of(t: Ty): str = "s_" + t.sname       # the C struct name of a texel struct or class
+
+fn arr_tag(elem: Ty): str = "s_arr_" + mangle(c_type(elem))
+
+fn c_type(t: Ty): str
+  let k = t.kind
+  if k == TyKind.Array
+    let tag = arr_tag(t.elem as Ty)
+    if !arr_tags_seen.has(tag)               # the C name decides: `T` and `T?` are one array type in C
+      arr_tags_seen.set(tag, true)
+      arr_types.push(t.elem as Ty)
+    return tag + "*"
+  if k == TyKind.Str
+    return "tx_str"
+  if k == TyKind.Struct
+    return t.cname.length() > 0 ? t.cname : "s_" + t.sname
+  if k == TyKind.Class
+    return is_iface(t) ? "tx_obj *" : "s_" + t.sname + "*"
+  if k == TyKind.Weak
+    return is_iface(t.elem as Ty) ? "tx_obj *" : "s_" + (t.elem as Ty).sname + "*"
+  if k == TyKind.Own
+    var known = false
+    for o in own_elems
+      if ty_eq(o, t.elem as Ty)
+        known = true
+    if !known
+      own_elems.push(t.elem as Ty)
+    return c_type(t.elem as Ty) + "*"
+  if k == TyKind.Closure
+    return "tx_clo*"
+  if k == TyKind.Enum
+    return is_plain_enum(t) ? "int32_t" : "s_" + t.sname
+  if k == TyKind.Ptr
+    return t.cname.length() > 0 ? t.cname : c_type(t.elem as Ty) + "*"
+  if k == TyKind.Fn
+    if t.cname.length() > 0 && !t.cname.contains("(")
+      return t.cname                         # a typedef name from C
+    var idx = -1
+    for i in 0..(fn_types.len as int)
+      if ty_eq(fn_types[i], t) && fn_types[i].cname == t.cname
+        idx = i
+    if idx < 0
+      fn_types.push(t)
+      idx = (fn_types.len as int) - 1
+    return "tx_fn_#{idx}"
+  if k == TyKind.Int
+    return t.cname.length() > 0 ? t.cname : ty_name(t)
+  return ty_name(t)
+
+# C text that counts one more reference to every reference the value `e` owns, and yields it.
+fn retain_text(t: Ty, e: str): str
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
+    return "((" + c_type(t) + ")tx_retain_(" + e + "))"
+  if k == TyKind.Weak
+    return "((" + c_type(t) + ")tx_weak_retain(" + e + "))"
+  if k == TyKind.Own
+    return "(tx_no_copy(), " + e + ")"       # never runs: the checker only lets an own value move
+  if k == TyKind.Str
+    return "tx_retain_str(" + e + ")"
+  return "tx_retain_" + tag_of(t) + "(" + e + ")"
+
+fn release_text(t: Ty, e: str): str
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
+    return "tx_release_(" + e + ")"
+  if k == TyKind.Weak
+    return "tx_weak_release(" + e + ")"
+  if k == TyKind.Own
+    return "tx_own_free_" + mangle(c_type(t.elem as Ty)) + "(" + e + ")"
+  if k == TyKind.Str
+    return "tx_release_str(" + e + ")"
+  return "tx_release_" + tag_of(t) + "(" + e + ")"
+
+fn oct3(c: int): str
+  let b = StringBuilder.new()
+  b.add_byte((48 + (c / 64) % 8) as uint8_t)
+  b.add_byte((48 + (c / 8) % 8) as uint8_t)
+  b.add_byte((48 + c % 8) as uint8_t)
+  return b.to_str()
+
+fn c_str_bytes(s: str): str
+  let b = StringBuilder.new()
+  for i in 0..s.length()
+    let ch = s[i]
+    if ch == '"'
+      b.add("\\\"")
+    else if ch == '\\'
+      b.add("\\\\")
+    else if ch == '?'
+      b.add("\\?")
+    else if ch == '\n'
+      b.add("\\n")
+    else if ch == '\t'
+      b.add("\\t")
+    else if ch == '\r'
+      b.add("\\r")
+    else if ch >= 32 && ch < 127
+      b.add_byte(ch)
+    else
+      b.add("\\" + oct3(ch as int))
+  return b.to_str()
+
+fn loc_str(l: Loc): str = "\"" + c_str_bytes(l.file + ":#{l.line}") + "\""
+
+# Suffix of the runtime helper family for an integer type: i32, u8, ...
+fn key(t: Ty): str = (t.signed ? "i" : "u") + "#{t.bits}"
+
+fn int_literal(e: IExpr): str
+  let t = ty_of(e)
+  let v = e.ival
+  let b = "#{t.bits}"
+  var r = ""
+  if t.signed
+    var lo: int64_t = -9223372036854775807ll - 1ll
+    if t.bits == 8
+      lo = -128ll
+    else if t.bits == 16
+      lo = -32768ll
+    else if t.bits == 32
+      lo = -2147483648ll
+    if v == lo
+      return "INT" + b + "_MIN"
+    r = "INT" + b + "_C(#{v})"
+  else
+    r = "UINT" + b + "_C(#{v as uint64_t})"
+  if t.size_t
+    r = "((size_t)" + r + ")"
+  return r
+
+fn float_literal(e: IExpr): str
+  var s = float_repr(e.fval)
+  if !(s.contains(".") || s.contains("e") || s.contains("n") || s.contains("N"))
+    s += ".0"
+  if ty_of(e).bits == 32
+    return "((float)" + s + ")"
+  return s
+
+# runtime helper call; size_t goes through the same-width unsigned helper
+fn via_fn(name: str, t: Ty, a: str, b: str, loc: str): str
+  let k = key(t)
+  if t.size_t
+    return "((size_t)tx_" + name + "_" + k + "((uint64_t)(" + a + "), (uint64_t)(" + b + "), " + loc + "))"
+  return "tx_" + name + "_" + k + "(" + a + ", " + b + ", " + loc + ")"
+
+fn arith(e: IExpr): str
+  let a = ex(arg_of(e, 0))
+  let b = ex(arg_of(e, 1))
+  let t = ty_of(arg_of(e, 0))
+  let ct = c_type(t)
+  let loc = loc_str(e.loc)
+  let op = e.op
+  if t.kind == TyKind.Float
+    var fs = "/"
+    if op == Op.Add
+      fs = "+"
+    else if op == Op.Sub
+      fs = "-"
+    else if op == Op.Mul
+      fs = "*"
+    return "(" + a + " " + fs + " " + b + ")"
+  # integers from here on
+  if op == Op.Add || op == Op.Sub || op == Op.Mul
+    var sym = "*"
+    var nm = "mul"
+    if op == Op.Add
+      sym = "+"
+      nm = "add"
+    else if op == Op.Sub
+      sym = "-"
+      nm = "sub"
+    if t.signed
+      return via_fn(nm, t, a, b, loc)
+    return "((" + ct + ")(" + a + " " + sym + " " + b + "))"
+  if op == Op.Div
+    return via_fn("div", t, a, b, loc)
+  if op == Op.Mod
+    return via_fn("mod", t, a, b, loc)
+  if op == Op.WAdd || op == Op.WSub || op == Op.WMul
+    var sym = "*"
+    if op == Op.WAdd
+      sym = "+"
+    else if op == Op.WSub
+      sym = "-"
+    if t.signed
+      let u = "uint#{t.bits}_t"
+      return "((" + ct + ")((" + u + ")" + a + " " + sym + " (" + u + ")" + b + "))"
+    return "((" + ct + ")(" + a + " " + sym + " " + b + "))"
+  if op == Op.SAdd
+    return via_fn("sadd", t, a, b, loc)
+  if op == Op.SSub
+    return via_fn("ssub", t, a, b, loc)
+  if op == Op.SMul
+    return via_fn("smul", t, a, b, loc)
+  if op == Op.And || op == Op.Or || op == Op.Xor
+    var sym = "^"
+    if op == Op.And
+      sym = "&"
+    else if op == Op.Or
+      sym = "|"
+    return "((" + ct + ")(" + a + " " + sym + " " + b + "))"
+  if op == Op.Shl || op == Op.Shr
+    let nm = op == Op.Shl ? "shl" : "shr"
+    let cnt = "(int64_t)(" + b + ")"
+    let k = key(t)
+    if t.size_t
+      return "((size_t)tx_" + nm + "_" + k + "((uint64_t)(" + a + "), " + cnt + ", " + loc + "))"
+    return "tx_" + nm + "_" + k + "(" + a + ", " + cnt + ", " + loc + ")"
+  return "/* bad op */"
+
+fn ex_list(args: array[IExpr?]): array[str]
+  var parts: array[str] = []
+  for a in args
+    parts.push(ex(a as IExpr))
+  return parts
+
+fn ex(e: IExpr): str
+  let k = e.kind
+  if k == ExprKind.None
+    return ""
+  if k == ExprKind.Int
+    return int_literal(e)
+  if k == ExprKind.Float
+    return float_literal(e)
+  if k == ExprKind.Bool
+    return e.ival != 0 ? "true" : "false"
+  if k == ExprKind.Str
+    return "TX_STR(\"" + c_str_bytes(e.sval) + "\")"
+  if k == ExprKind.Var
+    return c_name(e.sval)
+  if k == ExprKind.Unary
+    let a = ex(arg_of(e, 0))
+    if e.uop == UnOp.Not
+      return "(!" + a + ")"
+    if e.uop == UnOp.BitNot
+      return "((" + c_type(ty_of(e)) + ")~" + a + ")"
+    if ty_of(e).kind == TyKind.Float
+      return "(-" + a + ")"
+    if ty_of(e).signed
+      return "tx_neg_" + key(ty_of(e)) + "(" + a + ", " + loc_str(e.loc) + ")"
+    return "((" + c_type(ty_of(e)) + ")(0u - " + a + "))"
+  if k == ExprKind.Binary
+    let op = e.op
+    if op == Op.Eq || op == Op.Ne || op == Op.Lt || op == Op.Le || op == Op.Gt || op == Op.Ge
+      var sym = ">="
+      if op == Op.Eq
+        sym = "=="
+      else if op == Op.Ne
+        sym = "!="
+      else if op == Op.Lt
+        sym = "<"
+      else if op == Op.Le
+        sym = "<="
+      else if op == Op.Gt
+        sym = ">"
+      return "(" + ex(arg_of(e, 0)) + " " + sym + " " + ex(arg_of(e, 1)) + ")"
+    if op == Op.LAnd
+      return "(" + ex(arg_of(e, 0)) + " && " + ex(arg_of(e, 1)) + ")"
+    if op == Op.LOr
+      return "(" + ex(arg_of(e, 0)) + " || " + ex(arg_of(e, 1)) + ")"
+    return arith(e)
+  if k == ExprKind.Cast
+    let a = arg_of(e, 0)
+    if ty_of(a).kind == TyKind.Float && ty_of(e).kind == TyKind.Int
+      let inner = ty_of(a).bits == 32 ? "(double)" + ex(a) : ex(a)
+      let call = "tx_f2i_" + key(ty_of(e)) + "(" + inner + ", " + loc_str(e.loc) + ")"
+      return ty_of(e).size_t ? "((size_t)" + call + ")" : call
+    return "((" + c_type(ty_of(e)) + ")" + ex(a) + ")"
+  if k == ExprKind.Call
+    var parts = ex_list(e.args)
+    if e.vcls.length() > 0
+      for i in iface_tys
+        if i.sname == e.vcls
+          return "tx_vc_" + e.vcls + "__" + e.vname + "(" + parts.join(", ") + ")"
+      if needs_dispatch(e.vcls, e.vname)
+        return "tx_vc_" + e.vcls + "__" + e.vname + "(" + parts.join(", ") + ")"
+      # not overridden below: call the one version, with the object seen as the class that defines it
+      parts[0] = "((s_" + e.sval.slice(0, e.sval.length() - e.vname.length() - 2) + " *)" + parts[0] + ")"
+    return c_fn(e.sval) + "(" + parts.join(", ") + ")"
+  if k == ExprKind.Builtin
+    return ex_builtin(e)
+  if k == ExprKind.Select
+    return "(" + ex(arg_of(e, 0)) + " ? " + ex(arg_of(e, 1)) + " : " + ex(arg_of(e, 2)) + ")"
+  if k == ExprKind.Box
+    return "tx_box_" + mangle(c_type((ty_of(e)).elem as Ty)) + "(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
+  if k == ExprKind.Take
+    if ty_of(e).kind == TyKind.Own
+      return "tx_take_" + mangle(c_type(ty_of(e).elem as Ty)) + "(&" + ex(arg_of(e, 0)) + ")"
+    var known = false
+    for t in move_tys
+      if ty_eq(t, ty_of(e))
+        known = true
+    if !known
+      move_tys.push(ty_of(e))
+    return "tx_move_" + tag_of(ty_of(e)) + "(&" + ex(arg_of(e, 0)) + ")"
+  if k == ExprKind.Field
+    if ty_of(arg_of(e, 0)).kind == TyKind.Class
+      return ex(arg_of(e, 0)) + "->" + fpath(ty_of(arg_of(e, 0)), e.sval)
+    return ex(arg_of(e, 0)) + "." + c_name(e.sval)
+  if k == ExprKind.IsA
+    note_is(e.ty_arg as Ty)
+    return "tx_is_" + (e.ty_arg as Ty).sname + "(" + ex(arg_of(e, 0)) + ")"
+  if k == ExprKind.Downcast
+    note_is(e.ty_arg as Ty)
+    return "((" + c_type(ty_of(e)) + ")tx_as_" + (e.ty_arg as Ty).sname + "(" + ex(arg_of(e, 0)) + ", " + (ty_of(e).nullable ? "1" : "0") + ", " + loc_str(e.loc) + "))"
+  if k == ExprKind.Retain
+    return retain_text(ty_of(arg_of(e, 0)), ex(arg_of(e, 0)))
+  if k == ExprKind.VariantNew
+    let v = ty_of(e).variants[e.ival as int]
+    let tagc = "s_" + ty_of(e).sname + "_" + c_name(v.name)
+    if is_plain_enum(ty_of(e))
+      return tagc
+    if v.fields.len == 0
+      return "((" + c_type(ty_of(e)) + "){ .tag = " + tagc + " })"
+    let parts = ex_list(e.args)
+    return "((" + c_type(ty_of(e)) + "){ .tag = " + tagc + ", .u.v_" + c_name(v.name) + " = { " + parts.join(", ") + " } })"
+  if k == ExprKind.TagOf
+    if is_plain_enum(ty_of(arg_of(e, 0)))
+      return "(" + ex(arg_of(e, 0)) + ")"
+    return "(" + ex(arg_of(e, 0)) + ").tag"
+  if k == ExprKind.VarField
+    return "(" + ex(arg_of(e, 0)) + ").u.v_" + c_name(ty_of(arg_of(e, 0)).variants[e.ival as int].name) + "." + c_name(e.sval)
+  if k == ExprKind.Closure
+    var parts = ex_list(e.args)
+    parts.push(loc_str(e.loc))
+    return "tx_mk_env_#{e.ival}(" + parts.join(", ") + ")"
+  if k == ExprKind.CallClosure
+    var ps: array[str] = ["tx_clo*"]
+    var cargs: array[str] = [ex(arg_of(e, 0))]
+    for i in 1..(e.args.len as int)
+      ps.push(c_type(ty_of(arg_of(e, i))))
+      cargs.push(ex(arg_of(e, i)))
+    return "((" + c_type(ty_of(e)) + " (*)(" + ps.join(", ") + "))(" + ex(arg_of(e, 0)) + ")->fn)(" + cargs.join(", ") + ")"
+  if k == ExprKind.EnvField
+    return "((tx_env_#{e.ival} *)tx_env)->c" + e.sval
+  if k == ExprKind.ArrAt
+    return "(*tx_arr_at_" + mangle(c_type(ty_of(e))) + "(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + "))"
+  if k == ExprKind.ArrayLit
+    let m = mangle(c_type(ty_of(e).elem as Ty))
+    if e.args.len == 0
+      return "tx_arr_new_" + m + "(0, " + loc_str(e.loc) + ")"
+    let parts = ex_list(e.args)
+    return "tx_arr_lit_" + m + "(#{e.args.len}, (" + c_type(ty_of(e).elem as Ty) + "[]){ " + parts.join(", ") + " }, " + loc_str(e.loc) + ")"
+  if k == ExprKind.Interp
+    var parts: array[str] = ["tx_sink_push()"]
+    for a in e.args
+      parts.push(ex(a as IExpr))
+    parts.push("tx_sink_pop(" + loc_str(e.loc) + ")")
+    return "(" + parts.join(", ") + ")"
+  if k == ExprKind.NullCheck
+    return "((" + c_type(ty_of(e)) + ")tx_nn(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + "))"
+  if k == ExprKind.New
+    var parts = ex_list(e.args)
+    parts.push(loc_str(e.loc))
+    return "tx_new_" + tag_of(ty_of(e)) + "(" + parts.join(", ") + ")"
+  if k == ExprKind.StructLit
+    var parts: array[str] = []
+    for i in 0..(e.args.len as int)
+      if e.args[i] != NULL
+        parts.push("." + c_name(ty_of(e).fields[i].name) + " = " + ex(e.args[i] as IExpr))
+    return "((" + c_type(ty_of(e)) + "){ " + parts.join(", ") + " })"
+  if k == ExprKind.Addr
+    return "(&" + ex(arg_of(e, 0)) + ")"
+  if k == ExprKind.Deref
+    return "(*" + ex(arg_of(e, 0)) + ")"
+  if k == ExprKind.Index
+    return ex(arg_of(e, 0)) + "[" + ex(arg_of(e, 1)) + "]"
+  if k == ExprKind.Null
+    return "((" + c_type(ty_of(e)) + ")NULL)"
+  if k == ExprKind.Sizeof
+    return "((size_t)sizeof(" + c_type(e.ty_arg as Ty) + "))"
+  if k == ExprKind.CCall
+    let parts = ex_list(e.args)
+    return e.sval + "(" + parts.join(", ") + ")"
+  if k == ExprKind.CallPtr
+    var parts: array[str] = []
+    for i in 1..(e.args.len as int)
+      parts.push(ex(arg_of(e, i)))
+    return "(" + ex(arg_of(e, 0)) + ")(" + parts.join(", ") + ")"
+  if k == ExprKind.FnRef
+    return c_fn(e.sval)
+  if k == ExprKind.CStr
+    return "((char*)\"" + c_str_bytes(e.sval) + "\")"
+  if k == ExprKind.CVar
+    return e.sval
+  return ""
+
+fn ex_builtin(e: IExpr): str
+  let b = e.builtin
+  if b == Builtin.WriteStr
+    return "tx_write_str(" + ex(arg_of(e, 0)) + ")"
+  if b == Builtin.WriteInt
+    return "tx_write_i64(" + ex(arg_of(e, 0)) + ")"
+  if b == Builtin.WriteUint
+    return "tx_write_u64(" + ex(arg_of(e, 0)) + ")"
+  if b == Builtin.WriteFloat
+    return "tx_write_f64(" + ex(arg_of(e, 0)) + ", #{e.ival})"
+  if b == Builtin.WriteBool
+    return "tx_write_bool(" + ex(arg_of(e, 0)) + ")"
+  if b == Builtin.Newline
+    return "tx_newline()"
+  if b == Builtin.StrEq
+    return "tx_str_eq(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ")"
+  if b == Builtin.StrCmp
+    return "tx_str_cmp(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ")"
+  if b == Builtin.StrSlice
+    return "tx_str_slice(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + ex(arg_of(e, 2)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.StrFrom
+    return "tx_str_new((const char *)(" + ex(arg_of(e, 0)) + "), " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.StrLen
+    return "(" + ex(arg_of(e, 0)) + ").n"
+  if b == Builtin.StrAt
+    return "tx_str_at(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.ArrLen
+    return "(" + ex(arg_of(e, 0)) + ")->len"
+  if b == Builtin.ArrPtr
+    return "(" + ex(arg_of(e, 0)) + ")->data"
+  if b == Builtin.StrCStr
+    return "((char *)(" + ex(arg_of(e, 0)) + ").p)"
+  if b == Builtin.ArgCount
+    return "((int32_t)tx_argc)"
+  if b == Builtin.Arg
+    return "tx_arg(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.Hash
+    if ty_of(arg_of(e, 0)).kind == TyKind.Str
+      return "tx_hash_str(" + ex(arg_of(e, 0)) + ")"
+    return "tx_hash_u64((uint64_t)(" + ex(arg_of(e, 0)) + "))"
+  if b == Builtin.Panic
+    if e.args.len > 0
+      return "tx_panic_str(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
+    return "tx_panic(\"" + c_str_bytes(e.sval) + "\", " + loc_str(e.loc) + ")"
+  if b == Builtin.WeakNew
+    return "((" + c_type(ty_of(e)) + ")tx_weak_retain(" + ex(arg_of(e, 0)) + "))"
+  if b == Builtin.WeakGet
+    return "((" + c_type(ty_of(e)) + ")tx_weak_get(" + ex(arg_of(e, 0)) + "))"
+  if b == Builtin.ArrPush
+    return "tx_arr_push_" + mangle(c_type(ty_of(arg_of(e, 0)).elem as Ty)) + "(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.ArrPop
+    return "tx_arr_pop_" + mangle(c_type(ty_of(arg_of(e, 0)).elem as Ty)) + "(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.StrCat
+    return "tx_str_cat(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.Alloc
+    return "((" + c_type(e.ty_arg as Ty) + "*)tx_alloc(" + ex(arg_of(e, 0)) + ", sizeof(" + c_type(e.ty_arg as Ty) + "), " + loc_str(e.loc) + "))"
+  return "free(" + ex(arg_of(e, 0)) + ")"
+
+# ---------------------------------------------------------------- statements
+
+# `if ((a == b))` makes clang warn; drop one pair of parentheses that wraps the whole text.
+fn cond_text(e: IExpr): str
+  let s = ex(e)
+  let n = s.length()
+  if n < 2 || s[0] != '(' || s[n - 1] != ')'
+    return s
+  var depth = 0
+  var in_str = false
+  var i = 0
+  while i < n
+    let ch = s[i]
+    if in_str
+      if ch == '\\'
+        i += 1
+      else if ch == '"'
+        in_str = false
+    else if ch == '"'
+      in_str = true
+    else if ch == '('
+      depth += 1
+    else if ch == ')'
+      depth -= 1
+      if depth == 0 && i < n - 1
+        return s
+    i += 1
+  return s.slice(1, n - 1)
+
+fn put(em: Em, s: str)
+  em.o.add("  ".repeat(em.ind) + s + "\n")
+
+fn line_directive(em: Em, l: Loc)
+  if em.lines && l.line != em.last_line && l.line > 0
+    em.o.add("#line #{l.line} \"" + c_str_bytes(l.file) + "\"\n")
+    em.last_line = l.line
+
+fn stmts(em: Em, body: array[IStmt])
+  for s in body
+    stmt1(em, s)
+
+fn stmt1(em: Em, s: IStmt)
+  line_directive(em, s.loc)
+  let k = s.kind
+  if k == StmtKind.Var
+    let st = s.ty as Ty
+    if s.a == NULL
+      if ((st.kind == TyKind.Struct || st.kind == TyKind.Enum) && needs_rc(st)) || st.kind == TyKind.Str
+        put(em, c_type(st) + " " + c_name(s.name) + "; memset(&" + c_name(s.name) + ", 0, sizeof " + c_name(s.name) + ");")
+      else if st.kind == TyKind.Class || st.kind == TyKind.Array || st.kind == TyKind.Closure || st.kind == TyKind.Weak || st.kind == TyKind.Own
+        put(em, c_type(st) + " " + c_name(s.name) + " = NULL;")
+      else
+        put(em, c_type(st) + " " + c_name(s.name) + ";")
+    else
+      put(em, c_type(st) + " " + c_name(s.name) + " = " + ex(s.a as IExpr) + ";")
+    return
+  if k == StmtKind.Assign
+    put(em, ex(s.a as IExpr) + " = " + ex(s.b as IExpr) + ";")
+    return
+  if k == StmtKind.Release
+    put(em, release_text(ty_of(s.a as IExpr), ex(s.a as IExpr)) + ";")
+    return
+  if k == StmtKind.If
+    put(em, "if (" + cond_text(s.a as IExpr) + ") {")
+    em.ind += 1
+    stmts(em, s.body)
+    em.ind -= 1
+    var els = s.els
+    while els.len == 1 && els[0].kind == StmtKind.If
+      let nxt = els[0]
+      put(em, "} else if (" + cond_text(nxt.a as IExpr) + ") {")
+      em.ind += 1
+      stmts(em, nxt.body)
+      em.ind -= 1
+      els = nxt.els
+    if els.len > 0
+      put(em, "} else {")
+      em.ind += 1
+      stmts(em, els)
+      em.ind -= 1
+    put(em, "}")
+    return
+  if k == StmtKind.While
+    put(em, "while (" + cond_text(s.a as IExpr) + ") {")
+    em.ind += 1
+    stmts(em, s.body)
+    em.ind -= 1
+    put(em, "}")
+    return
+  if k == StmtKind.ForRange
+    let t = c_type(s.ty as Ty)
+    let v = c_name(s.name)
+    put(em, "{")
+    em.ind += 1
+    put(em, "const " + t + " tx_lo = " + ex(s.a as IExpr) + ";")
+    put(em, "const " + t + " tx_hi = " + ex(s.b as IExpr) + ";")
+    if s.inclusive
+      # `a..=b` must also work when b is the largest value of the type
+      put(em, "bool tx_done = tx_lo > tx_hi;")
+      put(em, "for (" + t + " " + v + " = tx_lo; !tx_done; tx_done = (" + v + " == tx_hi), " + v + " = (" + t + ")(" + v + " + (" + t + ")!tx_done)) {")
+    else
+      put(em, "for (" + t + " " + v + " = tx_lo; " + v + " < tx_hi; " + v + "++) {")
+    em.ind += 1
+    stmts(em, s.body)
+    em.ind -= 1
+    put(em, "}")
+    em.ind -= 1
+    put(em, "}")
+    return
+  if k == StmtKind.Break
+    put(em, "break;")
+    return
+  if k == StmtKind.Continue
+    put(em, "continue;")
+    return
+  if k == StmtKind.Return
+    if s.a == NULL
+      put(em, "return;")
+    else
+      put(em, "return " + ex(s.a as IExpr) + ";")
+    return
+  if k == StmtKind.Expr
+    put(em, ex(s.a as IExpr) + ";")
+    return
+  # a plain block
+  put(em, "{")
+  em.ind += 1
+  stmts(em, s.body)
+  em.ind -= 1
+  put(em, "}")
+
+fn fn_sig(f: IFunc): str
+  var ps: array[str] = []
+  for p in f.params
+    ps.push(c_type(p.ty) + " " + c_name(p.name))
+  return (f.cname.length() > 0 ? "TX_EXPORT " : "") + c_type(f.ret) + " " + (f.cname.length() > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
+
+# the call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it
+fn vc_call_of(impl: str, m: str, rest: array[str]): str
+  let owner = impl.slice(0, impl.length() - m.length() - 2)
+  var all: array[str] = ["(s_" + owner + " *)self"]
+  for r in rest
+    all.push(r)
+  return c_fn(impl) + "(" + all.join(", ") + ")"
+
+fn find_func(prog: IProgram, name: str): IFunc?
+  var found: IFunc? = NULL
+  for g in prog.funcs
+    if g.name == name
+      found = g
+  return found
+
+# C11 source text for the whole program.
+fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false): str
+  fn_types = []
+  arr_types = []
+  arr_tags_seen = Map[str, bool].new()
+  classes = []
+  iface_tys = prog.ifaces
+  is_tys = []
+  own_elems = []
+  move_tys = []
+  func_names = Map[str, bool].new()
+  for st in prog.structs
+    if st.kind == TyKind.Class
+      classes.push(st)
+  for f in prog.funcs
+    func_names.set(f.name, true)
+  let em = Em.new(lines: line_directives)
+  # sections are built first because printing types discovers the function-pointer typedefs
+  let protos = StringBuilder.new()
+  for f in prog.funcs
+    if !f.abstract
+      protos.add(fn_sig(f) + ";\n")
+  # virtual calls: for each class and method that a derived class overrides, one function that picks
+  # the version by the object's drop function (which is unique to its class). Closed world: every class is known.
+  let vc_protos = StringBuilder.new()
+  let vc_bodies = StringBuilder.new()
+  for s in classes
+    let seen = Map[str, bool].new()
+    var anc: Ty? = s
+    while anc != NULL
+      let a = anc as Ty
+      let pre = a.sname + "__"
+      for f in prog.funcs
+        if !f.name.starts_with(pre)
+          continue
+        let m = f.name.tail(pre.length())
+        if seen.has(m) || !needs_dispatch(s.sname, m)
+          continue
+        seen.set(m, true)
+        let base = impl_of(s, m)
+        let info = find_func(prog, base) as IFunc
+        var ps: array[str] = [tag_of(s) + " *self"]
+        var rest: array[str] = []
+        for i in 1..(info.params.len as int)
+          ps.push(c_type(info.params[i].ty) + " a#{i}")
+          rest.push("a#{i}")
+        let head = "TX_UNUSED static inline " + c_type(info.ret) + " tx_vc_" + s.sname + "__" + m + "(" + ps.join(", ") + ")"
+        vc_protos.add(head + ";\n")
+        let is_void = info.ret.kind == TyKind.Void
+        vc_bodies.add(head + " {\n")
+        for k in classes
+          if !is_subclass(k, s) || impl_of(k, m) == base
+            continue
+          let c = vc_call_of(impl_of(k, m), m, rest)
+          vc_bodies.add("  if (((tx_obj *)self)->drop == tx_drop_" + tag_of(k) + ") " + (is_void ? "{ " + c + "; return; }\n" : "return " + c + ";\n"))
+        let last = vc_call_of(base, m, rest)
+        vc_bodies.add(is_void ? "  " + last + ";\n}\n\n" : "  return " + last + ";\n}\n\n")
+      anc = a.super
+  let struct_defs = StringBuilder.new()
+  for st in prog.structs
+    if st.kind == TyKind.Enum
+      var names: array[str] = []
+      for v in st.variants
+        names.push(tag_of(st) + "_" + c_name(v.name))
+      struct_defs.add("enum { " + names.join(", ") + " };\n")
+      if is_plain_enum(st)
+        continue
+      struct_defs.add("struct " + tag_of(st) + " {\n  int32_t tag;\n  union {\n")
+      for v in st.variants
+        if v.fields.len == 0
+          continue
+        struct_defs.add("    struct {")
+        for f in v.fields
+          struct_defs.add(" " + c_type(f.ty) + " " + c_name(f.name) + ";")
+        struct_defs.add(" } v_" + c_name(v.name) + ";\n")
+      struct_defs.add("  } u;\n};\n")
+      continue
+    struct_defs.add("struct " + tag_of(st) + " {\n")
+    if st.kind == TyKind.Class
+      if st.super == NULL
+        struct_defs.add("  tx_obj tx_hdr;\n")
+      else
+        struct_defs.add("  " + tag_of(st.super as Ty) + " tx_base;\n")
+    for f in st.fields
+      struct_defs.add("  " + c_type(f.ty) + " " + c_name(f.name) + ";\n")
+    struct_defs.add("};\n")
+  # retain/release helpers for structs that hold counted references, then the class machinery
+  let rc_defs = StringBuilder.new()
+  for st in prog.structs
+    if st.kind == TyKind.Enum && needs_rc(st)
+      let t = c_type(st)
+      let tg = tag_of(st)
+      rc_defs.add("TX_UNUSED static inline " + t + " tx_retain_" + tg + "(" + t + " v) {\n  switch (v.tag) {\n")
+      for v in st.variants
+        var any = false
+        for f in v.fields
+          if needs_rc(f.ty)
+            if !any
+              rc_defs.add("  case " + tg + "_" + c_name(v.name) + ":\n")
+            any = true
+            rc_defs.add("    (void)" + retain_text(f.ty, "v.u.v_" + c_name(v.name) + "." + c_name(f.name)) + ";\n")
+        if any
+          rc_defs.add("    break;\n")
+      rc_defs.add("  default: break;\n  }\n  return v;\n}\n")
+      rc_defs.add("TX_UNUSED static inline void tx_release_" + tg + "(" + t + " v) {\n  switch (v.tag) {\n")
+      for v in st.variants
+        var any = false
+        for f in v.fields
+          if needs_rc(f.ty)
+            if !any
+              rc_defs.add("  case " + tg + "_" + c_name(v.name) + ":\n")
+            any = true
+            rc_defs.add("    " + release_text(f.ty, "v.u.v_" + c_name(v.name) + "." + c_name(f.name)) + ";\n")
+        if any
+          rc_defs.add("    break;\n")
+      rc_defs.add("  default: break;\n  }\n}\n")
+    if st.kind == TyKind.Struct && needs_rc(st)
+      let t = c_type(st)
+      rc_defs.add("TX_UNUSED static inline " + t + " tx_retain_" + tag_of(st) + "(" + t + " v) {\n")
+      for f in st.fields
+        if needs_rc(f.ty)
+          rc_defs.add("  (void)" + retain_text(f.ty, "v." + c_name(f.name)) + ";\n")
+      rc_defs.add("  return v;\n}\nTX_UNUSED static inline void tx_release_" + tag_of(st) + "(" + t + " v) {\n")
+      for f in st.fields
+        if needs_rc(f.ty)
+          rc_defs.add("  " + release_text(f.ty, "v." + c_name(f.name)) + ";\n")
+      rc_defs.add("}\n")
+  for st in prog.structs
+    if st.kind == TyKind.Class
+      let tag = tag_of(st)
+      var ps: array[str] = []
+      for f in field_list(st)
+        ps.push(c_type(f.ty) + " " + c_name(f.name))
+      ps.push("const char *tx_loc")               # not `loc` or `o`: a field may have that name
+      rc_defs.add("TX_UNUSED static inline void tx_drop_" + tag + "(void *p);\n")
+      if func_names.has(st.sname + "__drop")
+        rc_defs.add("void " + c_fn(st.sname + "__drop") + "(" + tag + " *self);\n")
+      rc_defs.add("TX_UNUSED static inline " + tag + " *tx_new_" + tag + "(" + ps.join(", ") + ") {\n")
+      rc_defs.add("  " + tag + " *tx_o = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_" + tag + ", tx_loc);\n")
+      for f in field_list(st)
+        rc_defs.add("  tx_o->" + fpath(st, f.name) + " = " + c_name(f.name) + ";\n")
+      rc_defs.add("  return tx_o;\n}\nTX_UNUSED static inline void tx_drop_" + tag + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+      # user `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run
+      var hooks = ""
+      var anc2: Ty? = st
+      while anc2 != NULL
+        let a2 = anc2 as Ty
+        if func_names.has(a2.sname + "__drop")
+          hooks += "  " + c_fn(a2.sname + "__drop") + "((s_" + a2.sname + " *)o);\n"
+        anc2 = a2.super
+      if hooks.length() > 0
+        rc_defs.add("  ((tx_obj *)o)->rc = 1;\n" + hooks + "  if (((tx_obj *)o)->rc != 1) tx_panic(\"an object was kept alive by its drop method\", \"drop\");\n  ((tx_obj *)o)->rc = 0;\n")
+      for f in field_list(st)
+        if needs_rc(f.ty)
+          rc_defs.add("  " + release_text(f.ty, "o->" + fpath(st, f.name)) + ";\n")
+      rc_defs.add("}\n")
+  let env_defs = StringBuilder.new()
+  for i in 0..(prog.closures.len as int)
+    let cl = prog.closures[i]
+    let id = "#{i + 1}"
+    let tag = "tx_env_" + id
+    env_defs.add("typedef struct " + tag + " { tx_clo base;")
+    for k in 0..(cl.captures.len as int)
+      env_defs.add(" " + c_type(cl.captures[k].ty) + " c#{k};")
+    env_defs.add(" } " + tag + ";\n")
+    env_defs.add("TX_UNUSED static void tx_drop_env_" + id + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+    for k in 0..(cl.captures.len as int)
+      if needs_rc(cl.captures[k].ty)
+        env_defs.add("  " + release_text(cl.captures[k].ty, "o->c#{k}") + ";\n")
+    env_defs.add("}\n")
+    var ps: array[str] = []
+    for k in 0..(cl.captures.len as int)
+      ps.push(c_type(cl.captures[k].ty) + " c#{k}")
+    ps.push("const char *loc")
+    env_defs.add("TX_UNUSED static tx_clo *tx_mk_env_" + id + "(" + ps.join(", ") + ") {\n")
+    env_defs.add("  " + tag + " *o = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_env_" + id + ", loc);\n")
+    env_defs.add("  o->base.fn = (void (*)(void))" + c_fn(cl.lambda) + ";\n")
+    for k in 0..(cl.captures.len as int)
+      env_defs.add("  o->c#{k} = c#{k};\n")
+    env_defs.add("  return &o->base;\n}\n")
+  let bodies = StringBuilder.new()
+  for f in prog.funcs
+    if f.abstract
+      continue
+    em.last_line = 0
+    em.o = StringBuilder.new()
+    em.ind = 1
+    stmts(em, f.body)
+    bodies.add(fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n")
+  let fn_defs = StringBuilder.new()
+  var kk = 0
+  while kk < (fn_types.len as int)           # a typedef's own parameter types may add more
+    let ft = fn_types[kk]
+    var ps: array[str] = []
+    for p in ft.params
+      ps.push(c_type(p))
+    if ft.variadic
+      ps.push("...")
+    if ps.len == 0
+      ps.push("void")
+    if ft.cname.contains("(*)")                  # keep C's own spelling so `const` parameters match
+      fn_defs.add("typedef " + ft.cname.replace("(*)", "(*tx_fn_#{kk})") + ";\n")
+    else
+      fn_defs.add("typedef " + c_type(ft.ret as Ty) + " (*tx_fn_#{kk})(" + ps.join(", ") + ");\n")
+    kk += 1
+  let arr_defs = StringBuilder.new()
+  var ak = 0
+  while ak < (arr_types.len as int)          # an element type may itself be an array
+    let el = arr_types[ak]
+    ak += 1
+    let E = c_type(el)
+    let tag = arr_tag(el)
+    let m = mangle(E)
+    arr_defs.add("struct " + tag + " { tx_obj tx_hdr; size_t len, cap; " + E + " *data; };\n")
+    arr_defs.add("TX_UNUSED static inline void tx_drop_arr_" + m + "(void *p) {\n  " + tag + " *a = (" + tag + " *)p;\n")
+    if needs_rc(el)
+      arr_defs.add("  for (size_t i = 0; i < a->len; i++) " + release_text(el, "a->data[i]") + ";\n")
+    arr_defs.add("  free(a->data);\n}\n")
+    arr_defs.add("TX_UNUSED static inline " + tag + " *tx_arr_new_" + m + "(size_t cap, const char *loc) {\n")
+    arr_defs.add("  " + tag + " *a = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_arr_" + m + ", loc);\n")
+    arr_defs.add("  if (cap) { if (cap > SIZE_MAX / sizeof(" + E + ")) tx_panic(\"array too large\", loc);\n")
+    arr_defs.add("    a->data = (" + E + " *)malloc(cap * sizeof(" + E + ")); if (!a->data) tx_panic(\"out of memory\", loc); a->cap = cap; }\n")
+    arr_defs.add("  return a;\n}\n")
+    arr_defs.add("TX_UNUSED static inline " + tag + " *tx_arr_lit_" + m + "(size_t n, " + E + " *src, const char *loc) {\n")
+    arr_defs.add("  " + tag + " *a = tx_arr_new_" + m + "(n, loc);\n  memcpy(a->data, src, n * sizeof(" + E + "));\n  a->len = n;\n  return a;\n}\n")
+    arr_defs.add("TX_UNUSED static inline void tx_arr_push_" + m + "(" + tag + " *a, " + E + " v, const char *loc) {\n")
+    arr_defs.add("  if (a->len == a->cap) {\n    size_t nc = tx_arr_grow(a->cap, sizeof(" + E + "), loc);\n")
+    arr_defs.add("    " + E + " *nd = (" + E + " *)realloc(a->data, nc * sizeof(" + E + "));\n")
+    arr_defs.add("    if (!nd) tx_panic(\"out of memory\", loc);\n    a->data = nd; a->cap = nc;\n  }\n  a->data[a->len++] = v;\n}\n")
+    arr_defs.add("TX_UNUSED static inline " + E + " tx_arr_pop_" + m + "(" + tag + " *a, const char *loc) {\n")
+    arr_defs.add("  if (!a->len) tx_panic(\"pop from an empty array\", loc);\n  return a->data[--a->len];\n}\n")
+    arr_defs.add("TX_UNUSED static inline " + E + " *tx_arr_at_" + m + "(" + tag + " *a, int64_t i, const char *loc) {\n")
+    arr_defs.add("  tx_arr_check(i, a->len, loc);\n  return &a->data[i];\n}\n")
+  let result = StringBuilder.new()
+  result.add("/* generated by texel from " + prog.file + " - do not edit */\n")
+  for inc in prog.includes
+    result.add("#include " + (inc.quoted ? "\"" + inc.name + "\"" : "<" + inc.name + ">") + "\n")
+  result.add("#include \"rt.h\"\n\n")
+  for st in prog.structs
+    if st.kind == TyKind.Enum && is_plain_enum(st)
+      continue
+    result.add("typedef struct " + tag_of(st) + " " + tag_of(st) + ";\n")
+  for el in arr_types
+    result.add("typedef struct " + arr_tag(el) + " " + arr_tag(el) + ";\n")
+  if prog.structs.len > 0 || arr_types.len > 0
+    result.add("\n")
+  if fn_defs.length() > 0
+    result.add(fn_defs.to_str() + "\n")
+  # `own[T]`: one block per value, freed by its single owner; helpers per element type
+  let own_protos = StringBuilder.new()
+  let own_defs = StringBuilder.new()
+  var oi = 0
+  while oi < (own_elems.len as int)          # freeing an element may involve another own type
+    let el = own_elems[oi]
+    oi += 1
+    let T = c_type(el)
+    let m = mangle(T)
+    own_protos.add("TX_UNUSED static inline " + T + " *tx_box_" + m + "(" + T + " v, const char *loc);\n")
+    own_protos.add("TX_UNUSED static inline " + T + " *tx_take_" + m + "(" + T + " **slot);\n")
+    own_protos.add("TX_UNUSED static inline void tx_own_free_" + m + "(" + T + " *p);\n")
+    own_defs.add("TX_UNUSED static inline " + T + " *tx_box_" + m + "(" + T + " v, const char *loc) {\n")
+    own_defs.add("  " + T + " *p = (" + T + " *)malloc(sizeof(" + T + "));\n  if (!p) tx_panic(\"out of memory\", loc);\n  *p = v;\n  return p;\n}\n")
+    own_defs.add("TX_UNUSED static inline " + T + " *tx_take_" + m + "(" + T + " **slot) {\n  " + T + " *p = *slot;\n  *slot = NULL;\n  return p;\n}\n")
+    own_defs.add("TX_UNUSED static inline void tx_own_free_" + m + "(" + T + " *p) {\n  if (!p) return;\n")
+    if needs_rc(el)
+      own_defs.add("  " + release_text(el, "(*p)") + ";\n")
+    own_defs.add("  free(p);\n}\n")
+  # interface calls: one function per interface method that picks the class's version by its drop function
+  for f in prog.funcs
+    if !f.abstract
+      continue
+    let sep = f.name.find("__")
+    let iname = f.name.slice(0, sep)
+    let m = f.name.tail(sep + 2)
+    var ifc: Ty? = NULL
+    for i in iface_tys
+      if i.sname == iname
+        ifc = i
+    var ps: array[str] = ["tx_obj *self"]
+    var rest: array[str] = []
+    for i in 1..(f.params.len as int)
+      ps.push(c_type(f.params[i].ty) + " a#{i}")
+      rest.push("a#{i}")
+    let head = "TX_UNUSED static inline " + c_type(f.ret) + " tx_vc_" + f.name + "(" + ps.join(", ") + ")"
+    vc_protos.add(head + ";\n")
+    vc_bodies.add(head + " {\n")
+    for k in classes
+      if !is_subclass(k, ifc as Ty)
+        continue
+      let call = vc_call_of(impl_of(k, m), m, rest)
+      vc_bodies.add("  if (self->drop == tx_drop_" + tag_of(k) + ") " + (f.ret.kind == TyKind.Void ? "{ " + call + "; return; }\n" : "return " + call + ";\n"))
+    vc_bodies.add("  tx_panic(\"a " + iname + " call on an object that does not implement it\", \"interface\");\n}\n\n")
+  let is_protos = StringBuilder.new()
+  let is_defs = StringBuilder.new()
+  for t in is_tys
+    let tag = "tx_is_" + t.sname
+    var tests: array[str] = []
+    for k in classes
+      if is_subclass(k, t)
+        tests.push("o->drop == tx_drop_" + tag_of(k))
+    is_protos.add("TX_UNUSED static inline int " + tag + "(void *p);\n")
+    is_defs.add("TX_UNUSED static inline int " + tag + "(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  return o != NULL" + (tests.len > 0 ? " && (" + tests.join(" || ") + ")" : " && 0") + ";\n}\n")
+    is_defs.add("TX_UNUSED static inline void *tx_as_" + t.sname + "(void *p, int nullable, const char *loc) {\n  if (" + tag + "(p)) return p;\n  if (nullable) return NULL;\n  tx_panic(p == NULL ? \"null reference\" : \"this object is not a " + t.sname + "\", loc);\n}\n")
+  for t in move_tys
+    let T = c_type(t)
+    own_protos.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot);\n")
+    own_defs.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot) {\n  " + T + " v = *slot;\n  memset(slot, 0, sizeof *slot);\n  return v;\n}\n")
+  if struct_defs.length() > 0
+    result.add(struct_defs.to_str() + "\n")
+  if own_protos.length() > 0
+    result.add(own_protos.to_str() + "\n")
+  if rc_defs.length() > 0
+    result.add(rc_defs.to_str() + "\n")
+  if arr_defs.length() > 0
+    result.add(arr_defs.to_str() + "\n")
+  if own_defs.length() > 0
+    result.add(own_defs.to_str() + "\n")
+  if is_defs.length() > 0
+    result.add(is_protos.to_str() + is_defs.to_str() + "\n")
+  if prog.globals.len > 0
+    for g in prog.globals
+      result.add("TX_UNUSED static " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+    result.add("\n")
+  result.add(protos.to_str() + "\n")
+  if vc_protos.length() > 0
+    result.add(vc_protos.to_str() + "\n")
+  if env_defs.length() > 0
+    result.add(env_defs.to_str() + "\n")
+  result.add(bodies.to_str())
+  result.add(vc_bodies.to_str())
+  for f in prog.funcs
+    if f.name == "main" && !lib
+      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
+      if f.ret.kind == TyKind.Void
+        result.add("  " + c_fn("main") + "();\n  return 0;\n")
+      else
+        result.add("  return " + c_fn("main") + "();\n")
+      result.add("}\n")
+  return result.to_str()

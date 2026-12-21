@@ -147,3 +147,20 @@ runs before `main`, counted globals are released after it). `globals_checker`: 6
 `(a, b)` values (the prelude's `TupleN` structs), `let (x, y) = pair`, `t.0`. With this, `selfhost/ast`, `diag`, `lexer`,
 `parser`, `printer` and `tokens_fmt` check completely and match the Nim IR. 84 programs equal, 0 differ.
 Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fmt`, `std/math`, `std/build`).
+
+## C imports, maps, void arms, and the C backend (checker layers 8-10)
+
+- **`selfhost/cimport.texel`** is `compiler/cimport.nim` over libclang. texel calls libclang through `import c "clang_shim.h" as cl`;
+  the shim (`selfhost/clang_shim.h`) only adds three inline accessors for `CXType`/`CXToken`, which hold C arrays and so are opaque to texel.
+  shortcut: libclang is linked at build time (`-l clang`), not loaded lazily, and its errors are `Result[.., str]`.
+- **Checker:** `import c` declarations, `ns.NAME` constants/variables, C calls (variadic, `pspell` casts, C structs, fn-pointer arguments),
+  `c.*` and `ns.Type` types, `fnptr(...)` types and calls through them, `c_str`, `c"..."`, and function names as values.
+  Maps: `for k, v in m`, `m[k]`, `m[k] = v`. UFCS also reaches generic functions (`xs.has(x)`, `xs.insert_at(i, x)`).
+- **`selfhost/backend_c.texel`** is `compiler/backend_c.nim`; `tests/backend_same.sh` requires byte-identical C on every program the
+  texel front end accepts (111 of 164 at the time of writing). shortcut: `--lib` headers and the `--layout` static asserts are not ported.
+- Bugs the port found in the Nim compiler, both fixed with regression tests (`unsafe_call_temps`, `void_arm_calls`): the counted
+  temporaries of a block's last call were released *before* the call, and the last call of a `match` arm or `if/else` branch was
+  dropped when it returned nothing.
+- Still unsupported in the texel checker (53 corpus programs): inheritance and interfaces, `weak`/`own`, annotations (`@export`, `@nogc`,
+  tags), macros, closures and lambdas, `var`/`ref` parameters, `|>`, operator functions and array operators, `flags` enums, `defer`,
+  nested functions, map literals. The self-hosted sources themselves need none of them except closures in `std/build.texel`.
