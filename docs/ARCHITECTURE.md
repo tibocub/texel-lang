@@ -32,12 +32,12 @@ passes all of them. Today there is one backend, so the matrix is C compilers.
 
 ## What each backend would face
 
-| backend | the hard part |
-|---|---|
-| C (done) | none: the IR was shaped for it; the runtime is `runtime/rt.h` |
-| C++ | mostly the C emitter with `<cstdint>` spellings; interop with C++ headers is a separate, larger topic |
-| interpreter (done, `compiler/vm.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (done, see below) |
-| JavaScript | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
+| backend                               | the hard part                                                                                                                                        |
+|---------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|
+| C (done)                              | none: the IR was shaped for it; the runtime is `runtime/rt.h`                                                                                        |
+| C++                                   | mostly the C emitter with `<cstdint>` spellings; interop with C++ headers is a separate, larger topic                                                |
+| interpreter (done, `compiler/vm.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (done, see below)                                                                               |
+| JavaScript                            | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
 
 ## C headers
 
@@ -141,3 +141,20 @@ is all `bt`, `locals` and the value formatter (`fmtVal`) need. `print EXPR` is t
 and `runReplIn` runs it in that frame without replacing the session. Because `exec` is the only hook, a backend added later
 gets stepping by calling the same two functions; the C build uses gdb instead (`runtime/texel-gdb.py`).
 
+
+## The compiler in texel (`selfhost/`)
+
+`selfhost/` holds the front end, checker, C backend and driver written in texel (`texelc`); `docs/SELFHOST.md` has the plan and what is left.
+Each stage is kept equal to its Nim counterpart by a comparison test, so the two cannot drift apart unnoticed:
+
+| Stage | Test | Compares |
+|---|---|---|
+| lexer, parser, printer | `lexer_same.sh`, `parser_same.sh`, `printer_same.sh` | tokens, trees (kinds, spans, flags), printed text |
+| modules, prelude | `modules_same.sh` | the merged tree |
+| checker | `check_same.sh` | the typed IR dump |
+| C backend | `backend_same.sh` | the generated C, byte for byte |
+| macros | `macros_same.sh` | output and exit status of every macro program |
+| `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
+| whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, equal to the Nim compiler's |
+
+When you change the language in the Nim compiler, change the texel one in the same commit and run these; `tests/run.sh` does.

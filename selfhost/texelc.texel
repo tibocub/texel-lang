@@ -1,9 +1,10 @@
 # The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
-# program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line.
+# program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
+# --lib (a shared library plus its header, see tests/export.sh). Macros are expanded (selfhost/macros.texel).
 #
-# shortcuts (the Nim `texel` has all of these): no macros (the checker rejects them), no `--interp`/`--jit`/`--lib`, no repl, debugger or
-# `same`; the runtime header and `std/` are read from `runtime/` and `std/` in the current directory (or $TEXEL_RUNTIME, $TEXEL_STD)
-# instead of being embedded; the temp directory comes from `mktemp -d`.
+# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger, `same`, `layout-check` or `--tag`; the runtime header
+# and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
+# $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
 import std/os
 import diag
@@ -21,6 +22,7 @@ class Opts
   keep_c: bool = false
   no_line: bool = false
   werror: bool = false
+  lib: bool = false
   opt: str = "1"
   output: str = ""
   inc_dirs: array[str] = []
@@ -77,6 +79,8 @@ fn parse_opts(first: int): Opts
       o.sanitize = true
     else if a == "--werror"
       o.werror = true
+    else if a == "--lib"
+      o.lib = true
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -170,7 +174,7 @@ fn run_driver(driver: str, what: str): str
   return out
 
 fn runtime_header(): str
-  let home = getenv("TEXEL_RUNTIME") ?? "runtime"
+  let home = getenv("TEXEL_RUNTIME") ?? texel_home() + "/runtime"
   var text = ""
   match read_file("#{home}/rt.h")
     | err(e) =>
@@ -194,6 +198,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   var cmd = quote_shell(o.cc) + " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + quote_shell(dir) + " " + quote_shell(cfile) + " -o " + quote_shell(exe)
   if o.sanitize
     cmd += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+  if o.lib
+    cmd += " -shared -fPIC -fvisibility=hidden"
   if o.werror
     cmd += " -Werror"
   for d in o.inc_dirs
@@ -234,7 +240,16 @@ fn main()
   for f in prog.funcs
     if f.name == "main"
       has_main = true
-  var csrc = emit_c(prog, !o.no_line)
+  var exports = 0
+  for f in prog.funcs
+    if f.cname.length() > 0
+      exports += 1
+  if o.lib && cmd != "emit-c"
+    if cmd == "run"
+      die("error: --lib builds a library; use `build --lib`")
+    if exports == 0
+      die("error: #{path} exports nothing: mark functions or classes with `@export`")
+  var csrc = emit_c(prog, !o.no_line, o.lib)
   if cmd == "emit-c"
     if o.output.length() > 0
       write_file(o.output, csrc)
@@ -243,14 +258,20 @@ fn main()
     return
   if cmd != "build" && cmd != "run"
     die("unknown command: #{cmd}")
-  if !has_main
+  if !has_main && !o.lib
     die("error: #{path} has no `main` function, so it cannot be run or built as a program")
   var exe = o.output.length() > 0 ? o.output : stem
+  if o.lib && o.output.length() == 0
+    exe = "lib#{stem}.so"                    # shortcut: Linux only (.dylib on macOS, .dll on Windows in the Nim driver)
   if cmd == "run"
     exe = "/tmp/texelc-run-#{stem}"
   o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
   if !compile_c(csrc, stem, o, exe)
     exit(3)
+  if o.lib
+    let header = dir_name(exe) + "/" + stem + ".h"
+    write_file(header, emit_header(prog, stem))
+    eprint("texelc: wrote #{exe} and #{header}")
   if cmd == "run"
     var run_cmd = quote_shell(exe)
     for i in 1..(o.rest.len as int)

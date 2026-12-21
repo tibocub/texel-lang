@@ -75,5 +75,7 @@ class SourceMap
     return (f.name, line)
 
   fn render_error(self, e: TexelError): str
+    if self.files.len == 0
+      return "error: #{e.msg}"             # raised before any file was read (the std library was not found, say)
     let f = self.files[self.file_at(e.lo)]
     return render(f.shown, f.src, new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint))

@@ -2,11 +2,11 @@
 
 Three tools, from the same compiler:
 
-| | what runs | use it for |
-|---|---|---|
-| `texel dbg FILE` | the interpreter, under a prompt | stepping, looking at texel values, trying expressions in the middle of a run; same on every platform |
-| REPL `:break`, `:debug on` | the interpreter, inside a REPL session | stopping in a function you are experimenting with, or looking around after an abort |
-| `texel debug FILE` | the compiled program, under **gdb** | what the C compiler really made: optimiser-free build (`-O0 -g`), your `.texel` lines through `#line`, `str` and `array` printed as text and lists |
+|                            | what runs                              | use it for                                                                                                                                         |
+|----------------------------|----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| `texel dbg FILE`           | the interpreter, under a prompt        | stepping, looking at texel values, trying expressions in the middle of a run; same on every platform                                               |
+| REPL `:break`, `:debug on` | the interpreter, inside a REPL session | stopping in a function you are experimenting with, or looking around after an abort                                                                |
+| `texel debug FILE`         | the compiled program, under **gdb**    | what the C compiler really made: optimiser-free build (`-O0 -g`), your `.texel` lines through `#line`, `str` and `array` printed as text and lists |
 
 For memory problems on the compiled program: `texel run --sanitize FILE` (ASan/UBSan) and `valgrind` work on `texel build` output as usual.
 

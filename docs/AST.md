@@ -44,15 +44,15 @@ Precedence is C's, with `|>` lowest, then `?:`/ternary, `??`, `||`, `&&`, range,
 equality, relational, shifts, additive, multiplicative, `as`, prefix, postfix.
 A bare mix that C reads differently from most people is an error until parenthesized:
 
-| mix | example |
-|---|---|
-| comparison chain | `a < b < c` |
-| bitwise with comparison | `x & 1 == 0` |
-| bitwise with arithmetic | `a + b & c` |
-| arithmetic with shift | `1 << n - 1` |
-| different bitwise operators | `a & b \| c` |
-| `&&` with `\|\|` | `a && b \|\| c` |
-| `??` with `&&` / `\|\|` | `a ?? b \|\| c` |
+| mix                         | example         |
+|-----------------------------|-----------------|
+| comparison chain            | `a < b < c`     |
+| bitwise with comparison     | `x & 1 == 0`    |
+| bitwise with arithmetic     | `a + b & c`     |
+| arithmetic with shift       | `1 << n - 1`    |
+| different bitwise operators | `a & b \| c`    |
+| `&&` with `\|\|`            | `a && b \|\| c` |
+| `??` with `&&` / `\|\|`     | `a ?? b \|\| c` |
 
 `ambiguousMix` in `compiler/parser.nim` is the single definition; the printer uses it to
 re-insert parentheses, so any tree prints to code that parses back to the same tree.

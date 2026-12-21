@@ -717,12 +717,12 @@ What embedding needs, in order:
 cjit (cloned in `~/Code/cjit`) is a front end over TinyCC's `libtcc`: compile C text to memory, add host symbols, run.
 Measured here (x86-64 Linux, TinyCC built standalone from cjit's vendored copy, one run each):
 
-| | gcc -O0 | gcc -O2 | TinyCC |
-|---|---|---|---|
-| compile texel's C for `13_ownership` (330 lines) | 137 ms | 267 ms | **9 ms** |
-| run `fib(30)` | 29 ms | folded away | 25 ms |
-| texel interpreter, same `fib(30)` | 2.2 s | | |
-| `class_list_free` (a million allocations) | compiled 0.16 s | | interpreter 24 s |
+|                                                  | gcc -O0         | gcc -O2     | TinyCC           |
+|--------------------------------------------------|-----------------|-------------|------------------|
+| compile texel's C for `13_ownership` (330 lines) | 137 ms          | 267 ms      | **9 ms**         |
+| run `fib(30)`                                    | 29 ms           | folded away | 25 ms            |
+| texel interpreter, same `fib(30)`                | 2.2 s           |             |                  |
+| `class_list_free` (a million allocations)        | compiled 0.16 s |             | interpreter 24 s |
 
 71 test programs built with TinyCC gave the same output as the interpreter (the one that differed was the interpreter
 timing out). Not tested: other CPUs, Windows/macOS, the in-process `libtcc` calls (`tcc_add_symbol`, `tcc_relocate`).

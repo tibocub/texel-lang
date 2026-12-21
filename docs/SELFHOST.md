@@ -7,15 +7,15 @@ things land. Probed on 2026-12-21 against the compiler at commit `769672b`.
 
 ## Language gaps
 
-| # | Gap | Probe result | Status |
-|---|---|---|---|
-| L1 | Tuples and destructuring (`fn f(): (int, int)`, `let (a, b) = f()`) | syntax error | **done**: `(a, b)`, `(A, B)`, `let (a, b) = t`, `t.0`; generic structs `Tuple2`..`Tuple6` in the prelude |
-| L2 | Default parameter values (`fn f(a: int, b: int = 5)`) | "not supported by the compiler yet" | **done** (not in generic functions or `var`/`ref` parameters) |
-| L3 | Mutable top-level variables | "only functions, structs and C imports at the top level" | **done**: `var x = 0` / `var x: T = ...`, set by `__init_globals` before `main`, released after it |
-| L4 | Nested functions | "only allowed at the top level" | **done**: lifted to `outer__inner`; they cannot use the outer function's variables (use a closure for that) |
-| L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name | **done**: a name two modules define is renamed `module__name` in each; `m.name` picks one; the plain name is an error when two imported modules define it |
-| L6 | Ordering on `str` (`<`, `>`) | "cannot be applied to str" | **done**: `<` `<=` `>` `>=` compare bytes (like `strcmp`), through the `str_cmp` builtin |
-| L7 | Methods on `str` (`s.len`, `s.slice`) | "a str has no methods" | **done** as functions callable with method syntax: `import std/str`, then `s.split(",")`, `s.starts_with(p)`, `s.trim()`; builtins `str_slice` and (unsafe) `str_from` |
+| #  | Gap                                                                              | Probe result                                             | Status                                                                                                                                                                 |
+|----|----------------------------------------------------------------------------------|----------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| L1 | Tuples and destructuring (`fn f(): (int, int)`, `let (a, b) = f()`)              | syntax error                                             | **done**: `(a, b)`, `(A, B)`, `let (a, b) = t`, `t.0`; generic structs `Tuple2`..`Tuple6` in the prelude                                                               |
+| L2 | Default parameter values (`fn f(a: int, b: int = 5)`)                            | "not supported by the compiler yet"                      | **done** (not in generic functions or `var`/`ref` parameters)                                                                                                          |
+| L3 | Mutable top-level variables                                                      | "only functions, structs and C imports at the top level" | **done**: `var x = 0` / `var x: T = ...`, set by `__init_globals` before `main`, released after it                                                                     |
+| L4 | Nested functions                                                                 | "only allowed at the top level"                          | **done**: lifted to `outer__inner`; they cannot use the outer function's variables (use a closure for that)                                                            |
+| L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name                | **done**: a name two modules define is renamed `module__name` in each; `m.name` picks one; the plain name is an error when two imported modules define it              |
+| L6 | Ordering on `str` (`<`, `>`)                                                     | "cannot be applied to str"                               | **done**: `<` `<=` `>` `>=` compare bytes (like `strcmp`), through the `str_cmp` builtin                                                                               |
+| L7 | Methods on `str` (`s.len`, `s.slice`)                                            | "a str has no methods"                                   | **done** as functions callable with method syntax: `import std/str`, then `s.split(",")`, `s.starts_with(p)`, `s.trim()`; builtins `str_slice` and (unsafe) `str_from` |
 
 Works already: `for x in array`, `match` on strings, C file I/O through `import c "stdio.h"`, closures, generics,
 enums with payloads, classes with inheritance, interfaces, `Result`/`Option` with `?`.
@@ -47,8 +47,10 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
 3. **Done:** `selfhost/diag.texel` and `selfhost/lexer.texel` (errors are `Result` values). `tests/lexer_same.sh` compiles `selfhost/tokens.texel` and compares its token dump with `texel tokens FILE` (the Nim lexer) on every `.texel` file of the repository plus 11 error samples (`tests/lexer_errors/`): 296 files, 0 differ; also checked under the interpreter. Found on the way: a header spanning several lines could not be followed by a block (parser fixed); a plain enum can be cast to its number with `as`; `texel run FILE args...` passes arguments to the program; defaults of a generic class can name its type parameters.
 4. `ast.nim` and `parser.nim` **done** (`selfhost/ast.texel`, `selfhost/parser.texel`); `tests/parser_same.sh` compares the full tree (kinds, text, spans, flags, type parameters) and the errors with the Nim parser on 326 files, including 24 syntax-error samples (`tests/parser_errors/`): 0 differ. `printer.nim` **done** too (`selfhost/printer.texel`, `tests/printer_same.sh`: identical output on 292 files).
-5. `ir.nim`, `layout.nim`, `check.nim`, `backend_c.nim`, `modules.nim`, `macros.nim`, `cimport.nim`.
-6. Bootstrap loop and the generated-C release.
+5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Left:** `layout.nim` (only the
+   interpreter and `layout-check` use it), `vm.nim`/`ffi.nim`/`repl.nim`/`dbg.nim`/`tccjit.nim` (the interpreter side), embedding `rt.h` and `std/`
+   in the binary, lazy libclang, real host tags.
+6. **Done:** the bootstrap loop (`tests/bootstrap.sh`). **Left:** shipping the generated C of a known-good stage so users need only a C compiler.
 
 ## Style of the texel code in this repository
 A function ends with an explicit `return x` (the language also allows a bare tail value, but `return` reads better).
@@ -157,7 +159,7 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
   `c.*` and `ns.Type` types, `fnptr(...)` types and calls through them, `c_str`, `c"..."`, and function names as values.
   Maps: `for k, v in m`, `m[k]`, `m[k] = v`. UFCS also reaches generic functions (`xs.has(x)`, `xs.insert_at(i, x)`).
 - **`selfhost/backend_c.texel`** is `compiler/backend_c.nim`; `tests/backend_same.sh` requires byte-identical C on every program the
-  texel front end accepts (111 of 164 at the time of writing). shortcut: `--lib` headers and the `--layout` static asserts are not ported.
+  texel front end accepts (111 of 164 at the time of writing). shortcut: the `--layout` static asserts are not ported (`--lib` headers are: `emit_header`).
 - Bugs the port found in the Nim compiler, both fixed with regression tests (`unsafe_call_temps`, `void_arm_calls`): the counted
   temporaries of a block's last call were released *before* the call, and the last call of a `match` arm or `if/else` branch was
   dropped when it returned nothing.
@@ -177,8 +179,16 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 3. stage 3: stage 2 compiles `selfhost/texelc.texel` again.
 
 The C of stages 1 and 2 must be identical, and equal to what the Nim compiler writes for the same source (50,740 lines, about 80 s with
-the C compile). shortcuts of the texel driver: no interpreter, jit, repl, debugger, `--lib` or `same`; it reads `runtime/rt.h`
-and `std/` from the current directory (or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does not know mingw targets.
+the C compile). shortcuts of the texel driver: no interpreter, jit, repl, debugger, `same` or `layout-check`; it reads `runtime/rt.h`
+and `std/` from above the folder it runs from (else the current directory, or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does
+not know mingw targets. `--lib` works: `texelc build --lib FILE` writes `libNAME.so` and `NAME.h`, and `tests/export.sh` checks that its header equals the Nim compiler's and that Python can call the library.
 Macros work in `texelc` (`selfhost/macros.texel`, a port of `compiler/macros.nim`): the compile-time program is built by the texel compiler
 and run as a compiled program, as the Nim compiler's default path does. `tests/macros_same.sh` runs all 7 macro programs through both
 compilers and requires the same output and exit status. shortcut: the macro driver goes through `mktemp -d` and `rm -rf` (Linux/macOS).
+
+## What is left (the state after macros and `--lib`)
+The texel compiler is feature-complete for compiling programs to C and matches the Nim compiler on the whole corpus (`tests/check_same.sh`,
+`tests/backend_same.sh`, `tests/macros_same.sh`, `tests/export.sh`, `tests/bootstrap.sh`). What `texelc` still lacks compared with `texel`:
+the interpreter, REPL, debugger and JIT (`--interp`, `--jit`, `repl`, `dbg`, `same`), `layout-check`, `--tag`, the mingw/Windows targets,
+and the Nim compiler's embedded copies of `rt.h` and `std/` (texelc reads them from disk). Porting the interpreter is the largest piece
+(`vm.nim` is about 1,550 lines on top of `ffi.nim`, `layout.nim`); it is also the part that needs the layout and libffi bindings written in texel.

@@ -24,8 +24,15 @@ fn real_attrs(): array[str]
 fn host_tags(interp: bool): array[str]
   return ["linux", "posix", "x86_64", "bits64", interp ? "interp" : "compiled"]
 
+# The folder holding `std/` and `runtime/`: the one above the folder this program runs from (build/texelc -> the repo), else here.
+fn texel_home(): str
+  let up = dir_name(arg(0)) + "/.."
+  if file_exists(up + "/std/prelude.texel")
+    return up
+  return "."
+
 fn std_source(name: str): Result[str, str]
-  let home = getenv("TEXEL_STD") ?? "std"
+  let home = getenv("TEXEL_STD") ?? texel_home() + "/std"
   return read_file("#{home}/#{name}.texel")
 
 fn edit_distance(a: str, b: str): int
