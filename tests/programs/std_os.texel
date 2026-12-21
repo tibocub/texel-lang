@@ -5,7 +5,7 @@
 # expect: 0 3
 # expect: lib/a.txt a.txt lib .txt lib/a
 # expect: cannot open missing_file_for_test.txt
-# expect: HOME set: true
+# expect: PATH set: true
 # Files, processes, the environment and paths of `std/os`.
 import std/str
 import std/os
@@ -28,4 +28,4 @@ fn main()
   match read_file("missing_file_for_test.txt")
     | ok(_) => print("unexpected")
     | err(e) => print(e)
-  print("HOME set: #{(getenv("HOME") ?? "") != ""}")
+  print("PATH set: #{(getenv("PATH") ?? "") != ""}")
