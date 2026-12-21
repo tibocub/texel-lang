@@ -65,6 +65,7 @@ var ifaceTys: seq[Ty]    ## the interfaces of the program
 var isTys: seq[Ty]       ## class/interface types asked about with `is` or a downcast (each gets a `tx_is_*` helper)
 var moveTys: seq[Ty]     ## enum types moved out of a variable (each gets a `tx_move_*` helper)
 var ownElems: seq[Ty]    ## element types of `own[T]` met so far (each gets box/take/free helpers)
+var arrTagsSeen: HashSet[string]
 var arrTypes: seq[Ty]    ## array element types met so far (one set of generated functions each)
 var fnTypes: seq[Ty]    ## function-pointer types met so far; each gets a typedef `tx_fn_N`
 
@@ -86,11 +87,11 @@ proc arrTag(elem: Ty): string = "s_arr_" & mangle(cType(elem))
 proc cType(t: Ty): string =
   case t.kind
   of tyArray:
-    var known = false
-    for a in arrTypes:
-      if a == t.elem: known = true
-    if not known: arrTypes.add t.elem
-    arrTag(t.elem) & "*"
+    let tag = arrTag(t.elem)
+    if tag notin arrTagsSeen:               # the C name decides: `T` and `T?` are one array type in C
+      arrTagsSeen.incl tag
+      arrTypes.add t.elem
+    tag & "*"
   of tyStr: "tx_str"
   of tyStruct: (if t.cname.len > 0: t.cname else: "s_" & t.sname)
   of tyClass: (if t.isIface: "tx_obj *" else: "s_" & t.sname & "*")
@@ -513,6 +514,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false, layoutChecks = f
   ## C11 source text for the whole program.
   fnTypes = @[]
   arrTypes = @[]
+  arrTagsSeen.clear()
   classes = @[]
   ifaceTys = prog.ifaces
   isTys = @[]

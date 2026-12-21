@@ -63,3 +63,16 @@ A function ends with an explicit `return x` (the language also allows a bare tai
 - Next: `layout.nim` (small), then `check.nim` (3,345 lines). Plan for the checker: port it in the order of its sections
   (types and scopes, expressions, calls, statements, classes/interfaces/enums, generics, closures, modules), and
   compare `texel ir` with the texel checker's `dump` on the whole corpus after each section.
+
+### Checker, layer 1 (done)
+`selfhost/check.texel` lowers programs made of top-level functions over integers, floats and bool: locals, assignment (all
+compound forms), `if`/`else`, ternary, `while`, `for a..b`, `break`/`continue`/`return`, `&&`/`||`, casts, calls with
+default and named arguments, `print` with `#{}`. Everything else says "is not supported by the compiler yet".
+`tests/check_same.sh` runs it on the whole corpus and compares each accepted program's IR with `texel ir` (the prelude's
+own functions that `texel ir` also lists are ignored): 28 programs equal, 0 differ. What blocks the other 116, by count:
+classes 23, structs 17, `import` 13, C imports 10, other types 6, macros 4, arrays 4, `unsafe` 3, interfaces 3, enums 3.
+Next layers: `str` and arrays (this needs the ownership machinery, `frames`), structs, classes, enums and `match`, generics,
+modules and the prelude, closures, then the C-import and macro paths.
+
+Found while doing it: `array[T]` and `array[T?]` got one C name but two generated copies (a redefinition error in C):
+fixed in `backend_c.nim`, test `array_nullable_elem`. `std/fmt.float_repr` now follows Nim's float spelling exactly.

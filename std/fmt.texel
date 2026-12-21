@@ -4,22 +4,63 @@ import c "stdlib.h" as libc
 import c "string.h" as cstr
 import std/str
 
-# the shortest text that reads back as exactly the same double, always with a `.` or an exponent (2.0, 1.5, 1e+22,
-# inf, nan): the form Nim prints and the interpreter and C backends use for IR dumps
-fn float_repr(x: double): str
-  if x != x
-    return "nan"           # whatever the sign bit says
+# The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. "1.5e-07".
+fn shortest_e(x: double): str
   var s = ""
   unsafe
     let buf = alloc(c.char, 40)
-    var digits: c.int = 1
-    while digits <= 17
-      io.snprintf(buf, 40, c"%.*g", digits, x)
+    var digits: c.int = 0
+    while digits <= 16
+      io.snprintf(buf, 40, c"%.*e", digits, x)
       if libc.strtod(buf, NULL) == x
         break
       digits += 1
     s = str_from(buf as uint8_t*, cstr.strlen(buf))
     free(buf)
-  if s.contains(".") || s.contains("e") || s.contains("n") || s.contains("N")
-    return s
-  return s + ".0"
+  return s
+
+# The shortest text that reads back as exactly the same double, spelled as Nim does: 2.0, 1.5, 0.00001, 1e-8, 1e+22,
+# inf, nan. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.
+fn float_repr(x: double): str
+  if x != x
+    return "nan"           # whatever the sign bit says
+  if x > 1.7976931348623157e308
+    return "inf"
+  if x < -1.7976931348623157e308
+    return "-inf"
+  let e = shortest_e(x)
+  let neg = e[0] == '-'
+  var digits = ""
+  var i = neg ? 1 : 0
+  while e[i] != 'e'
+    if e[i] != '.'
+      digits = digits + char_str(e[i])
+    i += 1
+  var etxt = e.slice(i + 1, e.length())
+  if etxt[0] == '+'
+    etxt = etxt.slice(1, etxt.length())
+  let exp = (parse_int(etxt) ?? 0) as int
+  while digits.length() > 1 && digits[digits.length() - 1] == '0'
+    digits = digits.slice(0, digits.length() - 1)
+  let sign = neg ? "-" : ""
+  if digits == "0"
+    return sign + "0.0"
+  let nd = digits.length()
+  let dp = exp + 1
+  if dp >= -6 && dp <= 17
+    if dp <= 0
+      return sign + "0." + "0".repeat(-dp) + digits
+    if dp < nd
+      return sign + digits.slice(0, dp) + "." + digits.slice(dp, nd)
+    return sign + digits + "0".repeat(dp - nd) + ".0"
+  var m = digits.slice(0, 1)
+  if nd > 1
+    m = m + "." + digits.slice(1, nd)
+  let es = exp < 0 ? "-#{-exp}" : "+#{exp}"
+  return sign + m + "e" + es
+
+fn parse_float(s: str): double
+  var r = 0.0
+  unsafe
+    r = libc.strtod(c_str(s), NULL)
+  return r

@@ -1,0 +1,1011 @@
+# The type checker and lowering to the IR, written in texel: a port of compiler/check.nim, grown in layers.
+# Layer 1 (this file so far): functions over the scalar types (integers, floats, bool), locals, assignment, `if`, `while`,
+# `for a..b`, `return`, `break`, `continue`, calls with default and named arguments, `print` with `#{}`. Anything else is
+# reported as "not supported by the texel checker yet", so tests/check_same.sh compares exactly what both checkers accept.
+# Errors are `Result` values, as in the parser.
+import std/str
+import std/fmt
+import diag
+import ast
+import ir
+
+class VarInfo
+  ty: Ty
+  mut: bool
+  loop_depth: int
+
+class Sig
+  params: array[Param] = []
+  ret: Ty
+  defaults: array[Node?] = []
+
+struct Saved                    # the statement list being built, set aside while a branch is lowered
+  outp: array[IStmt]
+
+struct Branch                   # one arm of a conditional: its statements and its value
+  stmts: array[IStmt]
+  val: IExpr
+
+fn bad(n: Node, msg: str, hint: str = ""): TexelError
+  return new_err(msg, n.lo, n.hi, hint)
+
+fn bad_at(loc: Loc, msg: str, hint: str = ""): TexelError
+  return new_err(msg, loc.lo, loc.hi, hint)
+
+fn unsupported(n: Node, what: str): TexelError
+  return bad(n, what + " is not supported by the compiler yet")
+
+fn clone_node(n: Node): Node
+  var kids: array[Node] = []
+  for k in n.kids
+    kids.push(clone_node(k))
+  return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+
+fn mismatch(n: Node, what: str, want: Ty, got: Ty): TexelError
+  var hint = ""
+  if is_numeric(want) && is_numeric(got)
+    hint = "convert explicitly with `as #{ty_name(want)}`"
+  return bad(n, "#{what}: expected #{ty_name(want)}, found #{ty_name(got)}", hint)
+
+fn reserved(n: Node, name: str): Result[bool, TexelError]
+  if name == "__init_globals"
+    return ok(true)
+  if name.starts_with("tx_") || name.starts_with("__")
+    return err(bad(n, "names starting with `tx_` or `__` are reserved for the compiler"))
+  return ok(true)
+
+# ------------------------------------------------------------------ literals
+
+enum LitKind
+  None
+  Int
+  Float
+  Null
+
+fn lit_kind(n: Node): LitKind
+  var m = n
+  if m.kind == NodeKind.Unary && m.text == "-"
+    m = m.kids[0]
+  if m.kind == NodeKind.Int
+    if m.text.ends_with("u") || m.text.ends_with("ll") || m.text.ends_with("ull")
+      return LitKind.None
+    return LitKind.Int
+  if m.kind == NodeKind.Float
+    if m.text.ends_with("f")
+      return LitKind.None
+    return LitKind.Float
+  if m.kind == NodeKind.Null
+    return LitKind.Null
+  return LitKind.None
+
+struct IntText
+  val: uint64_t
+  suffix: str
+  ok: bool
+
+fn parse_int_text(text: str): IntText
+  var i = 0
+  var base = 10ull
+  if text.length() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')
+    base = 16ull
+    i = 2
+  else if text.length() > 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')
+    base = 2ull
+    i = 2
+  else if text.length() > 1 && text[0] == '0' && text[1] >= '0' && text[1] <= '9'
+    base = 8ull
+    i = 1
+  var v = 0ull
+  var seen = false
+  while i < text.length()
+    let ch = text[i]
+    var d = 99ull
+    if ch >= '0' && ch <= '9'
+      d = (ch - '0') as uint64_t
+    else if base == 16ull && ch >= 'a' && ch <= 'f'
+      d = (ch - 'a' + 10) as uint64_t
+    else if base == 16ull && ch >= 'A' && ch <= 'F'
+      d = (ch - 'A' + 10) as uint64_t
+    if d >= base
+      break
+    if v > (18446744073709551615ull - d) / base
+      return IntText(val: 0ull, suffix: "", ok: false)
+    v = v * base + d
+    seen = true
+    i += 1
+  return IntText(val: v, suffix: text.slice(i, text.length()), ok: seen)
+
+fn fits(val: uint64_t, neg: bool, t: Ty): bool
+  if t.signed
+    let max_pos = (1ull << (t.bits - 1)) - 1ull
+    if neg
+      return val <= max_pos + 1ull
+    return val <= max_pos
+  if neg && val != 0ull
+    return false
+  return t.bits == 64 || val < (1ull << t.bits)
+
+# ------------------------------------------------------------------ the checker
+
+class Checker
+  file: str
+  sm: SourceMap
+  target: Target
+  funcs: Map[str, Sig] = Map[str, Sig].new()
+  order: array[Node] = []                       # function declarations, in source order
+  scopes: array[Map[str, VarInfo]] = []
+  outp: array[IStmt] = []
+  ret_ty: Ty = t_void()
+  tmp_n: int = 0
+  loops: int = 0
+  ops: Map[str, Op] = Map[str, Op].new()
+
+  fn loc_of(self, n: Node): Loc
+    let (file, line) = self.sm.line_at(n.lo)
+    return Loc(file: file, line: line, lo: n.lo, hi: n.hi)
+
+  fn emit(self, s: IStmt)
+    self.outp.push(s)
+
+  fn new_tmp(self): str
+    self.tmp_n += 1
+    return "tx_t#{self.tmp_n}"
+
+  fn push_scope(self)
+    self.scopes.push(Map[str, VarInfo].new())
+
+  fn pop_scope(self)
+    self.scopes.pop()
+
+  fn lookup(self, name: str): VarInfo?
+    var i = self.scopes.len as int - 1
+    while i >= 0
+      if self.scopes[i].has(name)
+        return self.scopes[i].at(name)
+      i -= 1
+    return NULL
+
+  # run `body`-style code with a fresh statement list: the caller swaps outp itself
+  fn begin(self): Saved
+    let s = Saved(outp: self.outp)
+    self.outp = []
+    return s
+
+  fn finish(self, s: Saved): array[IStmt]
+    let got = self.outp
+    self.outp = s.outp
+    return got
+
+  fn declare(self, n: Node, name: str, ty: Ty, mut: bool): Result[bool, TexelError]
+    reserved(n, name)?
+    if self.scopes[self.scopes.len as int - 1].has(name)
+      return err(bad(n, "`#{name}` is already declared in this scope"))
+    self.scopes[self.scopes.len as int - 1].set(name, VarInfo.new(ty: ty, mut: mut, loop_depth: self.loops))
+    return ok(true)
+
+  fn type_of(self, n: Node): Result[Ty, TexelError]
+    if n.kind != NodeKind.Name
+      return err(unsupported(n, "this kind of type"))
+    let t = n.text
+    if t == "int" || t == "int32_t"
+      return ok(int_ty(32, true))
+    if t == "int8_t"
+      return ok(int_ty(8, true))
+    if t == "int16_t"
+      return ok(int_ty(16, true))
+    if t == "int64_t"
+      return ok(int_ty(64, true))
+    if t == "uint8_t"
+      return ok(int_ty(8, false))
+    if t == "uint16_t"
+      return ok(int_ty(16, false))
+    if t == "uint32_t"
+      return ok(int_ty(32, false))
+    if t == "uint64_t"
+      return ok(int_ty(64, false))
+    if t == "size_t"
+      return ok(size_ty(self.target))
+    if t == "bool"
+      return ok(t_bool())
+    if t == "double"
+      return ok(t_f64())
+    if t == "float"
+      return ok(t_f32())
+    if t == "void"
+      return ok(t_void())
+    if t == "str"
+      return err(unsupported(n, "a `str` value"))
+    return err(unsupported(n, "the type `#{t}`"))
+
+  fn int_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
+    let p = parse_int_text(n.text)
+    if !p.ok
+      return err(bad(n, "this number is too large or malformed"))
+    var ty = int_ty(32, true)
+    if p.suffix == ""
+      if hint != NULL && is_int(hint as Ty)
+        ty = hint as Ty
+      else if hint != NULL && is_float(hint as Ty)
+        return err(bad(n, "expected #{ty_name(hint as Ty)}, found an integer literal", "write #{n.text}.0"))
+    else if p.suffix == "u"
+      ty = int_ty(32, false)
+    else if p.suffix == "ll"
+      ty = int_ty(64, true)
+    else if p.suffix == "ull" || p.suffix == "llu"
+      ty = int_ty(64, false)
+    else
+      return err(bad(n, "unknown number suffix `#{p.suffix}`", "texel uses C's: u, ll, ull, f"))
+    if !fits(p.val, neg, ty)
+      var hint2 = ""
+      if p.suffix == "" && ty.bits == 32
+        hint2 = "add `ll` for a 64-bit literal"
+      return err(bad(whole, "the literal #{neg ? "-" : ""}#{n.text} does not fit in #{ty_name(ty)}", hint2))
+    var bits = p.val as int64_t
+    if neg
+      bits = (0ull -% p.val) as int64_t
+    return ok(int_lit(ty, bits, self.loc_of(whole)))
+
+  fn float_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
+    var text = n.text
+    var ty = t_f64()
+    if text.ends_with("f") || text.ends_with("F")
+      text = text.slice(0, text.length() - 1)
+      ty = t_f32()
+    else if hint != NULL && is_float(hint as Ty)
+      ty = hint as Ty
+    var v = parse_float(text)
+    if neg
+      v = -v
+    return ok(float_lit(ty, v, self.loc_of(whole)))
+
+  # ---------------------------------------------------------------- conditions
+
+  fn cond_of(self, e: IExpr, n: Node): Result[IExpr, TexelError]
+    let l = e.loc
+    let t = e.ty as Ty
+    if t.kind == TyKind.Bool
+      return ok(e)
+    if t.kind == TyKind.Int
+      return ok(binary(Op.Ne, t_bool(), e, int_lit(t, 0, l), l))
+    if t.kind == TyKind.Float
+      return ok(binary(Op.Ne, t_bool(), e, float_lit(t, 0.0, l), l))
+    return err(bad(n, "a #{ty_name(t)} cannot be used as a condition",
+                   "conditions are bool, numbers (0 is false) or pointers, as in C"))
+
+  fn cond(self, n: Node): Result[IExpr, TexelError]
+    let e = self.expr(n, NULL)?
+    return self.cond_of(e, n)
+
+  # ---------------------------------------------------------------- expressions
+
+  fn coerce(self, e: IExpr, want: Ty): IExpr?
+    if ty_eq(e.ty as Ty, want)
+      return e
+    return NULL
+
+  fn lit_like(self, n: Node): bool
+    let k = lit_kind(n)
+    return k == LitKind.Int || k == LitKind.Float
+
+  fn expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let r = self.expr_raw(n, hint)?
+    r.at = self.outp.len as int + 1
+    return ok(r)
+
+  fn has_call(self, e: IExpr): bool
+    if e.kind == ExprKind.Call || e.kind == ExprKind.Builtin || e.kind == ExprKind.CCall || e.kind == ExprKind.CallPtr || e.kind == ExprKind.New
+      return true
+    for a in e.args
+      if a != NULL && self.has_call(a as IExpr)
+        return true
+    return false
+
+  fn reads_memory(self, e: IExpr): bool
+    if e.kind == ExprKind.Field || e.kind == ExprKind.Deref || e.kind == ExprKind.Index || e.kind == ExprKind.ArrAt || e.kind == ExprKind.VarField
+      return true
+    for a in e.args
+      if a != NULL && self.reads_memory(a as IExpr)
+        return true
+    return false
+
+  fn vars_read(self, e: IExpr, into: array[str])
+    if e.kind == ExprKind.Var
+      into.push(e.sval)
+    for a in e.args
+      if a != NULL
+        self.vars_read(a as IExpr, into)
+
+  fn address_taken(self, e: IExpr, names: array[str]): bool
+    if e.kind == ExprKind.Addr
+      var root = e.args[0] as IExpr
+      while (root.kind == ExprKind.Field || root.kind == ExprKind.Index || root.kind == ExprKind.ArrAt || root.kind == ExprKind.Deref) && root.args.len > 0
+        root = root.args[0] as IExpr
+      if root.kind == ExprKind.Var && names.has(root.sval)
+        return true
+    for a in e.args
+      if a != NULL && self.address_taken(a as IExpr, names)
+        return true
+    return false
+
+  # C leaves the order of evaluation of operands unspecified; texel defines it as left to right. See check.nim `sequenced`.
+  fn sequenced(self, es: array[IExpr], ordered: bool = false)
+    var calls = 0
+    var max_at = 0
+    var all_known = true
+    for e in es
+      if self.has_call(e)
+        calls += 1
+      if e.at == 0
+        all_known = false
+      max_at = e.at > max_at ? e.at : max_at
+    var need: array[bool] = []
+    var any = false
+    for i in 0..(es.len as int)
+      let e = es[i]
+      let is_const = e.kind == ExprKind.Int || e.kind == ExprKind.Float || e.kind == ExprKind.Bool || e.kind == ExprKind.Str || e.kind == ExprKind.Null
+      var nd = !is_const && ((calls >= 2 && !ordered) || (all_known && e.at < max_at && e.kind != ExprKind.Var))
+      if !nd && !ordered && !is_const && i < (es.len as int) - 1
+        var later_call = false
+        var vars: array[str] = []
+        self.vars_read(e, vars)
+        var via_var = false
+        for j in (i + 1)..(es.len as int)
+          if self.has_call(es[j])
+            later_call = true
+            if self.address_taken(es[j], vars)
+              via_var = true
+        nd = later_call && (self.reads_memory(e) || via_var)
+      need.push(nd)
+      any = any || nd
+    if !any
+      return
+    var i = (es.len as int) - 1
+    while i >= 0
+      if need[i]
+        let e = es[i]
+        let t = self.new_tmp()
+        let s = stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: e)
+        if all_known
+          let at = e.at - 1
+          self.outp.insert_at(at < (self.outp.len as int) ? at : self.outp.len as int, s)
+        else
+          self.emit(s)
+        es[i] = var_ref(t, e.ty as Ty, e.loc)
+      i -= 1
+
+  fn bin_pair(self, n: Node, op: str, a: IExpr, b: IExpr): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    if !self.ops.has(op)
+      return err(unsupported(n, "the operator `#{op}`"))
+    let o = self.ops.at(op)
+    let is_shift = o == Op.Shl || o == Op.Shr
+    let t = a.ty as Ty
+    let bt = b.ty as Ty
+    if t.kind == TyKind.Str || bt.kind == TyKind.Str
+      return err(unsupported(n, "an operator on a `str`"))
+    if !is_shift && !ty_eq(t, bt)
+      var hint = ""
+      if is_numeric(t) && is_numeric(bt)
+        hint = "texel does no implicit conversions; use `as`"
+      return err(bad(n, "mismatched types for `#{op}`: #{ty_name(t)} and #{ty_name(bt)}", hint))
+    var ok_types = false
+    if o == Op.Add || o == Op.Sub || o == Op.Mul || o == Op.Div
+      ok_types = is_numeric(t)
+    else if o == Op.Mod || o == Op.WAdd || o == Op.WSub || o == Op.WMul || o == Op.SAdd || o == Op.SSub || o == Op.SMul || o == Op.And || o == Op.Or || o == Op.Xor
+      ok_types = is_int(t)
+    else if is_shift
+      ok_types = is_int(t) && is_int(bt)
+    else if o == Op.Eq || o == Op.Ne
+      ok_types = is_numeric(t) || t.kind == TyKind.Bool
+    else if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
+      ok_types = is_numeric(t)
+    if !ok_types
+      return err(bad(n, "the operator `#{op}` cannot be applied to #{ty_name(t)}" + (is_shift ? " and #{ty_name(bt)}" : "")))
+    let is_cmp = o == Op.Eq || o == Op.Ne || o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
+    return ok(binary(o, is_cmp ? t_bool() : t, a, b, l))
+
+  fn logical(self, n: Node): Result[IExpr, TexelError]
+    let is_and = n.text == "&&"
+    let l = self.loc_of(n)
+    let a = self.cond(n.kids[0])?
+    let saved = self.begin()
+    let rv = self.cond(n.kids[1])?
+    let rs = self.finish(saved)
+    if rs.len == 0
+      return ok(binary(is_and ? Op.LAnd : Op.LOr, t_bool(), a, rv, l))
+    let tmp = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: tmp, ty: t_bool(), a: a))
+    let tv = var_ref(tmp, t_bool(), l)
+    var body = rs
+    body.push(stmt(StmtKind.Assign, l, a: tv, b: rv))
+    self.emit(stmt(StmtKind.If, l, a: is_and ? tv : unary(UnOp.Not, t_bool(), tv, l), body: body))
+    return ok(tv)
+
+  fn binary_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let op = n.text
+    if op == "&&" || op == "||"
+      return self.logical(n)
+    if op == "|>" || op == "??" || op == "?:"
+      return err(unsupported(n, "the operator `#{op}`"))
+    let is_cmp = op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
+    var h = hint
+    if is_cmp
+      h = NULL
+    var a = self.expr(n.kids[0], h)?
+    var b = a
+    if self.lit_like(n.kids[0]) && !self.lit_like(n.kids[1])
+      b = self.expr(n.kids[1], h)?
+      a = self.expr(n.kids[0], b.ty)?
+    else
+      b = self.expr(n.kids[1], a.ty)?
+    var pair = [a, b]
+    self.sequenced(pair)
+    return self.bin_pair(n, op, pair[0], pair[1])
+
+  fn unary_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let k = n.kids[0]
+    if n.text == "-"
+      if k.kind == NodeKind.Int
+        return self.int_literal(k, hint, true, n)
+      if k.kind == NodeKind.Float
+        return self.float_literal(k, hint, true, n)
+      let e = self.expr(k, hint)?
+      if !is_numeric(e.ty as Ty)
+        return err(bad(n, "cannot negate a #{ty_name(e.ty as Ty)}"))
+      return ok(unary(UnOp.Neg, e.ty as Ty, e, l))
+    if n.text == "+"
+      let e = self.expr(k, hint)?
+      if !is_numeric(e.ty as Ty)
+        return err(bad(n, "unary `+` needs a number"))
+      return ok(e)
+    if n.text == "!"
+      return ok(unary(UnOp.Not, t_bool(), self.cond(k)?, l))
+    if n.text == "~"
+      let e = self.expr(k, hint)?
+      if !is_int(e.ty as Ty)
+        return err(bad(n, "`~` needs an integer, found #{ty_name(e.ty as Ty)}"))
+      return ok(unary(UnOp.BitNot, e.ty as Ty, e, l))
+    return err(unsupported(n, "the prefix operator `#{n.text}`"))
+
+  fn cast_expr(self, n: Node): Result[IExpr, TexelError]
+    let target = self.type_of(n.kids[1])?
+    let e = self.expr(n.kids[0], NULL)?
+    let et = e.ty as Ty
+    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || ty_eq(et, target)
+    if !ok_cast
+      return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}"))
+    if ty_eq(et, target)
+      return ok(e)
+    return ok(cast_to(target, e, self.loc_of(n)))
+
+  # Join two branches: a `select` when both are plain values, otherwise a temporary assigned in an `if`.
+  fn finish_select(self, n: Node, cnd: IExpr, t: Branch, e: Branch): Result[IExpr, TexelError]
+    let l = cnd.loc
+    let tv = t.val.ty as Ty
+    let ev = e.val.ty as Ty
+    if tv.kind == TyKind.Void || ev.kind == TyKind.Void
+      if tv.kind != ev.kind
+        return err(bad(n, "one branch has a value and the other does not"))
+      self.emit(stmt(StmtKind.If, l, a: cnd, body: t.stmts, els: e.stmts))
+      return ok(void_expr())
+    if !ty_eq(tv, ev)
+      var hint = ""
+      if is_numeric(tv) && is_numeric(ev)
+        hint = "convert one with `as`"
+      return err(bad(n, "the branches have different types: #{ty_name(tv)} and #{ty_name(ev)}", hint))
+    if t.stmts.len == 0 && e.stmts.len == 0 && !t.val.owned && !e.val.owned
+      return ok(select(tv, cnd, t.val, e.val, l))
+    let tmp = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: tmp, ty: tv))
+    var tb = t.stmts
+    tb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: t.val))
+    var eb = e.stmts
+    eb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: e.val))
+    self.emit(stmt(StmtKind.If, l, a: cnd, body: tb, els: eb))
+    return ok(var_ref(tmp, tv, l))
+
+  fn value_of(self, n: Node, hint: Ty?): Result[Branch, TexelError]
+    let saved = self.begin()
+    var v = void_expr()
+    if n.kind == NodeKind.Block
+      v = self.block_value(n, hint)?
+    else
+      v = self.expr_raw(n, hint)?
+    let stmts = self.finish(saved)
+    return ok(Branch(stmts: stmts, val: v))
+
+  fn ternary(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let cnd = self.cond(n.kids[0])?
+    let t = self.value_of(n.kids[1], hint)?
+    let e = self.value_of(n.kids[2], hint)?
+    return self.finish_select(n, cnd, t, e)
+
+  fn if_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let cnd = self.cond(n.kids[0])?
+    let t = self.value_of(n.kids[1], hint)?
+    if n.kids[2].kind == NodeKind.Empty
+      let saved = self.begin()
+      self.keep_effect(t.val)
+      let extra = self.finish(saved)
+      var body = t.stmts
+      for s in extra
+        body.push(s)
+      self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: body))
+      return ok(void_expr())
+    let e = self.value_of(n.kids[2], hint)?
+    return self.finish_select(n, cnd, t, e)
+
+  fn keep_effect(self, e: IExpr)
+    let k = e.kind
+    if k == ExprKind.None || k == ExprKind.Var || k == ExprKind.Int || k == ExprKind.Float || k == ExprKind.Bool || k == ExprKind.Str
+      return
+    self.emit(stmt(StmtKind.Expr, e.loc, a: e))
+
+  fn block_value(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    var result = void_expr()
+    self.push_scope()
+    for i in 0..(n.kids.len as int)
+      let s = n.kids[i]
+      if i < (n.kids.len as int) - 1
+        self.stmt(s)?
+      else if is_stmt_kind(s.kind)
+        self.stmt(s)?
+      else
+        result = self.expr_raw(s, hint)?
+    self.pop_scope()
+    return ok(result)
+
+  # ---------------------------------------------------------------- print
+
+  fn write_call(self, e: IExpr, spec: str, n: Node): Result[IExpr, TexelError]
+    let l = e.loc
+    let t = e.ty as Ty
+    var digits = -1
+    if spec.length() > 0
+      var all_digits = spec.length() > 1 && spec[0] == '.'
+      for i in 1..spec.length()
+        if !(spec[i] >= '0' && spec[i] <= '9')
+          all_digits = false
+      if all_digits && is_float(t)
+        digits = (parse_int(spec.slice(1, spec.length())) ?? 0) as int
+      else
+        return err(unsupported(n, "the format spec `#{spec}` for #{ty_name(t)}"))
+    if t.kind == TyKind.Str
+      return ok(builtin_call(Builtin.WriteStr, [e], l))
+    if t.kind == TyKind.Bool
+      return ok(builtin_call(Builtin.WriteBool, [e], l))
+    if t.kind == TyKind.Int
+      if t.signed
+        return ok(builtin_call(Builtin.WriteInt, [t.bits == 64 ? e : cast_to(int_ty(64, true), e, l)], l))
+      return ok(builtin_call(Builtin.WriteUint, [t.bits == 64 ? e : cast_to(int_ty(64, false), e, l)], l))
+    if t.kind == TyKind.Float
+      return ok(builtin_call(Builtin.WriteFloat, [t.bits == 64 ? e : cast_to(t_f64(), e, l)], l, digits as int64_t))
+    if t.kind == TyKind.Void
+      return err(bad(n, "this has no value to print"))
+    return err(bad(n, "a #{ty_name(t)} cannot be printed yet"))
+
+  fn write_value(self, e: IExpr, spec: str, n: Node): Result[bool, TexelError]
+    self.emit(stmt(StmtKind.Expr, e.loc, a: self.write_call(e, spec, n)?))
+    return ok(true)
+
+  fn print_call(self, n: Node): Result[IExpr, TexelError]
+    if n.kids.len != 2
+      return err(bad(n, "`print` takes exactly one argument"))
+    let a = n.kids[1]
+    let l = self.loc_of(n)
+    if a.kind == NodeKind.Interp
+      for part in a.kids
+        if part.kind == NodeKind.Str
+          if part.text.length() > 0
+            self.write_value(str_lit(part.text, l), "", part)?
+        else
+          let v = self.expr(part.kids[0], NULL)?
+          self.write_value(v, part.text, part)?
+    else
+      let v = self.expr(a, NULL)?
+      self.write_value(v, "", a)?
+    self.emit(stmt(StmtKind.Expr, l, a: builtin_call(Builtin.Newline, [], l)))
+    return ok(void_expr())
+
+  # ---------------------------------------------------------------- calls
+
+  fn check_args(self, n: Node, what: str, sig: Sig, from_arg: int): Result[array[IExpr], TexelError]
+    let want = sig.params.len as int
+    var arg_nodes: array[Node] = []
+    for i in from_arg..(n.kids.len as int)
+      arg_nodes.push(n.kids[i])
+    var named = false
+    for a in arg_nodes
+      if a.kind == NodeKind.NamedArg
+        named = true
+    if named
+      # `f(1, c: 3)`: positional arguments first, then parameters by name; a parameter left out takes its default
+      var slots: array[Node?] = []
+      for k in 0..want
+        slots.push(NULL)
+      var pos = 0
+      var seen_named = false
+      for a in arg_nodes
+        if a.kind == NodeKind.NamedArg
+          seen_named = true
+          var idx = -1
+          for k in 0..want
+            if sig.params[k].name == a.text
+              idx = k
+          if idx < 0
+            return err(bad(a, "`#{what}` has no parameter `#{a.text}`"))
+          if slots[idx] != NULL
+            return err(bad(a, "the argument `#{a.text}` is given twice"))
+          slots[idx] = a.kids[0]
+        else
+          if seen_named
+            return err(bad(a, "a positional argument cannot follow a named one"))
+          if pos >= want
+            return err(bad(n, "`#{what}` takes #{want} argument(s), found #{(n.kids.len as int) - from_arg}"))
+          slots[pos] = a
+          pos += 1
+      var filled: array[Node] = []
+      for k in 0..want
+        if slots[k] == NULL
+          if k < (sig.defaults.len as int) && sig.defaults[k] != NULL
+            filled.push(clone_node(sig.defaults[k] as Node))
+          else
+            return err(bad(n, "missing the argument `#{sig.params[k].name}` of `#{what}`"))
+        else
+          filled.push(slots[k] as Node)
+      arg_nodes = filled
+    var required = want
+    while required > 0 && required - 1 < (sig.defaults.len as int) && sig.defaults[required - 1] != NULL
+      required -= 1
+    if (arg_nodes.len as int) < want && (arg_nodes.len as int) >= required
+      for k in (arg_nodes.len as int)..want
+        arg_nodes.push(clone_node(sig.defaults[k] as Node))
+    let got = arg_nodes.len as int
+    if got != want
+      var range = "#{want}"
+      if required < want
+        range = "#{required} to #{want}"
+      return err(bad(n, "`#{what}` takes #{range} argument(s), found #{(n.kids.len as int) - from_arg}"))
+    var out: array[IExpr] = []
+    for i in 0..got
+      let an = arg_nodes[i]
+      if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
+        return err(unsupported(an, "named and block arguments"))
+      let pt = sig.params[i].ty
+      let e0 = self.expr(an, pt)?
+      let e = self.coerce(e0, pt)
+      if e == NULL
+        return err(mismatch(an, "argument #{i + 1} of `#{what}`", pt, e0.ty as Ty))
+      out.push(e as IExpr)
+    return ok(out)
+
+  fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let callee = n.kids[0]
+    let l = self.loc_of(n)
+    if callee.kind != NodeKind.Name
+      return err(unsupported(callee, "calling this kind of expression"))
+    if callee.text == "print"
+      return self.print_call(n)
+    if !self.funcs.has(callee.text)
+      return err(bad(callee, "unknown function `#{callee.text}`"))
+    let sig = self.funcs.at(callee.text)
+    let args = self.check_args(n, callee.text, sig, 1)?
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    return ok(call(callee.text, sig.ret, as_opt, l))
+
+  fn expr_raw(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let k = n.kind
+    if k == NodeKind.Int
+      return self.int_literal(n, hint, false, n)
+    if k == NodeKind.Float
+      return self.float_literal(n, hint, false, n)
+    if k == NodeKind.Bool
+      return ok(bool_lit(n.text == "true", l))
+    if k == NodeKind.Str
+      return ok(str_lit(n.text, l))
+    if k == NodeKind.Name
+      let info = self.lookup(n.text)
+      if info == NULL
+        return err(bad(n, "unknown name `#{n.text}`"))
+      return ok(var_ref(n.text, (info as VarInfo).ty, l))
+    if k == NodeKind.Unary
+      return self.unary_expr(n, hint)
+    if k == NodeKind.Binary
+      return self.binary_expr(n, hint)
+    if k == NodeKind.Cast
+      return self.cast_expr(n)
+    if k == NodeKind.Ternary
+      return self.ternary(n, hint)
+    if k == NodeKind.If
+      return self.if_expr(n, hint)
+    if k == NodeKind.Call
+      return self.call_expr(n, hint)
+    if k == NodeKind.Block
+      return self.block_value(n, hint)
+    return err(unsupported(n, "`#{kind_name(k)}`"))
+
+  # ---------------------------------------------------------------- statements
+
+  fn block_stmts(self, n: Node): Result[array[IStmt], TexelError]
+    let saved = self.begin()
+    self.push_scope()
+    if n.kind == NodeKind.Block
+      for s in n.kids
+        self.stmt(s)?
+    else
+      self.stmt(n)?
+    self.pop_scope()
+    return ok(self.finish(saved))
+
+  fn if_stmt(self, n: Node): Result[bool, TexelError]
+    let cnd = self.cond(n.kids[0])?
+    let body = self.block_stmts(n.kids[1])?
+    var els: array[IStmt] = []
+    let e = n.kids[2]
+    if e.kind == NodeKind.If
+      let saved = self.begin()
+      self.if_stmt(e)?
+      els = self.finish(saved)
+    else if e.kind != NodeKind.Empty
+      els = self.block_stmts(e)?
+    self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: body, els: els))
+    return ok(true)
+
+  fn loop_body(self, n: Node, loop_var: str, ty: Ty?): Result[array[IStmt], TexelError]
+    self.loops += 1
+    let saved = self.begin()
+    self.push_scope()
+    if loop_var.length() > 0
+      self.scopes[self.scopes.len as int - 1].set(loop_var, VarInfo.new(ty: ty as Ty, mut: false, loop_depth: self.loops))
+    for s in n.kids
+      self.stmt(s)?
+    self.pop_scope()
+    self.loops -= 1
+    return ok(self.finish(saved))
+
+  fn declare_local(self, n: Node, l: Loc): Result[bool, TexelError]
+    if n.kids[0].kind == NodeKind.Tuple
+      return err(unsupported(n, "a tuple pattern"))
+    let name_node = n.kids[0]
+    var ann: Ty? = NULL
+    if n.kids[1].kind != NodeKind.Empty
+      ann = self.type_of(n.kids[1])?
+    if n.kids[2].kind == NodeKind.Empty
+      return err(bad(n, "`#{name_node.text}` needs an initial value for now"))
+    var v = self.expr_raw(n.kids[2], ann)?
+    v.at = self.outp.len as int + 1
+    if (v.ty as Ty).kind == TyKind.Void
+      return err(bad(n.kids[2], "this expression has no value"))
+    if ann != NULL
+      let cv = self.coerce(v, ann as Ty)
+      if cv == NULL
+        return err(mismatch(n.kids[2], "initializer of `#{name_node.text}`", ann as Ty, v.ty as Ty))
+      v = cv as IExpr
+    self.declare(name_node, name_node.text, v.ty as Ty, n.kind == NodeKind.Var)?
+    self.emit(stmt(StmtKind.Var, l, name: name_node.text, ty: v.ty, a: v))
+    return ok(true)
+
+  fn assign_stmt(self, n: Node, l: Loc): Result[bool, TexelError]
+    let t = n.kids[0]
+    if t.kind != NodeKind.Name
+      return err(unsupported(t, "assigning to this kind of target"))
+    let info = self.lookup(t.text)
+    if info == NULL
+      return err(bad(t, "unknown name `#{t.text}`"))
+    let vi = info as VarInfo
+    let lhs = var_ref(t.text, vi.ty, self.loc_of(t))
+    if !vi.mut
+      return err(bad(t, "cannot assign to `#{t.text}`, which is not mutable", "declare it with `var`"))
+    let what = "assignment to `#{t.text}`"
+    var v = lhs
+    if n.text == "="
+      var v0 = self.expr_raw(n.kids[1], vi.ty)?
+      v0.at = self.outp.len as int + 1
+      let cv = self.coerce(v0, vi.ty)
+      if cv == NULL
+        return err(mismatch(n.kids[1], what, vi.ty, v0.ty as Ty))
+      v = cv as IExpr
+    else
+      let rhs = self.expr(n.kids[1], vi.ty)?
+      v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), lhs, rhs)?
+      if !ty_eq(v.ty as Ty, vi.ty)
+        return err(mismatch(n.kids[1], what, vi.ty, v.ty as Ty))
+    self.emit(stmt(StmtKind.Assign, l, a: lhs, b: v))
+    return ok(true)
+
+  fn stmt(self, n: Node): Result[bool, TexelError]
+    let l = self.loc_of(n)
+    let k = n.kind
+    if k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const
+      return self.declare_local(n, l)
+    if k == NodeKind.Assign
+      return self.assign_stmt(n, l)
+    if k == NodeKind.If
+      return self.if_stmt(n)
+    if k == NodeKind.While
+      let saved = self.begin()
+      let cnd = self.cond(n.kids[0])?
+      let pre = self.finish(saved)
+      let body = self.loop_body(n.kids[1], "", NULL)?
+      if pre.len == 0
+        self.emit(stmt(StmtKind.While, l, a: cnd, body: body))
+      else
+        var all = pre
+        all.push(stmt(StmtKind.If, l, a: unary(UnOp.Not, t_bool(), cnd, l), body: [stmt(StmtKind.Break, l)]))
+        for s in body
+          all.push(s)
+        self.emit(stmt(StmtKind.While, l, a: bool_lit(true, l), body: all))
+      return ok(true)
+    if k == NodeKind.For
+      let it = n.kids[1]
+      if it.kind != NodeKind.Range
+        return err(unsupported(it, "looping over this (only ranges `a..b` for now)"))
+      if n.kids[0].kind != NodeKind.Name
+        return err(unsupported(n.kids[0], "a loop pattern with several names"))
+      var lo = void_expr()
+      var hi = void_expr()
+      if self.lit_like(it.kids[0]) && !self.lit_like(it.kids[1])
+        hi = self.expr(it.kids[1], NULL)?
+        lo = self.expr(it.kids[0], hi.ty)?
+      else
+        lo = self.expr(it.kids[0], NULL)?
+        hi = self.expr(it.kids[1], lo.ty)?
+      if !is_int(lo.ty as Ty) || !ty_eq(lo.ty as Ty, hi.ty as Ty)
+        return err(bad(it, "range bounds must be integers of the same type, found #{ty_name(lo.ty as Ty)} and #{ty_name(hi.ty as Ty)}"))
+      let name = n.kids[0].text
+      reserved(n.kids[0], name)?
+      let body = self.loop_body(n.kids[2], name, lo.ty)?
+      self.emit(stmt(StmtKind.ForRange, l, name: name, ty: lo.ty, a: lo, b: hi, body: body, inclusive: it.text == "..="))
+      return ok(true)
+    if k == NodeKind.Return
+      let v = n.kids[0]
+      if self.ret_ty.kind == TyKind.Void
+        if v.kind != NodeKind.Empty
+          return err(bad(v, "this function returns nothing"))
+        self.emit(stmt(StmtKind.Return, l))
+      else
+        if v.kind == NodeKind.Empty
+          return err(bad(n, "this function must return a #{ty_name(self.ret_ty)}"))
+        let e0 = self.expr_raw(v, self.ret_ty)?
+        let e = self.coerce(e0, self.ret_ty)
+        if e == NULL
+          return err(mismatch(v, "returned value", self.ret_ty, e0.ty as Ty))
+        self.emit(stmt(StmtKind.Return, l, a: e))
+      return ok(true)
+    if k == NodeKind.Break
+      if self.loops == 0
+        return err(bad(n, "`break` outside of a loop"))
+      self.emit(stmt(StmtKind.Break, l))
+      return ok(true)
+    if k == NodeKind.Continue
+      if self.loops == 0
+        return err(bad(n, "`continue` outside of a loop"))
+      self.emit(stmt(StmtKind.Continue, l))
+      return ok(true)
+    if k == NodeKind.Block
+      self.emit(stmt(StmtKind.Block, l, body: self.block_stmts(n)?))
+      return ok(true)
+    if k == NodeKind.Fn
+      return err(unsupported(n, "a nested function"))
+    if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Annotated
+      return err(bad(n, "declarations of this kind are only allowed at the top level"))
+    if k == NodeKind.Defer
+      return err(unsupported(n, "`defer`"))
+    let e = self.expr_raw(n, NULL)?
+    self.keep_effect(e)
+    return ok(true)
+
+  # ---------------------------------------------------------------- functions
+
+  fn register_fn(self, n: Node): Result[bool, TexelError]
+    reserved(n, n.text)?
+    if self.funcs.has(n.text)
+      return err(bad(n, "`#{n.text}` is declared twice"))
+    var sig = Sig.new(ret: t_void())
+    for p in n.kids[0].kids
+      if p.text == "self"
+        return err(unsupported(p, "methods"))
+      if p.kids[0].kind == NodeKind.Empty
+        return err(bad(p, "parameter `#{p.text}` needs a type"))
+      if p.kids[1].kind != NodeKind.Empty
+        if n.tparams.len > 0
+          return err(unsupported(p, "default parameter values in a generic function"))
+        if p.has(FL_VAR) || p.has(FL_REF)
+          return err(bad(p, "a `var` or `ref` parameter cannot have a default value"))
+      if p.has(FL_VAR) || p.has(FL_REF)
+        return err(unsupported(p, "`var` and `ref` parameters"))
+      let pty = self.type_of(p.kids[0])?
+      sig.defaults.push(p.kids[1].kind != NodeKind.Empty ? p.kids[1] : NULL)
+      sig.params.push(Param(name: p.text, ty: pty))
+    if n.kids[1].kind != NodeKind.Empty
+      sig.ret = self.type_of(n.kids[1])?
+    if n.kids[2].kind == NodeKind.Empty
+      return err(bad(n, "`#{n.text}` has no body"))
+    if n.text == "main" && n.tparams.len == 0
+      if sig.params.len > 0
+        return err(unsupported(n, "`main` with parameters"))
+      if sig.ret.kind != TyKind.Void && !ty_eq(sig.ret, int_ty(32, true))
+        return err(bad(n, "`main` must return nothing or int"))
+    self.funcs.set(n.text, sig)
+    self.order.push(n)
+    return ok(true)
+
+  fn lower_fn(self, n: Node): Result[IFunc, TexelError]
+    let sig = self.funcs.at(n.text)
+    self.scopes = []
+    self.push_scope()
+    for p in sig.params
+      self.scopes[0].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+    self.ret_ty = sig.ret
+    self.tmp_n = 0
+    self.loops = 0
+    let saved = self.begin()
+    let body = n.kids[2]
+    if sig.ret.kind == TyKind.Void
+      if body.kind == NodeKind.Block
+        self.push_scope()
+        for s in body.kids
+          self.stmt(s)?
+        self.pop_scope()
+      else
+        let e = self.expr_raw(body, NULL)?
+        self.keep_effect(e)
+    else
+      var v = void_expr()
+      if body.kind == NodeKind.Block
+        v = self.block_value(body, sig.ret)?
+      else
+        v = self.expr_raw(body, sig.ret)?
+      if (v.ty as Ty).kind == TyKind.Void
+        if !divergent(body)
+          return err(bad(n, "function `#{n.text}` must end with a value of type #{ty_name(sig.ret)}",
+                         "make its last line an expression, or `return` a value"))
+      else
+        let cv = self.coerce(v, sig.ret)
+        if cv == NULL
+          return err(mismatch(body, "the value of `#{n.text}`", sig.ret, v.ty as Ty))
+        self.emit(stmt(StmtKind.Return, v.loc, a: cv))
+    let stmts = self.finish(saved)
+    return ok(IFunc.new(name: n.text, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+
+fn is_stmt_kind(k: NodeKind): bool
+  return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer
+
+fn divergent(n: Node): bool
+  if n.kind == NodeKind.Return
+    return true
+  if n.kind == NodeKind.Block
+    return n.kids.len > 0 && divergent(n.kids[(n.kids.len as int) - 1])
+  if n.kind == NodeKind.If
+    return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
+  return false
+
+fn new_checker(sm: SourceMap, file: str): Checker
+  let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64))
+  let names = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "*|", "<<", ">>", "&", "|", "^", "==", "!=", "<", "<=", ">", ">="]
+  let ops = [Op.Add, Op.Sub, Op.Mul, Op.Div, Op.Mod, Op.WAdd, Op.WSub, Op.WMul, Op.SAdd, Op.SSub, Op.SMul, Op.Shl, Op.Shr,
+             Op.And, Op.Or, Op.Xor, Op.Eq, Op.Ne, Op.Lt, Op.Le, Op.Gt, Op.Ge]
+  for i in 0..(names.len as int)
+    c.ops.set(names[i], ops[i])
+  return c
+
+# Check one parsed program. For now: top-level functions only.
+fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelError]
+  let c = new_checker(sm, file)
+  for n in tree.kids
+    if n.kind != NodeKind.Fn
+      return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
+    if n.tparams.len > 0
+      return err(unsupported(n, "generic functions"))
+    if n.text == "print" || n.text == "sizeof" || n.text == "alloc" || n.text == "box" || n.text == "free" || n.text == "c_str" || n.text == "weak" || n.text == "hash" || n.text == "panic" || n.text == "lift" || n.text == "arg_count" || n.text == "arg" || n.text == "str_slice" || n.text == "str_from"
+      return err(bad(n, "`#{n.text}` is a built-in function"))
+    c.register_fn(n)?
+  let prog = IProgram.new(file: file, target: c.target)
+  for n in c.order
+    prog.funcs.push(c.lower_fn(n)?)
+  return ok(prog)
