@@ -1,0 +1,65 @@
+# expect: 49 hi! 10
+# expect: sum 20825
+# expect: copy 10 110
+# expect: lines 3 abc!
+# expect: ok
+# Threads that share nothing: a worker gets a copy of its argument, made when it is spawned, and gives back a copy of its result.
+# Compiled it runs on real threads (std/thread); interpreted and jitted the worker runs at once; the output is the same.
+import std/thread
+
+struct Job
+  name: str
+  nums: array[int]
+
+fn square(n: int): int
+  return n * n
+
+fn shout(s: str): str
+  return s + "!"
+
+fn sum_job(j: Job): int
+  var t = 0
+  for x in j.nums
+    t += x
+  return t
+
+fn range_sum(hi: int): int
+  var t = 0
+  for i in 0..hi
+    t += i
+  return t
+
+fn lines(n: int): array[str]
+  var out: array[str] = []
+  for i in 0..n
+    out.push("line #{i}")
+  return out
+
+fn bang(parts: array[str]): str
+  var s = ""
+  for p in parts
+    s = s + p
+  return s + "!"
+
+fn main()
+  let a = spawn_thread(square, 7)
+  let b = spawn_thread(shout, "hi")
+  let j = Job(name: "j", nums: [1, 2, 3, 4])
+  let c = spawn_thread(sum_job, j)
+  j.nums.push(100)                       # after the spawn: the worker has its own copy, so it still sees 1 2 3 4
+  print("#{a.join()} #{b.join()} #{c.join()}")
+
+  var ts: array[Thread[int]] = []
+  for i in 0..50
+    ts.push(spawn_thread(range_sum, i + 1))
+  var total = 0
+  for t in ts
+    total += t.join()
+  print("sum #{total}")
+
+  print("copy #{sum_job(Job(name: "x", nums: [1, 2, 3, 4]))} #{sum_job(j)}")
+  let l = spawn_thread(lines, 3)
+  let m = spawn_thread(bang, ["a", "b", "c"])
+  print("lines #{l.join().len} #{m.join()}")
+  let unjoined = spawn_thread(square, 3)
+  print("ok")

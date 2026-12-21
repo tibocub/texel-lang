@@ -211,6 +211,7 @@ class Checker
   sm: SourceMap
   target: Target
   funcs: Map[str, Sig] = Map[str, Sig].new()
+  send_busy: Map[str, bool] = Map[str, bool].new()    # copy functions being written (a type that contains itself finds its own name)
   items: array[Item] = []                       # functions and methods to lower, in source order
   struct_nodes: Map[str, Node] = Map[str, Node].new()
   structs: Map[str, Ty] = Map[str, Ty].new()
@@ -516,7 +517,7 @@ class Checker
           if i - 1 < (ty.targs.len as int)
             self.unify(decl.kids[i], ty.targs[i - 1], binding, tps)
     else if k == NodeKind.TyFn
-      if ty.kind == TyKind.Closure && decl.text != "fnptr"
+      if (ty.kind == TyKind.Closure && decl.text != "fnptr") || (ty.kind == TyKind.Fn && decl.text == "fnptr")
         var i = 0
         while i < (decl.kids.len as int) - 1
           if i < (ty.params.len as int)
@@ -998,10 +999,13 @@ class Checker
       let e = self.expr(an, ft.params[i])?
       if !ty_eq(e.ty as Ty, ft.params[i])
         return err(mismatch(an, "argument #{i + 1}", ft.params[i], e.ty as Ty))
-      args.push(e)
-      vals.push(e)
+      let held = moves_only(ft.params[i]) ? self.own(e) : self.stable_arg(e)      # a counted temporary is released after the call
+      args.push(held)
+      vals.push(held)
     self.sequenced(vals)
-    return ok(IExpr.new(kind: ExprKind.CallPtr, ty: ft.ret as Ty, args: args, loc: self.loc_of(n)))
+    let pr = IExpr.new(kind: ExprKind.CallPtr, ty: ft.ret as Ty, args: args, loc: self.loc_of(n))
+    pr.owned = needs_rc(ft.ret as Ty)             # a counted result is a new reference, as for any call
+    return ok(pr)
 
   fn expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let r = self.hoist_owned(self.expr_raw(n, hint)?)
@@ -1745,6 +1749,16 @@ class Checker
         return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}", "they share no class or interface"))
       let held = self.hold_for_cast(e)
       return ok(IExpr.new(kind: ExprKind.Downcast, ty: target, ty_arg: plain_class(target), args: [held], loc: self.loc_of(n)))
+    # a class reference through a `void*` (a thread's argument, a C callback's user data), like Rust's Box::into_raw and from_raw:
+    # `obj as c.void*` gives one reference to the pointer, and `p as Class` takes that reference back. The pointer is not counted.
+    if et.kind == TyKind.Class && !et.nullable && target.kind == TyKind.Ptr && elem_of(target).kind == TyKind.Void
+      self.need_unsafe(n, "giving a class reference to a raw pointer")?
+      return ok(cast_to(target, self.own(e), self.loc_of(n)))
+    if et.kind == TyKind.Ptr && elem_of(et).kind == TyKind.Void && target.kind == TyKind.Class && !target.nullable
+      self.need_unsafe(n, "taking a class reference back from a raw pointer")?
+      let back = cast_to(target, e, self.loc_of(n))
+      back.owned = true
+      return ok(back)
     # a 64-bit integer is an address, as in C: `p as uint64_t`, `addr as T*` (the interpreter keeps addresses in integers)
     let addr_int = (et.kind == TyKind.Ptr && is_int(target) && target.bits == 64) || (is_int(et) && et.bits == 64 && target.kind == TyKind.Ptr)
     let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target) || (et.kind == TyKind.Ptr && target.kind == TyKind.Ptr) || addr_int
@@ -2463,6 +2477,82 @@ class Checker
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
+  # The name of a function that copies a value of type `t` so that the copy shares nothing with the original: what a thread is
+  # given and what crosses between threads (counts are not atomic, so an object may belong to one thread only). "" means the value
+  # is plain data and is its own copy. The functions are written as texel source, parsed, and checked like any other function.
+  # Not sendable (yet): classes, enums with payloads, pointers, functions, `weak`, `own`, C structs; the error names the part.
+  fn send_key(self, t: Ty, at: Node): Result[str, TexelError]
+    let k = t.kind
+    if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || (k == TyKind.Enum && is_plain_enum(t))
+      return ok("")
+    let key = "send__" + mangle_ty(t)
+    if self.funcs.has(key) || self.send_busy.has(key)
+      return ok(key)
+    let tn = ty_name(t)
+    var src = ""
+    self.send_busy.set(key, true)
+    if k == TyKind.Str
+      src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(c_str(x) as uint8_t*, x.len as size_t)\n  return out\n"
+    else if k == TyKind.Array
+      let el = elem_of(t)
+      let ek = self.send_key(el, at)?
+      src = "fn #{key}(x: #{tn}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ek.length() > 0 ? ek + "(e)" : "e"})\n  return out\n"
+    else if k == TyKind.Struct && t.cname.length() == 0 && !t.opaque
+      var parts: array[str] = []
+      for f in t.fields
+        let fk = self.send_key(f.ty, at)?
+        parts.push("#{f.name}: #{fk.length() > 0 ? fk + "(x." + f.name + ")" : "x." + f.name}")
+      src = "fn #{key}(x: #{tn}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
+    else
+      var why = "it has no copy that shares nothing"
+      if k == TyKind.Class
+        why = "a class is a shared object, and deep copies of classes are not built yet"
+      else if k == TyKind.Enum
+        why = "enums with payloads are not sendable yet"
+      else if k == TyKind.Ptr
+        why = "a raw pointer points into memory the other thread would share"
+      else if k == TyKind.Fn || k == TyKind.Closure
+        why = "a function (or closure) cannot be sent"
+      else if k == TyKind.Weak || k == TyKind.Own
+        why = "`weak` and `own` values are not sendable yet"
+      else if k == TyKind.Struct
+        why = "a C struct (or one whose fields texel does not know) cannot be copied safely"
+      self.send_busy.remove(key)
+      return err(bad(at, "`#{tn}` cannot be sent to another thread: #{why}", "send numbers, bool, str, plain enums, and arrays and structs of those"))
+    var fnode: Node? = NULL
+    match parse_module(src)
+      | err(pe) =>
+        return err(bad(at, "internal error: the copy function for `#{tn}` does not parse: #{pe.msg}"))
+      | ok(m) =>
+        fnode = m.kids[0]
+    respan(fnode as Node, at.lo, at.hi)
+    self.register_fn(fnode as Node, key, NULL)?
+    self.send_busy.remove(key)
+    return ok(key)
+
+  # `f[A, B]` as a value: the instance of generic function `f` for those types, as a function pointer (so `fnptr` parameters can take it).
+  fn generic_fn_value(self, n: Node): Result[IExpr, TexelError]
+    let decl = self.generic_fns.at(n.kids[0].text)
+    let l = self.loc_of(n)
+    if (n.kids.len as int) - 1 != (decl.tparams.len as int)
+      return err(bad(n, "`#{decl.text}` has #{decl.tparams.len} type parameter(s), found #{(n.kids.len as int) - 1}"))
+    let binding = Map[str, Ty].new()
+    var key = decl.text
+    for i in 0..(decl.tparams.len as int)
+      let t = self.type_of(to_type_node(n.kids[i + 1]))?
+      binding.set(decl.tparams[i], t)
+      key = key + "__" + mangle_ty(t)
+    if !self.funcs.has(key)
+      let saved = self.tp
+      self.tp = binding
+      self.register_fn(decl, key, NULL)?
+      self.tp = saved
+    let sig = self.funcs.at(key)
+    let ft = Ty.new(kind: TyKind.Fn, ret: sig.ret)
+    for p in sig.params
+      ft.params.push(p.ty)
+    return ok(IExpr.new(kind: ExprKind.FnRef, ty: ft, sval: key, loc: l))
+
   fn is_generic_ref(self, n: Node): bool
     return n.kind == NodeKind.Index && n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
 
@@ -2650,7 +2740,7 @@ class Checker
     if callee.text == "sizeof" && !self.funcs.has("sizeof")
       if n.kids.len != 2
         return err(bad(n, "`sizeof` takes one type"))
-      let st = self.type_of(n.kids[1])?
+      let st = self.type_of(to_type_node(n.kids[1]))?
       if st.kind == TyKind.Void
         return err(bad(n.kids[1], "void has no size"))
       return ok(size_of_ty(st, size_ty(self.target), l))
@@ -2658,7 +2748,7 @@ class Checker
       self.need_unsafe(callee, "`alloc`")?
       if n.kids.len != 3
         return err(bad(n, "`alloc` takes a type and a count", "alloc(int32_t, 100)"))
-      let at = self.type_of(n.kids[1])?
+      let at = self.type_of(to_type_node(n.kids[1]))?
       if at.kind == TyKind.Void
         return err(bad(n.kids[1], "cannot allocate void"))
       let cnt = self.expr(n.kids[2], size_ty(self.target))?
@@ -2673,6 +2763,39 @@ class Checker
       if (fp.ty as Ty).kind != TyKind.Ptr
         return err(bad(n.kids[1], "`free` needs a pointer, found #{ty_name(fp.ty as Ty)}"))
       return ok(builtin_call(Builtin.Free, [fp], l))
+    if callee.text == "raw_thread_start" && !self.funcs.has("raw_thread_start")
+      self.need_unsafe(callee, "`raw_thread_start`")?
+      if n.kids.len != 3
+        return err(bad(n, "`raw_thread_start` takes a function and a pointer", "raw_thread_start(entry, arg)"))
+      let fe = self.expr(n.kids[1], NULL)?
+      let ft = fe.ty as Ty
+      if !(ft.kind == TyKind.Fn && ft.params.len == 1 && ft.params[0].kind == TyKind.Ptr && elem_of(ft.params[0]).kind == TyKind.Void && (ft.ret as Ty).kind == TyKind.Void)
+        return err(bad(n.kids[1], "`raw_thread_start` needs a `fnptr(c.void*)`, found #{ty_name(ft)}"))
+      let ae = self.expr(n.kids[2], NULL)?
+      if !((ae.ty as Ty).kind == TyKind.Ptr && elem_of(ae.ty as Ty).kind == TyKind.Void)
+        return err(bad(n.kids[2], "`raw_thread_start` needs a `c.void*` argument, found #{ty_name(ae.ty as Ty)}"))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.RawThreadStart, ty: ptr_to(t_void()), args: [fe, ae], loc: l))
+    if callee.text == "raw_thread_join" && !self.funcs.has("raw_thread_join")
+      self.need_unsafe(callee, "`raw_thread_join`")?
+      if n.kids.len != 2
+        return err(bad(n, "`raw_thread_join` takes the handle `raw_thread_start` gave"))
+      let he = self.expr(n.kids[1], NULL)?
+      if !((he.ty as Ty).kind == TyKind.Ptr && elem_of(he.ty as Ty).kind == TyKind.Void)
+        return err(bad(n.kids[1], "`raw_thread_join` needs a `c.void*`, found #{ty_name(he.ty as Ty)}"))
+      return ok(builtin_call(Builtin.RawThreadJoin, [he], l))
+    if callee.text == "sendable_copy" && !self.funcs.has("sendable_copy")
+      if n.kids.len != 2
+        return err(bad(n, "`sendable_copy` takes one value"))
+      let sv = self.expr(n.kids[1], NULL)?
+      let skey = self.send_key(sv.ty as Ty, n.kids[1])?
+      if skey.length() == 0
+        return ok(sv)
+      let ssig = self.funcs.at(skey)
+      let sarg = self.stable_arg(sv)
+      self.sequenced([sarg])
+      let sr = call(skey, ssig.ret, [sarg], l)
+      sr.owned = needs_rc(ssig.ret)
+      return ok(sr)
     if callee.text == "print"
       return self.print_call(n)
     if self.structs.has(callee.text)
@@ -2788,6 +2911,8 @@ class Checker
         return self.ns_member(n, hint)
       return self.field_expr(n)
     if k == NodeKind.Index
+      if n.kids[0].kind == NodeKind.Name && self.generic_fns.has(n.kids[0].text)
+        return self.generic_fn_value(n)
       return self.index_expr(n, NULL)
     if k == NodeKind.Name
       let info = self.lookup(n.text)
@@ -4105,6 +4230,13 @@ fn decode_rune(s: str): Rune
     code = (code << 6) | ((s[i] as int64_t) & 63)
   return Rune(code: code, len: n)
 
+# Give a parsed node, and everything under it, the span `lo..hi` (code written by the compiler has no source of its own to point at).
+fn respan(n: Node, lo: int, hi: int)
+  n.lo = lo
+  n.hi = hi
+  for k in n.kids
+    respan(k, lo, hi)
+
 fn mangle_ty(t: Ty): str
   var m = ""
   let tn = ty_name(t)
@@ -4217,7 +4349,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
 fn type_names(): array[str]
   return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
 fn builtin_names(): array[str]
-  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from"]
+  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy"]
 
 # Check one parsed program. For now: top-level functions and structs.
 fn bases_of(n: Node): array[str]

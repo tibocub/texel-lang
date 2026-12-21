@@ -1,0 +1,17 @@
+# expect-error: cannot be sent to another thread: a class is a shared object
+import std/thread
+
+class Counter
+  n: int = 0
+
+struct Job
+  name: str
+  shared: Counter
+
+fn run(j: Job): int
+  return j.shared.n
+
+fn main()
+  let j = Job(name: "x", shared: Counter.new())
+  let t = spawn_thread(run, j)
+  print("#{t.join()}")

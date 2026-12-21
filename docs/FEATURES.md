@@ -152,7 +152,40 @@ and gives its result; `run_all()` runs until nothing is left; `yield_now()`, `sl
 "waiting" and register who to wake (the task being polled is known to the scheduler). There is no preemption: a task runs until it
 awaits something that is not ready. `run` aborts with "deadlock" if every task waits for something that cannot happen.
 `std/time` has `now_ms()` and `sleep_ms(ms)`. Not there yet: `select`, a structured `scope`, bounded channels, waiting on files
-and sockets, a blocking (non-spinning) idle wait, threads (`spawn_thread`) and generic `async fn`s.
+and sockets, a blocking (non-spinning) idle wait, and generic `async fn`s.
+
+## Threads (`import std/thread`)
+
+```
+import std/thread
+
+fn work(n: int): int                       # a plain function, no captures: a `fnptr`
+  var t = 0
+  for i in 0..n
+    t += i
+  return t
+
+fn main()
+  let a = spawn_thread(work, 1000)          # starts a thread; the argument is copied for it
+  let b = spawn_thread(work, 2000)
+  print("#{a.join()} #{b.join()}")          # waits, gives the result (also a copy)
+```
+
+- **Nothing is shared.** Reference counts are not atomic, so a thread gets a deep *copy* of its argument and its result is copied back.
+  Mutating the original after `spawn_thread` does not reach the worker, and the other way round.
+- **What can cross:** numbers, `bool`, `str`, plain enums, and arrays and structs of those, nested. Anything else is a compile error
+  that says why (classes, enums with payloads, raw pointers, functions, `weak`, `own`, C structs). To send several values, use a struct.
+- **One argument, one result.** `fn(A): T` with `T` not `void` (return `true` if you have nothing to give back).
+- **A thread you drop without `join` is waited for**, never detached. A worker that aborts (a panic) ends the whole program, as in C.
+- **Where there are no threads** (the interpreter, the TinyCC JIT) the worker runs at once, inside `spawn_thread`; the output is the same.
+  The tag `threads` says which: `@threads` / `@!threads`.
+- **Built from smaller pieces you can use yourself, in `unsafe`:** `raw_thread_start(entry, p)` / `raw_thread_join(h)` (entry is a
+  `fnptr(c.void*)`; compiled with threads, the build gets `-DTX_THREADS` and `-pthread`), `sendable_copy(x)`, and class references through
+  `void*`: `obj as c.void*` gives the pointer *one reference* and `p as Class` takes it back (like Rust's `Box::into_raw`/`from_raw`; useful
+  for a C callback's user-data pointer). Casting it twice leaks or double-frees: it is in the `unsafe` tier.
+- **`f[A, B]` as a value:** a generic function with its type arguments written out is a function pointer, so `thread_entry[A, T]` can be
+  passed where a `fnptr` is wanted.
+- **Not there yet:** talking to a running thread (channels across threads), a worker pool, copying classes.
 
 ## Named arguments
 `f(1, c: 3)`: positional arguments first, then `name: value` for the rest, in any order; a parameter you leave out takes
@@ -193,7 +226,7 @@ a closure through it; there is no helper for that yet.
 - **Tags** choose code at compile time, in place of `#ifdef`: `@linux` (or `@!windows`, `@any(linux, macos)`,
   `@all(bits64, !wasm)`) in front of a top-level declaration, a method or a statement keeps it only when the tag holds.
   Built-in tags: the OS (`linux windows macos bsd freebsd openbsd netbsd android ios wasm`, and `posix`), the CPU
-  (`x86_64 x86 aarch64 arm riscv64`), `bits32`/`bits64`, and the backend (`compiled`/`interp`). Your own tags need no
+  (`x86_64 x86 aarch64 arm riscv64`), `bits32`/`bits64`, the backend (`compiled`/`interp`), and `threads` (true when this build can start threads: not the interpreter, not the JIT, not wasm). Your own tags need no
   declaration: write `@gpu` and switch it on with `--tag gpu`. A name within one edit of a built-in tag (`@linx`) is an
   error, because silently turning code off would be worse. The same function may be defined once per tag. In C:
   `#if defined(__linux__)`; here the compiler drops the other versions before checking, so they need not even compile.
@@ -252,7 +285,7 @@ a closure through it; there is no helper for that yet.
 
 ## Memory, in one paragraph
 
-Classes, strings, arrays and closures are reference counted (not atomic; no threads yet). Values
+Classes, strings, arrays and closures are reference counted (not atomic: an object belongs to one thread, see Threads). Values
 that you pass to a function are borrowed, values it returns are owned, and the compiler inserts
 the retain/release code. Cycles leak unless you use `weak[T]`; `-DTX_LEAKCHECK` reports what leaked
 at exit. Raw memory (`alloc`/`free`/pointers) is never scanned or counted and only works inside

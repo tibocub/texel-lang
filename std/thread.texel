@@ -1,0 +1,75 @@
+# Threads that share nothing. `import std/thread`.
+#
+#   let t = spawn_thread(work, arg)     # `work` is a function `fn work(a: A): T`, written without captures (a `fnptr`)
+#   let r = t.join()                    # waits for it and gives its result
+#
+# Reference counts are not atomic, so an object may belong to one thread only. That is why a thread is given a *copy* of its argument
+# (`sendable_copy`, made before it starts) and gives back a copy of its result, and why only some types can cross: numbers, bool,
+# str, plain enums, and arrays and structs of those. Anything else is a compile error that says why. The worker gets only that copy
+# and its own globals; a worker that aborts (a panic, a failed check) ends the whole program, as in C.
+#
+# Where there are no threads (the interpreter, the TinyCC JIT) the worker runs at once, inside `spawn_thread`: the same result, since
+# nothing is shared, but no parallelism. The tags `threads` and `!threads` tell the two apart.
+#
+# shortcuts: one argument and one result (use a struct for more; a worker with nothing to return gives `true`); a thread that is
+# dropped without `join` is waited for, not detached; no cancellation; no messages between running threads yet.
+
+# what a worker thread is given: the function, its argument, and where to put the result (shared with the Thread object)
+class Pack[A, T]
+  f: fnptr(A): T
+  arg: A
+  out: array[T]
+
+# runs on the new thread; takes over the reference `pack_raw` gave to the pointer
+fn thread_entry[A, T](p: c.void*)
+  unsafe
+    let pk = p as Pack[A, T]
+    let f = pk.f
+    pk.out.push(f(pk.arg))
+
+class Thread[T]
+  slot: array[T] = []                 # the result, once the worker has finished
+  handle: c.void* = NULL
+  joined: bool = false
+
+  fn wait(self)
+    if !self.joined
+      @threads
+      unsafe
+        raw_thread_join(self.handle)
+      self.joined = true
+
+  # waits for the worker and gives its result (a copy: it shares nothing with the worker's memory)
+  fn join(self): T
+    self.wait()
+    return sendable_copy(self.slot[0])
+
+  # an unjoined thread is waited for, so its result array is never released while it is still running
+  fn drop(self)
+    self.wait()
+
+# The pack as the pointer the new thread is given. Everything this thread does to reference counts that the other thread will also
+# touch (the copy of the argument, the pack, the extra reference to the result array) happens in here, and the temporaries are
+# released when this function returns, before the thread starts: the compiler holds a statement's temporaries until the end of the
+# enclosing block, so doing this inline in `spawn_thread` would release them after the start, racing with the new thread.
+# The arguments are plain variables on purpose, for the same reason (a field or a call result would be held in a temporary).
+fn pack_raw[A, T](f: fnptr(A): T, arg: A, t: Thread[T]): c.void*
+  var raw: c.void* = NULL
+  unsafe
+    raw = Pack[A, T].new(f: f, arg: sendable_copy(arg), out: t.slot) as c.void*
+  return raw
+
+@threads
+fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
+  let t = Thread[T].new()
+  unsafe
+    let raw = pack_raw(f, arg, t)
+    t.handle = raw_thread_start(thread_entry[A, T], raw)
+  return t
+
+@!threads
+fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
+  let t = Thread[T].new()
+  t.slot.push(f(sendable_copy(arg)))
+  t.joined = true
+  return t

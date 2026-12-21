@@ -311,6 +311,44 @@ static inline void tx_thread_register(void) {
 static inline void tx_thread_register(void) {}
 #endif
 
+/* Starting and joining a thread (texel's raw_thread_start / raw_thread_join; std/thread builds spawn_thread on them). The new thread runs
+ * fn(arg) and nothing is shared with the starter except what arg points to, which the starter must not touch until the join. */
+#ifdef TX_THREADS
+typedef struct { void (*fn)(void *); void *arg;
+#  ifdef _WIN32
+  HANDLE h;
+#  else
+  pthread_t id;
+#  endif
+} tx_thr;
+#  ifdef _WIN32
+static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return 0; }
+#  else
+static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return NULL; }
+#  endif
+static inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {
+  tx_thr *t = (tx_thr *)malloc(sizeof *t);
+  if (!t) tx_panic("out of memory", loc);
+  t->fn = fn; t->arg = arg;
+#  ifdef _WIN32
+  t->h = CreateThread(NULL, 0, tx_thr_main, t, 0, NULL);
+  if (!t->h) tx_panic("cannot start a thread", loc);
+#  else
+  if (pthread_create(&t->id, NULL, tx_thr_main, t) != 0) tx_panic("cannot start a thread", loc);
+#  endif
+  return t;
+}
+static inline void tx_thread_join(void *h) {
+  tx_thr *t = (tx_thr *)h;
+#  ifdef _WIN32
+  WaitForSingleObject(t->h, INFINITE); CloseHandle(t->h);
+#  else
+  pthread_join(t->id, NULL);
+#  endif
+  free(t);
+}
+#endif
+
 static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
   tx_obj *o = (tx_obj *)calloc(1, size);
   if (!o) tx_panic("out of memory", loc);

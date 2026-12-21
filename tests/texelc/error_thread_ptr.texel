@@ -1,0 +1,16 @@
+# expect-error: a raw pointer points into memory the other thread would share
+import std/thread
+
+fn deref(p: int*): int
+  var r = 0
+  unsafe
+    r = p[0]
+  return r
+
+fn main()
+  var x = 5
+  var r = 0
+  unsafe
+    let t = spawn_thread(deref, &x)
+    r = t.join()
+  print("#{r}")

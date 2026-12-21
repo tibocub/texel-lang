@@ -1,0 +1,60 @@
+# expect: 3 [1,2] hello 7.5 true 2
+# expect: 14 15
+# expect: pt 7 tag-x
+# expect: copies 3 99 2
+# The kinds of value that can cross to a worker thread and back: numbers, bool, str, plain enums, arrays and structs of those, nested.
+import std/thread
+
+enum Color
+  Red
+  Green
+  Blue
+
+struct Inner
+  tag: str
+  nums: array[int]
+
+struct Outer
+  inner: Inner
+  items: array[Inner]
+  grid: array[array[int]]
+  weight: double
+  ok: bool
+  color: Color
+
+fn describe(o: Outer): str
+  var nums = "["
+  for i in 0..(o.inner.nums.len as int)
+    if i > 0
+      nums = nums + ","
+    nums = nums + "#{o.inner.nums[i]}"
+  nums = nums + "]"
+  return "#{o.items.len} #{nums} #{o.inner.tag} #{o.weight} #{o.ok} #{o.color as int}"
+
+fn grid_sum(o: Outer): int
+  var t = 0
+  for row in o.grid
+    for x in row
+      t += x
+  return t
+
+fn retag(given: Outer): Outer
+  var o = given
+  o.inner.tag = "tag-x"
+  o.items.push(Inner(tag: "new", nums: [5]))
+  o.inner.nums.push(99)
+  return o
+
+fn weigh(o: Outer): double
+  return o.weight * 2.0
+
+fn main()
+  let base = Outer(inner: Inner(tag: "hello", nums: [1, 2]), items: [Inner(tag: "a", nums: []), Inner(tag: "b", nums: [3]), Inner(tag: "c", nums: [4, 5])],
+                   grid: [[1, 2], [3, 4], [4]], weight: 7.5, ok: true, color: Color.Blue)
+  print("#{spawn_thread(describe, base).join()}")
+  let g = spawn_thread(grid_sum, base)
+  let w = spawn_thread(weigh, base)
+  print("#{g.join()} #{w.join() as int}")
+  let r = spawn_thread(retag, base).join()
+  print("pt #{r.items.len + 3} #{r.inner.tag}")
+  print("copies #{base.items.len} #{r.inner.nums[2]} #{base.inner.nums.len}")

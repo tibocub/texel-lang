@@ -1,0 +1,25 @@
+# expect: ab! 3 x-y
+# A counted temporary passed to a call through a function pointer is released after the call (it used to leak).
+fn shout(s: str): str
+  return s + "!"
+
+fn mk(): str
+  return "a" + "b"
+
+fn total(xs: array[int]): int
+  var t = 0
+  for x in xs
+    t += x
+  return t
+
+fn pair(): array[int]
+  return [1, 2]
+
+fn join2(a: str, b: str): str
+  return a + "-" + b
+
+fn main()
+  let p: fnptr(str): str = shout
+  let q: fnptr(array[int]): int = total
+  let r: fnptr(str, str): str = join2
+  print("#{p(mk())} #{q(pair())} #{r("x", "y" + "")}")

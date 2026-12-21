@@ -9,17 +9,18 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
-          "x86_64", "x86", "aarch64", "arm", "riscv64", "bits32", "bits64", "interp", "compiled"]
+          "x86_64", "x86", "aarch64", "arm", "riscv64", "bits32", "bits64", "interp", "compiled", "threads"]
 
 # attributes that are not tags
 fn real_attrs(): array[str]
   return ["export", "cabi", "nogc"]
 
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
+var host_jit: bool = false             # the TinyCC JIT has no thread-local storage, so no `threads` tag
 var host_cc: str = "cc"                # the C compiler: a cross compiler (mingw, emcc, android) changes the target
 
 fn host_cstr(p: c.char*): str
@@ -54,6 +55,8 @@ fn host_tags(interp: bool): array[str]
   out.push(arch)
   out.push(arch == "x86" || arch == "arm" || arch == "wasm32" ? "bits32" : "bits64")
   out.push(interp ? "interp" : "compiled")
+  if !interp && !host_jit && os != "wasm"
+    out.push("threads")
   return out
 
 # The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
@@ -82,6 +85,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/time.texel"))
   if name == "async"
     return ok(embed("../std/async.texel"))
+  if name == "thread"
+    return ok(embed("../std/thread.texel"))
   return err("no standard library module `#{name}`")
 
 fn edit_distance(a: str, b: str): int

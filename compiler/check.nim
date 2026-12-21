@@ -1670,9 +1670,10 @@ proc ptrCall(c: Ctx, n: Node, fnExpr: IExpr): IExpr =
     let an = n.kids[i + 1]
     let e = expr(c, an, ft.params[i])
     if not (e.ty == ft.params[i]): mismatch(an, "argument " & $(i + 1), ft.params[i], e.ty)
-    args.add e
+    args.add (if movesOnly(ft.params[i]): own(c, e) else: stableArg(c, e))   # a counted temporary is released after the call
   sequenced(c, args)
-  IExpr(kind: ieCallPtr, ty: ft.ret, args: args, loc: locOf(c, n))
+  result = IExpr(kind: ieCallPtr, ty: ft.ret, args: args, loc: locOf(c, n))
+  result.owned = needsRc(ft.ret)             # a counted result is a new reference, as for any call
 
 proc closureCall(c: Ctx, n: Node, f: IExpr): IExpr =
   let ft = f.ty

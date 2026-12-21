@@ -207,14 +207,16 @@ plug into it. Because tasks are stackless and the scheduler is plain code, **con
 unlike Zig there is no `concurrent` capability for tasks; the capability is only `threads`.
 
 **C3. Threads as isolated workers.**
-- `spawn_thread(fn(): T): Thread[T]`; `join()` gives the result. Nothing is shared, so counts stay non-atomic.
+- `spawn_thread(f, arg): Thread[T]` where `f` is a capture-free function pointer `fnptr(A): T` (decision D5 below); `join()` gives the
+  result. Nothing is shared, so counts stay non-atomic.
 - A value may cross a thread boundary if it is **sendable**, decided structurally from its type, with no annotation:
   numbers, bools, `str` (copied), enums, structs, tuples, arrays and maps of sendable things, `own[T]` of a sendable `T`
   (moved, not copied), and classes whose fields are all sendable (deep copy; a graph with cycles keeps its shape). Not
   sendable: `weak`, raw pointers, `fnptr`, a closure that captures something not sendable, a `Task` mid-flight. The error
   names the offending field. This is the same semantics as JavaScript's structured clone, which Web Workers use, so the
   rule is the same on native threads and in the browser.
-- A closure given to `spawn_thread` already captures copies; its captures are cloned into the new thread.
+- Only `arg` and the result cross the boundary, so there are no closure environments to clone. (A capturing closure would work only
+  if the compiler cloned every captured value by the closure's type; the `fnptr` form gets the same power from a struct argument.)
 - Cross-thread channels (`send` clones or moves, `recv` waits or `await`s) wake the receiving thread's scheduler.
   `run_blocking(f)` runs a blocking C call (`sqlite3_exec`, `read`) on a worker pool and gives back a `Task`.
 - The built-in tag **`threads`** is true where the target can start threads (native POSIX and Windows, wasm built with
@@ -257,6 +259,8 @@ must not depend on the order of messages from different senders.
   building concurrency only in `texelc`, tested by running its three backends against each other, with the Nim-versus-texel
   comparison left on the existing corpus. Doubling the work for the lowering pass is the main cost this would avoid.
 - **D3 (interpreter threads):** workers run as scheduled tasks in the interpreter, not one machine per thread.
+- **D5 (thread entry, 2026-12-21):** `spawn_thread(f, arg)` with a capture-free `fnptr` and one argument, not a capturing closure. Fibers
+  and capturing closures stay possible later (fibers as a native-only layer on the scheduler interface).
 - **D4 (names):** `gen fn`/`yield`, `async fn`/`await`, `spawn`, `scope`, `Chan`, and `spawn_thread` (a plain function, no namespace).
 
 ### Built so far
@@ -291,7 +295,8 @@ must not depend on the order of messages from different senders.
   `drop` hook, which also releases the copies of the parameters and then clears every counted slot (a slot can still hold a
   reference that was moved elsewhere, so the automatic release of fields that follows a hook must find nothing). `Unit`, `Task`, `Gen`
   are prelude code. Tests: `tests/texelc/async_*.texel`, `coro_drop_everywhere.texel` (drops after every number of steps, under the
-  sanitizers and the leak check). - **C2, first cut (`std/async.texel`, `std/time.texel`, plain texel, texelc only):** a per-thread `Sched` (a top-level `var`) of
+  sanitizers and the leak check).
+- **C2, first cut (`std/async.texel`, `std/time.texel`, plain texel, texelc only):** a per-thread `Sched` (a top-level `var`) of
   type-erased top-level tasks (`Runner`: a closure that polls one task), a ready queue, timers sorted by deadline, `spawn`, `run`,
   `run_all`, `step`, and the leaf tasks `yield_now`, `sleep(ms)` and `Chan[T].recv()`. A leaf that is polled and cannot finish registers
   `current_task()` (the top-level task being polled, set by the scheduler) with whoever will call `wake(id)`: a channel's waiting list or the
@@ -300,7 +305,28 @@ must not depend on the order of messages from different senders.
   `tests/texelc/async_sched.texel` (a producer and consumer over a channel, sleepers that finish in the order of their times, join).
   Shortcuts: `sleep_ms` spins on `timespec_get` because C11 has no portable sleep (`usleep`/`nanosleep` are hidden by `-std=c11` and
   need a runtime function); `select`, `scope`, bounded channels and generic `async fn`s (so no `join_all[T]`) are not there. Next:
-  C3, isolated worker threads.
+- **C3, isolated worker threads (`std/thread.texel`, texelc only):**
+  - **API:** `spawn_thread(f, arg)` gives a `Thread[T]`; `join()` waits and gives a copy of the result; a thread dropped without `join` is
+    waited for. The argument is copied *before* the thread starts (`sendable_copy`), so the worker owns everything it touches.
+  - **Sendable types (built):** numbers, bool, `str`, plain enums, and arrays and structs of those, nested. Anything else is a compile
+    error that names the reason (classes, enums with payloads, pointers, functions, `weak`, `own`, C structs). Classes need a deep copy
+    that keeps shared nodes and cycles; that is the next step. The copy functions are texel source written by the checker per type
+    (`send__<type>`), parsed and checked like user code, so all three backends run the same code.
+  - **Compiler pieces:** `raw_thread_start` / `raw_thread_join` (builtins; the C backend then defines `TX_THREADS` and the driver adds
+    `-pthread`), `sendable_copy(x)`, `obj as c.void*` and `p as Class` in `unsafe` (the pointer owns one reference, as Rust's
+    `Box::into_raw` and `from_raw`), `f[A, B]` as a function-pointer value, and generic inference through `fnptr` parameters.
+  - **Where there are no threads** (interpreter, TinyCC JIT: the tag `threads` is false) `spawn_thread` runs the worker at once; same
+    result, no parallelism (D3). `rt.h` has `tx_thread_start`/`tx_thread_join` over pthreads and Win32 threads.
+  - **Checked by:** `tests/texelc/thread_basic.texel` (50 workers, strings, arrays, a struct, an unjoined thread) and `thread_types.texel`
+    (every sendable kind, nested, original unchanged) on all backends with the leak check, four error tests, and ThreadSanitizer
+    (clang, 30 runs, no report). ThreadSanitizer found a real race while this was written: the starter released its own temporary
+    references to the pack after the worker had started. The fix is a rule: everything the starter does to counts the worker will touch
+    happens inside `pack_raw`, whose temporaries die when it returns, before the start (the compiler holds a statement's temporaries until
+    the end of the enclosing block).
+  - **Not built:** messages between running threads (`Chan` across threads), `run_blocking`, a worker pool, class copies, a `threads`
+    answer for wasm (the tag is true on wasm only when built with isolation: not decided), per-thread copies of top-level `var`s.
+  - **Found on the way (fixed in both compilers):** a call through a function pointer never released a counted temporary argument and
+    never marked a counted result as owned (a leak).
 
 Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
 `elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a
