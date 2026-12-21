@@ -309,9 +309,9 @@ not depend on the order of messages from different senders.
 - **C3, isolated worker threads (`std/thread.texel`, texelc only):**
   - **API:** `spawn_thread(f, arg)` gives a `Thread[T]`; `join()` waits and gives a copy of the result; a thread dropped without `join` is
     waited for. The argument is copied *before* the thread starts (`sendable_copy`), so the worker owns everything it touches.
-  - **Sendable types (built):** numbers, bool, `str`, plain enums, classes, and arrays and structs of those, nested. Anything else is a
-    compile error that names the reason (enums with payloads, pointers, functions, `weak`, `own`, C structs, classes in an inheritance
-    hierarchy or interfaces). The copy functions are texel source written by the checker per type (`send__<type>`), parsed and checked
+  - **Sendable types (built):** numbers, bool, `str`, plain enums, enums with payloads (`Option`, `Result`, your own), classes, and arrays
+    and structs of those, nested. Anything else is a compile error that names the reason (pointers, functions, `weak`, `own`, C structs,
+    classes in an inheritance hierarchy or interfaces). An enum is copied by a `match` that takes each variant apart and builds it again. The copy functions are texel source written by the checker per type (`send__<type>`), parsed and checked
     like user code, so all three backends run the same code.
   - **Class copies keep the graph's shape:** a type that reaches a class gets a `memo` (object address to its copy). The copy of a
     class allocates the new object first (`zeroed(K)`), records it, then fills the fields; an object reached twice is copied once and a
@@ -324,8 +324,17 @@ not depend on the order of messages from different senders.
     by two threads at once. `send` never waits (unbounded), `recv` waits, `try_recv` does not, `close` wakes the waiting receivers.
     Handles go to threads through `thread_copy`. The runtime is reached from std through two generic builtins, `rt_call(T, "name",
     args)` and `rt_ptr("name", args)`, which call a function of `rt.h`.
-  - **Not built for mailboxes:** `await` on a mailbox (the scheduler of a thread cannot yet be woken by another thread), `select`
-    over several mailboxes, timeouts, a bounded queue, one handle that is only a sender or only a receiver.
+  - **`await box.recv_async()` (built):** a task waits for a message while the scheduler of its thread runs the others. It looks again
+    every 2 ms (a timer of the scheduler) instead of being woken by the sender, because the scheduler of one thread has no way to be
+    woken from another yet; a message can wait up to 2 ms. A waiting scheduler already spins on the clock (`sleep_ms`), so this adds
+    little. A real wake-up needs a runtime wait with a timeout (a condition variable shared by the mailboxes and the timers): later.
+  - **Top-level `var`s are per thread (built):** the C backend declares them `TX_TLS`, and a new thread begins with `thread_enter()`
+    (it runs `__init_globals`: every thread builds its own copy from the initial values) and ends with `thread_leave()` (releases
+    them). So every thread has its own `SCHED` and can run its own scheduler. Where there are no threads (interpreter, JIT) the eager
+    worker runs in the starter's thread and **shares its globals**: a worker that changes a global is seen there, unlike in the compiled
+    program. Fixing that needs a save and restore of the globals around the eager call: not built.
+  - **Not built for mailboxes:** `select` over several mailboxes, timeouts, a bounded queue, one handle that is only a sender or
+    only a receiver, a wake-up from another thread.
   - **Compiler pieces:** `raw_thread_start` / `raw_thread_join` (builtins; the C backend then defines `TX_THREADS` and the driver adds
     `-pthread`), `sendable_copy(x)`, `obj as c.void*` and `p as Class` in `unsafe` (the pointer owns one reference, as Rust's
     `Box::into_raw` and `from_raw`), `f[A, B]` as a function-pointer value, and generic inference through `fnptr` parameters.
@@ -337,8 +346,8 @@ not depend on the order of messages from different senders.
     references to the pack after the worker had started. The fix is a rule: everything the starter does to counts the worker will touch
     happens inside `pack_raw`, whose temporaries die when it returns, before the start (the compiler holds a statement's temporaries until
     the end of the enclosing block).
-  - **Not built:** `run_blocking`, a worker pool, enum payload copies (so `Option`/`Result` cannot be sent), a `threads` answer for
-    wasm (the tag is true on wasm only when built with isolation: not decided), per-thread copies of top-level `var`s.
+  - **Not built:** `run_blocking`, a worker pool, a `threads` answer for wasm (the tag is true on wasm only when built with isolation:
+    not decided), the eager workers' own globals (above).
   - **Found on the way (fixed in both compilers):** a call through a function pointer never released a counted temporary argument and
     never marked a counted result as owned (a leak).
 

@@ -173,9 +173,9 @@ fn main()
 
 - **Nothing is shared.** Reference counts are not atomic, so a thread gets a deep *copy* of its argument and its result is copied back.
   Mutating the original after `spawn_thread` does not reach the worker, and the other way round.
-- **What can cross:** numbers, `bool`, `str`, plain enums, classes, and arrays and structs of those, nested. Anything else is a compile
-  error that says why (enums with payloads such as `Option`, raw pointers, functions, `weak`, `own`, C structs, classes with subclasses
-  or interfaces). To send several values, use a struct. A class is copied field by field and keeps the shape of the graph: an object
+- **What can cross:** numbers, `bool`, `str`, plain enums, enums with payloads (`Option`, `Result`, your own), classes, and arrays and
+  structs of those, nested. Anything else is a compile error that says why (raw pointers, functions, `weak`, `own`, C structs, classes
+  with subclasses or interfaces). To send several values, use a struct. A class is copied field by field and keeps the shape of the graph: an object
   that is reached twice is copied once, and a cycle comes back to its own copy. A class can define `fn thread_copy(self): T` to say how
   it is copied itself.
 - **One argument, one result.** `fn(A): T` with `T` not `void` (return `true` if you have nothing to give back).
@@ -188,7 +188,10 @@ fn main()
   for a C callback's user-data pointer). Casting it twice leaks or double-frees: it is in the `unsafe` tier.
 - **`f[A, B]` as a value:** a generic function with its type arguments written out is a function pointer, so `thread_entry[A, T]` can be
   passed where a `fnptr` is wanted.
-- **Not there yet:** a worker pool, copying `weak` fields and class hierarchies, `Option`/`Result` across threads.
+- **Top-level variables are per thread:** every thread has its own copy, built from the initial values when the thread starts (so each
+  thread has its own scheduler too). A worker that changes a global does not change the starter's. *Not in the interpreter and the JIT:*
+  there the worker runs inside the starter's thread and shares its globals.
+- **Not there yet:** a worker pool, copying `weak` fields and class hierarchies.
 
 ### Mailboxes: talking to a running thread
 
@@ -209,7 +212,9 @@ fn serve(box: Mailbox[int]): int
 - **Copies, not sharing:** a message is a copy made by the sender, so the two sides never use one object. `try_recv` does not wait.
 - **Without threads** (the interpreter, the JIT) the worker has run to the end when `spawn_thread` returns, so a `recv` that nobody can
   answer stops with "deadlock". Conversations that go back and forth need real threads (compiled).
-- **Not there yet:** `await` on a mailbox, `select` over several, timeouts, bounded queues, send-only or receive-only handles.
+- **In an async function:** `match await box.recv_async()` waits without blocking the other tasks of the thread. It looks again every
+  2 ms, so a message can wait up to 2 ms (no wake-up from another thread yet).
+- **Not there yet:** `select` over several mailboxes, timeouts, bounded queues, send-only or receive-only handles.
 - **Underneath, for `std`:** `rt_call(T, "name", args)` and `rt_ptr("name", args)` call a function of the runtime header by name (`unsafe`),
   `zeroed(Class)` makes an object with every field zero (so a copy can point back at itself before it is filled), and `obj as uint64_t` /
   `addr as Class` turn a class into its address and back (the second gives a new reference, so the object must still be alive).

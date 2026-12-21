@@ -1,0 +1,91 @@
+# needs: threads
+# expect: got 1 2 3 then closed
+# expect: others ran 1
+# expect: both 30 3
+# A task awaits messages that a real thread sends later, and another task runs meanwhile. Then a worker runs a scheduler of its own (it has
+# its own `SCHED`, as every thread has its own top-level variables) and answers requests that the starter sends and receives with `recv`.
+import std/thread
+import std/async
+
+class Log
+  text: str = ""
+  others: int = 0
+  state: str = "open"
+
+  fn add(self, v: int)
+    self.text = self.text + (self.text.len == 0 ? "" : " ") + "#{v}"
+
+  fn end(self)
+    self.state = "closed"
+
+fn sender(box: Mailbox[int]): int
+  for i in 1..4
+    sleep_ms(15)
+    box.send(i)
+  box.close()
+  return 3
+
+async fn listen(box: Mailbox[int], log: Log)
+  while log.state == "open"
+    match await box.recv_async()
+      | some(v) => log.add(v)
+      | none => log.end()
+
+async fn other(log: Log)
+  while log.state == "open"
+    log.others += 1
+    await sleep(2)
+
+async fn first(): int
+  let box = Mailbox[int].new()
+  let log = Log.new()
+  let t = spawn_thread(sender, box)
+  let l = spawn(listen(box, log))
+  let o = spawn(other(log))
+  await l
+  await o
+  print("got #{log.text} then #{log.state}")
+  print("others ran #{log.others > 3 ? 1 : 0}")
+  return t.join()
+
+struct Job
+  inbox: Mailbox[int]
+  outbox: Mailbox[int]
+
+class Count
+  n: int = 0
+
+  fn bump(self)
+    self.n += 1
+
+  fn answer(self, job: Job, v: int)
+    job.outbox.send(v * 10)
+
+async fn serve(job: Job, c: Count)
+  var go = true
+  while go
+    let m = await job.inbox.recv_async()
+    go = (m ?? -1) >= 0
+    match m
+      | some(v) => c.answer(job, v)
+      | none => c.bump()
+
+fn worker(job: Job): int
+  let c = Count.new()
+  run(serve_all(job, c))
+  return c.n
+
+async fn serve_all(job: Job, c: Count)
+  await serve(job, c)
+
+fn main()
+  let calls = run(first())
+  let job = Job(inbox: Mailbox[int].new(), outbox: Mailbox[int].new())
+  let w = spawn_thread(worker, job)
+  var sum = 0
+  for i in 1..3
+    job.inbox.send(i)
+    sum += job.outbox.recv() ?? 0
+  job.inbox.close()
+  print("both #{sum} #{calls}")
+  w.join()

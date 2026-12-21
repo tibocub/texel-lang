@@ -224,6 +224,7 @@ class Checker
   generic_fns: Map[str, Node] = Map[str, Node].new()    # generic function declarations
   tp: Map[str, Ty] = Map[str, Ty].new()                 # type parameters in scope (while resolving an instance)
   lambdas: array[IFunc] = []                    # helper functions made while lowering (array printers)
+  thread_fns: bool = false                      # `tx_thread_enter` / `tx_thread_leave` (the globals of a new thread) have been made
   scopes: array[Map[str, VarInfo]] = []
   frames: array[array[FrameItem]] = []        # what runs when each scope ends: releases of counted values
   loop_frames: array[int] = []                # frames.len when each enclosing loop's body began
@@ -2501,6 +2502,15 @@ class Checker
       for f in t.fields
         if self.send_reach(f.ty, seen)
           return true
+    if k == TyKind.Enum && !is_plain_enum(t)
+      let nm = ty_name(t)
+      if seen.has(nm)
+        return false
+      seen.set(nm, true)
+      for v in t.variants
+        for f in v.fields
+          if self.send_reach(f.ty, seen)
+            return true
     return false
 
   fn send_memo(self, t: Ty): bool
@@ -2538,6 +2548,26 @@ class Checker
         let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
         parts.push("#{f.name}: #{fa}")
       src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
+    else if k == TyKind.Enum && !is_plain_enum(t)
+      # one arm per variant: take the payload apart, copy each part, build the variant again. `some`, `none`, `ok` and `err` are the
+      # prelude's own spellings; other enums are written `E.Variant(...)`
+      let alias = t.gname == "Option" || t.gname == "Result"
+      var arms = ""
+      for v in t.variants
+        if !alias && t.gname.length() > 0 && v.fields.len == 0
+          self.send_busy.remove(key)
+          return err(bad(at, "`#{tn}` cannot be sent to another thread: a generic enum with a variant that has no payload cannot be copied yet"))
+        var names: array[str] = []
+        var args: array[str] = []
+        for i in 0..(v.fields.len as int)
+          let fk = self.send_key(v.fields[i].ty, at)?
+          names.push("p#{i}")
+          args.push(fk.length() > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
+        let ctor = alias ? v.name : "#{tn}.#{v.name}"
+        let pat = v.fields.len > 0 ? "#{v.name}(#{names.join(", ")})" : v.name
+        let val = v.fields.len > 0 ? "#{ctor}(#{args.join(", ")})" : ctor
+        arms += "    | #{pat} => #{val}\n"
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return match x\n#{arms}"
     else if k == TyKind.Class && t.nullable
       let plain = plain_class(t)
       let pk = self.send_key(plain, at)?
@@ -2558,8 +2588,6 @@ class Checker
       var why = "it has no copy that shares nothing"
       if k == TyKind.Class
         why = "a class in an inheritance hierarchy (or an interface) cannot be copied yet; give it a `fn thread_copy(self)` to say how"
-      else if k == TyKind.Enum
-        why = "enums with payloads are not sendable yet"
       else if k == TyKind.Ptr
         why = "a raw pointer points into memory the other thread would share"
       else if k == TyKind.Fn || k == TyKind.Closure
@@ -2885,6 +2913,24 @@ class Checker
       if !((he.ty as Ty).kind == TyKind.Ptr && elem_of(he.ty as Ty).kind == TyKind.Void)
         return err(bad(n.kids[1], "`raw_thread_join` needs a `c.void*`, found #{ty_name(he.ty as Ty)}"))
       return ok(builtin_call(Builtin.RawThreadJoin, [he], l))
+    if (callee.text == "thread_enter" || callee.text == "thread_leave") && !self.funcs.has(callee.text)
+      # what a new thread does first and last: its own copy of every top-level variable (set by `__init_globals`) and its release
+      if n.kids.len != 1
+        return err(bad(n, "`#{callee.text}` takes no arguments"))
+      if !self.thread_fns
+        self.thread_fns = true
+        var enter: array[IStmt] = []
+        if self.globals.len > 0
+          enter.push(stmt(StmtKind.Expr, l, a: call("__init_globals", t_void(), [], l)))
+        self.lambdas.push(IFunc.new(name: "tx_thread_enter", ret: t_void(), body: enter, loc: l))
+        var leave: array[IStmt] = []
+        var gi = (self.globals.len as int) - 1
+        while gi >= 0
+          if needs_rc(self.globals[gi].ty)
+            leave.push(stmt(StmtKind.Release, l, a: var_ref(self.globals[gi].name, self.globals[gi].ty, l)))
+          gi -= 1
+        self.lambdas.push(IFunc.new(name: "tx_thread_leave", ret: t_void(), body: leave, loc: l))
+      return ok(call("tx_" + callee.text, t_void(), [], l))
     if callee.text == "sendable_copy" && !self.funcs.has("sendable_copy")
       if n.kids.len != 2
         return err(bad(n, "`sendable_copy` takes one value"))
@@ -4451,7 +4497,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
 fn type_names(): array[str]
   return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
 fn builtin_names(): array[str]
-  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr"]
+  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 
 # Check one parsed program. For now: top-level functions and structs.
 fn bases_of(n: Node): array[str]

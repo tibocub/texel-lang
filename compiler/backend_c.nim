@@ -796,7 +796,7 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false, layoutChecks = f
   if ownDefs.len > 0: result.add ownDefs & "\n"
   if isDefs.len > 0: result.add isProtos & isDefs & "\n"
   if prog.globals.len > 0:
-    for g in prog.globals: result.add "TX_UNUSED static " & cType(g.ty) & " " & cName(g.name) & ";\n"
+    for g in prog.globals: result.add "TX_UNUSED static TX_TLS " & cType(g.ty) & " " & cName(g.name) & ";\n"
     result.add "\n"
   result.add protos & "\n"
   if vcProtos.len > 0: result.add vcProtos & "\n"

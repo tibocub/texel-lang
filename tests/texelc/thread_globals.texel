@@ -1,0 +1,50 @@
+# needs: threads
+# expect: worker 6 8 2
+# expect: main 100 9 2
+# expect: workers 3
+# Every thread has its own copy of the top-level variables, set by their initial values when the thread starts: what the worker changes
+# the starter never sees, and what the starter changed before the spawn is not seen by the worker.
+import std/thread
+
+class Box
+  n: int = 7
+
+var COUNTER: int = 5
+var BOX: Box = Box.new()
+var NAME: str = "x"
+
+struct Seen
+  counter: int
+  box: int
+  name_len: int
+
+fn work(x: int): Seen
+  COUNTER += x
+  BOX.n += 1
+  NAME = NAME + "y"
+  return Seen(counter: COUNTER, box: BOX.n, name_len: NAME.len as int)
+
+fn many(i: int): int
+  var total = 0
+  for j in 0..100
+    COUNTER += 1
+    BOX.n += 1
+    total += 1
+  return COUNTER + BOX.n - 107 - i * 0
+
+fn main()
+  COUNTER = 100
+  BOX.n = 8
+  let s = spawn_thread(work, 1).join()
+  print("worker #{s.counter} #{s.box} #{s.name_len}")
+  BOX.n += 1
+  NAME = NAME + "z"
+  print("main #{COUNTER} #{BOX.n} #{NAME.len}")
+  var ts: array[Thread[int]] = []
+  for i in 0..3
+    ts.push(spawn_thread(many, i))
+  var ok = 0
+  for t in ts
+    if t.join() == 100 + 100 + 5 + 7 - 107
+      ok += 1
+  print("workers #{ok}")

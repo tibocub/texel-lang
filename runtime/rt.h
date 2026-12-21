@@ -432,6 +432,14 @@ static inline void *tx_mbox_recv(void *h, int block) {
   TX_MB_UNLOCK(b);
   return m;
 }
+/* True once the mailbox is closed and everything queued has been taken: no message can ever come. */
+static inline int tx_mbox_done(void *h) {
+  tx_mbox *b = (tx_mbox *)h;
+  TX_MB_LOCK(b);
+  int d = b->closed && !b->len;
+  TX_MB_UNLOCK(b);
+  return d;
+}
 static inline void tx_mbox_close(void *h) {
   tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->closed = 1; TX_MB_BROADCAST(b); TX_MB_UNLOCK(b);
 }

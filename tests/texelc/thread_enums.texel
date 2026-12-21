@@ -1,0 +1,65 @@
+# expect: ok 42 err bad
+# expect: some 7 none
+# expect: circle 2.5 rect 6 empty
+# expect: list 3 b
+# Option, Result and your own enums with payloads cross to a worker and back, the payload copied like any other value.
+import std/thread
+
+enum Shape
+  Circle(r: double)
+  Rect(w: int, h: int)
+  Empty
+
+class Item
+  name: str
+
+fn answer(n: int): Result[int, str]
+  if n < 0
+    return err("bad")
+  return ok(n)
+
+fn describe(r: Result[int, str]): str
+  return match r
+    | ok(v) => "ok #{v}"
+    | err(e) => "err #{e}"
+
+fn pick(n: int): Option[int]
+  if n > 5
+    return some(n)
+  return none
+
+fn show_opt(o: Option[int]): str
+  return match o
+    | some(v) => "some #{v}"
+    | none => "none"
+
+fn area(s: Shape): str
+  return match s
+    | Circle(r) => "circle #{r}"
+    | Rect(w, h) => "rect #{w * h}"
+    | Empty => "empty"
+
+fn flip(s: Shape): Shape
+  return match s
+    | Circle(r) => Shape.Rect(2, 3)
+    | Rect(w, h) => Shape.Empty
+    | Empty => Shape.Circle(2.5)
+
+fn names(items: Option[array[Item]]): str
+  return match items
+    | some(xs) => "list #{xs.len} #{xs[1].name}"
+    | none => "no list"
+
+fn main()
+  let a = spawn_thread(answer, 42).join()
+  let b = spawn_thread(answer, -1).join()
+  print("#{describe(a)} #{describe(b)}")
+  let s1 = spawn_thread(pick, 7).join()
+  let s2 = spawn_thread(pick, 1).join()
+  print("#{show_opt(s1)} #{show_opt(s2)}")
+  let c = spawn_thread(flip, Shape.Empty).join()
+  let r = spawn_thread(flip, Shape.Circle(1.0)).join()
+  let e = spawn_thread(flip, Shape.Rect(1, 1)).join()
+  print("#{area(c)} #{area(r)} #{area(e)}")
+  let items: Option[array[Item]] = some([Item.new(name: "a"), Item.new(name: "b"), Item.new(name: "c")])
+  print("#{spawn_thread(names, items).join()}")
