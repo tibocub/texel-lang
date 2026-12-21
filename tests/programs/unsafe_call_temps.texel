@@ -1,0 +1,20 @@
+# expect: ok 2
+# A call that is the last statement of an `unsafe` block runs before the counted temporaries it was given are released
+# (the string key made by `name()` used to be freed first, which the sanitizers report).
+class Table
+  m: Map[str, int] = Map[str, int].new()
+
+var table: Table? = NULL
+
+fn name(n: int): str = "k" + "#{n}"
+
+fn put(n: int)
+  unsafe
+    (table as Table).m.set(name(n), n)
+
+fn main()
+  table = Table.new()
+  put(1)
+  put(2)
+  let t = table as Table
+  print("#{t.m.has("k1") && t.m.has("k2") ? "ok" : "no"} #{t.m.at("k2")}")

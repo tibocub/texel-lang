@@ -1,0 +1,32 @@
+# Opens a C header and prints what `ns.name` means for each name given: a smoke test of selfhost/cimport.texel.
+#   cimportdump stdio.h fopen BUFSIZ FILE
+import std/str
+import std/os
+import ir
+import cimport
+
+fn main()
+  if arg_count() < 3
+    print("usage: cimportdump HEADER NAME...")
+    exit(2)
+  match open_header(arg(1), false, [], Target(), [])
+    | err(e) => print("ERROR #{e}")
+    | ok(h) =>
+      for i in 2..arg_count()
+        let nm = arg(i)
+        match member(h, nm)
+          | ok(m) =>
+            if m.kind == MemberKind.Int
+              print("#{nm}: int #{m.ival}")
+            else if m.kind == MemberKind.Float
+              print("#{nm}: float #{m.fval}")
+            else
+              print("#{nm}: #{m.kind as int} #{ty_name(m.ty as Ty)}")
+          | err(e) =>
+            match type_named(h, nm)
+              | ok(t) =>
+                if t == NULL
+                  print("#{nm}: ERROR #{e}")
+                else
+                  print("#{nm}: type #{ty_name(t as Ty)}")
+              | err(e2) => print("#{nm}: ERROR #{e2}")

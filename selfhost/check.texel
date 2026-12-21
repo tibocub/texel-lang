@@ -1389,8 +1389,12 @@ class Checker
       else
         result = self.expr_raw(s, hint)?
     # the value may read locals this block is about to release: evaluate it first
-    if self.frames[(self.frames.len as int) - 1].len > 0 && (result.ty as Ty).kind != TyKind.Void
-      result = self.settle(result)
+    if self.frames[(self.frames.len as int) - 1].len > 0
+      if (result.ty as Ty).kind != TyKind.Void
+        result = self.settle(result)
+      else
+        self.keep_effect(result)          # a call with temporaries must run before they are released
+        result = void_expr()
     self.pop_scope()
     return ok(result)
 

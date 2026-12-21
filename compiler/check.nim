@@ -2405,7 +2405,11 @@ proc blockValue(c: Ctx, n: Node, hint: Ty): IExpr =
                     nkContinue, nkDefer}: stmt(c, s)
     else: result = exprRaw(c, s, hint)
   # the value may read locals this block is about to release: evaluate it first
-  if c.frames[^1].len > 0 and result.ty.kind != tyVoid: result = settle(c, result)
+  if c.frames[^1].len > 0:
+    if result.ty.kind != tyVoid: result = settle(c, result)
+    else:
+      keepEffect(c, result)             # a call with temporaries must run before they are released
+      result = voidExpr()
   popScope(c)
 
 proc ifStmt(c: Ctx, n: Node) =
