@@ -1,0 +1,167 @@
+# expect: total 4498500 last v2999 resumes 6004
+# What the compiler will generate for `async fn` (docs/DESIGN.md, "Concurrency"), written by hand in plain texel, with a scheduler and
+# channels as library code. It runs the same compiled, interpreted and jitted, and the leak check passes with a task parked forever.
+# It is also the first test the real thing has to keep passing.
+# Source it stands for:
+#   async fn producer(ch: Chan[int], n: int)         async fn consumer(ch: Chan[int], out: Out)
+#     var i = 0                                        var total = 0
+#     while i < n                                      var last = ""
+#       ch.send(i)                                     loop
+#       await yield_now()                                let v = await ch.recv()     # none once the channel is closed and empty
+#       i += 1                                           match v
+#     ch.close()                                           | none => break
+#                                                          | some(x) => total += x; last = "v#{x}"
+#                                                      out.total = total; out.last = last
+
+class Chan[T]
+  items: array[T] = []
+  head: int = 0
+  waiting: array[int] = []       # ids of tasks parked on this channel (the scheduler owns the tasks, so there is no cycle)
+  closed: bool = false
+
+  fn len(self): int = (self.items.len as int) - self.head
+
+  # returns the id of a task to wake, or 0
+  fn send(self, v: T): int
+    self.items.push(v)
+    if self.waiting.len > 0
+      return remove_at(self.waiting, 0)
+    return 0
+
+  fn take(self): T
+    let v = self.items[self.head as size_t]
+    self.head += 1
+    if self.head == (self.items.len as int)
+      self.items = []
+      self.head = 0
+    return v
+
+  fn close(self): int
+    self.closed = true
+    if self.waiting.len > 0
+      return remove_at(self.waiting, 0)
+    return 0
+
+class Task
+  step: fn(int): int             # 0 finished, 1 yielded (run me again), 2 parked (someone wakes me)
+
+class Sched
+  tasks: Map[int, Task] = {}
+  ready: array[int] = []
+  rhead: int = 0
+  next_id: int = 1
+  resumes: int = 0
+
+  fn spawn(self, t: Task)
+    let id = self.next_id
+    self.next_id += 1
+    self.tasks[id] = t
+    self.ready.push(id)
+
+  fn wake(self, id: int)
+    if id != 0
+      self.ready.push(id)
+
+  fn run(self)
+    while self.rhead < (self.ready.len as int)
+      let id = self.ready[self.rhead as size_t]
+      self.rhead += 1
+      let t = self.tasks.at(id)
+      let f = t.step
+      let r = f(id)
+      self.resumes += 1
+      if r == 0
+        self.tasks.remove(id)
+      else if r == 1
+        self.ready.push(id)
+      if self.rhead == (self.ready.len as int)
+        self.ready = []
+        self.rhead = 0
+
+class Out
+  total: int64_t = 0
+  last: str = ""
+
+# ---- what `async fn producer` becomes: a frame (state + every local that lives across a suspension) and a resume function
+class ProducerFrame
+  state: int = 0
+  ch: Chan[int]
+  s: Sched
+  n: int = 0
+  i: int = 0
+
+fn producer_resume(f: ProducerFrame, id: int): int
+  while true
+    if f.state == 0                      # entry
+      f.i = 0
+      f.state = 1
+    else if f.state == 1                 # while i < n
+      if !(f.i < f.n)
+        f.state = 4
+      else
+        f.s.wake(f.ch.send(f.i))
+        f.state = 2
+        return 1                         # await yield_now()
+    else if f.state == 2
+      f.i += 1
+      f.state = 1
+    else if f.state == 4
+      f.s.wake(f.ch.close())
+      f.state = 5
+    else
+      return 0
+  return 0
+
+fn producer(s: Sched, ch: Chan[int], n: int)
+  let f = ProducerFrame.new(ch: ch, s: s, n: n)
+  s.spawn(Task.new(step: fn(id: int) producer_resume(f, id)))
+
+# ---- consumer
+class ConsumerFrame
+  state: int = 0
+  ch: Chan[int]
+  out: Out
+  total: int64_t = 0
+  last: str = ""
+
+fn consumer_resume(f: ConsumerFrame, id: int): int
+  while true
+    if f.state == 0
+      f.total = 0
+      f.last = ""
+      f.state = 1
+    else if f.state == 1                 # let v = await ch.recv()
+      if f.ch.len() == 0
+        if f.ch.closed
+          f.state = 3
+        else
+          f.ch.waiting.push(id)
+          return 2                       # parked; resumes in state 1 and looks again
+      else
+        let x = f.ch.take()
+        f.total += x as int64_t
+        f.last = "v#{x}"
+    else if f.state == 3
+      f.out.total = f.total
+      f.out.last = f.last
+      f.state = 4
+    else
+      return 0
+  return 0
+
+fn consumer(s: Sched, ch: Chan[int], out: Out)
+  let f = ConsumerFrame.new(ch: ch, out: out)
+  s.spawn(Task.new(step: fn(id: int) consumer_resume(f, id)))
+
+fn main()
+  let n = 3000
+  let s = Sched.new()
+  let ch = Chan[int].new()
+  let out = Out.new()
+  consumer(s, ch, out)
+  producer(s, ch, n)
+  # a consumer that is never fed: it stays parked and is freed with the scheduler (leak check)
+  let idle = Chan[int].new()
+  consumer(s, idle, Out.new())
+  s.run()
+  print("total #{out.total} last #{out.last} resumes #{s.resumes}")

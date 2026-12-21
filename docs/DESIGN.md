@@ -45,7 +45,7 @@ discussion of December 2026; change them freely, but change them here.
   safety without C. Rule for raw memory: it is never scanned or owned; storing a
   class reference in it needs an explicit unsafe `retain`/`release`.
 - **Naive reference counting first** (retain/release at every copy); move and
-  last-use elision comes later. Counts are non-atomic until threading is decided.
+  last-use elision comes later. Counts are non-atomic and stay so: threads share nothing (see Concurrency).
 - **Bootstrap compiler in Nim, runtime in C** (one `rt.h`/`rt.c`). Self-host
   as early as the IR allows, then ship the compiler as generated C.
 - **Syntax (from review of the examples):** indentation-based blocks; everything is
@@ -128,44 +128,133 @@ discussion of December 2026; change them freely, but change them here.
    Macros defined and used in one file.
 3. Surface syntax: see `docs/examples/` (drafts) and its README for the list.
    Error handling (`Result` + `try`, no exceptions?) is part of it.
-4. Concurrency: see "Concurrency (proposal)" below; needs a decision.
+4. Concurrency: see "Concurrency (design)" below; decisions D1 to D4 are open.
 5. How much of the "capabilities" idea (stdlib tiers per platform) to adopt.
 6. Name and file extension (`.tx`/`.txl` are taken).
 
-## Concurrency (proposal)
+## Concurrency (design, 2026-12-21; nothing of it is built yet)
 
-Constraint: it must work on every C target, wasm included. Facts (December 2026):
-browser stack switching (JSPI) shipped in Chrome 137, Firefox is enabling it, Safari
-unclear; wasi-threads is superseded by shared-everything-threads, which is unfinished;
-bare-metal has no threads at all. So nothing that needs stack switching or OS threads
-can be the base.
+**What we want:** the same program behaves the same compiled, interpreted and jitted, on every C target. Concurrency (many
+things in flight on one thread) works everywhere. Parallelism (two things running at once) is a capability that some
+targets do not have, and the compiler says so instead of failing late. Reference counts stay non-atomic, so nothing
+counted is ever touched by two threads. Nothing is hidden: a function that can suspend says so in its signature.
 
-1. **Base: resumable functions compiled to state machines** (stackless coroutines;
-   plain C `switch` + a frame struct). Works on every target, wasm and bare metal
-   included. The compiler infers which functions may suspend; calls through function
-   pointers or C callbacks cannot suspend. `async`/`await`, generators and channels are
-   library macros on top (Nim: the compiler pass is ~1,700 lines, `async` is a ~400-line macro).
-2. **"async means independent, not concurrent"** (Zig 0.16's `std.Io` idea): a task may
-   simply run inline on a single-threaded target and the program stays correct. Code that
-   truly needs two tasks to make progress at once requires the `concurrent` capability and
-   fails to compile where it is missing. The I/O backend is chosen per target:
-   blocking, event loop (epoll/kqueue/IOCP/browser), or threaded.
-3. **Parallelism by isolated workers**: native threads / Web Workers, each with its own
-   heap; communication through channels that move or copy values; classes never shared,
-   so reference counts stay non-atomic. Capability `threads`; checked per target and per
-   package (the package system lists which targets each library supports).
-4. **Blocking C calls** (`sqlite3_exec`, `read`): `run_blocking(f)` on a worker pool.
-   Compile error where there are no threads.
-5. **Unsafe tier:** raw atomics, mutexes and `pthread_*` through C interop, as in C.
-6. The interpreter runs resumable functions with heap frames; same tests, same results.
+### What we measured and read first
 
-Measured (gcc -O2, one machine): resuming a C state-machine generator costs 2.3 ns,
-whether or not it sits in another file; glibc `swapcontext` costs 875 ns per
-resume+yield pair (pessimistic: it makes a signal-mask syscall; hand-written assembly
-switches are much cheaper). Stackless is not the slow choice. Its real costs are
-colouring (no suspending through C callbacks / function pointers) and boxed frames for
-recursion. Performance limits come from the parallel layer (isolation rule: copy on
-send), fixed by an atomic-counted `shared` type on targets that have threads.
+1. **A coroutine is plain texel.** I wrote by hand what the compiler would generate for two `async fn`s (a frame class with a
+   `state` field and every local that lives across a suspension, plus a `resume` function with an `if` chain on `state`), a
+   scheduler and a channel, all as ordinary texel (`Chan[T]`, `Sched`, `Task`). The same file gave the same output compiled
+   (with sanitizers and the leak check), interpreted and jitted, with **no compiler change**. A task parked forever on a
+   channel nobody feeds is freed with the scheduler, no leak. So the lowering can run before the backends and they need
+   nothing new. Speed, 3,000,000 messages (6,000,004 resumes): compiled `-O2` 0.89 s, TinyCC 2.9 s, interpreter 410 s.
+   The interpreter number is linear (10,000 messages 1.3 s, 80,000 10.5 s) and comes from `Map` and `Chan` being
+   interpreted library code (about 65 microseconds per resume, a few hundred IR operations), not from the coroutines; a
+   host-implemented `Map` would shrink it. The compiled figure includes a `Map` lookup per resume. A bare C state
+   machine resumed in 2.3 ns when I measured it earlier.
+2. **Raw `pthread`s crash today.** Two threads that only build strings with `"#{...}"` through C interop segfault 6 runs
+   out of 6: the runtime keeps its string-building stack, its deferred-free queue and its leak counter in process-wide
+   `static`s (`tx_sinks`, `tx_pending`, `tx_live`, ...). With `_Thread_local` on those and an atomic leak counter the same
+   program gave identical, correct results 5 runs out of 5. The sanitizer then reported 192 bytes leaked per thread: the
+   per-thread buffers need a cleanup when the thread ends.
+3. **Portability, run here.** `_Thread_local` and `<stdatomic.h>` work in gcc, clang and mingw-w64. **`<threads.h>` does not
+   exist in mingw-w64**, so the runtime needs a small shim: pthreads on POSIX, Win32 threads on Windows (macOS has no
+   `threads.h` either, from memory). A dynamically linked mingw program that uses threads needs `libwinpthread-1.dll`
+   next to it (link with `-static`). **TinyCC cannot run thread-local code in memory** ("thread-local storage not supported
+   with -run"), though it accepts `stdatomic.h`, `pthread.h` and `threads.h`. So the JIT has no `threads` capability.
+4. **The web, from search results (the official pages were not read in full).** Zig 0.16's `std.Io` separates `async`
+   (work that is independent, with no promise it runs in parallel) from `concurrent` (fails if parallelism is not
+   available). Emscripten fibers are built on Asyncify and need `-s ASYNCIFY`. JSPI (the browser's own stack switching)
+   has a new API since Chrome 126. WebAssembly threads need `SharedArrayBuffer`, which needs the page to be cross-origin
+   isolated (COOP and COEP headers).
+5. **Nim's transformation of closure iterators is 1,678 lines**, and a good part of it is `try`/`except`/`finally`.
+   texel has no exceptions, and its IR has 11 statement kinds (`var`, assign, `if`, `while`, range-`for`, `break`,
+   `continue`, `return`, expression, release, block), so ours should be a good deal smaller. I have not written it.
+
+### The model, in layers
+
+**C0. Per-thread runtime state** (prerequisite). The runtime's globals become thread-local, behind one macro
+(`TX_TLS`, empty under TinyCC), the leak counter becomes atomic, and a thread-exit hook frees per-thread buffers.
+Top-level `var`s are **per thread**: each thread gets its own copy, set by `__init_globals` when it starts, so nothing is
+shared by accident. The thread shim is `pthread` or Win32 under `TX_HAVE_THREADS`.
+
+**C1. Resumable functions** (stackless coroutines, the base of everything else).
+- `gen fn f(args): T` with `yield v`; used as `for x in f(args)` or with `.next(): T?`.
+- `async fn f(args): T` with `await t`. Calling an async function builds its frame and returns a `Task[T]` (a class) **without
+  running it**. `await` runs it, `spawn` hands it to the scheduler. An async function is therefore an ordinary function that
+  returns a `Task`, so **no new function types are needed**: `fn(int): Task[str]` is how you pass one around. The only
+  visible colour is that `await` is allowed only inside `async fn`.
+- The checker lowers each one to an ordinary frame class and a `resume` function (the shape in measurement 1), before any
+  backend sees it. Backends, the interpreter, the JIT, the debugger and the REPL need no change.
+- Every local of the function lives in the frame (shrinking that is an optimisation for later). Slots start zeroed and a
+  scope end releases and clears its slot, so **dropping a suspended task at any state releases exactly what is live**. That
+  is also how cancellation works: it is a drop, and there is nothing like `finally` to run.
+- `await` must be a statement of its own. The checker hoists an `await` out of any expression into a temporary, in
+  evaluation order, as it already does for calls. This matters most for `"#{await f()}"`: the string being built sits on
+  the runtime's sink stack, and suspending in the middle would mix it with other tasks' output.
+- Compile errors with a hint, not surprises: an async function cannot take `var` or `ref` parameters (they point into a
+  caller's stack frame that may be gone when it resumes), cannot be `@nogc` (frames are counted objects), and cannot be
+  passed as a C `fnptr`. A pointer to a local held across an `await` is the same hole as any dangling pointer in `unsafe`.
+  `own[T]` values can live in frames (they move).
+
+**C2. Tasks, scheduler, channels, timers** (library code in `std/`, written in texel, as in the spike).
+`spawn`, `run`, `sleep(ms)`, `Chan[T]`, `select` and a structured scope (`scope s` ... `s.spawn(t)` ...: the scope ends
+only when all its tasks have, an error is a value inside `Task[Result[...]]`). One scheduler per thread. Event sources
+(timers; readiness of files and sockets through `poll`/`epoll`/`kqueue`/IOCP over C interop; the browser's event loop)
+plug into it. Because tasks are stackless and the scheduler is plain code, **concurrency exists on every target**, so
+unlike Zig there is no `concurrent` capability for tasks; the capability is only `threads`.
+
+**C3. Threads as isolated workers.**
+- `spawn_thread(fn(): T): Thread[T]`; `join()` gives the result. Nothing is shared, so counts stay non-atomic.
+- A value may cross a thread boundary if it is **sendable**, decided structurally from its type, with no annotation:
+  numbers, bools, `str` (copied), enums, structs, tuples, arrays and maps of sendable things, `own[T]` of a sendable `T`
+  (moved, not copied), and classes whose fields are all sendable (deep copy; a graph with cycles keeps its shape). Not
+  sendable: `weak`, raw pointers, `fnptr`, a closure that captures something not sendable, a `Task` mid-flight. The error
+  names the offending field. This is the same semantics as JavaScript's structured clone, which Web Workers use, so the
+  rule is the same on native threads and in the browser.
+- A closure given to `spawn_thread` already captures copies; its captures are cloned into the new thread.
+- Cross-thread channels (`send` clones or moves, `recv` waits or `await`s) wake the receiving thread's scheduler.
+  `run_blocking(f)` runs a blocking C call (`sqlite3_exec`, `read`) on a worker pool and gives back a `Task`.
+- The built-in tag **`threads`** is true where the target can start threads (native POSIX and Windows, wasm built with
+  isolation, not bare metal, not the JIT). `@threads` and `@!threads` select code per target, like any tag.
+
+**C4 and later.** `shared[T]`: frozen data with atomic counts for zero-copy sharing; atomics, mutexes and condition
+variables in the `unsafe` tier; `parallel_for` over disjoint `own` slices. Not designed further.
+
+### Interpreter and JIT
+
+The interpreter has global state of its own, so true threads would need one machine per thread, which is a big change to
+`vm.texel`. The proposal is that **where there are no threads the workers run as scheduled tasks**: `spawn_thread` still
+works, workers interleave at channel operations and `join`, and the result is the same because the model shares nothing
+and a worker can only wait on a channel or a join. Only timing differs. The cost: a worker that loops without ever
+touching a channel or a join starves the others, and speed-ups from parallelism are not seen. Programs in the test corpus
+must not depend on the order of messages from different senders.
+
+### What this does not do
+
+- **No stackful fibers** (Crystal, Go, Lua coroutines). They would remove colouring, but they need hand-written context
+  switches per CPU, Asyncify or JSPI on wasm, and host fibers for the interpreter, so they could not behave the same on all
+  backends for free. If colouring turns out to hurt, a native-only fiber layer could sit on the same scheduler interface
+  later.
+- No shared mutable objects between threads, no `Mutex[T]` in safe code. That is the price of non-atomic counts.
+- No preemption inside a task: a task that never `await`s never lets another run.
+
+### Order of work, each step checked on every backend
+
+1. C0: thread-local runtime state, the thread shim, the exit hook, a two-thread test (the one in measurement 2), a
+   ThreadSanitizer configuration in the test matrix.
+2. C1 with generators first (they exercise the lowering without a scheduler), then `async`/`await`.
+3. C2 in `std/`, with the spike as its first test.
+4. C3, then event sources and the browser, then C4.
+
+### Decisions needed from you
+
+- **D1 (model):** stackless `async`/`await` with a visible colour (recommended), or stackful fibers.
+- **D2 (where to build):** every new language feature is currently needed in two compilers, Nim and texel, and in two
+  checkers, backends and interpreters. I recommend **freezing the Nim compiler for new features** (bug fixes only) and
+  building concurrency only in `texelc`, tested by running its three backends against each other, with the Nim-versus-texel
+  comparison left on the existing corpus. Doubling the work for the lowering pass is the main cost this would avoid.
+- **D3 (interpreter threads):** workers as scheduled tasks in the interpreter (recommended), or one machine per thread.
+- **D4 (names):** `gen fn`/`yield`, `async fn`/`await`, `spawn`, `scope`, `Chan`; `spawn_thread` or `thread.spawn`.
 
 Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
 `elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a
@@ -423,8 +512,8 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Top-level `const` (implemented):** `const NAME: T = value` or `const NAME = value`. The value must
   be a number, bool or string literal expression (it may use other constants); it is written out at
   every use, so a constant has no storage, no address and no initialization order. Without a type it
-  takes the one its use needs (`let b: uint8_t = N`). Top-level `var` (global mutable state) is
-  deliberately not there: it needs a threading story first.
+  takes the one its use needs (`let b: uint8_t = N`). Top-level `var` (global mutable state) exists
+  (`var x: T = value`, set by `__init_globals` before `main`); once threads exist each thread gets its own copy.
 
 - **Maps (implemented, PROVISIONAL):** `Map[K, V]` is an ordinary generic class in `std/prelude.texel`
   (open addressing, written in texel): iteration is **insertion order, defined, on every target**. Keys

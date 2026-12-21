@@ -117,7 +117,7 @@ a closure through it; there is no helper for that yet.
 - `embed("path")` is the text of a file, read when compiling and kept in the program as a string literal, so the program needs
   no data file at run time. The path is relative to the source file that writes the call (a string literal, not an expression).
   In C: C23's `#embed`, or a generated array. The texel compiler uses it to carry `runtime/rt.h` and `std/` inside its own binary.
-- `const NAME = literal` is written out at every use; there are no global variables.
+- `const NAME = literal` is written out at every use and has no storage. `var NAME: T = value` at the top level is a global variable, set before `main` runs (C: a file-scope `static` assigned in an init function).
 
 ## Running without compiling
 
