@@ -2887,6 +2887,60 @@ proc buildExports(c: Ctx, prog: IProgram, nodes: seq[Node]) =
         addWrapper(c, prog, taken, m, base & "_" & m.text, sig.params, sig.ret, n.text & "__" & m.text)
       addWrapper(c, prog, taken, n, base & "_release", @[("self", ct)], tVoid, "", release = true)
 
+proc cloneNode(n: Node): Node =
+  result = Node(kind: n.kind, text: n.text, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  for k in n.kids: result.kids.add cloneNode(k)
+
+proc addInterfaceDefaults(tree: Node) =
+  ## An interface method written with a body is a default: every class that lists the interface (directly, or through
+  ## an interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the
+  ## rest of the compiler sees an ordinary method. A class that defines the method keeps its own.
+  var classes, ifaces: Table[string, Node]
+  for n in tree.kids:
+    if n.kind == nkClass and n.tparams.len == 0: classes[n.text] = n
+    elif n.kind == nkInterface: ifaces[n.text] = n
+  proc basesOf(n: Node): seq[string] =
+    if n.kids[0].kind == nkEmpty: @[]
+    elif n.kids[0].kind == nkTuple: n.kids[0].kids.mapIt(it.text)
+    else: @[n.kids[0].text]
+  proc closure(name: string, acc: var seq[string]) =
+    if name notin ifaces or name in acc: return
+    acc.add name
+    for b in basesOf(ifaces[name]): closure(b, acc)
+  proc has(cn, m: string): bool =
+    var cur = cn
+    for _ in 0 .. 64:
+      if cur notin classes: return false
+      for k in classes[cur].kids[1 .. ^1]:
+        if k.kind == nkFn and k.text == m: return true
+      var next = ""
+      for b in basesOf(classes[cur]):
+        if b in classes: next = b
+      cur = next
+    false
+  var done: HashSet[string]
+  proc fill(name: string) =
+    if name in done: return
+    done.incl name
+    let n = classes[name]
+    for b in basesOf(n):
+      if b in classes: fill(b)                      # a base class first: it may already have the default
+    var ifs: seq[string]
+    for b in basesOf(n): closure(b, ifs)
+    var given: Table[string, string]
+    for iname in ifs:
+      for m in ifaces[iname].kids[1 .. ^1]:
+        if m.kind != nkFn or m.kids[2].kind == nkEmpty: continue
+        if m.text in given:
+          if given[m.text] != iname:
+            bad(n, "class " & n.text & " gets a default `" & m.text & "` from both " & given[m.text] & " and " & iname,
+                "define `" & m.text & "` in the class to choose")
+          continue
+        if has(name, m.text): continue
+        given[m.text] = iname
+        n.kids.add cloneNode(m)
+  for name in toSeq(classes.keys): fill(name)
+
 proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBits: 64),
                   includeDirs: seq[string] = @[], cflags: seq[string] = @[], repl: ReplInfo = nil): IProgram =
   ## Check a parsed program (all its modules already merged) and lower it.
@@ -2936,6 +2990,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
     c.variantAlias[nm] = (g, v)
   const typeNames = ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t",
                      "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
+  addInterfaceDefaults(tree)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids:
     case n.kind

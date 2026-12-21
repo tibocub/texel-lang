@@ -1,0 +1,9 @@
+# expect-error: gets a default `m` from both
+interface A
+  fn m(self): int = 1
+interface B
+  fn m(self): int = 2
+class C < A, B
+  x: int = 0
+fn main()
+  print("x")

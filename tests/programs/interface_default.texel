@@ -1,0 +1,56 @@
+# expect: hello Rex, I am a Dog
+# expect: hello Tom, I am a Cat (custom)
+# expect: hello Bob, I am a Bird
+# expect: area 6.0 big
+# expect: area 4.0 small
+# expect: Dog greets
+# Interface methods with a body are defaults: a class gets them unless it has (or inherits) its own.
+interface Named
+  fn name(self): str
+  fn kind(self): str = "an animal"
+  fn intro(self): str = "hello #{self.name()}, I am #{self.kind()}"
+
+class Dog < Named
+  n: str = "Rex"
+  fn name(self): str = self.n
+  fn kind(self): str = "a Dog"
+
+class Cat < Named
+  fn name(self): str = "Tom"
+  fn kind(self): str = "a Cat"
+  fn intro(self): str = "hello Tom, I am a Cat (custom)"      # its own version wins
+
+class Bird < Named
+  fn name(self): str = "Bob"
+  fn kind(self): str = "a Bird"
+
+# defaults flow through interface inheritance, and a subclass inherits what its base got
+interface Shape
+  fn area(self): double
+  fn label(self): str = self.area() > 5.0 ? "big" : "small"
+
+interface Solid < Shape
+  fn describe(self): str = "area #{self.area():.1} #{self.label()}"
+
+class Rect < Solid
+  w: double
+  h: double
+  fn area(self): double = self.w * self.h
+
+class Square < Rect
+  fn area(self): double = self.w * self.w
+
+class Hound < Dog
+  fn kind(self): str = "a Hound"
+
+fn hello(n: Named): str = n.intro()
+fn describe(s: Solid): str = s.describe()
+
+fn main()
+  print(hello(Dog.new()))
+  print(hello(Cat.new()))
+  print(hello(Bird.new()))
+  print(describe(Rect.new(w: 2.0, h: 3.0)))
+  print(describe(Square.new(w: 2.0, h: 9.0)))
+  let h: Named = Hound.new()
+  print(h.kind() == "a Hound" ? "Dog greets" : "?")
