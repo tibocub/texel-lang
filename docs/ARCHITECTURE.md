@@ -159,6 +159,7 @@ Each stage is kept equal to its Nim counterpart by a comparison test, so the two
 | REPL | `repl_same.sh` | the output of six sessions (`tests/repl/*.txt`) fed to `texel repl` and `texelc repl` |
 | macros | `macros_same.sh` | output and exit status of every macro program |
 | `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
+| the seed | `seed.sh` | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources |
 | whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, equal to the Nim compiler's |
 
 When you change the language in the Nim compiler, change the texel one in the same commit and run these; `tests/run.sh` does.
