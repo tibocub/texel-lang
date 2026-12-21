@@ -47,7 +47,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
 3. **Done:** `selfhost/diag.texel` and `selfhost/lexer.texel` (errors are `Result` values). `tests/lexer_same.sh` compiles `selfhost/tokens.texel` and compares its token dump with `texel tokens FILE` (the Nim lexer) on every `.texel` file of the repository plus 11 error samples (`tests/lexer_errors/`): 296 files, 0 differ; also checked under the interpreter. Found on the way: a header spanning several lines could not be followed by a block (parser fixed); a plain enum can be cast to its number with `as`; `texel run FILE args...` passes arguments to the program; defaults of a generic class can name its type parameters.
 4. `ast.nim` and `parser.nim` **done** (`selfhost/ast.texel`, `selfhost/parser.texel`); `tests/parser_same.sh` compares the full tree (kinds, text, spans, flags, type parameters) and the errors with the Nim parser on 326 files, including 24 syntax-error samples (`tests/parser_errors/`): 0 differ. `printer.nim` **done** too (`selfhost/printer.texel`, `tests/printer_same.sh`: identical output on 292 files).
-5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Done too:** `layout` (`selfhost/layout.texel`, `texelc layout-check`, `tests/layout_same.sh`: identical asserts on 103 programs). **Done too:** the interpreter core (`selfhost/vm.texel` + `selfhost/ffi_shim.h`: `texelc run --interp`; 137 corpus programs give the same output and exit status as the Nim interpreter, and it runs `fib(25)` about 3 times faster than the Nim one, being compiled C). **Left:** `repl.nim`/`dbg.nim`/`tccjit.nim` and `import c "x.c"` under `--interp`, embedding `rt.h` and `std/`
+5. **Done:** `ir`, `check`, `backend_c` (with `--lib` headers), `modules`, `macros`, `cimport`, the `texelc` driver. **Done too:** `layout` (`selfhost/layout.texel`, `texelc layout-check`, `tests/layout_same.sh`: identical asserts on 103 programs). **Done too:** the interpreter core (`selfhost/vm.texel` + `selfhost/ffi_shim.h`: `texelc run --interp`; 137 corpus programs give the same output and exit status as the Nim interpreter, and it runs `fib(25)` about 3 times faster than the Nim one, being compiled C). **Done too:** `tccjit` (`selfhost/tcc.texel` + `tcc_shim.h`: `texelc run --jit`, and `import c "x.c"` under `--interp`) and `repl` (`selfhost/repl.texel`: `texelc repl`; `tests/repl_same.sh` feeds the same 6 sessions to both REPLs and requires identical output). **Left:** `dbg.nim` (the debugger) and the REPL's `:break`/`:debug`, embedding `rt.h` and `std/`
    in the binary, lazy libclang, real host tags.
 6. **Done:** the bootstrap loop (`tests/bootstrap.sh`). **Left:** shipping the generated C of a known-good stage so users need only a C compiler.
 
@@ -178,7 +178,7 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 3. stage 3: stage 2 compiles `selfhost/texelc.texel` again.
 
 The C of stages 1 and 2 must be identical, and equal to what the Nim compiler writes for the same source (50,740 lines, about 80 s with
-the C compile). shortcuts of the texel driver: no interpreter, jit, repl, debugger, `same` or `layout-check`; it reads `runtime/rt.h`
+the C compile). shortcuts of the texel driver: no debugger or `same`; it reads `runtime/rt.h`
 and `std/` from above the folder it runs from (else the current directory, or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does
 not know mingw targets. `--lib` works: `texelc build --lib FILE` writes `libNAME.so` and `NAME.h`, and `tests/export.sh` checks that its header equals the Nim compiler's and that Python can call the library.
 Macros work in `texelc` (`selfhost/macros.texel`, a port of `compiler/macros.nim`): the compile-time program is built by the texel compiler
@@ -188,7 +188,7 @@ compilers and requires the same output and exit status. shortcut: the macro driv
 ## What is left (the state after the interpreter core)
 The texel compiler matches the Nim compiler on the whole corpus (`tests/check_same.sh`, `backend_same.sh`, `macros_same.sh`, `layout_same.sh`,
 `export.sh`, `bootstrap.sh`), and `texelc run --interp` runs every program that does not import a `.c` file with the same output and exit status
-as the Nim interpreter. What `texelc` still lacks compared with `texel`: the REPL, debugger and JIT (`repl`, `dbg`, `--jit`, `same`), `import c "x.c"`
-under `--interp` (the Nim version compiles the C with libtcc), the mingw/Windows targets, and the Nim compiler's embedded copies of `rt.h` and `std/`
-(texelc reads them from disk). shortcuts of `selfhost/vm.texel`: a panic prints and exits at once (no exceptions to unwind), there is no debugger hook,
-and the libffi/`dlopen` calls go through `selfhost/ffi_shim.h`, which hides libffi's structs from texel.
+as the Nim interpreter. What `texelc` still lacks compared with `texel`: the debugger (`dbg`, the REPL's `:break` and `:debug`) and `same`, the mingw/Windows targets, and the Nim compiler's
+embedded copies of `rt.h` and `std/` (texelc reads them from disk). shortcuts of `selfhost/vm.texel`: an abort unwinds with `setjmp`/`longjmp` (`ffi_shim.h`'s `tx_catch`,
+used by the REPL and the macro runner) and exits at once otherwise, there is no debugger hook, and the libffi/`dlopen` calls go through `selfhost/ffi_shim.h`, which hides
+libffi's structs from texel. shortcut of `selfhost/tcc.texel`: a C file that changed is not compiled again (the REPL here does not watch `.c` files).

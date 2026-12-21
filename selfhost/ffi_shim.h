@@ -5,6 +5,15 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <setjmp.h>
+/* tx_catch below closes the interpolation buffers that rt.h keeps. rt.h is found when the generated C is compiled (it has an include guard); the
+   header-import parse (libclang) has no -I for it and needs only the declarations, so there the cleanup is left out */
+#if defined(__has_include)
+#if __has_include("rt.h")
+#include "rt.h"
+#define TX_HAVE_RT 1
+#endif
+#endif
 
 typedef void (*tx_cb)(void *ret, void **args, void *user);
 
@@ -65,6 +74,31 @@ static inline void *tx_ffi_callback(ffi_type *ret, int n, ffi_type **types, tx_c
   if (ffi_prep_closure_loc(clo, cif, tx_closure_tramp, r, code) != FFI_OK) return NULL;
   return code;
 }
+
+/* aborts that a REPL survives: `tx_catch` runs `body`; a `tx_throw` anywhere below it unwinds back to it (nothing in between needs cleanup:
+   the interpreter's state is plain memory, and the REPL puts its own stack pointer back) */
+typedef void (*tx_body)(void *arg);
+static jmp_buf *tx_jb;
+static inline int tx_catch(tx_body body, void *arg) {
+  jmp_buf jb;
+  jmp_buf *prev = tx_jb;
+#ifdef TX_HAVE_RT
+  size_t sinks = tx_nsinks;       /* an abort inside a string being built (`"#{f(x)}"`) leaves its buffer open: close it, or all later output goes into it */
+#endif
+  tx_jb = &jb;
+  if (setjmp(jb)) {
+#ifdef TX_HAVE_RT
+    while (tx_nsinks > sinks) { free(tx_sinks[--tx_nsinks].p); tx_sinks[tx_nsinks].p = NULL; tx_sinks[tx_nsinks].n = tx_sinks[tx_nsinks].cap = 0; }
+#endif
+    tx_jb = prev;
+    return 1;
+  }
+  body(arg);
+  tx_jb = prev;
+  return 0;
+}
+static inline int tx_catching(void) { return tx_jb != NULL; }
+static inline void tx_throw(void) { longjmp(*tx_jb, 1); }
 
 static inline void *tx_dlopen(const char *path) { return dlopen(path, RTLD_NOW | RTLD_GLOBAL); }
 static inline void *tx_dlself(void) { return dlopen(NULL, RTLD_NOW); }

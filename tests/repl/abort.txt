@@ -1,0 +1,10 @@
+let x = 10
+1 / 0
+x
+var a = [1, 2]
+a[5]
+a
+let y: uint8_t = 255
+y + 1
+y
+:vars

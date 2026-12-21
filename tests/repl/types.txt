@@ -1,0 +1,23 @@
+struct P
+  a: int
+  b: double = 1.5
+
+let p = P(a: 5)
+p.b
+class Box
+  v: int
+
+let b = Box.new(v: 7)
+b.v
+b.v = 9
+b.v
+enum Shape
+  Circle(r: double)
+  Square(s: double)
+
+let sh = Shape.Circle(r: 2.0)
+match sh
+  | Circle(r) => print("circle #{r}")
+  | Square(s) => print("square #{s}")
+
+:vars

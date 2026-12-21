@@ -22,6 +22,7 @@ tests/check_same.sh
 tests/backend_same.sh
 tests/layout_same.sh
 tests/macros_same.sh
+tests/repl_same.sh
 tests/bootstrap.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py

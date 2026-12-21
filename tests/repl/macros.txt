@@ -1,0 +1,11 @@
+macro unless(cond, body)
+  quote
+    if !($cond)
+      $body
+
+unless 1 > 2
+  print("ok")
+
+let n = 4
+unless n > 5
+  print("small #{n}")

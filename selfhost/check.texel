@@ -185,7 +185,24 @@ fn fits(val: uint64_t, neg: bool, t: Ty): bool
 
 # ------------------------------------------------------------------ the checker
 
+# The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables earlier inputs left (`vars`, in) are
+# visible, the ones this input leaves are reported (`vars`, out) and its own top-level variables are not released at its end.
+struct ReplVar
+  name: str
+  ty: Ty
+  mut: bool
+
+class ReplInfo
+  vars: array[ReplVar] = []
+  # A closure made by one input can be called by a later one, so closure numbers and lambda names go on counting across inputs, and the
+  # lambdas of earlier inputs stay in every later program (`closures`, `lams`, `lam_n`: the state after the last input that worked).
+  closures: array[IClosure] = []
+  lams: array[IFunc] = []
+  lam_n: int = 0
+
 class Checker
+  repl: ReplInfo? = NULL
+  repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
   file: str
   sm: SourceMap
   target: Target
@@ -610,7 +627,10 @@ class Checker
     if (self.scopes.len as int) - 1 == self.param_scope + 1 && self.param_scope > 0 && self.scopes[self.param_scope].has(name)
       return err(bad(n, "`#{name}` is already declared in this scope", "a local cannot reuse the name of a parameter; pick another name"))
     if self.scopes[self.scopes.len as int - 1].has(name)
-      return err(bad(n, "`#{name}` is already declared in this scope"))
+      if self.repl_seeded.has(name)
+        self.repl_seeded.remove(name)
+      else
+        return err(bad(n, "`#{name}` is already declared in this scope"))
     self.scopes[self.scopes.len as int - 1].set(name, VarInfo.new(ty: ty, mut: mut, loop_depth: self.loops))
     return ok(true)
 
@@ -3806,9 +3826,29 @@ class Checker
     self.ret_ty = sig.ret
     self.tmp_n = 0
     self.loops = 0
+    let is_repl = self.repl != NULL && item.key == "repl_input"
+    if is_repl
+      for v in (self.repl as ReplInfo).vars
+        self.scopes[self.scopes.len as int - 1].set(v.name, VarInfo.new(ty: v.ty, mut: v.mut, loop_depth: 0))
+        self.repl_seeded.set(v.name, true)
     let saved = self.begin()
     let body = n.kids[2]
-    if sig.ret.kind == TyKind.Void
+    if is_repl
+      for s in body.kids
+        self.stmt(s)?
+      # the variables stay alive in the session's frame; only temporaries are released here
+      let top = (self.frames.len as int) - 1
+      let sc = self.scopes[self.scopes.len as int - 1]
+      var keep: array[FrameItem] = []
+      for it in self.frames[top]
+        if !sc.has(it.name)
+          keep.push(it)
+      self.frames[top] = keep
+      let info = self.repl as ReplInfo
+      info.vars = []
+      for name, vi in sc
+        info.vars.push(ReplVar(name: name, ty: vi.ty, mut: vi.mut))
+    else if sig.ret.kind == TyKind.Void
       if body.kind == NodeKind.Block
         self.push_scope()
         for s in body.kids
@@ -4278,12 +4318,18 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
   tree.kids = decls
   return ok(true)
 
-fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = []): Result[IProgram, TexelError]
+fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL): Result[IProgram, TexelError]
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()
   let nogc_generic: array[str] = []
   let c = new_checker(sm, file)
   c.include_dirs = include_dirs
+  c.repl = repl
+  if repl != NULL
+    let info = repl as ReplInfo
+    for cl in info.closures
+      c.closures.push(cl)
+    c.lam_n = info.lam_n
   c.cflags = cflags
   unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
   c.desugar_flags(tree)?
@@ -4438,6 +4484,15 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   prog.structs = c.out_structs
   prog.ifaces = c.out_ifaces
   prog.closures = c.closures
+  if repl != NULL
+    let info = repl as ReplInfo
+    for f in info.lams
+      prog.funcs.push(f)
+    for f in c.lambdas
+      if f.name.starts_with("tx_lam")
+        info.lams.push(f)
+    info.closures = c.closures
+    info.lam_n = c.lam_n
   for f in c.iface_fns
     prog.funcs.push(f)
   for f in c.lambdas

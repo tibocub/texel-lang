@@ -8,6 +8,7 @@ import std/str
 import std/os
 import ir
 import layout
+import tcc
 import c "ffi_shim.h" as ff
 import c "stdlib.h" as libc
 import c "string.h" as cs
@@ -128,12 +129,19 @@ var sinks: array[str] = []          # interpolations being built: text goes to t
 var live: int = 0                   # counted objects alive
 
 fn flush_out()
+  if capturing
+    return
   unsafe
     io.fflush(io.stdout)
+
+var capturing: bool = false         # a nested run (a macro) whose output is wanted as text
+var captured: str = ""
 
 fn put_str(s: str)
   if sinks.len > 0
     sinks[(sinks.len as int) - 1] += s
+  else if capturing
+    captured += s
   else
     unsafe
       io.fwrite(c_str(s) as void*, 1, s.len, io.stdout)
@@ -144,11 +152,20 @@ fn eput(s: str)
 
 fn loc_text(l: Loc): str = "#{l.file}:#{l.line}"
 
+# an abort ends the run: through `catch_run` when something is catching (the REPL, a macro run), else the process exits at once
+var abort_code: int = 0
+
+fn raise_abort(code: int)
+  abort_code = code
+  unsafe
+    if ff.tx_catching() != 0
+      ff.tx_throw()
+    libc.exit(code as c.int)
+
 fn panic_at(msg: str, where: str)
   flush_out()
   eput("texel: #{msg} at #{where}\n")
-  unsafe
-    libc.exit(101)
+  raise_abort(101)
 
 fn vpanic(msg: str, l: Loc)
   panic_at(msg, loc_text(l))
@@ -156,14 +173,12 @@ fn vpanic(msg: str, l: Loc)
 fn unsupported(what: str, l: Loc)
   flush_out()
   eput("texel: #{what} is not supported by the interpreter yet (#{loc_text(l)}); run the program compiled with `texel run`\n")
-  unsafe
-    libc.exit(3)
+  raise_abort(3)
 
 fn internal(msg: str)
   flush_out()
   eput("texel: interpreter: #{msg}\n")
-  unsafe
-    libc.exit(70)
+  raise_abort(70)
 
 # C's own formatting, so the digits are the ones the compiled program prints
 fn c_format(digits: int, v: double): str
@@ -1084,6 +1099,9 @@ fn load_libs(names: array[str], dirs: array[str])
           break
 
 fn find_symbol(name: str): uint64_t
+  let extra = symbol_addr(name)               # C compiled in this process (tcc.texel) is searched first
+  if extra != 0
+    return extra
   for h in lib_handles
     let p = dl_sym(h, name)
     if p != 0
@@ -1907,6 +1925,11 @@ fn exec_body(f: Frame, body: array[IStmt]): Flow
 fn new_session(prog: IProgram, args: array[str])
   s_prog = prog
   s_args = args
+  s_depth = 0
+  s_in_drop = false
+  s_pending = []
+  sinks = []
+  s_globals = Map[str, uint64_t].new()
   s_funcs = Map[str, IFunc].new()
   for fn_ in prog.funcs
     s_funcs.set(fn_.name, fn_)
@@ -1917,26 +1940,111 @@ fn new_session(prog: IProgram, args: array[str])
     let sz = size_of_t(g.ty)
     s_globals.set(g.name, c_calloc(1, sz > 8 ? sz : 8))
 
-# Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
-fn run_main(prog: IProgram, args: array[str], leakcheck: bool): int
-  init_stack()
+# the program being run by `catch_run` (the body below runs it)
+var run_prog: IProgram = IProgram.new()
+var run_args: array[str] = []
+var run_leak: bool = false
+var run_code: int = 0
+
+fn main_body(arg: void*)
   let start_blocks = live_blocks
-  new_session(prog, args)
+  new_session(run_prog, run_args)
   if !s_funcs.has("main")
     internal("this program has no `main`")
   let mn = s_funcs.at("main")
   let dst = push(16, 16, mn.loc)
   invoke(mn, [], dst)
-  var code = 0
+  run_code = 0
   if (mn.ret).kind == TyKind.Int
-    code = wi(load_w(dst, mn.ret)) as int
-  if leakcheck && live != 0
+    run_code = wi(load_w(dst, mn.ret)) as int
+  if run_leak && live != 0
     flush_out()
     eput("texel: leak: #{live} object(s) never released\n")
-    code = 102
-  else if leakcheck && live_blocks != start_blocks
+    run_code = 102
+  else if run_leak && live_blocks != start_blocks
     flush_out()
     eput("texel: leak: #{live_blocks - start_blocks} block(s) from alloc never freed\n")
-    code = 102
+    run_code = 102
+
+# Run `body` so that an abort inside it unwinds to here: true if it ended normally.
+fn catch_run(body: fnptr(void*)): bool
+  var aborted = 0
+  unsafe
+    aborted = ff.tx_catch(body, NULL) as int
+  return aborted == 0
+
+# Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
+fn run_main(prog: IProgram, args: array[str], leakcheck: bool): int
+  init_stack()
+  let sp0 = sp
+  run_prog = prog
+  run_args = args
+  run_leak = leakcheck
+  var code = 0
+  if catch_run(main_body)
+    code = run_code
+  else
+    code = abort_code
   flush_out()
+  sp = sp0
   return code
+
+# Run `main` of a compile-time program and return what it printed; `code` says how it ended (0 = normally).
+struct Captured
+  code: int
+  output: str
+
+fn run_capture(prog: IProgram): Captured
+  init_stack()
+  let sp0 = sp
+  let was = capturing
+  let saved = captured
+  capturing = true
+  captured = ""
+  run_prog = prog
+  run_args = []
+  run_leak = false
+  var code = 0
+  if catch_run(main_body)
+    code = run_code
+  else
+    code = abort_code
+  let out = captured
+  capturing = was
+  captured = saved
+  sp = sp0
+  return Captured(code: code, output: out)
+
+# ---------------------------------------------------------------- the REPL's frame (it lives from one input to the next)
+
+class ReplFrame
+  frame: Frame = Frame.new()
+  top: uint64_t = 0                # where the frame's variables end on the interpreter stack
+
+var repl_run_frame: ReplFrame = ReplFrame.new()
+
+fn repl_body(arg: void*)
+  new_session(s_prog, s_args)
+  exec_body(repl_run_frame.frame, s_funcs.at("repl_input").body)
+
+# Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
+fn run_repl(rf: ReplFrame, prog: IProgram): bool
+  init_stack()
+  if rf.top == 0
+    rf.top = stk_base
+  s_prog = prog
+  s_args = ["repl"]
+  repl_run_frame = rf
+  let f = rf.frame
+  f.fn_name = "repl_input"
+  let nm = f.names.len
+  sp = rf.top
+  if catch_run(repl_body)
+    flush_out()
+    rf.top = sp
+    return true
+  flush_out()
+  while f.names.len > nm
+    f.names.pop()
+  sp = rf.top
+  return false

@@ -1,8 +1,8 @@
 # The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
 # program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
-# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, `layout-check`, and `run --interp` (selfhost/vm.texel). Macros are expanded (selfhost/macros.texel).
+# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
 #
-# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no jit, repl, debugger or `same`, and `--interp` has no `import c \"x.c\"`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
+# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
 # and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
 # $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
@@ -16,6 +16,8 @@ import backend_c
 import macros
 import errout
 import vm
+import repl
+import tcc
 
 class Opts
   cc: str = "cc"
@@ -25,6 +27,7 @@ class Opts
   werror: bool = false
   lib: bool = false
   interp: bool = false
+  jit: bool = false
   opt: str = "1"
   output: str = ""
   inc_dirs: array[str] = []
@@ -88,6 +91,8 @@ fn parse_opts(first: int): Opts
       o.lib = true
     else if a == "--interp"
       o.interp = true
+    else if a == "--jit"
+      o.jit = true
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -228,11 +233,18 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   return code == 0
 
 fn main()
+  if arg_count() >= 1 && arg(1) == "repl"
+    repl_main()
+    return
   if arg_count() < 3
     die("usage: texelc ir|emit-c|build|run FILE [options]")
   let cmd = arg(1)
+  if cmd == "repl"
+    repl_main()
+    return
   let o = parse_opts(2)
   g_opts = o
+  host_interp = o.interp
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]
@@ -259,10 +271,11 @@ fn main()
   if o.interp
     if cmd != "run"
       die("error: --interp is for `run`")
-    for inc in prog.includes
-      if inc.name.ends_with(".c")
-        die("error: importing the C file `#{inc.name}` is not supported by texelc --interp yet; use the Nim texel, or run the program compiled")
     load_libs(o.libs, o.lib_dirs)
+    var cdirs: array[str] = [dir_name(path)]
+    let cerr = load_c_sources(prog.includes, cdirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
+    if cerr.length() > 0
+      die("error: #{cerr}")
     var prog_args: array[str] = [path]
     for i in 1..(o.rest.len as int)
       prog_args.push(o.rest[i])
@@ -291,6 +304,26 @@ fn main()
   if cmd == "run"
     exe = "/tmp/texelc-run-#{stem}"
   o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
+  if o.jit
+    if cmd != "run"
+      die("error: --jit is for `run`")
+    if o.lib
+      die("error: --jit runs a program; it cannot build a library")
+    if !jit_available()
+      die("error: no libtcc found (build it with tools/build-libtcc.sh, or set TEXEL_LIBTCC); `texelc run` without --jit uses the C compiler")
+    var jdir = ""
+    match capture("mktemp -d")
+      | err(e) =>
+        die("cannot make a temp directory: #{e}")
+      | ok(d) =>
+        jdir = d.trim()
+    write_file("#{jdir}/rt.h", runtime_header())
+    var jargs: array[str] = [path]
+    for i in 1..(o.rest.len as int)
+      jargs.push(o.rest[i])
+    let jcode = jit_run(csrc, jdir, o.inc_dirs, o.lib_dirs, o.libs, o.defines, jargs)
+    run("rm -rf " + quote_shell(jdir))
+    exit(jcode)
   if !compile_c(csrc, stem, o, exe)
     exit(3)
   if o.lib

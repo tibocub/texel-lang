@@ -35,6 +35,11 @@ type
     ## earlier inputs left (`vars`, in) are visible, the ones this input leaves are reported (`vars`, out)
     ## and its own top-level variables are not released at its end.
     vars*: seq[tuple[name: string, ty: Ty, mut: bool]]
+    ## A closure made by one input can be called by a later one, so closure numbers and lambda names go on counting across inputs, and the
+    ## lambdas of earlier inputs stay in every later program (`closures`, `lams`, `lamN`: the state after the last input that worked).
+    closures*: seq[IClosure]
+    lams*: seq[IFunc]
+    lamN*: int
   OpFn = object                       ## a user-defined operator: `fn +(a: Vec2, b: Vec2): Vec2`
     key: string                       ## the function's name in the IR
     params: seq[Ty]
@@ -3193,6 +3198,9 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   ## Raises TexelError on the first problem.
   var c = Ctx(sm: sm, file: file, target: target, includeDirs: includeDirs, cflags: cflags, repl: repl)
   var prog = IProgram(file: file, target: target)
+  if repl != nil:
+    c.closures = repl.closures
+    c.lamN = repl.lamN
   var tree = tree
   var exportedNodes: seq[Node]      # `@export` declarations, in source order
   var nogcFns: HashSet[string]      # `@nogc` functions and methods (`Class__method`)
@@ -3399,6 +3407,12 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
   prog.funcs.add c.ifaceFns
   prog.funcs.add c.lambdas
   prog.closures = c.closures
+  if repl != nil:
+    prog.funcs.add repl.lams
+    for f in c.lambdas:
+      if f.name.startsWith("tx_lam"): repl.lams.add f
+    repl.closures = c.closures
+    repl.lamN = c.lamN
   checkNoGc(prog, nogcFns, nogcGeneric)
   buildExports(c, prog, exportedNodes)
   prog

@@ -10,7 +10,7 @@
 ##
 ## What is not here: line editing, history, completion (use `rlwrap texel repl`), and C calls
 ## (the interpreter cannot call C yet).
-import std/[os, strutils, sequtils, terminal, sets]
+import std/[os, strutils, sequtils, terminal, sets, algorithm]
 import ast, diag, parser, printer, ir, check, modules, macros, vm, dbg, tccjit
 
 type Repl = ref object
@@ -23,6 +23,9 @@ type Repl = ref object
   showName: string                        ## while debugging: the variable whose value `shown` takes
   shown: string
   lastSrc: string                         ## the program text built last: what `<repl>:LINE` refers to
+  closures: seq[IClosure]                 ## closures made so far, and their lambdas: see ReplInfo
+  lams: seq[IFunc]
+  lamN: int
 
 proc macroRunner(): Runner =
   ## Macros run in the interpreter here: no C compiler needed, and no start-up cost.
@@ -77,7 +80,7 @@ proc attempt(r: Repl, newDecls, stmts: seq[Node], quietErrors: bool): Outcome =
   if not r.inDebug: r.lastSrc = src
   let sm = SourceMap()
   var prog: IProgram
-  let info = ReplInfo(vars: r.vars)
+  let info = ReplInfo(vars: r.vars, closures: r.closures, lams: r.lams, lamN: r.lamN)
   try:
     var tree = loadProgram(sm, getCurrentDir() / "<repl>", src)
     tree = expandMacros(sm, tree, macroRunner())
@@ -108,7 +111,11 @@ proc attempt(r: Repl, newDecls, stmts: seq[Node], quietErrors: bool): Outcome =
     if d.name notin replaced: kept.add d
   for d in newDecls: kept.add (declName(d), text(d))
   r.decls = kept
-  if stmts.len > 0: r.vars = info.vars
+  if stmts.len > 0:
+    r.vars = info.vars
+    r.closures = info.closures
+    r.lams = info.lams
+    r.lamN = info.lamN
   oOk
 
 proc handle(r: Repl, src: string) =
@@ -224,6 +231,9 @@ proc replMain*() =
       of ":reset":
         r.decls = @[]
         r.vars = @[]
+        r.closures = @[]
+        r.lams = @[]
+        r.lamN = 0
         r.frame = newReplFrame()
         continue
       of ":breaks", ":delete":
@@ -241,7 +251,7 @@ proc replMain*() =
         echo "stopping at aborts: " & (if r.dbg.stopAtAbort: "on" else: "off")
         continue
       of ":vars":
-        for v in r.vars: echo v.name & ": " & v.ty.name & (if v.mut: "" else: "  (let)")
+        for v in r.vars.sortedByIt(it.name): echo v.name & ": " & v.ty.name & (if v.mut: "" else: "  (let)")   # by name: the scope order is not meaningful
         continue
       of "": continue
       else:

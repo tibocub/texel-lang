@@ -1,0 +1,187 @@
+# The optional in-process C compiler: TinyCC's `libtcc`, loaded when it is there (never linked or embedded, because it is LGPL).
+# Port of compiler/tccjit.nim. `texelc run --jit` compiles the generated C to memory with it and runs it; `import c "x.c"` under
+# `--interp` compiles the C file once and finds its functions by name. shortcut: a C file that changed is not compiled again (the REPL
+# is not ported, and a one-shot run never sees an edit).
+import std/str
+import std/os
+import c "tcc_shim.h" as tc
+import c "stdlib.h" as libc
+import c "stdio.h" as io
+import c "string.h" as cs
+
+var tried: bool = false
+var loaded: bool = false
+var api: uint64_t = 0               # the loaded tx_tccapi
+var tcc_dir: str = ""               # where TinyCC's own include/ and libtcc1.a are, if not where libtcc was built to look
+var compile_log: str = ""
+
+fn pw(p: void*): uint64_t
+  var w: uint64_t = 0
+  unsafe
+    w = p as uint64_t
+  return w
+
+fn api_ptr(): tc.tx_tccapi*
+  var p: tc.tx_tccapi* = NULL
+  unsafe
+    p = api as tc.tx_tccapi*
+  return p
+
+fn try_load(path: str): bool
+  var ok = false
+  unsafe
+    let a = tc.tx_tcc_api_new()
+    if tc.tx_tcc_load(a, c_str(path)) != 0
+      api = a as uint64_t
+      ok = true
+  return ok
+
+fn app_dir(): str = dir_name(arg(0))
+
+# Is a usable libtcc present? (`TEXEL_LIBTCC` names it; otherwise `libtcc.so` next to the program, then the system.)
+fn jit_available(): bool
+  if tried
+    return loaded
+  tried = true
+  var cands: array[str] = []
+  let env = getenv("TEXEL_LIBTCC") ?? ""
+  if env.length() > 0
+    cands.push(env)
+  for n in ["libtcc.so", "libtcc.dylib", "libtcc.dll"]
+    cands.push(app_dir() + "/" + n)
+  for n in ["libtcc.so.1", "libtcc.so", "libtcc.dylib", "libtcc.dll", "tcc.dll"]
+    cands.push(n)
+  for p in cands
+    if try_load(p)
+      loaded = true
+      # TinyCC's own headers and runtime library: next to the libtcc we found, or named by TEXEL_TCC_DIR
+      tcc_dir = getenv("TEXEL_TCC_DIR") ?? ""
+      if tcc_dir.length() == 0 && file_exists(app_dir() + "/tcc/include/tccdefs.h")
+        tcc_dir = app_dir() + "/tcc"
+      if tcc_dir.length() == 0 && file_exists(app_dir() + "/tcc/libtcc1.a")
+        tcc_dir = app_dir() + "/tcc"
+      return true
+  return false
+
+fn eput(s: str)
+  unsafe
+    io.fputs(c_str(s), io.stderr)
+
+fn report(opaque: void*, msg: c.char*)
+  unsafe
+    eput("texel: tcc: " + str_from(msg as uint8_t*, cs.strlen(msg) as size_t) + "\n")
+
+fn collect(opaque: void*, msg: c.char*)
+  unsafe
+    compile_log += "  " + str_from(msg as uint8_t*, cs.strlen(msg) as size_t) + "\n"
+
+# a fresh compile state with the options every use shares; 0 if tcc_new fails
+fn new_state(err: fnptr(void*, c.char*), inc_dirs: array[str], lib_dirs: array[str], defines: array[str]): uint64_t
+  var s: uint64_t = 0
+  unsafe
+    let a = api_ptr()
+    s = tc.tx_tcc_new(a) as uint64_t
+    if s == 0
+      return 0
+    tc.tx_tcc_set_err(a, s as void*, err)
+    if tcc_dir.length() > 0
+      tc.tx_tcc_set_lib_path(a, s as void*, c_str(tcc_dir))
+    tc.tx_tcc_output_memory(a, s as void*)
+    for d in inc_dirs
+      tc.tx_tcc_add_include(a, s as void*, c_str(d))
+    for d in lib_dirs
+      tc.tx_tcc_add_lib_path(a, s as void*, c_str(d))
+    for d in defines
+      let eq = d.find("=")
+      if eq < 0
+        tc.tx_tcc_define(a, s as void*, c_str(d), c"1")
+      else
+        tc.tx_tcc_define(a, s as void*, c_str(d.slice(0, eq)), c_str(d.slice(eq + 1, d.length())))
+    tc.tx_tcc_add_lib(a, s as void*, c"m")
+  return s
+
+# Compile `csrc` (which includes "rt.h" from `rt_dir`) in memory and run its `main` with `args`. The program's own exit (an abort exits
+# with 101) ends this process, as it would a compiled one. Returns main's result, or 3 if the C did not compile.
+fn jit_run(csrc: str, rt_dir: str, inc_dirs: array[str], lib_dirs: array[str], libs: array[str], defines: array[str], args: array[str]): int
+  if !jit_available()
+    eput("texel: no libtcc found: build it with tools/build-libtcc.sh, or set TEXEL_LIBTCC\n")
+    return 3
+  var incs: array[str] = [rt_dir]
+  for d in inc_dirs
+    incs.push(d)
+  let s = new_state(report, incs, lib_dirs, defines)
+  if s == 0
+    eput("texel: tcc_new failed\n")
+    return 3
+  var code = 0
+  unsafe
+    let a = api_ptr()
+    for l in libs
+      if tc.tx_tcc_add_lib(a, s as void*, c_str(l)) != 0
+        eput("texel: tcc could not find the library `#{l}`\n")
+        return 3
+    if tc.tx_tcc_compile(a, s as void*, c_str(csrc)) != 0
+      eput("texel: internal error: the generated C did not compile (tcc)\n")
+      return 3
+    # argv: a C array of the argument strings and a NULL
+    let argv = libc.calloc((args.len as size_t) + 1, 8) as uint64_t*
+    var i = 0
+    for ar in args
+      argv[i] = pw(c_str(ar) as void*)
+      i += 1
+    io.fflush(io.stdout)
+    code = tc.tx_tcc_run(a, s as void*, args.len as c.int, argv as c.char**) as int
+    io.fflush(io.stdout)
+  return code
+
+# ---- C source files imported with `import c "x.c"`, for the interpreter ----
+# A compiled or jitted program just `#include`s the file. The interpreter cannot, so it compiles each such file once, in this process, and
+# finds the functions by name (then calls them through libffi like any C function).
+var units: array[uint64_t] = []
+var done_files: Map[str, bool] = Map[str, bool].new()
+
+fn symbol_addr(name: str): uint64_t
+  var p: uint64_t = 0
+  unsafe
+    for u in units
+      let q = tc.tx_tcc_symbol(api_ptr(), u as void*, c_str(name)) as uint64_t
+      if q != 0 && p == 0
+        p = q
+  return p
+
+# Compile every imported `.c` file the interpreter has not got yet. Returns "" or what went wrong.
+fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[str], lib_dirs: array[str], libs: array[str], defines: array[str]): str
+  for inc in includes
+    if !inc.name.ends_with(".c")
+      continue
+    var path = ""
+    for d in dirs
+      if path.length() == 0 && file_exists(join_path(d, inc.name))
+        path = join_path(d, inc.name)
+    if path.length() == 0
+      return "cannot find the C file `#{inc.name}`"
+    if !jit_available()
+      return "importing the C file `#{inc.name}` in the interpreter needs libtcc (tools/build-libtcc.sh, or TEXEL_LIBTCC); compiled (`texel run`) it needs nothing extra"
+    if done_files.has(path)
+      continue
+    compile_log = ""
+    var incs: array[str] = [dir_name(path)]
+    for d in dirs
+      incs.push(d)
+    for d in inc_dirs
+      incs.push(d)
+    let s = new_state(collect, incs, lib_dirs, defines)
+    if s == 0
+      return "tcc_new failed"
+    var bad = false
+    unsafe
+      let a = api_ptr()
+      for l in libs
+        tc.tx_tcc_add_lib(a, s as void*, c_str(l))
+      if tc.tx_tcc_add_file(a, s as void*, c_str(path)) != 0 || tc.tx_tcc_relocate(a, s as void*) != 0
+        bad = true
+    if bad
+      return "the C file `#{inc.name}` did not compile:\n#{compile_log}"
+    units.push(s)
+    done_files.set(path, true)
+  return ""

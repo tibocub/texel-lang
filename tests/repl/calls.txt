@@ -1,0 +1,9 @@
+import c "math.h" as m
+unsafe
+  print("#{m.sqrt(16.0)}")
+
+fn twice(f: fn(int): int, v: int): int = f(f(v))
+twice(fn(q: int) q + 3, 1)
+let base = 10
+let add = fn(q: int) q + base
+add(5)

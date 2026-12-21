@@ -154,7 +154,8 @@ Each stage is kept equal to its Nim counterpart by a comparison test, so the two
 | checker | `check_same.sh` | the typed IR dump |
 | C backend | `backend_same.sh` | the generated C, byte for byte |
 | layout | `layout_same.sh` | the `_Static_assert`s of `layout-check`, byte for byte |
-| interpreter | `programs.nim`, config "texel interpreter (texelc)" | every test program's output and exit status under `texelc run --interp` |
+| interpreter, jit | `programs.nim`, configs "texel interpreter (texelc)" and "tcc jit (texelc)" | every test program's output and exit status under `texelc run --interp` |
+| REPL | `repl_same.sh` | the output of six sessions (`tests/repl/*.txt`) fed to `texel repl` and `texelc repl` |
 | macros | `macros_same.sh` | output and exit status of every macro program |
 | `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
 | whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, equal to the Nim compiler's |

@@ -31,6 +31,8 @@ if fileExists(texelc):
 let jitThere = execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0
 if jitThere:
   configs.add ("tcc jit +leakcheck", "jit", @["-D", "TX_LEAKCHECK"])
+  if fileExists(texelc):
+    configs.add ("tcc jit (texelc) +leakcheck", "tjit", @["-D", "TX_LEAKCHECK"])
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])
 
@@ -91,13 +93,13 @@ for path in files:
     if interpOnly and cfg.cc notin ["interp", "tinterp"]: continue
     # a C source file imported into the interpreter is compiled with TinyCC
     if cfg.cc == "interp" and not jitThere and readFile(path).contains(".c\" as"): continue
-    if cfg.cc == "tinterp" and readFile(path).contains(".c\" as"): continue         # texelc --interp has no C sources yet
+    if cfg.cc == "tinterp" and not jitThere and readFile(path).contains(".c\" as"): continue   # C sources need libtcc under --interp
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
     inc checks
-    var cmd = quoteShell(if cfg.cc == "tinterp": texelc else: texel) & " run " & (if cfg.cc in ["interp", "tinterp"]: "--interp" elif cfg.cc == "jit": "--jit" else: "--cc " & cfg.cc)
+    var cmd = quoteShell(if cfg.cc in ["tinterp", "tjit"]: texelc else: texel) & " run " & (if cfg.cc in ["interp", "tinterp"]: "--interp" elif cfg.cc in ["jit", "tjit"]: "--jit" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     # a program that aborts on purpose leaves its objects alive; that is not a leak

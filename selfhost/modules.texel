@@ -21,6 +21,8 @@ fn real_attrs(): array[str]
   return ["export", "cabi", "nogc"]
 
 # shortcut: Linux x86_64 only; the driver port reads the real target from the C compiler.
+var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
+
 fn host_tags(interp: bool): array[str]
   return ["linux", "posix", "x86_64", "bits64", interp ? "interp" : "compiled"]
 
@@ -409,7 +411,7 @@ class Loader
 # The merged top-level declarations of `path` and everything it imports, prelude first.
 fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = []): Result[Node, TexelError]
   let l = Loader.new(sm: sm, tags: Map[str, bool].new())
-  for t in host_tags(false)
+  for t in host_tags(host_interp)
     l.tags.set(t, true)
   for t in tags
     l.tags.set(t, true)

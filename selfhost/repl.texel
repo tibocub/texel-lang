@@ -1,0 +1,320 @@
+# The REPL: `texelc repl`. Each input is checked together with everything entered before it and run by the interpreter, in a frame that stays
+# alive between inputs. Port of compiler/repl.nim.
+#
+#   * declarations (fn, struct, class, enum, interface, const, macro, import) are kept and re-checked with every input, so a later one can
+#     refer to an earlier one (and replace it)
+#   * statements run as the body of a function `repl_input`; its top-level `let`/`var` stay alive for the next input (see `ReplInfo`)
+#   * a final expression is printed (`1 + 2` shows `3`); anything that cannot be printed is just run
+#   * an input that fails to check or aborts changes nothing
+#
+# What is not here: line editing, history, completion (use `rlwrap texelc repl`), and the debugger commands (`:break`, `:debug`) of the Nim REPL.
+import std/str
+import std/os
+import ir
+import diag
+import ast
+import parser
+import printer
+import modules
+import macros
+import check
+import vm
+import tcc
+import errout
+import c "stdio.h" as io
+import c "stdlib.h" as libc
+import c "string.h" as cs
+import c "unistd.h" as ux
+
+struct Decl
+  name: str
+  text: str
+
+class Repl
+  decls: array[Decl] = []              # kept declarations, in order
+  vars: array[ReplVar] = []
+  frame: ReplFrame = ReplFrame.new()
+  closures: array[IClosure] = []         # closures made so far, and their lambdas: see ReplInfo
+  lams: array[IFunc] = []
+  lam_n: int = 0
+
+enum Outcome
+  Ok
+  Error
+  Aborted
+
+var macro_failed: str = ""
+
+# Macros run in the interpreter here: no C compiler needed, and no start-up cost.
+fn repl_runner(driver: str, what: str): str
+  let sm = SourceMap.new()
+  match load_program(sm, "<macro>", driver)
+    | err(e) =>
+      macro_failed = "in the compile-time program for #{what}: #{e.msg}"
+      return ""
+    | ok(tree) =>
+      match check_module(sm, "macro_driver", tree)
+        | err(e) =>
+          macro_failed = "in the compile-time program for #{what}: #{e.msg}"
+          return ""
+        | ok(prog) =>
+          let r = run_capture(prog)
+          if r.code != 0
+            macro_failed = "the compile-time program for #{what} failed"
+            return ""
+          return r.output
+  return ""
+
+fn is_decl_kind(k: NodeKind): bool
+  return k == NodeKind.Fn || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Enum || k == NodeKind.Interface || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Const || k == NodeKind.Annotated
+
+fn is_quiet_kind(k: NodeKind): bool
+  return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.Assign || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer || k == NodeKind.Unsafe || k == NodeKind.If || k == NodeKind.Match || k == NodeKind.Block
+
+fn decl_name(n: Node): str
+  if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
+    return "import " + n.text
+  if n.kind == NodeKind.Const
+    return n.kids[0].text
+  if n.kind == NodeKind.Annotated
+    return decl_name(n.kids[(n.kids.len as int) - 1])
+  return n.text
+
+fn node_text(n: Node): str = print_node(new_node(NodeKind.Block, 0, 0, "", [n]))
+
+fn indented(s: str): str
+  var out = ""
+  for line in s.split("\n")
+    if line.length() > 0
+      out += "  " + line + "\n"
+  return out
+
+fn names_of_decls(ds: array[Node]): array[str]
+  var out: array[str] = []
+  for d in ds
+    out.push(decl_name(d))
+  return out
+
+# The whole session as one source file: kept declarations (minus any this input replaces), the new ones, and the statements as `repl_input`.
+fn program_text(r: Repl, new_decls: array[Node], stmts: array[Node]): str
+  let replaced = names_of_decls(new_decls)
+  var out = ""
+  for d in r.decls
+    if !replaced.has(d.name)
+      out += d.text
+  for d in new_decls
+    out += node_text(d)
+  if stmts.len > 0
+    out += "fn repl_input()\n" + indented(print_node(new_node(NodeKind.Block, 0, 0, "", stmts)))
+  return out
+
+# `print("#{e}")`
+fn echo_of(e: Node): Node
+  let interp = new_node(NodeKind.Interp, e.lo, e.hi, "", [new_node(NodeKind.Fmt, e.lo, e.hi, "", [e])])
+  return new_node(NodeKind.Call, e.lo, e.hi, "", [new_node(NodeKind.Name, e.lo, e.hi, "print"), interp])
+
+fn without_arrow_lines(text: str): str
+  var out: array[str] = []
+  for line in text.split("\n")
+    if !line.trim().starts_with("--> ")
+      out.push(line)
+  return out.join("\n")
+
+fn attempt(r: Repl, new_decls: array[Node], stmts: array[Node], quiet_errors: bool): Outcome
+  let src = program_text(r, new_decls, stmts)
+  let sm = SourceMap.new()
+  let info = ReplInfo.new(vars: r.vars, lam_n: r.lam_n)
+  for cl in r.closures
+    info.closures.push(cl)
+  for f in r.lams
+    info.lams.push(f)
+  var prog = IProgram.new()
+  var failure = ""
+  macro_failed = ""
+  match load_program(sm, "<repl>", src)
+    | err(e) =>
+      failure = without_arrow_lines(sm.render_error(e))
+    | ok(loaded) =>
+      match expand_macros(sm, loaded, repl_runner)
+        | err(e) =>
+          failure = macro_failed.length() > 0 ? "error: " + macro_failed : without_arrow_lines(sm.render_error(e))
+        | ok(tree) =>
+          match check_module(sm, "<repl>", tree, ["."], [], info)
+            | err(e) =>
+              failure = without_arrow_lines(sm.render_error(e))
+            | ok(p) =>
+              prog = p
+  if failure.length() > 0
+    if !quiet_errors
+      eprint_raw(failure + "\n")
+    return Outcome.Error
+  let cerr = load_c_sources(prog.includes, ["."], [], [], [], [])
+  if cerr.length() > 0
+    if !quiet_errors
+      eprint_raw("error: #{cerr}\n")
+    return Outcome.Error
+  if stmts.len > 0
+    if !run_repl(r.frame, prog)
+      return Outcome.Aborted
+  # it worked: the declarations and variables are kept
+  var kept: array[Decl] = []
+  let replaced = names_of_decls(new_decls)
+  for d in r.decls
+    if !replaced.has(d.name)
+      kept.push(d)
+  for d in new_decls
+    kept.push(Decl(name: decl_name(d), text: node_text(d)))
+  r.decls = kept
+  if stmts.len > 0
+    r.vars = info.vars
+    r.closures = info.closures
+    r.lams = info.lams
+    r.lam_n = info.lam_n
+  return Outcome.Ok
+
+fn handle(r: Repl, src: str)
+  match parse_module(src)
+    | err(e) =>
+      eprint_raw(render("<repl>", src, e) + "\n")
+    | ok(tree) =>
+      var decls: array[Node] = []
+      var stmts: array[Node] = []
+      for n in tree.kids
+        if is_decl_kind(n.kind)
+          decls.push(n)
+        else
+          stmts.push(n)
+      # a final expression is printed; if that does not type check, run it plainly
+      if stmts.len > 0 && !is_quiet_kind(stmts[(stmts.len as int) - 1].kind)
+        var with_echo: array[Node] = []          # a copy: arrays are shared, and `stmts` must stay as typed for the plain run
+        for i in 0..(stmts.len as int) - 1
+          with_echo.push(stmts[i])
+        with_echo.push(echo_of(stmts[(stmts.len as int) - 1]))
+        if attempt(r, decls, with_echo, true) != Outcome.Error
+          return
+      let final = attempt(r, decls, stmts, false)
+      if final == Outcome.Aborted
+        return
+
+# Does the first line start something that normally has an indented body (`class P`, `for ...`)? Such an input is complete only at an empty
+# line, because the header alone also parses.
+fn opens_block(src: str): bool
+  let first = src.split("\n")[0].trim()
+  var word = first
+  var i = 0
+  while i < first.length()
+    let c = first[i]
+    if c == ' ' || c == '(' || c == '['
+      word = first.slice(0, i)
+      break
+    i += 1
+  for w in ["if", "while", "for", "match", "class", "struct", "enum", "interface", "macro", "unsafe", "do", "quote"]
+    if word == w
+      return true
+  return word == "fn" && !first.contains(" = ")
+
+# Does the input stop where more is expected (an indented block, an open bracket)?
+fn incomplete(src: str): bool
+  match parse_module(src)
+    | err(e) =>
+      return e.lo >= src.trim_end().length() - 1 || e.msg.starts_with("expected an indented block")
+    | ok(t) =>
+      return false
+  return false
+
+const HELP = "commands:  :help  :vars  :reset  :quit\nEnter statements, declarations or expressions. A block continues on the following lines;\nan empty line ends it. `x` and `y` declared with let/var stay available in later inputs.\n"
+
+# `:vars` lists by name (the checker's scope order is an implementation detail)
+fn sorted_vars(vs: array[ReplVar]): array[ReplVar]
+  var out: array[ReplVar] = []
+  for v in vs
+    var i = out.len as int
+    out.push(v)
+    while i > 0 && out[i - 1].name > v.name
+      out[i] = out[i - 1]
+      i -= 1
+    out[i] = v
+  return out
+
+fn print_no_nl(s: str)
+  unsafe
+    io.fputs(c_str(s), io.stdout)
+    io.fflush(io.stdout)
+
+# one line from stdin without its newline; none at the end of the input
+fn read_line(): Option[str]
+  var line = ""
+  var got = false
+  var more = true
+  var buf0: uint8_t* = NULL
+  unsafe
+    let buf = libc.calloc(4097, 1) as uint8_t*
+    buf0 = buf
+    while more
+      let r = io.fgets(buf as c.char*, 4096, io.stdin)
+      if r == NULL
+        more = false
+      else
+        got = true
+        let chunk = str_from(buf, cs.strlen(buf as c.char*) as size_t)
+        if chunk.ends_with("\n")
+          line += chunk.slice(0, chunk.length() - 1)
+          more = false
+        else
+          line += chunk
+  unsafe
+    libc.free(buf0 as void*)
+  if !got
+    return none
+  return some(line)
+
+fn repl_main()
+  host_interp = true
+  var tty = false
+  unsafe
+    tty = ux.isatty(0) != 0
+  let r = Repl.new()
+  if tty
+    print("texel repl (interpreter). :help for help, :quit or Ctrl-D to leave.")
+  var buf = ""
+  var running = true
+  while running
+    if tty
+      print_no_nl(buf.length() == 0 ? "texel> " : "  ...> ")
+    match read_line()
+      | none =>
+        running = false
+      | some(line) =>
+        let cmd = line.trim()
+        var consumed = false
+        if buf.length() == 0
+          if cmd == ":quit" || cmd == ":q" || cmd == ":exit"
+            running = false
+            consumed = true
+          else if cmd == ":help" || cmd == ":h"
+            print_no_nl(HELP)
+            consumed = true
+          else if cmd == ":reset"
+            r.decls = []
+            r.vars = []
+            r.closures = []
+            r.lams = []
+            r.lam_n = 0
+            r.frame = ReplFrame.new()
+            consumed = true
+          else if cmd == ":vars"
+            for v in sorted_vars(r.vars)
+              print("#{v.name}: #{ty_name(v.ty)}#{v.mut ? "" : "  (let)"}")
+            consumed = true
+          else if cmd.length() == 0
+            consumed = true
+        if !consumed
+          buf += line + "\n"
+          # a blank line ends a block; otherwise keep reading while the input is cut off
+          if cmd.length() > 0 && (opens_block(buf) || incomplete(buf))
+            consumed = true
+          else
+            handle(r, buf)
+            buf = ""
+  if buf.trim().length() > 0
+    handle(r, buf)
