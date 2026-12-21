@@ -711,3 +711,42 @@ What embedding needs, in order:
    the host loads them next to interpreted scripts; both share the layout from step 1.
 5. **Small targets:** the host needs the interpreter as plain C, which means the self-hosted compiler (or a hand-written
    C core) rather than the Nim bootstrap. An embedded build would drop libffi and the parser, and load precompiled bytecode.
+
+## A C JIT (TinyCC, via cjit) and the interpreter
+
+cjit (cloned in `~/Code/cjit`) is a front end over TinyCC's `libtcc`: compile C text to memory, add host symbols, run.
+Measured here (x86-64 Linux, TinyCC built standalone from cjit's vendored copy, one run each):
+
+| | gcc -O0 | gcc -O2 | TinyCC |
+|---|---|---|---|
+| compile texel's C for `13_ownership` (330 lines) | 137 ms | 267 ms | **9 ms** |
+| run `fib(30)` | 29 ms | folded away | 25 ms |
+| texel interpreter, same `fib(30)` | 2.2 s | | |
+| `class_list_free` (a million allocations) | compiled 0.16 s | | interpreter 24 s |
+
+71 test programs built with TinyCC gave the same output as the interpreter (the one that differed was the interpreter
+timing out). Not tested: other CPUs, Windows/macOS, the in-process `libtcc` calls (`tcc_add_symbol`, `tcc_relocate`).
+
+**Where a JIT shines**
+- *Macros and the REPL:* compiling a macro driver or a REPL input takes ~10 ms in-process and needs no installed C
+  compiler (the main problem on Windows).
+- *C interop in the interpreter:* `static inline` functions and macros from headers have no symbol, so libffi cannot call
+  them; a small C shim compiled in memory can. Callbacks could use `tcc_add_symbol` instead of libffi closures.
+- *A fast tier:* hot code compiled to C and loaded in-process runs ~100x faster than the tree walker, sharing C layout.
+- *Live editing:* recompile one function and replace it in the running process (the Smalltalk-like idea).
+
+**What it costs**
+- TinyCC does not optimise: expect about `gcc -O0`. Release builds stay on gcc/clang.
+- LGPL-2.1: link it dynamically or ship it as a separate library; static embedding has conditions.
+- Not available where JIT is forbidden (iOS, some hardened systems) or where it has no backend (wasm); TinyCC targets
+  x86-64, i386, arm, arm64, riscv64. The tree-walking interpreter stays as the portable fallback.
+- No sanitizers or good diagnostics; keep gcc/clang for `--sanitize` and `texel same`.
+
+**Other JITs:** *libgccjit* is GCC as a library with a full optimiser, but it takes its own IR API (not C text, as far
+as I know), is large and slow to compile with, so it would be a second backend, not a reuse of ours. *Clang/LLVM
+in-process* (what jank does) compiles real C and C++ with -O2 but weighs hundreds of MB and takes much longer per
+compile; it is the right tool only for the C++-template interop we postponed.
+
+**Proposal:** an optional `compileC(source, symbols)` provider with two implementations, TinyCC (in-process, if its
+library is present) and the system `cc` (as today). The REPL and macros use the fastest available; the interpreter stays
+for platforms without either. Decision pending: whether to depend on TinyCC at all.
