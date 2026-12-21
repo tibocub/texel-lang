@@ -31,6 +31,13 @@ class Sig
   refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
   ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
 
+class CaptureCtx                  # a lambda being lowered
+  base: int = 0                  # scopes.len when it began: variables below that are outside it
+  caps: array[Field] = []        # outer variables it uses, in order (copied into its environment)
+  entry: array[IStmt] = []       # statements that load them at the top of its body
+  frame: int = 0                 # index of its outermost ownership frame
+  env_refs: array[IExpr] = []    # the `EnvField` nodes above, patched with the closure id once known
+
 class OpFn                       # a user-defined operator: `fn +(a: Vec2, b: Vec2): Vec2`
   key: str                       # the function's name in the IR
   params: array[Ty] = []
@@ -215,6 +222,9 @@ class Checker
   cflags: array[str] = []
   includes: array[Include] = []
   flag_sets: Map[str, array[str]] = Map[str, array[str]].new()    # `flags` types and their names, in bit order
+  captures: array[CaptureCtx] = []              # lambdas being lowered, outermost first
+  closures: array[IClosure] = []
+  lam_n: int = 0
   user_ops: Map[str, array[OpFn]] = Map[str, array[OpFn]].new()   # operator symbol -> its definitions (overloaded by operand types)
   out_ifaces: array[Ty] = []                    # every interface
   iface_fns: array[IFunc] = []                  # their methods (signatures only)
@@ -250,7 +260,27 @@ class Checker
     var i = self.scopes.len as int - 1
     while i >= 0
       if self.scopes[i].has(name)
-        return self.scopes[i].at(name)
+        var info = self.scopes[i].at(name)
+        if info.global
+          return info
+        var at = i
+        # a lambda that uses a variable from outside it takes a copy: record it, and make the name resolve to that copy inside
+        # (outermost lambda first, so nesting works)
+        for cx in self.captures
+          if at < cx.base
+            let v = info.ty
+            let k = cx.caps.len as int
+            cx.caps.push(Field(name: name, ty: v))
+            let env = IExpr.new(kind: ExprKind.EnvField, ty: v, sval: "#{k}", loc: Loc())
+            cx.env_refs.push(env)
+            let init = needs_rc(v) ? IExpr.new(kind: ExprKind.Retain, ty: v, args: [env], owned: true) : env
+            cx.entry.push(stmt(StmtKind.Var, Loc(), name: name, ty: v, a: init))
+            if needs_rc(v)
+              self.frames[cx.frame].push(FrameItem(name: name, ty: v, code: []))
+            info = VarInfo.new(ty: v, mut: false, loop_depth: 0, captured: true)
+            self.scopes[cx.base].set(name, info)
+            at = cx.base
+        return info
       i -= 1
     return NULL
 
@@ -462,6 +492,15 @@ class Checker
         for i in 1..(decl.kids.len as int)
           if i - 1 < (ty.targs.len as int)
             self.unify(decl.kids[i], ty.targs[i - 1], binding, tps)
+    else if k == NodeKind.TyFn
+      if ty.kind == TyKind.Closure && decl.text != "fnptr"
+        var i = 0
+        while i < (decl.kids.len as int) - 1
+          if i < (ty.params.len as int)
+            self.unify(decl.kids[i], ty.params[i], binding, tps)
+          i += 1
+        if decl.kids[(decl.kids.len as int) - 1].kind != NodeKind.Empty && ty.ret != NULL
+          self.unify(decl.kids[(decl.kids.len as int) - 1], ty.ret as Ty, binding, tps)
     else if k == NodeKind.TyNullable
       if ty.kind == TyKind.Class
         self.unify(decl.kids[0], nullable_of(ty, false), binding, tps)
@@ -612,9 +651,7 @@ class Checker
         return err(bad(n.kids[1], "an array of void makes no sense"))
       return ok(Ty.new(kind: TyKind.Array, elem: el))
     if n.kind == NodeKind.TyFn
-      if n.text != "fnptr"
-        return err(unsupported(n, "closure types `fn(A): R`"))
-      let ft = Ty.new(kind: TyKind.Fn, ret: t_void())
+      let ft = Ty.new(kind: n.text == "fnptr" ? TyKind.Fn : TyKind.Closure, ret: t_void())
       let last = (n.kids.len as int) - 1
       for i in 0..last
         ft.params.push(self.type_of(n.kids[i])?)
@@ -1521,6 +1558,8 @@ class Checker
         var hint = "declare it with `var`"
         if e.sval == "self"
           hint = "write `var self` to let this method change the struct"
+        else if (info as VarInfo).captured
+          hint = "a closure works on a copy of what it captures; share state through a class or an array"
         return err(bad(at, "cannot assign to `#{e.sval}`, which is not mutable", hint))
     else if e.kind == ExprKind.Field
       if ((e.args[0] as IExpr).ty as Ty).kind != TyKind.Class
@@ -2320,7 +2359,10 @@ class Checker
     if (n.kids.len as int) - 1 != (params.len as int)
       return err(bad(n, "`#{decl.text}` takes #{params.len} argument(s), found #{(n.kids.len as int) - 1}"))
     let binding = Map[str, Ty].new()
-    var pre: array[IExpr] = []
+    var pre: array[IExpr?] = []
+    for i in 0..(params.len as int)
+      pre.push(NULL)
+    var deferred: array[int] = []            # function arguments: their types depend on what the others say
     for i in 0..(params.len as int)
       let p = params[i]
       if p.kids[0].kind == NodeKind.Empty
@@ -2328,13 +2370,40 @@ class Checker
       let a = n.kids[i + 1]
       if a.kind == NodeKind.NamedArg
         return err(unsupported(a, "named arguments for generic functions"))
-      if p.kids[0].kind == NodeKind.TyFn
-        return err(unsupported(a, "function arguments to a generic function"))
+      let is_fn_arg = p.kids[0].kind == NodeKind.TyFn && p.kids[0].text != "fnptr" && (a.kind == NodeKind.Lambda || (a.kind == NodeKind.Name && self.funcs.has(a.text)))
+      if is_fn_arg
+        deferred.push(i)
+        continue
       let e = self.expr(a, NULL)?
-      pre.push(e)
+      pre[i] = e
       self.unify(p.kids[0], e.ty as Ty, binding, decl.tparams)
     if hint != NULL && decl.kids[1].kind != NodeKind.Empty
       self.unify(decl.kids[1], hint as Ty, binding, decl.tparams)
+    for i in deferred
+      let ft = params[i].kids[0]
+      let want = Ty.new(kind: TyKind.Closure)
+      let saved_tp = self.tp
+      self.tp = binding
+      var k = 0
+      while k < (ft.kids.len as int) - 1
+        if mentions_unbound(ft.kids[k], decl.tparams, binding)
+          self.tp = saved_tp
+          var unbound: array[str] = []
+          for tn in decl.tparams
+            if !binding.has(tn)
+              unbound.push(tn)
+          return err(bad(n.kids[i + 1], "cannot tell the type of this function's parameters yet", "put an argument that fixes `#{unbound.join(", ")}` before it"))
+        want.params.push(self.type_of(ft.kids[k])?)
+        k += 1
+      let lastk = ft.kids[(ft.kids.len as int) - 1]
+      if lastk.kind == NodeKind.Empty
+        want.ret = t_void()
+      else if !mentions_unbound(lastk, decl.tparams, binding)
+        want.ret = self.type_of(lastk)?
+      self.tp = saved_tp
+      let fe = self.expr(n.kids[i + 1], want)?
+      pre[i] = fe
+      self.unify(ft, fe.ty as Ty, binding, decl.tparams)
     var key = decl.text
     for tn in decl.tparams
       if !binding.has(tn)
@@ -2348,7 +2417,7 @@ class Checker
     let sig = self.funcs.at(key)
     var args: array[IExpr] = []
     for i in 0..(pre.len as int)
-      let e = pre[i]
+      let e = pre[i] as IExpr
       let cv = self.coerce(e, sig.params[i].ty)
       if cv == NULL
         return err(mismatch(n.kids[i + 1], "argument #{i + 1} of `#{decl.text}`", sig.params[i].ty, e.ty as Ty))
@@ -2414,7 +2483,7 @@ class Checker
     if local != NULL && (local as VarInfo).ty.kind == TyKind.Fn
       return self.ptr_call(n, self.var_of(callee.text, local as VarInfo, l))
     if local != NULL && (local as VarInfo).ty.kind == TyKind.Closure
-      return err(unsupported(callee, "calling a closure"))
+      return self.closure_call(n, self.var_of(callee.text, local as VarInfo, l))
     if self.generic_fns.has(callee.text) && self.lookup(callee.text) == NULL
       return self.generic_call(n, hint)
     let galias = variant_alias(callee.text)         # ok(..), err(..), some(..), none from the prelude
@@ -2648,6 +2717,8 @@ class Checker
           return self.generic_variant(n, ga, n.text, none_args, hint)
         if self.consts.has(n.text)
           return self.const_expr(n, hint)
+        if self.funcs.has(n.text) && hint != NULL && (hint as Ty).kind == TyKind.Closure
+          return self.fn_ref_closure(n, n.text, hint as Ty)
         if self.funcs.has(n.text)
           let sig = self.funcs.at(n.text)
           if sig.is_method
@@ -2671,6 +2742,8 @@ class Checker
       return self.cast_expr(n)
     if k == NodeKind.Is
       return self.is_expr(n)
+    if k == NodeKind.Lambda
+      return self.lambda_expr(n, hint)
     if k == NodeKind.Ternary
       return self.ternary(n, hint)
     if k == NodeKind.If
@@ -3388,6 +3461,172 @@ class Checker
         return true
     return false
 
+  fn closure_call(self, n: Node, f: IExpr): Result[IExpr, TexelError]
+    let ft = f.ty as Ty
+    if (n.kids.len as int) - 1 != (ft.params.len as int)
+      return err(bad(n, "this #{ty_name(ft)} takes #{ft.params.len} argument(s), found #{(n.kids.len as int) - 1}"))
+    var args: array[IExpr] = [f]
+    var i = 0
+    while i < (ft.params.len as int)
+      let an = n.kids[i + 1]
+      let e0 = self.expr(an, ft.params[i])?
+      let e = self.coerce(e0, ft.params[i])
+      if e == NULL
+        return err(mismatch(an, "argument #{i + 1}", ft.params[i], e0.ty as Ty))
+      args.push(self.stable_arg(e as IExpr))
+      i += 1
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    let r = IExpr.new(kind: ExprKind.CallClosure, ty: ft.ret, args: as_opt, loc: self.loc_of(n))
+    r.owned = needs_rc(ft.ret as Ty)
+    return ok(r)
+
+  # Register a lambda function and its environment layout; returns the closure id.
+  fn add_closure(self, lam_name: str, caps: array[Field], params: array[Param], ret: Ty, body: array[IStmt], loc: Loc): int
+    self.closures.push(IClosure.new(lambda: lam_name, captures: caps, params: params, ret: ret))
+    let id = self.closures.len as int
+    var ps: array[Param] = [Param(name: "tx_env", ty: Ty.new(kind: TyKind.Closure, ret: t_void()))]
+    for p in params
+      ps.push(p)
+    self.lambdas.push(IFunc.new(name: lam_name, env: id, params: ps, ret: ret, body: body, loc: loc))
+    return id
+
+  # A named function used where a closure is expected: a closure with nothing captured.
+  fn fn_ref_closure(self, n: Node, name: str, want: Ty): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let sig = self.funcs.at(name)
+    if sig.is_method
+      return err(bad(n, "`#{name}` is a method; call it as `value.#{name}(...)`"))
+    if (sig.params.len as int) != (want.params.len as int)
+      return err(bad(n, "`#{name}` takes #{sig.params.len} argument(s), a #{ty_name(want)} takes #{want.params.len}"))
+    var i = 0
+    for p in sig.params
+      if !ty_eq(p.ty, want.params[i])
+        return err(mismatch(n, "parameter #{i + 1} of `#{name}`", want.params[i], p.ty))
+      i += 1
+    if want.ret != NULL && !ty_eq(sig.ret, want.ret as Ty)
+      return err(mismatch(n, "the result of `#{name}`", want.ret as Ty, sig.ret))
+    self.lam_n += 1
+    var args: array[IExpr?] = []
+    for p in sig.params
+      args.push(var_ref(p.name, p.ty, l))
+    let call_e = call(name, sig.ret, args, l)
+    var body: array[IStmt] = []
+    if sig.ret.kind == TyKind.Void
+      body.push(stmt(StmtKind.Expr, l, a: call_e))
+    else
+      body.push(stmt(StmtKind.Return, l, a: call_e))
+    let id = self.add_closure("tx_lam#{self.lam_n}", [], sig.params, sig.ret, body, l)
+    let cl = Ty.new(kind: TyKind.Closure, ret: sig.ret)
+    for p in sig.params
+      cl.params.push(p.ty)
+    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: [], loc: l, owned: true))
+
+  fn lambda_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let params = n.kids[0].kids
+    for p in params
+      if p.has(FL_VAR) || p.has(FL_REF)
+        return err(unsupported(p, "`#{p.has(FL_VAR) ? "var" : "ref"}` parameters in a closure"))
+    var want: Ty? = NULL
+    # where a C function pointer is expected, a lambda that uses nothing from outside is one
+    let as_ptr = hint != NULL && (hint as Ty).kind == TyKind.Fn
+    if hint != NULL && ((hint as Ty).kind == TyKind.Closure || (hint as Ty).kind == TyKind.Fn)
+      want = hint
+    if want != NULL && (want as Ty).params.len != params.len
+      return err(bad(n, "this function takes #{params.len} parameter(s), but #{ty_name(want as Ty)} is expected"))
+    var ptypes: array[Param] = []
+    var i = 0
+    for p in params
+      var t: Ty? = NULL
+      if p.kids[0].kind != NodeKind.Empty
+        t = self.type_of(p.kids[0])?
+      else if want != NULL
+        t = (want as Ty).params[i]
+      else
+        return err(bad(p, "the type of parameter `#{p.text}` is unknown here", "write it (`fn(#{p.text}: int) ...`) or pass the function where its type is known"))
+      if want != NULL && !ty_eq(t as Ty, (want as Ty).params[i])
+        return err(mismatch(p, "parameter `#{p.text}`", (want as Ty).params[i], t as Ty))
+      ptypes.push(Param(name: p.text, ty: t as Ty))
+      i += 1
+    # lower the body as a function of its own
+    let s_outp = self.outp
+    let s_frames = self.frames
+    let s_loop_frames = self.loop_frames
+    let s_ret = self.ret_ty
+    let s_loops = self.loops
+    let s_tmp = self.tmp_n
+    let s_unsafe = self.unsafe_depth
+    let cx = CaptureCtx.new(base: self.scopes.len as int)
+    self.captures.push(cx)
+    self.outp = []
+    self.frames = []
+    self.loop_frames = []
+    self.loops = 0
+    self.tmp_n = 0
+    self.unsafe_depth = 0
+    var ret: Ty? = want != NULL ? (want as Ty).ret : NULL
+    self.ret_ty = ret == NULL ? t_void() : ret as Ty
+    self.push_scope()
+    cx.frame = 0
+    for p in ptypes
+      reserved(n, p.name)?
+      if self.scopes[(self.scopes.len as int) - 1].has(p.name)
+        return err(bad(n, "parameter `#{p.name}` is declared twice"))
+      self.scopes[(self.scopes.len as int) - 1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+    let body = n.kids[1]
+    let want_ret = ret
+    let cap = self.begin()
+    let v = body.kind == NodeKind.Block ? self.block_value(body, want_ret)? : self.expr_raw(body, want_ret)?
+    if (v.ty as Ty).kind == TyKind.Void || (want_ret != NULL && (want_ret as Ty).kind == TyKind.Void)
+      self.keep_effect(v)           # a void call is a value too: it must still run
+      if ret == NULL
+        ret = t_void()
+    else
+      var cv: IExpr? = v
+      if want_ret != NULL
+        cv = self.coerce(v, want_ret as Ty)
+      if cv == NULL
+        return err(mismatch(body, "the value of this function", want_ret as Ty, v.ty as Ty))
+      if ret == NULL
+        ret = v.ty
+      self.emit_return(v.loc, cv)
+    var stmts = self.finish(cap)
+    if (ret as Ty).kind == TyKind.Void
+      stmts = cat(stmts, release_stmts(self.frames[0], l, ""))
+    let caps = cx.caps
+    let entry = cx.entry
+    while (self.scopes.len as int) > cx.base
+      self.scopes.pop()
+    self.captures.pop()
+    self.outp = s_outp
+    self.frames = s_frames
+    self.loop_frames = s_loop_frames
+    self.ret_ty = s_ret
+    self.loops = s_loops
+    self.tmp_n = s_tmp
+    self.unsafe_depth = s_unsafe
+    self.lam_n += 1
+    if as_ptr
+      if caps.len > 0
+        return err(bad(n, "this function uses `#{caps[0].name}` from outside, so it cannot be a C function pointer", "a fnptr has nowhere to keep data: write a `fn(...)` closure, or pass the data through the C library's user-data argument"))
+      let fname = "tx_lam#{self.lam_n}"
+      self.lambdas.push(IFunc.new(name: fname, params: ptypes, ret: ret as Ty, body: stmts, loc: l))
+      return ok(IExpr.new(kind: ExprKind.FnRef, ty: hint, sval: fname, loc: l))
+    let id = self.add_closure("tx_lam#{self.lam_n}", caps, ptypes, ret as Ty, cat(entry, stmts), l)
+    for e in cx.env_refs
+      e.ival = id as int64_t
+    let cl = Ty.new(kind: TyKind.Closure, ret: ret)
+    for p in ptypes
+      cl.params.push(p.ty)
+    var vals: array[IExpr?] = []
+    for f in caps
+      let info = self.lookup(f.name)
+      vals.push(self.own(self.var_of(f.name, info as VarInfo, l)))
+    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: vals, loc: l, owned: true))
+
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
@@ -3746,6 +3985,14 @@ fn lift_nested(tree: Node)
   for g in lifted
     tree.kids.push(g)
 
+fn mentions_unbound(nd: Node, tparams: array[str], binding: Map[str, Ty]): bool
+  if nd.kind == NodeKind.Name && tparams.has(nd.text) && !binding.has(nd.text)
+    return true
+  for k in nd.kids
+    if mentions_unbound(k, tparams, binding)
+      return true
+  return false
+
 fn set_span(n: Node, lo: int, hi: int)
   n.lo = lo
   n.hi = hi
@@ -4037,6 +4284,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   prog.includes = c.includes
   prog.structs = c.out_structs
   prog.ifaces = c.out_ifaces
+  prog.closures = c.closures
   for f in c.iface_fns
     prog.funcs.push(f)
   for f in c.lambdas
