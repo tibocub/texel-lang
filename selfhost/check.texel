@@ -17,6 +17,8 @@ class VarInfo
   mut: bool
   loop_depth: int
   by_ref: bool = false          # `var self`: stored as a pointer, used as the value
+  captured: bool = false        # a copy a closure made of an outer variable
+  moved: bool = false           # an `own[T]` whose value has been handed on (reading it is an error until it is assigned again)
   global: bool = false          # a top-level `var`: static storage
 
 class Sig
@@ -27,6 +29,10 @@ class Sig
   mut_self: bool = false
   refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
   ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
+
+struct MoveKey
+  scope: int
+  name: str
 
 class FieldDefaults
   list: array[Node?] = []
@@ -202,6 +208,7 @@ class Checker
   include_dirs: array[str] = []
   cflags: array[str] = []
   includes: array[Include] = []
+  move_err: array[TexelError] = []                       # the first move error `own` met (it cannot return one); surfaced by expr_raw and stmt
 
   fn loc_of(self, n: Node): Loc
     let (file, line) = self.sm.line_at(n.lo)
@@ -279,7 +286,56 @@ class Checker
     let t = e.ty as Ty
     if e.owned || !needs_rc(t) || t.kind == TyKind.Void
       return e
+    if moves_only(t)
+      return self.take_own(e)
     return IExpr.new(kind: ExprKind.Retain, ty: t, args: [e], loc: e.loc, owned: true)
+
+  fn move_fail(self, loc: Loc, msg: str, hint: str)
+    if self.move_err.len == 0
+      self.move_err.push(new_err(msg, loc.lo, loc.hi, hint))
+
+  # An `own[T]` has one owner, so using one as a value moves it: only a variable can be moved from, and it is not
+  # readable again until it is assigned.
+  fn take_own(self, e: IExpr): IExpr
+    var root = e
+    if e.kind == ExprKind.VarField && (e.args[0] as IExpr).kind == ExprKind.Var
+      root = e.args[0] as IExpr
+    if root.kind != ExprKind.Var
+      self.move_fail(e.loc, "cannot move an `own` value out of this place", "it has exactly one owner; use it where it is (`p.field`, `*p`), or assign a new value in its place")
+    else
+      var i = (self.scopes.len as int) - 1
+      while i >= 0
+        if self.scopes[i].has(root.sval)
+          let info = self.scopes[i].at(root.sval)
+          if info.captured
+            self.move_fail(e.loc, "an `own` value cannot be captured by a closure", "pass what the closure needs another way")
+          if self.loops > info.loop_depth
+            self.move_fail(e.loc, "`#{root.sval}` is moved inside a loop, so the next iteration would use a moved value", "create a new value in each iteration, or move it after the loop")
+          info.moved = true
+          break
+        i -= 1
+    return IExpr.new(kind: ExprKind.Take, ty: e.ty, args: [e], loc: e.loc, owned: true)
+
+  # Which `own` variables are moved right now, so the two arms of a branch can start from the same state.
+  fn move_snap(self): array[MoveKey]
+    var out: array[MoveKey] = []
+    var i = 0
+    while i < (self.scopes.len as int)
+      for name, info in self.scopes[i]
+        if info.moved
+          out.push(MoveKey(scope: i, name: name))
+      i += 1
+    return out
+
+  fn set_moves(self, snap: array[MoveKey])
+    var i = 0
+    while i < (self.scopes.len as int)
+      for name, info in self.scopes[i]
+        info.moved = false
+      i += 1
+    for k in snap
+      if k.scope < (self.scopes.len as int) && self.scopes[k.scope].has(k.name)
+        self.scopes[k.scope].at(k.name).moved = true
 
   fn hoist_owned(self, e: IExpr): IExpr
     if !e.owned
@@ -499,8 +555,18 @@ class Checker
         for i in 1..(n.kids.len as int)
           targs.push(self.type_of(n.kids[i])?)
         return self.instantiate_type(n, n.kids[0].text, targs)
+      if n.kids[0].kind == NodeKind.Name && n.kids[0].text == "weak" && n.kids.len == 2
+        let cls = self.type_of(n.kids[1])?
+        if cls.kind != TyKind.Class || cls.nullable
+          return err(bad(n.kids[1], "`weak[T]` needs a class, found #{ty_name(cls)}", "only class objects are counted, so only they can be weakly referenced"))
+        return ok(Ty.new(kind: TyKind.Weak, elem: cls))
+      if n.kids[0].kind == NodeKind.Name && n.kids[0].text == "own" && n.kids.len == 2
+        let el = self.type_of(n.kids[1])?
+        if (el.kind != TyKind.Struct && el.kind != TyKind.Enum) || el.cname.length() > 0 || el.opaque
+          return err(bad(n.kids[1], "`own[T]` needs a struct or enum, found #{ty_name(el)}", el.kind == TyKind.Class ? "a class is already a shared heap object: use `#{ty_name(el)}`" : "it puts a value on the heap with a single owner"))
+        return ok(Ty.new(kind: TyKind.Own, elem: el))
       if n.kids[0].kind != NodeKind.Name || n.kids[0].text != "array" || n.kids.len != 2
-        return err(unsupported(n, "generic types other than `array[T]` and your own"))
+        return err(unsupported(n, "generic types other than `array[T]`, `weak[T]`, `own[T]` and your own"))
       let el = self.type_of(n.kids[1])?
       if el.kind == TyKind.Void
         return err(bad(n.kids[1], "an array of void makes no sense"))
@@ -651,6 +717,9 @@ class Checker
       return e
     if want.kind == TyKind.Ptr && (want.elem as Ty).kind == TyKind.Void && et.kind == TyKind.Ptr
       # as in C, any object pointer converts to `void*` by itself
+      return IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
+                       ty_arg: e.ty_arg, args: e.args, owned: e.owned, vcls: e.vcls, vname: e.vname, at: e.at, loc: e.loc)
+    if want.kind == TyKind.Weak && e.kind == ExprKind.Null
       return IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
                        ty_arg: e.ty_arg, args: e.args, owned: e.owned, vcls: e.vcls, vname: e.vname, at: e.at, loc: e.loc)
     if want.kind == TyKind.Class && et.kind == TyKind.Class && want.sname == et.sname && want.nullable && !et.nullable
@@ -835,6 +904,8 @@ class Checker
 
   fn owned_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let r = self.own(self.expr_raw(n, hint)?)
+    if self.move_err.len > 0
+      return err(self.move_err[0])
     r.at = self.outp.len as int + 1
     return ok(r)
 
@@ -1230,8 +1301,12 @@ class Checker
       test = self.bin_pair(sh.lit, "==", m.sc, pv)?
     if test == NULL
       return self.match_arm(m, i)
+    let m0 = self.move_snap()
     let t = self.match_branch(m, i, true)?
+    let m1 = self.move_snap()
+    self.set_moves(m0)
     let e = self.match_branch(m, i + 1, false)?
+    self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(m.n, test as IExpr, t, e)
 
   fn match_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
@@ -1393,7 +1468,9 @@ class Checker
         self.check_mutable(e.args[0] as IExpr, at)?
     else if e.kind == ExprKind.Deref
       let p = e.args[0] as IExpr
-      if p.kind == ExprKind.Var
+      if (p.ty as Ty).kind == TyKind.Own
+        self.check_mutable(p, at)?
+      else if p.kind == ExprKind.Var
         let info = self.lookup(p.sval)
         if info != NULL && (info as VarInfo).by_ref && !(info as VarInfo).mut
           return err(bad(at, "cannot assign to `#{p.sval}`, which is not mutable"))
@@ -1431,7 +1508,11 @@ class Checker
       obj = deref(obj, l)
     else if (obj.ty as Ty).kind == TyKind.Ptr
       return err(bad(n, "this is a #{ty_name(obj.ty as Ty)}; use `->` to reach its fields"))
+    if (obj.ty as Ty).kind == TyKind.Own
+      obj = deref(obj, l)
     let t = obj.ty as Ty
+    if t.kind == TyKind.Weak
+      return err(bad(n, "a #{ty_name(t)} has no fields", "call `.get()` first: it gives the object, or NULL if it is gone"))
     if t.kind == TyKind.Array && n.text == "ptr"
       self.need_unsafe(n, "taking the address of an array's elements")?
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPtr, ty: ptr_to(t.elem as Ty), args: [obj], loc: l))
@@ -1558,20 +1639,28 @@ class Checker
 
   fn ternary(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let cnd = self.cond(n.kids[0])?
+    let m0 = self.move_snap()
     let t = self.value_of(n.kids[1], hint)?
+    let m1 = self.move_snap()
+    self.set_moves(m0)
     let e = self.value_of(n.kids[2], hint)?
+    self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(n, cnd, t, e)
 
   fn if_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let cnd = self.cond(n.kids[0])?
+    let m0 = self.move_snap()
     let t = self.value_of(n.kids[1], hint)?
+    let m1 = self.move_snap()
     if n.kids[2].kind == NodeKind.Empty
       let saved = self.begin()
       self.keep_effect(t.val)
       let extra = self.finish(saved)
       self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: cat(cat(t.stmts, extra), release_stmts(t.items, cnd.loc, ""))))
       return ok(void_expr())
+    self.set_moves(m0)
     let e = self.value_of(n.kids[2], hint)?
+    self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(n, cnd, t, e)
 
   fn keep_effect(self, e: IExpr)
@@ -1758,6 +1847,8 @@ class Checker
         # `ref` parameter: any value of the type; a place is lent as it is, anything else is held in a temporary
         let pe = pt.elem as Ty
         var v = self.expr(an, pe)?
+        if (v.ty as Ty).kind == TyKind.Own && !ty_eq(v.ty as Ty, pe)
+          v = deref(v, v.loc)
         if !ty_eq(v.ty as Ty, pe)
           let co = self.coerce(v, pe)
           if co == NULL
@@ -1774,7 +1865,9 @@ class Checker
       if first + i < (sig.refs.len as int) && sig.refs[first + i]
         # `var` parameter: the argument must be a place the callee may change; it is passed by address
         let pe = pt.elem as Ty
-        let place = self.expr(an, pe)?
+        var place = self.expr(an, pe)?
+        if (place.ty as Ty).kind == TyKind.Own && !ty_eq(place.ty as Ty, pe)
+          place = deref(place, place.loc)
         if !self.is_lvalue(place)
           return err(bad(an, "argument #{i + 1} of `#{what}` is a `var` parameter", "pass a variable, a field or an element that can be changed"))
         if !ty_eq(place.ty as Ty, pe)
@@ -1783,10 +1876,14 @@ class Checker
         out.push(addr_of(place, place.loc))
         continue
       let e0 = self.expr(an, pt)?
-      let e = self.coerce(e0, pt)
+      var e = self.coerce(e0, pt)
+      # an `own[T]` lent to a parameter of type T: the callee gets a copy of the value, the owner keeps the block
+      if e == NULL && (e0.ty as Ty).kind == TyKind.Own && ty_eq((e0.ty as Ty).elem as Ty, pt)
+        e = deref(e0, e0.loc)
       if e == NULL
         return err(mismatch(an, "argument #{i + 1} of `#{what}`", pt, e0.ty as Ty))
-      out.push(self.stable_arg(e as IExpr))
+      # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
+      out.push(moves_only(pt) ? self.own(e as IExpr) : self.stable_arg(e as IExpr))
     return ok(out)
 
   fn struct_literal(self, n: Node, st: Ty): Result[IExpr, TexelError]
@@ -1896,7 +1993,9 @@ class Checker
     let obj0 = self.expr(obj_node, NULL)?
     let ot0 = obj0.ty as Ty
     var obj = obj0
-    let ot = ot0
+    if ot0.kind == TyKind.Own
+      obj = deref(obj0, l)
+    let ot = obj.ty as Ty
     if ot.kind == TyKind.Array && callee.text == "push"
       if n.kids.len != 2
         return err(bad(n, "`push` takes one value"))
@@ -1911,6 +2010,12 @@ class Checker
       if n.kids.len != 1
         return err(bad(n, "`pop` takes no arguments"))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPop, ty: ot.elem, args: [self.stable_arg(obj)], loc: l, owned: true))
+    if ot.kind == TyKind.Weak
+      if callee.text != "get"
+        return err(bad(callee, "a #{ty_name(ot)} has no method `#{callee.text}`", "it has `get()`"))
+      if n.kids.len != 1
+        return err(bad(n, "`get` takes no arguments"))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.WeakGet, ty: nullable_of(ot.elem as Ty, true), args: [obj], loc: l, owned: true))
     if ot.kind != TyKind.Struct && ot.kind != TyKind.Class
       let u = self.ufcs(n, obj)?
       if u != NULL
@@ -2236,8 +2341,28 @@ class Checker
       if cc == NULL
         return err(mismatch(n.kids[2], "the length of `str_from`", size_ty(self.target), cnt.ty as Ty))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrFrom, ty: t_str(), args: [p, cc], loc: l, owned: true))
-    if (callee.text == "box" || callee.text == "weak" || callee.text == "lift") && !self.funcs.has(callee.text)
-      return err(unsupported(callee, "`#{callee.text}`"))
+    if callee.text == "lift" && !self.funcs.has(callee.text)
+      return err(unsupported(callee, "`lift`"))
+    if callee.text == "weak" && !self.funcs.has("weak")
+      if n.kids.len != 2
+        return err(bad(n, "`weak` takes one object"))
+      let wo = self.expr(n.kids[1], NULL)?
+      if (wo.ty as Ty).kind != TyKind.Class
+        return err(bad(n.kids[1], "`weak` needs a class object, found #{ty_name(wo.ty as Ty)}"))
+      let wt = wo.ty as Ty
+      let plain = wt.nullable ? wt.base as Ty : wt
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.WeakNew, ty: Ty.new(kind: TyKind.Weak, elem: plain), args: [wo], loc: l, owned: true))
+    if callee.text == "box" && !self.funcs.has("box")
+      if n.kids.len != 2
+        return err(bad(n, "`box` takes one value", "box(Point(x: 1.0, y: 2.0))"))
+      var hint_el: Ty? = NULL
+      if hint != NULL && (hint as Ty).kind == TyKind.Own
+        hint_el = (hint as Ty).elem
+      let bv = self.owned_expr(n.kids[1], hint_el)?
+      let bt = bv.ty as Ty
+      if (bt.kind != TyKind.Struct && bt.kind != TyKind.Enum) || bt.cname.length() > 0 || bt.opaque
+        return err(bad(n.kids[1], "`box` needs a struct or enum value, found #{ty_name(bt)}", bt.kind == TyKind.Class ? "a class is already a shared heap object" : ""))
+      return ok(IExpr.new(kind: ExprKind.Box, ty: Ty.new(kind: TyKind.Own, elem: bt), args: [bv], loc: l, owned: true))
     if callee.text == "c_str" && !self.funcs.has("c_str")
       self.need_unsafe(callee, "`c_str`")?
       if n.kids.len != 2
@@ -2291,6 +2416,12 @@ class Checker
     return ok(r)
 
   fn expr_raw(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let r = self.expr_raw0(n, hint)?
+    if self.move_err.len > 0
+      return err(self.move_err[0])
+    return ok(r)
+
+  fn expr_raw0(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     let k = n.kind
     if k == NodeKind.Int
@@ -2352,7 +2483,7 @@ class Checker
     if k == NodeKind.Null
       if hint != NULL && (hint as Ty).kind == TyKind.Class && !(hint as Ty).nullable
         return err(bad(n, "a #{ty_name(hint as Ty)} is never NULL", "declare it `#{ty_name(hint as Ty)}?` if it can be NULL"))
-      if hint == NULL || ((hint as Ty).kind != TyKind.Class && (hint as Ty).kind != TyKind.Ptr && (hint as Ty).kind != TyKind.Fn)
+      if hint == NULL || ((hint as Ty).kind != TyKind.Class && (hint as Ty).kind != TyKind.Ptr && (hint as Ty).kind != TyKind.Fn && (hint as Ty).kind != TyKind.Weak)
         return err(bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`"))
       return ok(null_lit(hint as Ty, l))
     if k == NodeKind.Array
@@ -2387,7 +2518,12 @@ class Checker
             ft.params.push(p.ty)
           return ok(IExpr.new(kind: ExprKind.FnRef, ty: ft, sval: n.text, loc: l))
         return err(bad(n, "unknown name `#{n.text}`"))
-      return ok(self.var_of(n.text, info as VarInfo, l))
+      let vi = info as VarInfo
+      if vi.moved
+        return err(bad(n, "`#{n.text}` was moved earlier and has no value now", "assign it a new value first"))
+      if vi.captured && moves_only(vi.ty)
+        return err(bad(n, "an `own` value cannot be captured by a closure", "a closure copies what it captures and an `own` value has one owner; pass what it needs another way"))
+      return ok(self.var_of(n.text, vi, l))
     if k == NodeKind.Unary
       return self.unary_expr(n, hint)
     if k == NodeKind.Binary
@@ -2524,7 +2660,10 @@ class Checker
 
   fn if_stmt(self, n: Node): Result[bool, TexelError]
     let cnd = self.cond(n.kids[0])?
+    let m0 = self.move_snap()
     let body = self.block_stmts(n.kids[1])?
+    let m1 = self.move_snap()
+    self.set_moves(m0)
     var els: array[IStmt] = []
     let e = n.kids[2]
     if e.kind == NodeKind.If
@@ -2533,6 +2672,7 @@ class Checker
       els = self.finish(saved)
     else if e.kind != NodeKind.Empty
       els = self.block_stmts(e)?
+    self.set_moves(cat_moves(m1, self.move_snap()))
     self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: body, els: els))
     return ok(true)
 
@@ -2638,6 +2778,10 @@ class Checker
       if cv == NULL
         return err(mismatch(n.kids[1], what, lt, v0.ty as Ty))
       v = cv as IExpr
+      if t.kind == NodeKind.Name && moves_only(lt)         # a moved-from variable holds a value again
+        let mi = self.lookup(t.text)
+        if mi != NULL
+          (mi as VarInfo).moved = false
       if needs_rc(lt)
         # take the new value first, store it, then release what the place held before
         if !self.is_pure(lhs)           # evaluate the target's address once
@@ -2666,6 +2810,12 @@ class Checker
     return ok(true)
 
   fn stmt(self, n: Node): Result[bool, TexelError]
+    self.stmt0(n)?
+    if self.move_err.len > 0
+      return err(self.move_err[0])
+    return ok(true)
+
+  fn stmt0(self, n: Node): Result[bool, TexelError]
     let l = self.loc_of(n)
     let k = n.kind
     if k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const
@@ -2929,6 +3079,8 @@ class Checker
         self.scopes[1].set(p.name, VarInfo.new(ty: p.ty.elem as Ty, mut: !(pi < (sig.ro.len as int) && sig.ro[pi]), loop_depth: 0, by_ref: true))
       else
         self.scopes[1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+        if moves_only(p.ty)
+          self.track(p.name, p.ty)          # the callee owns it and frees it at the end
       pi += 1
     self.ret_ty = sig.ret
     self.tmp_n = 0
@@ -2961,6 +3113,14 @@ class Checker
         self.emit_return(v.loc, cv)
     let stmts = self.finish(saved)
     return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+
+fn cat_moves(a: array[MoveKey], b: array[MoveKey]): array[MoveKey]
+  var out: array[MoveKey] = []
+  for x in a
+    out.push(x)
+  for x in b
+    out.push(x)
+  return out
 
 fn cat(a: array[IStmt], b: array[IStmt]): array[IStmt]
   var out = a
