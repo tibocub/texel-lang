@@ -24,7 +24,8 @@ class Sig
   defaults: array[Node?] = []
   is_method: bool = false
   mut_self: bool = false
-  refs: array[bool] = []
+  refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
+  ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
 
 class FieldDefaults
   list: array[Node?] = []
@@ -986,12 +987,39 @@ class Checker
     self.emit(stmt(StmtKind.If, l, a: is_and ? tv : unary(UnOp.Not, t_bool(), tv, l), body: body))
     return ok(tv)
 
+  # `x |> f(a)` is `f(x, a)`; `x |> f` is `f(x)`; `x |> g(a, _)` or `x |> _ * 2` put x where `_` is.
+  fn pipe_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let lhs = n.kids[0]
+    let rhs = n.kids[1]
+    if has_placeholder(rhs)
+      let v = self.expr_raw(lhs, NULL)?
+      if (v.ty as Ty).kind == TyKind.Void
+        return err(bad(lhs, "this expression has no value to pipe"))
+      self.tmp_n += 1
+      let name = "tx_pipe#{self.tmp_n}"
+      self.emit(stmt(StmtKind.Var, self.loc_of(n), name: name, ty: v.ty, a: self.own(v)))
+      self.track(name, v.ty as Ty)
+      self.scopes[(self.scopes.len as int) - 1].set(name, VarInfo.new(ty: v.ty as Ty, mut: false, loop_depth: 0))
+      return self.expr_raw(subst_placeholder(rhs, name), hint)
+    var kids: array[Node] = []
+    if rhs.kind == NodeKind.Call
+      kids.push(rhs.kids[0])
+      kids.push(lhs)
+      for i in 1..(rhs.kids.len as int)
+        kids.push(rhs.kids[i])
+    else if rhs.kind == NodeKind.Name || rhs.kind == NodeKind.Field
+      kids.push(rhs)
+      kids.push(lhs)
+    else
+      return err(bad(rhs, "the right side of `|>` must be a function or a call", "write `x |> f(...)` or use `_` for the piped value"))
+    return self.expr_raw(Node.new(kind: NodeKind.Call, text: "", kids: kids, lo: rhs.lo, hi: rhs.hi), hint)
+
   fn binary_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let op = n.text
     if op == "&&" || op == "||"
       return self.logical(n)
     if op == "|>"
-      return err(unsupported(n, "the operator `|>`"))
+      return self.pipe_expr(n, hint)
     if op == "??" || op == "?:"
       return self.fallback_expr(n, hint)
     let is_cmp = op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
@@ -1725,6 +1753,34 @@ class Checker
       if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
         return err(unsupported(an, "named and block arguments"))
       let pt = sig.params[first + i].ty
+      if first + i < (sig.refs.len as int) && sig.refs[first + i] && first + i < (sig.ro.len as int) && sig.ro[first + i]
+        # `ref` parameter: any value of the type; a place is lent as it is, anything else is held in a temporary
+        let pe = pt.elem as Ty
+        var v = self.expr(an, pe)?
+        if !ty_eq(v.ty as Ty, pe)
+          let co = self.coerce(v, pe)
+          if co == NULL
+            return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, v.ty as Ty))
+          v = co as IExpr
+        if !self.is_lvalue(v)
+          let t = self.new_tmp()
+          self.emit(stmt(StmtKind.Var, v.loc, name: t, ty: v.ty, a: self.own(v)))
+          self.track(t, v.ty as Ty)
+          self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: v.ty as Ty, mut: false, loop_depth: 0))
+          v = var_ref(t, v.ty as Ty, v.loc)
+        out.push(addr_of(v, v.loc))
+        continue
+      if first + i < (sig.refs.len as int) && sig.refs[first + i]
+        # `var` parameter: the argument must be a place the callee may change; it is passed by address
+        let pe = pt.elem as Ty
+        let place = self.expr(an, pe)?
+        if !self.is_lvalue(place)
+          return err(bad(an, "argument #{i + 1} of `#{what}` is a `var` parameter", "pass a variable, a field or an element that can be changed"))
+        if !ty_eq(place.ty as Ty, pe)
+          return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, place.ty as Ty))
+        self.check_mutable(place, an)?
+        out.push(addr_of(place, place.loc))
+        continue
       let e0 = self.expr(an, pt)?
       let e = self.coerce(e0, pt)
       if e == NULL
@@ -2179,6 +2235,8 @@ class Checker
       if cc == NULL
         return err(mismatch(n.kids[2], "the length of `str_from`", size_ty(self.target), cnt.ty as Ty))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrFrom, ty: t_str(), args: [p, cc], loc: l, owned: true))
+    if (callee.text == "box" || callee.text == "weak" || callee.text == "lift") && !self.funcs.has(callee.text)
+      return err(unsupported(callee, "`#{callee.text}`"))
     if callee.text == "c_str" && !self.funcs.has("c_str")
       self.need_unsafe(callee, "`c_str`")?
       if n.kids.len != 2
@@ -2613,6 +2671,13 @@ class Checker
       return self.declare_local(n, l)
     if k == NodeKind.Assign
       return self.assign_stmt(n, l)
+    if k == NodeKind.Defer
+      # runs when the enclosing scope ends, on every way out (end, return, break, continue)
+      let saved = self.begin()
+      self.stmt(n.kids[0])?
+      let code = self.finish(saved)
+      self.frames[(self.frames.len as int) - 1].push(FrameItem(name: "", ty: NULL, code: code))
+      return ok(true)
     if k == NodeKind.If
       return self.if_stmt(n)
     if k == NodeKind.While
@@ -2716,6 +2781,7 @@ class Checker
         sig.params.push(Param(name: "self", ty: sig.mut_self ? ptr_to(self_ty as Ty) : self_ty as Ty))
         sig.defaults.push(NULL)
         sig.refs.push(false)
+        sig.ro.push(false)
         i += 1
         continue
       i += 1
@@ -2728,11 +2794,30 @@ class Checker
           return err(unsupported(p, "default parameter values in a generic function"))
         if p.has(FL_VAR) || p.has(FL_REF)
           return err(bad(p, "a `var` or `ref` parameter cannot have a default value"))
-      if p.has(FL_VAR) || p.has(FL_REF)
-        return err(unsupported(p, "`var` and `ref` parameters"))
       let pty = self.type_of(p.kids[0])?
       sig.defaults.push(p.kids[1].kind != NodeKind.Empty ? p.kids[1] : NULL)
-      sig.params.push(Param(name: p.text, ty: pty))
+      if p.has(FL_REF)
+        # `ref p: T`: the caller's value, lent read-only without a copy (C: `const T *p`, with `&` and `*` written for you)
+        if n.tparams.len > 0
+          return err(unsupported(p, "`ref` parameters in a generic function"))
+        if pty.kind == TyKind.Void || moves_only(pty)
+          return err(bad(p.kids[0], "a `ref` parameter cannot be #{ty_name(pty)}", moves_only(pty) ? "an `own[T]` can be passed to a plain `T` or `ref T` parameter without giving it away" : ""))
+        sig.refs.push(true)
+        sig.ro.push(true)
+        sig.params.push(Param(name: p.text, ty: ptr_to(pty)))
+      else if p.has(FL_VAR)
+        # `var p: T`: the caller's variable itself, passed as a pointer; assignments to p change it
+        if n.tparams.len > 0
+          return err(unsupported(p, "`var` parameters in a generic function"))
+        if pty.kind == TyKind.Void || moves_only(pty)
+          return err(bad(p.kids[0], "a `var` parameter cannot be #{ty_name(pty)}", moves_only(pty) ? "pass the `own` value itself to give it away, or its struct to change it in place" : ""))
+        sig.refs.push(true)
+        sig.ro.push(false)
+        sig.params.push(Param(name: p.text, ty: ptr_to(pty)))
+      else
+        sig.refs.push(false)
+        sig.ro.push(false)
+        sig.params.push(Param(name: p.text, ty: pty))
     if n.kids[1].kind != NodeKind.Empty
       sig.ret = self.type_of(n.kids[1])?
     if n.kids[2].kind == NodeKind.Empty
@@ -2762,6 +2847,8 @@ class Checker
       if pi == 0 && sig.is_method
         let st = item.self_ty as Ty
         self.scopes[1].set("self", VarInfo.new(ty: st, mut: sig.mut_self, loop_depth: 0, by_ref: sig.mut_self))
+      else if pi < (sig.refs.len as int) && sig.refs[pi]
+        self.scopes[1].set(p.name, VarInfo.new(ty: p.ty.elem as Ty, mut: !(pi < (sig.ro.len as int) && sig.ro[pi]), loop_depth: 0, by_ref: true))
       else
         self.scopes[1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
       pi += 1
@@ -2912,6 +2999,26 @@ fn divergent(n: Node): bool
   if n.kind == NodeKind.If
     return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
   return false
+
+fn has_placeholder(n: Node): bool
+  if n.kind == NodeKind.Name && n.text == "_"
+    return true
+  if n.kind == NodeKind.Lambda
+    return false
+  for k in n.kids
+    if has_placeholder(k)
+      return true
+  return false
+
+fn subst_placeholder(n: Node, name: str): Node
+  if n.kind == NodeKind.Name && n.text == "_"
+    return new_node(NodeKind.Name, n.lo, n.hi, name)
+  if n.kind == NodeKind.Lambda || n.kids.len == 0
+    return n
+  var kids: array[Node] = []
+  for k in n.kids
+    kids.push(subst_placeholder(k, name))
+  return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
 
 fn is_map(t: Ty): bool = t.kind == TyKind.Class && !t.nullable && t.gname == "Map"
 
