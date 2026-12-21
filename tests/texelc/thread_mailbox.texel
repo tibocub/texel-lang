@@ -1,0 +1,97 @@
+# expect: sum 5050
+# expect: got 10 line 0 line 9
+# expect: fan 4 total 1000
+# expect: closed false none
+# expect: ok
+# Messages between threads. In each of these the sender finishes before the receiver needs anything, so the same program also runs
+# where there are no threads (the worker has run to the end when spawn_thread returns); thread_pingpong.texel needs real threads.
+import std/thread
+
+struct Result2
+  id: int
+  total: int
+
+struct Job
+  id: int
+  out: Mailbox[Result2]
+
+# collects what a receive loop sees (a match arm is an expression, so the work is done by methods)
+class Acc
+  total: int = 0
+  count: int = 0
+  first: str = ""
+  last: str = ""
+  done: bool = false
+
+  fn add(self, v: int)
+    self.total += v
+    self.count += 1
+
+  fn line(self, s: str)
+    if self.count == 0
+      self.first = s
+    self.last = s
+    self.count += 1
+
+  fn stop(self)
+    self.done = true
+
+fn add_all(box: Mailbox[int]): int
+  let acc = Acc.new()
+  while !acc.done
+    match box.recv()
+      | some(v) => acc.add(v)
+      | none => acc.stop()
+  return acc.total
+
+fn emit(box: Mailbox[str]): int
+  for i in 0..10
+    box.send("line #{i}")
+  box.close()
+  return 10
+
+fn compute(job: Job): int
+  var t = 0
+  for i in 0..250
+    t += 1
+  job.out.send(Result2(id: job.id, total: t))
+  return t
+
+fn main()
+  let nums = Mailbox[int].new()
+  for i in 1..101
+    nums.send(i)
+  nums.close()
+  print("sum #{spawn_thread(add_all, nums).join()}")
+
+  let lines = Mailbox[str].new()
+  let w = spawn_thread(emit, lines)
+  let acc = Acc.new()
+  while !acc.done
+    match lines.recv()
+      | some(s) => acc.line(s)
+      | none => acc.stop()
+  w.join()
+  print("got #{acc.count} #{acc.first} #{acc.last}")
+
+  let results = Mailbox[Result2].new()
+  var ws: array[Thread[int]] = []
+  for i in 0..4
+    ws.push(spawn_thread(compute, Job(id: i, out: results)))
+  let tot = Acc.new()
+  for i in 0..4
+    match results.recv()
+      | some(r) => tot.add(r.total)
+      | none => tot.stop()
+  for t in ws
+    t.join()
+  print("fan #{tot.count} total #{tot.total}")
+
+  let closed = Mailbox[int].new()
+  closed.close()
+  let c = Acc.new()
+  match closed.try_recv()
+    | some(v) => c.add(v)
+    | none => c.stop()
+  print("closed #{closed.send(1)} #{c.done ? "none" : "some"}")
+  print("ok")

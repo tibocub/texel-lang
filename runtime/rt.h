@@ -349,6 +349,94 @@ static inline void tx_thread_join(void *h) {
 }
 #endif
 
+/* A mailbox: a queue of messages between threads (std/thread's Mailbox[T], reached through texel's rt_call). A message is a pointer to a
+ * texel object that the sender made and no longer touches; the receiver takes it after the lock, so the non-atomic counts inside it
+ * are never used by two threads at once. The mailbox itself is shared and counted with an atomic; `drop` releases messages that are
+ * still queued when the last handle goes. */
+#ifdef TX_THREADS
+typedef struct {
+#  ifdef _WIN32
+  CRITICAL_SECTION m; CONDITION_VARIABLE c;
+#  else
+  pthread_mutex_t m; pthread_cond_t c;
+#  endif
+  void **q; size_t head, len, cap;
+  int closed;
+  void (*drop)(void *);
+  tx_counter refs;
+} tx_mbox;
+#  ifdef _WIN32
+#    define TX_MB_LOCK(b) EnterCriticalSection(&(b)->m)
+#    define TX_MB_UNLOCK(b) LeaveCriticalSection(&(b)->m)
+#    define TX_MB_WAIT(b) SleepConditionVariableCS(&(b)->c, &(b)->m, INFINITE)
+#    define TX_MB_SIGNAL(b) WakeConditionVariable(&(b)->c)
+#    define TX_MB_BROADCAST(b) WakeAllConditionVariable(&(b)->c)
+#  else
+#    define TX_MB_LOCK(b) pthread_mutex_lock(&(b)->m)
+#    define TX_MB_UNLOCK(b) pthread_mutex_unlock(&(b)->m)
+#    define TX_MB_WAIT(b) pthread_cond_wait(&(b)->c, &(b)->m)
+#    define TX_MB_SIGNAL(b) pthread_cond_signal(&(b)->c)
+#    define TX_MB_BROADCAST(b) pthread_cond_broadcast(&(b)->c)
+#  endif
+static inline void *tx_mbox_new(void) {
+  tx_mbox *b = (tx_mbox *)calloc(1, sizeof *b);
+  if (!b) tx_panic("out of memory", "mailbox");
+#  ifdef _WIN32
+  InitializeCriticalSection(&b->m); InitializeConditionVariable(&b->c);
+#  else
+  pthread_mutex_init(&b->m, NULL); pthread_cond_init(&b->c, NULL);
+#  endif
+  atomic_init(&b->refs, 1);
+  return b;
+}
+static inline void tx_mbox_set_drop(void *h, void (*drop)(void *)) {
+  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->drop = drop; TX_MB_UNLOCK(b);
+}
+static inline void tx_mbox_retain(void *h) { atomic_fetch_add(&((tx_mbox *)h)->refs, 1); }
+static inline void tx_mbox_release(void *h) {
+  tx_mbox *b = (tx_mbox *)h;
+  if (atomic_fetch_sub(&b->refs, 1) != 1) return;
+  while (b->len) { void *m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; if (b->drop) b->drop(m); }
+  free(b->q);
+#  ifdef _WIN32
+  DeleteCriticalSection(&b->m);
+#  else
+  pthread_mutex_destroy(&b->m); pthread_cond_destroy(&b->c);
+#  endif
+  free(b);
+}
+/* 1: queued. 0: the mailbox is closed, and the caller still owns the message. */
+static inline int tx_mbox_send(void *h, void *msg) {
+  tx_mbox *b = (tx_mbox *)h;
+  TX_MB_LOCK(b);
+  if (b->closed) { TX_MB_UNLOCK(b); return 0; }
+  if (b->len == b->cap) {
+    size_t nc = b->cap ? b->cap * 2 : 16;
+    void **nq = (void **)malloc(nc * sizeof(void *));
+    if (!nq) { TX_MB_UNLOCK(b); tx_panic("out of memory", "mailbox"); }
+    for (size_t i = 0; i < b->len; i++) nq[i] = b->q[(b->head + i) % b->cap];
+    free(b->q); b->q = nq; b->head = 0; b->cap = nc;
+  }
+  b->q[(b->head + b->len) % b->cap] = msg; b->len++;
+  TX_MB_SIGNAL(b);
+  TX_MB_UNLOCK(b);
+  return 1;
+}
+/* The oldest message, or NULL when there is none: waits for one first when `block`, unless the mailbox is closed. */
+static inline void *tx_mbox_recv(void *h, int block) {
+  tx_mbox *b = (tx_mbox *)h;
+  void *m = NULL;
+  TX_MB_LOCK(b);
+  while (block && !b->len && !b->closed) TX_MB_WAIT(b);
+  if (b->len) { m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; }
+  TX_MB_UNLOCK(b);
+  return m;
+}
+static inline void tx_mbox_close(void *h) {
+  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->closed = 1; TX_MB_BROADCAST(b); TX_MB_UNLOCK(b);
+}
+#endif
+
 static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
   tx_obj *o = (tx_obj *)calloc(1, size);
   if (!o) tx_panic("out of memory", loc);

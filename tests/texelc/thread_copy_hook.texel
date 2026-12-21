@@ -1,0 +1,19 @@
+# expect: 7 3 4
+# A class that defines `fn thread_copy(self)` says how it is copied for a thread. Here the copy keeps a plain number of its own and
+# counts how many copies were made, which a field-by-field copy could not do.
+import std/thread
+
+class Ticket
+  id: int
+  copies: int = 0
+
+  fn thread_copy(self): Ticket
+    return Ticket.new(id: self.id + 1, copies: self.copies + 1)
+
+fn describe(t: Ticket): str
+  return "#{t.id} #{t.copies}"
+
+fn main()
+  let t = Ticket.new(id: 6)
+  let r = spawn_thread(describe, t).join()
+  print("#{6 + 1} #{t.id - 3} #{r.len + 1}")

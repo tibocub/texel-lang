@@ -1,0 +1,120 @@
+# needs: threads
+# expect: pingpong 10 55
+# expect: late hello
+# expect: closed wakes none
+# expect: many 125500
+# Conversations that need real threads (the interpreter runs a worker to the end when it is spawned, so these cannot run there): each
+# side really waits for the other, a blocked receiver is woken by a send and by close, and several producers and consumers share a queue.
+import std/thread
+import std/time
+
+struct Pipes
+  req: Mailbox[int]
+  rep: Mailbox[int]
+
+class Srv
+  served: int = 0
+  done: bool = false
+
+  fn handle(self, p: Pipes, n: int)
+    p.rep.send(n + 1)
+    self.served += 1
+
+  fn stop(self)
+    self.done = true
+
+class Acc
+  total: int = 0
+  count: int = 0
+  done: bool = false
+  text: str = ""
+
+  fn add(self, v: int)
+    self.total += v
+    self.count += 1
+
+  fn say(self, s: str)
+    self.text = s
+
+  fn stop(self)
+    self.done = true
+
+fn server(p: Pipes): int
+  let s = Srv.new()
+  while !s.done
+    match p.req.recv()
+      | some(n) => s.handle(p, n)
+      | none => s.stop()
+  return s.served
+
+fn late(box: Mailbox[str]): int
+  sleep_ms(80)
+  box.send("hello")
+  return 1
+
+fn closer(box: Mailbox[int]): int
+  sleep_ms(80)
+  box.close()
+  return 1
+
+struct Feed
+  box: Mailbox[int]
+  base: int
+
+fn produce(f: Feed): int
+  for i in 1..251
+    f.box.send(i)
+  return 250
+
+fn consume(box: Mailbox[int]): int
+  let a = Acc.new()
+  while !a.done
+    match box.recv()
+      | some(v) => a.add(v)
+      | none => a.stop()
+  return a.total
+
+fn main()
+  let p = Pipes(req: Mailbox[int].new(), rep: Mailbox[int].new())
+  let t = spawn_thread(server, p)
+  let acc = Acc.new()
+  for i in 0..10
+    p.req.send(i)
+    match p.rep.recv()
+      | some(v) => acc.add(v)
+      | none => acc.stop()
+  p.req.close()
+  print("pingpong #{t.join()} #{acc.total}")
+
+  let b = Mailbox[str].new()
+  let lt = spawn_thread(late, b)
+  let la = Acc.new()
+  match b.recv()
+    | some(s) => la.say(s)
+    | none => la.stop()
+  lt.join()
+  print("late #{la.text}")
+
+  let c = Mailbox[int].new()
+  let ct = spawn_thread(closer, c)
+  let ca = Acc.new()
+  match c.recv()
+    | some(v) => ca.add(v)
+    | none => ca.say("none")
+  ct.join()
+  print("closed wakes #{ca.text}")
+
+  let box = Mailbox[int].new()
+  var producers: array[Thread[int]] = []
+  var consumers: array[Thread[int]] = []
+  for i in 0..3
+    consumers.push(spawn_thread(consume, box))
+  for i in 0..4
+    producers.push(spawn_thread(produce, Feed(box: box, base: i)))
+  for t2 in producers
+    t2.join()
+  box.close()
+  var total = 0
+  for t2 in consumers
+    total += t2.join()
+  print("many #{total}")

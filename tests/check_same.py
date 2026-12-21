@@ -14,7 +14,7 @@ def blocks(text):
             cur = None
     return out
 
-files = sorted(glob.glob("docs/examples/*.texel") + glob.glob("tests/programs/*.texel") + glob.glob("selfhost/*.texel") + glob.glob("std/*.texel"))
+files = sorted(glob.glob("docs/examples/*.texel") + glob.glob("tests/programs/*.texel") + glob.glob("selfhost/*.texel") + [f for f in glob.glob("std/*.texel") if f != "std/thread.texel"])   # std/thread uses what only texelc has (threads tag, sendable_copy)
 same = skipped = bad = 0
 for f in files:
     want = subprocess.run(["./build/texel", "ir", f], capture_output=True, text=True)

@@ -1759,6 +1759,14 @@ class Checker
       let back = cast_to(target, e, self.loc_of(n))
       back.owned = true
       return ok(back)
+    # a class's address as a number (`obj as uint64_t`, no reference is given away) and back (`addr as Class` is a new reference to
+    # the object, so the object must still be alive): how a copy finds out that it has met an object before
+    if et.kind == TyKind.Class && !et.nullable && target.kind == TyKind.Int && target.bits == 64 && !target.signed
+      self.need_unsafe(n, "taking a class's address")?
+      return ok(cast_to(target, self.hold_for_cast(e), self.loc_of(n)))
+    if et.kind == TyKind.Int && et.bits == 64 && !et.signed && target.kind == TyKind.Class && !target.nullable
+      self.need_unsafe(n, "making a class reference from an address")?
+      return ok(IExpr.new(kind: ExprKind.Retain, ty: target, args: [cast_to(target, e, self.loc_of(n))], loc: self.loc_of(n), owned: true))
     # a 64-bit integer is an address, as in C: `p as uint64_t`, `addr as T*` (the interpreter keeps addresses in integers)
     let addr_int = (et.kind == TyKind.Ptr && is_int(target) && target.bits == 64) || (is_int(et) && et.bits == 64 && target.kind == TyKind.Ptr)
     let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target) || (et.kind == TyKind.Ptr && target.kind == TyKind.Ptr) || addr_int
@@ -2477,10 +2485,34 @@ class Checker
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
+  # Does copying a value of type `t` reach a class? Then the copy functions carry a `memo` (object address to its copy), so that an
+  # object reached twice is copied once (shared nodes stay shared, a cycle comes back to its own copy).
+  fn send_reach(self, t: Ty, seen: Map[str, bool]): bool
+    let k = t.kind
+    if k == TyKind.Class
+      return true
+    if k == TyKind.Array
+      return self.send_reach(elem_of(t), seen)
+    if k == TyKind.Struct && t.cname.length() == 0 && !t.opaque
+      let nm = ty_name(t)
+      if seen.has(nm)
+        return false
+      seen.set(nm, true)
+      for f in t.fields
+        if self.send_reach(f.ty, seen)
+          return true
+    return false
+
+  fn send_memo(self, t: Ty): bool
+    return self.send_reach(t, Map[str, bool].new())
+
   # The name of a function that copies a value of type `t` so that the copy shares nothing with the original: what a thread is
   # given and what crosses between threads (counts are not atomic, so an object may belong to one thread only). "" means the value
   # is plain data and is its own copy. The functions are written as texel source, parsed, and checked like any other function.
-  # Not sendable (yet): classes, enums with payloads, pointers, functions, `weak`, `own`, C structs; the error names the part.
+  # A class is copied field by field (shared objects stay shared, cycles are kept), unless it has its own `fn thread_copy(self): T`,
+  # which then does the copying (a handle that wraps something shared on purpose, such as a channel end).
+  # Not sendable (yet): classes in an inheritance hierarchy or interfaces, enums with payloads, pointers, functions, `weak`, `own`,
+  # C structs; the error names the type.
   fn send_key(self, t: Ty, at: Node): Result[str, TexelError]
     let k = t.kind
     if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || (k == TyKind.Enum && is_plain_enum(t))
@@ -2489,6 +2521,7 @@ class Checker
     if self.funcs.has(key) || self.send_busy.has(key)
       return ok(key)
     let tn = ty_name(t)
+    let mp = self.send_memo(t) ? ", memo: Map[uint64_t, uint64_t]" : ""
     var src = ""
     self.send_busy.set(key, true)
     if k == TyKind.Str
@@ -2496,17 +2529,35 @@ class Checker
     else if k == TyKind.Array
       let el = elem_of(t)
       let ek = self.send_key(el, at)?
-      src = "fn #{key}(x: #{tn}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ek.length() > 0 ? ek + "(e)" : "e"})\n  return out\n"
+      let ea = ek.length() > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ea})\n  return out\n"
     else if k == TyKind.Struct && t.cname.length() == 0 && !t.opaque
       var parts: array[str] = []
       for f in t.fields
         let fk = self.send_key(f.ty, at)?
-        parts.push("#{f.name}: #{fk.length() > 0 ? fk + "(x." + f.name + ")" : "x." + f.name}")
-      src = "fn #{key}(x: #{tn}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
+        let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+        parts.push("#{f.name}: #{fa}")
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
+    else if k == TyKind.Class && t.nullable
+      let plain = plain_class(t)
+      let pk = self.send_key(plain, at)?
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  if x == NULL\n    return NULL\n  return #{pk}(x as #{ty_name(plain)}, memo)\n"
+    else if k == TyKind.Class && self.funcs.has(t.sname + "__thread_copy")
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return x.thread_copy()\n"
+    else if k == TyKind.Class && !t.iface && t.super == NULL && !self.has_subclass(t)
+      var body = "  var a: uint64_t = 0\n  unsafe\n    a = x as uint64_t\n"
+      body += "  if memo.has(a)\n    var prev = x\n    unsafe\n      prev = memo.at(a) as #{tn}\n    return prev\n"
+      body += "  var n = x\n  unsafe\n    n = zeroed(#{tn})\n"
+      body += "  var na: uint64_t = 0\n  unsafe\n    na = n as uint64_t\n  memo.set(a, na)\n"
+      for f in t.fields
+        let fk = self.send_key(f.ty, at)?
+        let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+        body += "  n.#{f.name} = #{fa}\n"
+      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n#{body}  return n\n"
     else
       var why = "it has no copy that shares nothing"
       if k == TyKind.Class
-        why = "a class is a shared object, and deep copies of classes are not built yet"
+        why = "a class in an inheritance hierarchy (or an interface) cannot be copied yet; give it a `fn thread_copy(self)` to say how"
       else if k == TyKind.Enum
         why = "enums with payloads are not sendable yet"
       else if k == TyKind.Ptr
@@ -2518,7 +2569,7 @@ class Checker
       else if k == TyKind.Struct
         why = "a C struct (or one whose fields texel does not know) cannot be copied safely"
       self.send_busy.remove(key)
-      return err(bad(at, "`#{tn}` cannot be sent to another thread: #{why}", "send numbers, bool, str, plain enums, and arrays and structs of those"))
+      return err(bad(at, "`#{tn}` cannot be sent to another thread: #{why}", "send numbers, bool, str, plain enums, classes, and arrays and structs of those"))
     var fnode: Node? = NULL
     match parse_module(src)
       | err(pe) =>
@@ -2529,6 +2580,32 @@ class Checker
     self.register_fn(fnode as Node, key, NULL)?
     self.send_busy.remove(key)
     return ok(key)
+
+  # Is some other class derived from `t`? (a copy would then lose the extra fields of the objects that are really the subclass)
+  fn has_subclass(self, t: Ty): bool
+    for name, k in self.structs
+      if k.kind == TyKind.Class && !k.iface && k.sname != t.sname && is_subclass(k, t)
+        return true
+    return false
+
+  # The function `sendable_copy` calls: the copy function itself, or for a type that reaches a class a wrapper that makes the memo.
+  fn send_root(self, t: Ty, at: Node): Result[str, TexelError]
+    let k = self.send_key(t, at)?
+    if k.length() == 0 || !self.send_memo(t)
+      return ok(k)
+    let rk = "sendroot__" + mangle_ty(t)
+    if !self.funcs.has(rk)
+      let tn = ty_name(t)
+      let src = "fn #{rk}(x: #{tn}): #{tn}\n  let memo = Map[uint64_t, uint64_t].new()\n  return #{k}(x, memo)\n"
+      var fnode: Node? = NULL
+      match parse_module(src)
+        | err(pe) =>
+          return err(bad(at, "internal error: the copy wrapper for `#{tn}` does not parse: #{pe.msg}"))
+        | ok(m) =>
+          fnode = m.kids[0]
+      respan(fnode as Node, at.lo, at.hi)
+      self.register_fn(fnode as Node, rk, NULL)?
+    return ok(rk)
 
   # `f[A, B]` as a value: the instance of generic function `f` for those types, as a function pointer (so `fnptr` parameters can take it).
   fn generic_fn_value(self, n: Node): Result[IExpr, TexelError]
@@ -2763,6 +2840,31 @@ class Checker
       if (fp.ty as Ty).kind != TyKind.Ptr
         return err(bad(n.kids[1], "`free` needs a pointer, found #{ty_name(fp.ty as Ty)}"))
       return ok(builtin_call(Builtin.Free, [fp], l))
+    if callee.text == "zeroed" && !self.funcs.has("zeroed")
+      self.need_unsafe(callee, "`zeroed`")?
+      if n.kids.len != 2
+        return err(bad(n, "`zeroed` takes a class", "zeroed(Node)"))
+      let zt = self.type_of(to_type_node(n.kids[1]))?
+      if zt.kind != TyKind.Class || zt.nullable || zt.iface
+        return err(bad(n.kids[1], "`zeroed` needs a class, found #{ty_name(zt)}"))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: zt, loc: l, owned: true))
+    if (callee.text == "rt_call" && !self.funcs.has("rt_call")) || (callee.text == "rt_ptr" && !self.funcs.has("rt_ptr"))
+      # call a function of the runtime header (rt.h) by name: `rt_call(bool, "tx_mbox_send", h, msg)`. The first argument is the result
+      # type (`c.void` for none), the second the function's name; the rest are passed as they are. `rt_ptr("name", ...)` is the same
+      # for a function that gives a `c.void*` (a pointer type cannot be written as an argument). Not checked against rt.h: for std.
+      self.need_unsafe(callee, "`#{callee.text}`")?
+      let first = callee.text == "rt_ptr" ? 1 : 2
+      if (n.kids.len as int) < first + 1 || n.kids[first].kind != NodeKind.Str
+        return err(bad(n, "`#{callee.text}` takes #{first == 2 ? "a result type, " : ""}the function's name in quotes, and its arguments", "rt_call(bool, \"tx_mbox_send\", h, msg)"))
+      let rtt = first == 2 ? self.type_of(to_type_node(n.kids[1]))? : ptr_to(t_void())
+      var rvals: array[IExpr] = []
+      for i in (first + 1)..(n.kids.len as int)
+        rvals.push(self.expr(n.kids[i], NULL)?)
+      self.sequenced(rvals)
+      var ropt: array[IExpr?] = []
+      for a in rvals
+        ropt.push(a)
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.RtCall, ty: rtt, sval: n.kids[first].text, args: ropt, loc: l))
     if callee.text == "raw_thread_start" && !self.funcs.has("raw_thread_start")
       self.need_unsafe(callee, "`raw_thread_start`")?
       if n.kids.len != 3
@@ -2787,7 +2889,7 @@ class Checker
       if n.kids.len != 2
         return err(bad(n, "`sendable_copy` takes one value"))
       let sv = self.expr(n.kids[1], NULL)?
-      let skey = self.send_key(sv.ty as Ty, n.kids[1])?
+      let skey = self.send_root(sv.ty as Ty, n.kids[1])?
       if skey.length() == 0
         return ok(sv)
       let ssig = self.funcs.at(skey)
@@ -4349,7 +4451,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
 fn type_names(): array[str]
   return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
 fn builtin_names(): array[str]
-  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy"]
+  return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr"]
 
 # Check one parsed program. For now: top-level functions and structs.
 fn bases_of(n: Node): array[str]

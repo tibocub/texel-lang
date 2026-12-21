@@ -529,6 +529,12 @@ fn ex_builtin(e: IExpr): str
   if b == Builtin.RawThreadStart
     uses_threads = true
     return "tx_thread_start(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.RtCall
+    uses_threads = true
+    return e.sval + "(" + ex_list(e.args).join(", ") + ")"
+  if b == Builtin.Zeroed
+    let zt = tag_of(plain_class(ty_of(e)))
+    return "((" + zt + " *)tx_new_obj(sizeof(" + zt + "), tx_drop_" + zt + ", " + loc_str(e.loc) + "))"
   if b == Builtin.RawThreadJoin
     uses_threads = true
     return "tx_thread_join(" + ex(arg_of(e, 0)) + ")"

@@ -1,0 +1,15 @@
+# expect-error: `Animal` cannot be sent to another thread: a class in an inheritance hierarchy
+import std/thread
+
+class Animal
+  name: str = "a"
+
+class Dog < Animal
+  tricks: int = 3
+
+fn name_of(a: Animal): str
+  return a.name
+
+fn main()
+  let t = spawn_thread(name_of, Dog.new())
+  print("#{t.join()}")

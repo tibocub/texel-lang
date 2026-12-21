@@ -1644,7 +1644,10 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     store_w(dst, ety(e), alloc_block((n * sz) as int))
   else if b == Builtin.Free
     free_block(eval_w(f, ea(e, 0)), e.loc)
-  else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin
+  else if b == Builtin.Zeroed
+    let zc = plain_class(ety(e))
+    store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
+  else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 
 fn is_dst_kind(k: ExprKind): bool

@@ -5,8 +5,9 @@
 #
 # Reference counts are not atomic, so an object may belong to one thread only. That is why a thread is given a *copy* of its argument
 # (`sendable_copy`, made before it starts) and gives back a copy of its result, and why only some types can cross: numbers, bool,
-# str, plain enums, and arrays and structs of those. Anything else is a compile error that says why. The worker gets only that copy
-# and its own globals; a worker that aborts (a panic, a failed check) ends the whole program, as in C.
+# str, plain enums, classes (copied field by field, keeping shared objects shared and cycles cyclic), and arrays and structs of
+# those. Anything else is a compile error that says why. The worker gets only that copy and its own globals; a worker that aborts
+# (a panic, a failed check) ends the whole program, as in C.
 #
 # Where there are no threads (the interpreter, the TinyCC JIT) the worker runs at once, inside `spawn_thread`: the same result, since
 # nothing is shared, but no parallelism. The tags `threads` and `!threads` tell the two apart.
@@ -73,3 +74,128 @@ fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
   t.slot.push(f(sendable_copy(arg)))
   t.joined = true
   return t
+
+# ---- Mailbox: messages between threads ----
+#
+#   let box = Mailbox[int].new()
+#   let w = spawn_thread(worker, box)       # the worker gets another handle on the same queue (a Mailbox is sendable)
+#   box.send(7)                             # copies the value into the queue; never waits; false once the mailbox is closed
+#   box.close()                             # no more messages; what is queued can still be received
+#   match box.recv()                        # waits for the oldest message: some(value), or none when closed and empty
+#
+# Anyone with a handle can send and receive (many senders, many receivers; each message goes to one receiver). `try_recv` does not
+# wait. The queue lives in the runtime, counted with an atomic; the handles are ordinary per-thread objects. A message is a copy made
+# by the sender and taken by the receiver, so no object is ever used by two threads at once.
+#
+# Without threads (the interpreter, the JIT) the worker has already run to the end when `spawn_thread` returns, so `recv` on an empty
+# open mailbox can never be answered: it stops with "deadlock". A conversation in which the worker must wait for the starter needs
+# real threads. `recv` waiting for messages, and a worker that waits to be given work, are the use here; `await` on a mailbox is not built.
+#
+# shortcuts: unbounded queue (a fast sender can use all memory); no `select` over several mailboxes; no timeout.
+
+# what travels: the sender's copy of the value, in an object that the raw pointer owns while the message is queued
+class Msg[T]
+  v: T
+
+# releases a message nobody took (the runtime calls it for messages still queued when the last handle goes)
+fn msg_drop[T](p: c.void*)
+  unsafe
+    let m = p as Msg[T]
+
+@threads
+fn mbox_new_raw(): c.void*
+  var h: c.void* = NULL
+  unsafe
+    h = rt_ptr("tx_mbox_new")
+  return h
+
+@threads
+class Mailbox[T]
+  state: c.void* = mbox_new_raw()
+
+  # the message as a pointer; built here so that its temporaries are gone before the queue (and so another thread) can see it
+  fn pack(self, x: T): c.void*
+    var raw: c.void* = NULL
+    unsafe
+      raw = Msg[T].new(v: sendable_copy(x)) as c.void*
+    return raw
+
+  fn take(self, p: c.void*): T
+    var m: Msg[T]? = NULL
+    unsafe
+      m = p as Msg[T]
+    return (m as Msg[T]).v
+
+  fn send(self, x: T): bool
+    let raw = self.pack(x)
+    var sent = false
+    unsafe
+      rt_call(c.void, "tx_mbox_set_drop", self.state, msg_drop[T])
+      sent = rt_call(bool, "tx_mbox_send", self.state, raw)
+      if !sent
+        let d = msg_drop[T]
+        d(raw)
+    return sent
+
+  fn recv(self): Option[T]
+    var raw: c.void* = NULL
+    unsafe
+      raw = rt_ptr("tx_mbox_recv", self.state, true)
+    if raw == NULL
+      return none
+    return some(self.take(raw))
+
+  fn try_recv(self): Option[T]
+    var raw: c.void* = NULL
+    unsafe
+      raw = rt_ptr("tx_mbox_recv", self.state, false)
+    if raw == NULL
+      return none
+    return some(self.take(raw))
+
+  fn close(self)
+    unsafe
+      rt_call(c.void, "tx_mbox_close", self.state)
+
+  # another handle on the same queue, for the thread that is being started
+  fn thread_copy(self): Mailbox[T]
+    unsafe
+      rt_call(c.void, "tx_mbox_retain", self.state)
+    return Mailbox[T].new(state: self.state)
+
+  fn drop(self)
+    unsafe
+      rt_call(c.void, "tx_mbox_release", self.state)
+
+@!threads
+class Mailbox[T]
+  q: array[T] = []
+  head: int = 0
+  closed: bool = false
+
+  fn send(self, x: T): bool
+    if self.closed
+      return false
+    self.q.push(sendable_copy(x))
+    return true
+
+  fn next(self): Option[T]
+    if self.head < (self.q.len as int)
+      let v = self.q[self.head]
+      self.head += 1
+      return some(v)
+    return none
+
+  fn recv(self): Option[T]
+    if self.head >= (self.q.len as int) && !self.closed
+      panic("deadlock: this recv waits for a message that no running thread can send (without threads each worker has already run to the end)")
+    return self.next()
+
+  fn try_recv(self): Option[T]
+    return self.next()
+
+  fn close(self)
+    self.closed = true
+
+  fn thread_copy(self): Mailbox[T]
+    return self

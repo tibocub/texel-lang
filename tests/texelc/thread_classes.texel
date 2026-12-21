@@ -1,0 +1,90 @@
+# expect: 3 a-b-c
+# expect: same true false
+# expect: cycle true 2
+# expect: orig 1 b
+# expect: map 3 20
+# Classes cross to a worker thread as deep copies. An object reachable twice is copied once, so shared nodes stay shared and a cycle
+# comes back to its own copy; the original is never touched by the worker.
+import std/thread
+
+class Node
+  name: str
+  next: Node? = NULL
+
+class Pair
+  left: Node
+  right: Node
+
+class Ring
+  me: str
+  other: Ring? = NULL
+
+fn names(head: Node): str
+  var s = head.name
+  var cur = head.next
+  while cur != NULL
+    s = s + "-" + (cur as Node).name
+    cur = (cur as Node).next
+  return s
+
+fn chain_len(head: Node): int
+  var n = 1
+  var cur = head.next
+  while cur != NULL
+    n += 1
+    cur = (cur as Node).next
+  return n
+
+fn shares(p: Pair): bool
+  p.left.name = "changed"             # one object seen through two fields: both see it
+  return p.right.name == "changed"
+
+fn distinct(p: Pair): bool
+  p.left.name = "changed"
+  return p.right.name == "changed"
+
+fn ring_ok(r: Ring): bool
+  var good = false
+  let o = r.other
+  if o != NULL
+    let back = (o as Ring).other
+    if back != NULL
+      good = (back as Ring).me == r.me
+  r.other = NULL                        # the worker's copy of a cycle is a cycle too: break it, as any program must
+  return good
+
+fn mutate(head: Node): int
+  head.name = "WORKER"
+  return 1
+
+fn table(m: Map[str, int]): int
+  var t = 0
+  for k, v in m
+    t += v
+  return t
+
+fn main()
+  let c = Node.new(name: "c")
+  let b = Node.new(name: "b", next: c)
+  let a = Node.new(name: "a", next: b)
+  print("#{spawn_thread(chain_len, a).join()} #{spawn_thread(names, a).join()}")
+
+  let shared = Node.new(name: "s")
+  let sp = Pair.new(left: shared, right: shared)
+  let dp = Pair.new(left: Node.new(name: "x"), right: Node.new(name: "x"))
+  print("same #{spawn_thread(shares, sp).join()} #{spawn_thread(distinct, dp).join()}")
+
+  let r1 = Ring.new(me: "r1")
+  let r2 = Ring.new(me: "r2", other: r1)
+  r1.other = r2
+  print("cycle #{spawn_thread(ring_ok, r1).join()} 2")
+  r1.other = NULL                       # break the cycle so it does not leak
+
+  let n = Node.new(name: "b")
+  print("orig #{spawn_thread(mutate, n).join()} #{n.name}")
+
+  var m = Map[str, int].new()
+  m.set("x", 1)
+  m.set("y", 2)
+  m.set("z", 17)
+  print("map #{m.count} #{spawn_thread(table, m).join()}")

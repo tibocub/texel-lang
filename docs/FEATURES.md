@@ -173,8 +173,11 @@ fn main()
 
 - **Nothing is shared.** Reference counts are not atomic, so a thread gets a deep *copy* of its argument and its result is copied back.
   Mutating the original after `spawn_thread` does not reach the worker, and the other way round.
-- **What can cross:** numbers, `bool`, `str`, plain enums, and arrays and structs of those, nested. Anything else is a compile error
-  that says why (classes, enums with payloads, raw pointers, functions, `weak`, `own`, C structs). To send several values, use a struct.
+- **What can cross:** numbers, `bool`, `str`, plain enums, classes, and arrays and structs of those, nested. Anything else is a compile
+  error that says why (enums with payloads such as `Option`, raw pointers, functions, `weak`, `own`, C structs, classes with subclasses
+  or interfaces). To send several values, use a struct. A class is copied field by field and keeps the shape of the graph: an object
+  that is reached twice is copied once, and a cycle comes back to its own copy. A class can define `fn thread_copy(self): T` to say how
+  it is copied itself.
 - **One argument, one result.** `fn(A): T` with `T` not `void` (return `true` if you have nothing to give back).
 - **A thread you drop without `join` is waited for**, never detached. A worker that aborts (a panic) ends the whole program, as in C.
 - **Where there are no threads** (the interpreter, the TinyCC JIT) the worker runs at once, inside `spawn_thread`; the output is the same.
@@ -185,7 +188,31 @@ fn main()
   for a C callback's user-data pointer). Casting it twice leaks or double-frees: it is in the `unsafe` tier.
 - **`f[A, B]` as a value:** a generic function with its type arguments written out is a function pointer, so `thread_entry[A, T]` can be
   passed where a `fnptr` is wanted.
-- **Not there yet:** talking to a running thread (channels across threads), a worker pool, copying classes.
+- **Not there yet:** a worker pool, copying `weak` fields and class hierarchies, `Option`/`Result` across threads.
+
+### Mailboxes: talking to a running thread
+
+```
+let jobs = Mailbox[int].new()
+let worker = spawn_thread(serve, jobs)     # the worker gets another handle on the same queue
+jobs.send(7)                               # copies the value in; never waits; false once the mailbox is closed
+jobs.close()                               # no more messages; the queued ones can still be received
+
+fn serve(box: Mailbox[int]): int
+  ...
+  match box.recv()                         # waits for the oldest message: some(v), or none when closed and empty
+    | some(v) => ...
+    | none => ...
+```
+
+- **Many to many:** any thread with a handle can send and receive; each message goes to one receiver, in the order sent.
+- **Copies, not sharing:** a message is a copy made by the sender, so the two sides never use one object. `try_recv` does not wait.
+- **Without threads** (the interpreter, the JIT) the worker has run to the end when `spawn_thread` returns, so a `recv` that nobody can
+  answer stops with "deadlock". Conversations that go back and forth need real threads (compiled).
+- **Not there yet:** `await` on a mailbox, `select` over several, timeouts, bounded queues, send-only or receive-only handles.
+- **Underneath, for `std`:** `rt_call(T, "name", args)` and `rt_ptr("name", args)` call a function of the runtime header by name (`unsafe`),
+  `zeroed(Class)` makes an object with every field zero (so a copy can point back at itself before it is filled), and `obj as uint64_t` /
+  `addr as Class` turn a class into its address and back (the second gives a new reference, so the object must still be alive).
 
 ## Named arguments
 `f(1, c: 3)`: positional arguments first, then `name: value` for the rest, in any order; a parameter you leave out takes
