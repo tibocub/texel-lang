@@ -76,3 +76,9 @@ modules and the prelude, closures, then the C-import and macro paths.
 
 Found while doing it: `array[T]` and `array[T?]` got one C name but two generated copies (a redefinition error in C):
 fixed in `backend_c.nim`, test `array_nullable_elem`. `std/fmt.float_repr` now follows Nim's float spelling exactly.
+
+### Checker, layer 2 (done): ownership and `str`
+Added to `selfhost/check.texel`: the reference-counting frames (`track`, `own`, `hoist_owned`, `settle`, `stable_arg`,
+`emit_return`, scope-end releases, `break`/`continue` releases), `str` as a type for locals, parameters, results and branches,
+`+ == != < <= > >=` on strings, `s.len`, `s[i]`, `"#{..}"` as a value, and character literals. The new test program
+`strings_ownership` exercises these and its IR equals the Nim checker's (32 programs equal, 0 differ).

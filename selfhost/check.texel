@@ -22,9 +22,15 @@ class Sig
 struct Saved                    # the statement list being built, set aside while a branch is lowered
   outp: array[IStmt]
 
-struct Branch                   # one arm of a conditional: its statements and its value
+struct FrameItem                # something a scope must do when it ends: release a counted local, or run `defer`red code
+  name: str
+  ty: Ty?
+  code: array[IStmt]
+
+struct Branch                   # one arm of a conditional: its statements, its value, and the temporaries it still owns
   stmts: array[IStmt]
   val: IExpr
+  items: array[FrameItem]
 
 fn bad(n: Node, msg: str, hint: str = ""): TexelError
   return new_err(msg, n.lo, n.hi, hint)
@@ -134,6 +140,8 @@ class Checker
   funcs: Map[str, Sig] = Map[str, Sig].new()
   order: array[Node] = []                       # function declarations, in source order
   scopes: array[Map[str, VarInfo]] = []
+  frames: array[array[FrameItem]] = []        # what runs when each scope ends: releases of counted values
+  loop_frames: array[int] = []                # frames.len when each enclosing loop's body began
   outp: array[IStmt] = []
   ret_ty: Ty = t_void()
   tmp_n: int = 0
@@ -153,9 +161,18 @@ class Checker
 
   fn push_scope(self)
     self.scopes.push(Map[str, VarInfo].new())
+    self.push_frame()
 
   fn pop_scope(self)
     self.scopes.pop()
+    let cleanup = self.pop_frame_stmts(Loc())
+    # after a `return`, `break` or `continue` that ends the block nothing runs: the cleanup was already done at the jump
+    if self.outp.len > 0
+      let k = self.outp[(self.outp.len as int) - 1].kind
+      if k == StmtKind.Return || k == StmtKind.Break || k == StmtKind.Continue
+        return
+    for st in cleanup
+      self.outp.push(st)
 
   fn lookup(self, name: str): VarInfo?
     var i = self.scopes.len as int - 1
@@ -166,15 +183,113 @@ class Checker
     return NULL
 
   # run `body`-style code with a fresh statement list: the caller swaps outp itself
+  fn push_frame(self)
+    self.frames.push([])
+
+  fn pop_frame_stmts(self, loc: Loc): array[IStmt]
+    let r = release_stmts(self.frames[(self.frames.len as int) - 1], loc, "")
+    self.frames.pop()
+    return r
+
+  fn track(self, name: str, ty: Ty)
+    if needs_rc(ty)
+      self.frames[(self.frames.len as int) - 1].push(FrameItem(name: name, ty: ty, code: []))
+
+  # Collect the statements emitted until `finish`; the temporaries they own are released at the end of them.
   fn begin(self): Saved
     let s = Saved(outp: self.outp)
     self.outp = []
+    self.push_frame()
     return s
 
   fn finish(self, s: Saved): array[IStmt]
+    let rel = self.pop_frame_stmts(Loc())
+    for st in rel
+      self.outp.push(st)
     let got = self.outp
     self.outp = s.outp
     return got
+
+  # Like `finish`, but the caller releases the temporaries itself, after it has used the value the code computed.
+  fn finish_open(self, s: Saved): (array[IStmt], array[FrameItem])
+    let items = self.frames[(self.frames.len as int) - 1]
+    self.frames.pop()
+    let got = self.outp
+    self.outp = s.outp
+    return (got, items)
+
+  # A value of a counted type is BORROWED (a variable, a field) or OWNED (`IExpr.owned`: a call result or a `new`, carrying
+  # one reference the receiver must take or release). See the long comment in check.nim.
+  fn own(self, e: IExpr): IExpr
+    let t = e.ty as Ty
+    if e.owned || !needs_rc(t) || t.kind == TyKind.Void
+      return e
+    return IExpr.new(kind: ExprKind.Retain, ty: t, args: [e], loc: e.loc, owned: true)
+
+  fn hoist_owned(self, e: IExpr): IExpr
+    if !e.owned
+      return e
+    let t = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: e))
+    self.track(t, e.ty as Ty)
+    return var_ref(t, e.ty as Ty, e.loc)
+
+  # Evaluate `e` now, into a temporary, before scope-end releases can invalidate what it reads.
+  fn settle(self, e: IExpr): IExpr
+    let k = e.kind
+    if k == ExprKind.None || k == ExprKind.Int || k == ExprKind.Float || k == ExprKind.Bool || k == ExprKind.Str || k == ExprKind.Null || (e.ty as Ty).kind == TyKind.Void
+      return e
+    let t = self.new_tmp()
+    let v = self.own(e)
+    self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: v))
+    let r = var_ref(t, e.ty as Ty, e.loc)
+    r.owned = needs_rc(e.ty as Ty)
+    return r
+
+  # A counted argument that is not a plain variable could be released by the very call it is passed to: hold a reference.
+  fn stable_arg(self, e: IExpr): IExpr
+    let t0 = e.ty as Ty
+    if !needs_rc(t0) || e.kind == ExprKind.Var || e.kind == ExprKind.Null || moves_only(t0)
+      return e
+    let t = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: self.own(e)))
+    self.track(t, t0)
+    let r = var_ref(t, t0, e.loc)
+    r.at = self.outp.len as int + 1
+    return r
+
+  # Return `v` (NULL: nothing). The value is evaluated first, then every counted local of every open scope is released,
+  # then the function returns. `return x` of a counted local hands its reference over instead of retaining a second one.
+  fn emit_return(self, l: Loc, v: IExpr?)
+    var skip = ""
+    var rv = v
+    if v != NULL
+      let vv = v as IExpr
+      if vv.kind == ExprKind.Var && needs_rc(vv.ty as Ty) && !vv.owned
+        for f in self.frames
+          for it in f
+            if it.name == vv.sval
+              skip = it.name
+      if skip.length() == 0
+        rv = self.own(vv)
+    var pending = false
+    for f in self.frames
+      for it in f
+        if it.name != skip
+          pending = true
+    if v != NULL && pending
+      let r = rv as IExpr
+      let k = r.kind
+      if !(k == ExprKind.Int || k == ExprKind.Float || k == ExprKind.Bool || k == ExprKind.Str || k == ExprKind.Null)
+        let t = self.new_tmp()
+        self.emit(stmt(StmtKind.Var, l, name: t, ty: r.ty, a: r))
+        rv = var_ref(t, r.ty as Ty, l)
+    var i = (self.frames.len as int) - 1
+    while i >= 0
+      for st in release_stmts(self.frames[i], l, skip)
+        self.outp.push(st)
+      i -= 1
+    self.emit(stmt(StmtKind.Return, l, a: rv))
 
   fn declare(self, n: Node, name: str, ty: Ty, mut: bool): Result[bool, TexelError]
     reserved(n, name)?
@@ -214,7 +329,7 @@ class Checker
     if t == "void"
       return ok(t_void())
     if t == "str"
-      return err(unsupported(n, "a `str` value"))
+      return ok(t_str())
     return err(unsupported(n, "the type `#{t}`"))
 
   fn int_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
@@ -288,7 +403,12 @@ class Checker
     return k == LitKind.Int || k == LitKind.Float
 
   fn expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
-    let r = self.expr_raw(n, hint)?
+    let r = self.hoist_owned(self.expr_raw(n, hint)?)
+    r.at = self.outp.len as int + 1
+    return ok(r)
+
+  fn owned_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let r = self.own(self.expr_raw(n, hint)?)
     r.at = self.outp.len as int + 1
     return ok(r)
 
@@ -381,13 +501,23 @@ class Checker
     let is_shift = o == Op.Shl || o == Op.Shr
     let t = a.ty as Ty
     let bt = b.ty as Ty
-    if t.kind == TyKind.Str || bt.kind == TyKind.Str
-      return err(unsupported(n, "an operator on a `str`"))
     if !is_shift && !ty_eq(t, bt)
       var hint = ""
       if is_numeric(t) && is_numeric(bt)
         hint = "texel does no implicit conversions; use `as`"
       return err(bad(n, "mismatched types for `#{op}`: #{ty_name(t)} and #{ty_name(bt)}", hint))
+    if t.kind == TyKind.Str
+      if o == Op.Eq || o == Op.Ne
+        let eq = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrEq, ty: t_bool(), args: [a, b], loc: l)
+        return ok(o == Op.Eq ? eq : unary(UnOp.Not, t_bool(), eq, l))
+      if o == Op.Add
+        return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrCat, ty: t_str(), args: [a, b], loc: l, owned: true))
+      if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
+        # byte order, like strcmp
+        let cmp = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrCmp, ty: int_ty(32, true), args: [a, b], loc: l)
+        return ok(binary(o, t_bool(), cmp, IExpr.new(kind: ExprKind.Int, ty: int_ty(32, true), ival: 0, loc: l), l))
+      return err(bad(n, "the operator `#{op}` cannot be applied to str",
+                     "strings can be compared with `==`, `<` and the like, and joined with `+`"))
     var ok_types = false
     if o == Op.Add || o == Op.Sub || o == Op.Mul || o == Op.Div
       ok_types = is_numeric(t)
@@ -410,14 +540,16 @@ class Checker
     let a = self.cond(n.kids[0])?
     let saved = self.begin()
     let rv = self.cond(n.kids[1])?
-    let rs = self.finish(saved)
-    if rs.len == 0
+    let (rs, items) = self.finish_open(saved)
+    if rs.len == 0 && items.len == 0
       return ok(binary(is_and ? Op.LAnd : Op.LOr, t_bool(), a, rv, l))
     let tmp = self.new_tmp()
     self.emit(stmt(StmtKind.Var, l, name: tmp, ty: t_bool(), a: a))
     let tv = var_ref(tmp, t_bool(), l)
     var body = rs
     body.push(stmt(StmtKind.Assign, l, a: tv, b: rv))
+    for st in release_stmts(items, l, "")
+      body.push(st)
     self.emit(stmt(StmtKind.If, l, a: is_and ? tv : unary(UnOp.Not, t_bool(), tv, l), body: body))
     return ok(tv)
 
@@ -468,6 +600,55 @@ class Checker
       return ok(unary(UnOp.BitNot, e.ty as Ty, e, l))
     return err(unsupported(n, "the prefix operator `#{n.text}`"))
 
+  fn char_literal(self, n: Node, l: Loc): Result[IExpr, TexelError]
+    if n.has(FL_WIDE)
+      let r = decode_rune(n.text)
+      if r.len != n.text.length() || r.len == 0
+        return err(bad(n, "a character literal holds exactly one character"))
+      return ok(int_lit(int_ty(32, false), r.code, l))
+    if n.text.length() != 1 || n.text[0] > 127
+      return err(bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character"))
+    return ok(int_lit(int_ty(8, false), n.text[0] as int64_t, l))
+
+  # `"a #{x} b"` as a value: the pieces are written into a new string
+  fn interp_expr(self, n: Node, l: Loc): Result[IExpr, TexelError]
+    var vals: array[IExpr] = []
+    for part in n.kids
+      if part.kind != NodeKind.Str
+        vals.push(self.expr(part.kids[0], NULL)?)
+    self.sequenced(vals, true)
+    var calls: array[IExpr?] = []
+    var next = 0
+    for part in n.kids
+      if part.kind == NodeKind.Str
+        if part.text.length() > 0
+          calls.push(self.write_call(str_lit(part.text, l), "", part)?)
+      else
+        calls.push(self.write_call(vals[next], part.text, part)?)
+        next += 1
+    return ok(IExpr.new(kind: ExprKind.Interp, ty: t_str(), args: calls, loc: l, owned: true))
+
+  fn field_expr(self, n: Node): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let obj = self.expr(n.kids[0], NULL)?
+    let t = obj.ty as Ty
+    if t.kind == TyKind.Str && n.text == "len"
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size_ty(self.target), args: [obj], loc: l))
+    return err(unsupported(n, "the field access on a #{ty_name(t)}"))
+
+  fn index_expr(self, n: Node): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let base = self.expr(n.kids[0], NULL)?
+    let bt = base.ty as Ty
+    if bt.kind != TyKind.Str
+      return err(unsupported(n, "indexing a #{ty_name(bt)}"))
+    let i = self.expr(n.kids[1], NULL)?
+    let it = i.ty as Ty
+    if !is_int(it)
+      return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(it)}"))
+    let wide = (it.bits == 64 && it.signed) ? i : cast_to(int_ty(64, true), i, l)
+    return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrAt, ty: int_ty(8, false), args: [base, wide], loc: l))
+
   fn cast_expr(self, n: Node): Result[IExpr, TexelError]
     let target = self.type_of(n.kids[1])?
     let e = self.expr(n.kids[0], NULL)?
@@ -482,28 +663,36 @@ class Checker
   # Join two branches: a `select` when both are plain values, otherwise a temporary assigned in an `if`.
   fn finish_select(self, n: Node, cnd: IExpr, t: Branch, e: Branch): Result[IExpr, TexelError]
     let l = cnd.loc
+    let t_rel = release_stmts(t.items, l, "")
+    let e_rel = release_stmts(e.items, l, "")
     let tv = t.val.ty as Ty
     let ev = e.val.ty as Ty
     if tv.kind == TyKind.Void || ev.kind == TyKind.Void
       if tv.kind != ev.kind
         return err(bad(n, "one branch has a value and the other does not"))
-      self.emit(stmt(StmtKind.If, l, a: cnd, body: t.stmts, els: e.stmts))
+      self.emit(stmt(StmtKind.If, l, a: cnd, body: cat(t.stmts, t_rel), els: cat(e.stmts, e_rel)))
       return ok(void_expr())
     if !ty_eq(tv, ev)
       var hint = ""
       if is_numeric(tv) && is_numeric(ev)
         hint = "convert one with `as`"
       return err(bad(n, "the branches have different types: #{ty_name(tv)} and #{ty_name(ev)}", hint))
-    if t.stmts.len == 0 && e.stmts.len == 0 && !t.val.owned && !e.val.owned
+    if t.stmts.len == 0 && e.stmts.len == 0 && t_rel.len == 0 && e_rel.len == 0 && !t.val.owned && !e.val.owned
       return ok(select(tv, cnd, t.val, e.val, l))
     let tmp = self.new_tmp()
     self.emit(stmt(StmtKind.Var, l, name: tmp, ty: tv))
     var tb = t.stmts
-    tb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: t.val))
+    tb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: self.own(t.val)))
+    for st in t_rel
+      tb.push(st)
     var eb = e.stmts
-    eb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: e.val))
+    eb.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, tv, l), b: self.own(e.val)))
+    for st in e_rel
+      eb.push(st)
     self.emit(stmt(StmtKind.If, l, a: cnd, body: tb, els: eb))
-    return ok(var_ref(tmp, tv, l))
+    let r = var_ref(tmp, tv, l)
+    r.owned = needs_rc(tv)
+    return ok(r)
 
   fn value_of(self, n: Node, hint: Ty?): Result[Branch, TexelError]
     let saved = self.begin()
@@ -512,8 +701,8 @@ class Checker
       v = self.block_value(n, hint)?
     else
       v = self.expr_raw(n, hint)?
-    let stmts = self.finish(saved)
-    return ok(Branch(stmts: stmts, val: v))
+    let (stmts, items) = self.finish_open(saved)
+    return ok(Branch(stmts: stmts, val: v, items: items))
 
   fn ternary(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let cnd = self.cond(n.kids[0])?
@@ -528,15 +717,15 @@ class Checker
       let saved = self.begin()
       self.keep_effect(t.val)
       let extra = self.finish(saved)
-      var body = t.stmts
-      for s in extra
-        body.push(s)
-      self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: body))
+      self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: cat(cat(t.stmts, extra), release_stmts(t.items, cnd.loc, ""))))
       return ok(void_expr())
     let e = self.value_of(n.kids[2], hint)?
     return self.finish_select(n, cnd, t, e)
 
   fn keep_effect(self, e: IExpr)
+    if e.owned && needs_rc(e.ty as Ty)
+      self.emit(stmt(StmtKind.Release, e.loc, a: e))
+      return
     let k = e.kind
     if k == ExprKind.None || k == ExprKind.Var || k == ExprKind.Int || k == ExprKind.Float || k == ExprKind.Bool || k == ExprKind.Str
       return
@@ -553,6 +742,9 @@ class Checker
         self.stmt(s)?
       else
         result = self.expr_raw(s, hint)?
+    # the value may read locals this block is about to release: evaluate it first
+    if self.frames[(self.frames.len as int) - 1].len > 0 && (result.ty as Ty).kind != TyKind.Void
+      result = self.settle(result)
     self.pop_scope()
     return ok(result)
 
@@ -677,7 +869,7 @@ class Checker
       let e = self.coerce(e0, pt)
       if e == NULL
         return err(mismatch(an, "argument #{i + 1} of `#{what}`", pt, e0.ty as Ty))
-      out.push(e as IExpr)
+      out.push(self.stable_arg(e as IExpr))
     return ok(out)
 
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
@@ -695,7 +887,9 @@ class Checker
     var as_opt: array[IExpr?] = []
     for a in args
       as_opt.push(a)
-    return ok(call(callee.text, sig.ret, as_opt, l))
+    let r = call(callee.text, sig.ret, as_opt, l)
+    r.owned = needs_rc(sig.ret)
+    return ok(r)
 
   fn expr_raw(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -708,6 +902,14 @@ class Checker
       return ok(bool_lit(n.text == "true", l))
     if k == NodeKind.Str
       return ok(str_lit(n.text, l))
+    if k == NodeKind.Char
+      return self.char_literal(n, l)
+    if k == NodeKind.Interp
+      return self.interp_expr(n, l)
+    if k == NodeKind.Field
+      return self.field_expr(n)
+    if k == NodeKind.Index
+      return self.index_expr(n)
     if k == NodeKind.Name
       let info = self.lookup(n.text)
       if info == NULL
@@ -730,6 +932,13 @@ class Checker
     return err(unsupported(n, "`#{kind_name(k)}`"))
 
   # ---------------------------------------------------------------- statements
+
+  fn release_to_loop(self, l: Loc)
+    var i = (self.frames.len as int) - 1
+    while i >= self.loop_frames[(self.loop_frames.len as int) - 1]
+      for st in release_stmts(self.frames[i], l, "")
+        self.outp.push(st)
+      i -= 1
 
   fn block_stmts(self, n: Node): Result[array[IStmt], TexelError]
     let saved = self.begin()
@@ -758,6 +967,7 @@ class Checker
 
   fn loop_body(self, n: Node, loop_var: str, ty: Ty?): Result[array[IStmt], TexelError]
     self.loops += 1
+    self.loop_frames.push(self.frames.len as int)
     let saved = self.begin()
     self.push_scope()
     if loop_var.length() > 0
@@ -765,8 +975,10 @@ class Checker
     for s in n.kids
       self.stmt(s)?
     self.pop_scope()
+    let body = self.finish(saved)
+    self.loop_frames.pop()
     self.loops -= 1
-    return ok(self.finish(saved))
+    return ok(body)
 
   fn declare_local(self, n: Node, l: Loc): Result[bool, TexelError]
     if n.kids[0].kind == NodeKind.Tuple
@@ -777,8 +989,7 @@ class Checker
       ann = self.type_of(n.kids[1])?
     if n.kids[2].kind == NodeKind.Empty
       return err(bad(n, "`#{name_node.text}` needs an initial value for now"))
-    var v = self.expr_raw(n.kids[2], ann)?
-    v.at = self.outp.len as int + 1
+    var v = self.owned_expr(n.kids[2], ann)?
     if (v.ty as Ty).kind == TyKind.Void
       return err(bad(n.kids[2], "this expression has no value"))
     if ann != NULL
@@ -788,6 +999,7 @@ class Checker
       v = cv as IExpr
     self.declare(name_node, name_node.text, v.ty as Ty, n.kind == NodeKind.Var)?
     self.emit(stmt(StmtKind.Var, l, name: name_node.text, ty: v.ty, a: v))
+    self.track(name_node.text, v.ty as Ty)
     return ok(true)
 
   fn assign_stmt(self, n: Node, l: Loc): Result[bool, TexelError]
@@ -804,12 +1016,20 @@ class Checker
     let what = "assignment to `#{t.text}`"
     var v = lhs
     if n.text == "="
-      var v0 = self.expr_raw(n.kids[1], vi.ty)?
-      v0.at = self.outp.len as int + 1
+      let v0 = self.owned_expr(n.kids[1], vi.ty)?
       let cv = self.coerce(v0, vi.ty)
       if cv == NULL
         return err(mismatch(n.kids[1], what, vi.ty, v0.ty as Ty))
       v = cv as IExpr
+      if needs_rc(vi.ty)
+        # take the new value first, store it, then release what the place held before
+        let tn = self.new_tmp()
+        let to = self.new_tmp()
+        self.emit(stmt(StmtKind.Var, l, name: tn, ty: lhs.ty, a: v))
+        self.emit(stmt(StmtKind.Var, l, name: to, ty: lhs.ty, a: lhs))
+        self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, vi.ty, l)))
+        self.emit(stmt(StmtKind.Release, l, a: var_ref(to, vi.ty, l)))
+        return ok(true)
     else
       let rhs = self.expr(n.kids[1], vi.ty)?
       v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), lhs, rhs)?
@@ -867,7 +1087,7 @@ class Checker
       if self.ret_ty.kind == TyKind.Void
         if v.kind != NodeKind.Empty
           return err(bad(v, "this function returns nothing"))
-        self.emit(stmt(StmtKind.Return, l))
+        self.emit_return(l, NULL)
       else
         if v.kind == NodeKind.Empty
           return err(bad(n, "this function must return a #{ty_name(self.ret_ty)}"))
@@ -875,16 +1095,18 @@ class Checker
         let e = self.coerce(e0, self.ret_ty)
         if e == NULL
           return err(mismatch(v, "returned value", self.ret_ty, e0.ty as Ty))
-        self.emit(stmt(StmtKind.Return, l, a: e))
+        self.emit_return(l, e)
       return ok(true)
     if k == NodeKind.Break
       if self.loops == 0
         return err(bad(n, "`break` outside of a loop"))
+      self.release_to_loop(l)
       self.emit(stmt(StmtKind.Break, l))
       return ok(true)
     if k == NodeKind.Continue
       if self.loops == 0
         return err(bad(n, "`continue` outside of a loop"))
+      self.release_to_loop(l)
       self.emit(stmt(StmtKind.Continue, l))
       return ok(true)
     if k == NodeKind.Block
@@ -937,10 +1159,12 @@ class Checker
 
   fn lower_fn(self, n: Node): Result[IFunc, TexelError]
     let sig = self.funcs.at(n.text)
-    self.scopes = []
+    self.scopes = [Map[str, VarInfo].new()]      # the globals' scope
+    self.frames = []
+    self.loop_frames = []
     self.push_scope()
     for p in sig.params
-      self.scopes[0].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
+      self.scopes[1].set(p.name, VarInfo.new(ty: p.ty, mut: false, loop_depth: 0))
     self.ret_ty = sig.ret
     self.tmp_n = 0
     self.loops = 0
@@ -969,9 +1193,55 @@ class Checker
         let cv = self.coerce(v, sig.ret)
         if cv == NULL
           return err(mismatch(body, "the value of `#{n.text}`", sig.ret, v.ty as Ty))
-        self.emit(stmt(StmtKind.Return, v.loc, a: cv))
+        self.emit_return(v.loc, cv)
     let stmts = self.finish(saved)
     return ok(IFunc.new(name: n.text, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+
+fn cat(a: array[IStmt], b: array[IStmt]): array[IStmt]
+  var out = a
+  for x in b
+    out.push(x)
+  return out
+
+fn release_stmts(items: array[FrameItem], loc: Loc, skip: str): array[IStmt]
+  var out: array[IStmt] = []
+  var i = (items.len as int) - 1
+  while i >= 0
+    let it = items[i]
+    if it.code.len > 0
+      out.push(stmt(StmtKind.Block, loc, body: it.code))
+    else if it.name != skip
+      out.push(stmt(StmtKind.Release, loc, a: var_ref(it.name, it.ty as Ty, loc)))
+    i -= 1
+  return out
+
+struct Rune
+  code: int64_t
+  len: int
+
+# the code point of the first UTF-8 character of `s`, and how many bytes it took
+fn decode_rune(s: str): Rune
+  if s.length() == 0
+    return Rune(code: 0, len: 0)
+  let b0 = s[0] as int64_t
+  if b0 < 128
+    return Rune(code: b0, len: 1)
+  var n = 0
+  var code = 0 as int64_t
+  if b0 >= 240
+    n = 4
+    code = b0 & 7
+  else if b0 >= 224
+    n = 3
+    code = b0 & 15
+  else
+    n = 2
+    code = b0 & 31
+  for i in 1..n
+    if i >= s.length()
+      return Rune(code: 0, len: 0)
+    code = (code << 6) | ((s[i] as int64_t) & 63)
+  return Rune(code: code, len: n)
 
 fn is_stmt_kind(k: NodeKind): bool
   return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer
