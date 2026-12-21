@@ -1,0 +1,406 @@
+# Printer: AST -> canonical source. A port of compiler/printer.nim. Total on purpose: any tree a macro builds must
+# print as valid, readable code (this is what `expand` and diagnostics show). It re-derives parentheses from
+# precedence and the operator-mix rule, so the Grouped flag is not needed here.
+import std/str
+import ast
+import parser
+
+class W
+  b: StringBuilder = StringBuilder.new()
+  ind: int = 0
+
+  fn put(self, t: str)
+    self.b.add(t)
+
+  fn nl(self)
+    self.b.add("\n" + " ".repeat(self.ind))
+
+fn prec_of(n: Node): int
+  let k = n.kind
+  if k == NodeKind.Binary
+    return op_prec(n.text)
+  if k == NodeKind.Ternary
+    return 20
+  if k == NodeKind.Range
+    return 45
+  if k == NodeKind.Cast || k == NodeKind.Is
+    return 130
+  if k == NodeKind.Unary || k == NodeKind.Unquote
+    return 140
+  if k == NodeKind.Call || k == NodeKind.Index || k == NodeKind.Field || k == NodeKind.Arrow || k == NodeKind.Propagate
+    return 150
+  if k == NodeKind.Assign || k == NodeKind.Lambda || k == NodeKind.If || k == NodeKind.Match || k == NodeKind.Unsafe || k == NodeKind.Comp || k == NodeKind.Quote || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue
+    return 0
+  200
+
+# Statements of a Block, one per line, indented one level.
+fn p_block(w: W, n: Node)
+  w.ind += 2
+  for s in n.kids
+    w.nl()
+    p_stmt(w, s)
+  w.ind -= 2
+
+# A body that is either a block (own lines) or one inline expression.
+fn p_body(w: W, n: Node)
+  if n.kind == NodeKind.Block
+    p_block(w, n)
+  else
+    w.put(" ")
+    p_expr(w, n)
+
+fn tparam_text(n: Node): str = n.tparams.len > 0 ? "[" + n.tparams.join(", ") + "]" : ""
+
+fn p_params(w: W, n: Node)
+  w.put("(")
+  for i, p in n.kids
+    if i > 0
+      w.put(", ")
+    if p.has(FL_VAR)
+      w.put("var ")
+    if p.has(FL_REF)
+      w.put("ref ")
+    w.put(p.text)
+    if p.kids[0].kind != NodeKind.Empty
+      w.put(": ")
+      p_expr(w, p.kids[0])
+    if p.kids[1].kind != NodeKind.Empty
+      w.put(" = ")
+      p_expr(w, p.kids[1])
+  w.put(")")
+
+# An operand, parenthesized when precedence or the operator-mix rule needs it.
+fn p_operand(w: W, n: Node, min_prec: int, parent_op: str = "")
+  if prec_of(n) < min_prec || (parent_op.length() > 0 && n.kind == NodeKind.Binary && ambiguous_mix(parent_op, n.text))
+    w.put("(")
+    p_expr(w, n)
+    w.put(")")
+  else
+    p_expr(w, n, min_prec)
+
+fn p_expr(w: W, n: Node, min_prec: int = 0)
+  let k = n.kind
+  if k == NodeKind.Empty
+    return
+  if k == NodeKind.Name || k == NodeKind.Int || k == NodeKind.Float || k == NodeKind.Bool
+    w.put(n.text)
+  else if k == NodeKind.Null
+    w.put("NULL")
+  else if k == NodeKind.Str
+    w.put("\"" + escape_str(n.text) + "\"")
+  else if k == NodeKind.CStr
+    w.put("c\"" + escape_str(n.text) + "\"")
+  else if k == NodeKind.Char
+    w.put((n.has(FL_WIDE) ? "U" : "") + "'" + escape_str(n.text, '\'') + "'")
+  else if k == NodeKind.Interp
+    w.put("\"")
+    for part in n.kids
+      if part.kind == NodeKind.Str
+        w.put(escape_str(part.text))
+      else
+        w.put("\#{")
+        p_expr(w, part.kids[0])
+        if part.text.length() > 0
+          w.put(":" + part.text)
+        w.put("}")
+    w.put("\"")
+  else if k == NodeKind.Fmt
+    p_expr(w, n.kids[0])
+  else if k == NodeKind.Binary
+    let p = op_prec(n.text)
+    let rassoc = n.text == "?:"
+    p_operand(w, n.kids[0], rassoc ? p + 1 : p, n.text)
+    w.put(" " + n.text + " ")
+    p_operand(w, n.kids[1], rassoc ? p : p + 1, n.text)
+  else if k == NodeKind.Unary
+    w.put(n.text)
+    let kid = n.kids[0]
+    # `&&x` and `**` would lex differently: keep operators apart
+    if kid.kind == NodeKind.Unary && kid.text == n.text && in_list(n.text, ["&", "*", "-", "+"])
+      w.put("(")
+      p_expr(w, kid)
+      w.put(")")
+    else
+      p_operand(w, kid, 140)
+  else if k == NodeKind.Assign
+    p_expr(w, n.kids[0])
+    w.put(" " + n.text + " ")
+    p_expr(w, n.kids[1])
+  else if k == NodeKind.Ternary
+    p_operand(w, n.kids[0], 21)
+    w.put(" ? ")
+    p_expr(w, n.kids[1])
+    w.put(" : ")
+    p_operand(w, n.kids[2], 20)
+  else if k == NodeKind.Cast || k == NodeKind.Is
+    p_operand(w, n.kids[0], 130)
+    w.put(k == NodeKind.Cast ? " as " : " is ")
+    p_expr(w, n.kids[1])
+  else if k == NodeKind.Range
+    p_operand(w, n.kids[0], 46)
+    w.put(n.text)
+    p_operand(w, n.kids[1], 46)
+  else if k == NodeKind.Propagate
+    p_operand(w, n.kids[0], 150)
+    w.put("?")
+  else if k == NodeKind.Call
+    p_operand(w, n.kids[0], 150)
+    w.put("(")
+    var first = true
+    var block_arg = empty_node(0)
+    let last = n.kids.len as int - 1
+    for i in 1..(n.kids.len as int)
+      let a = n.kids[i]
+      if i == last && a.kind == NodeKind.Block
+        block_arg = a
+        break
+      if !first
+        w.put(", ")
+      first = false
+      p_expr(w, a)
+    w.put(")")
+    if block_arg.kind != NodeKind.Empty
+      p_block(w, block_arg)
+  else if k == NodeKind.NamedArg
+    w.put(n.text + ": ")
+    p_expr(w, n.kids[0])
+  else if k == NodeKind.Index
+    p_operand(w, n.kids[0], 150)
+    w.put("[")
+    for i in 1..(n.kids.len as int)
+      if i > 1
+        w.put(", ")
+      p_expr(w, n.kids[i])
+    w.put("]")
+  else if k == NodeKind.Field
+    p_operand(w, n.kids[0], 150)
+    w.put("." + (n.text.length() > 1 && n.text[0] == '_' && is_digit(n.text[1]) ? n.text.tail(1) : n.text))   # t._0 is written t.0
+  else if k == NodeKind.Arrow
+    p_operand(w, n.kids[0], 150)
+    w.put("->" + n.text)
+  else if k == NodeKind.Array
+    w.put("[")
+    for i, kid in n.kids
+      if i > 0
+        w.put(", ")
+      p_expr(w, kid)
+    w.put("]")
+  else if k == NodeKind.Map
+    w.put("{")
+    for i, kid in n.kids
+      if i > 0
+        w.put(", ")
+      p_expr(w, kid.kids[0])
+      w.put(": ")
+      p_expr(w, kid.kids[1])
+    w.put("}")
+  else if k == NodeKind.Pair
+    p_expr(w, n.kids[0])
+  else if k == NodeKind.Tuple
+    w.put("(")
+    for i, kid in n.kids
+      if i > 0
+        w.put(", ")
+      p_expr(w, kid)
+    w.put(")")
+  else if k == NodeKind.Lambda
+    w.put("fn")
+    p_params(w, n.kids[0])
+    p_body(w, n.kids[1])
+  else if k == NodeKind.Quote
+    w.put("quote")
+    p_body(w, n.kids[0])
+  else if k == NodeKind.Unquote
+    w.put("$")
+    if n.kids[0].kind == NodeKind.Name
+      w.put(n.kids[0].text)
+    else
+      w.put("(")
+      p_expr(w, n.kids[0])
+      w.put(")")
+  else if k == NodeKind.TyPtr
+    p_expr(w, n.kids[0])
+    w.put("*")
+  else if k == NodeKind.TyFn
+    w.put(n.text == "fnptr" ? "fnptr(" : "fn(")
+    let last = n.kids.len as int - 1
+    for i in 0..last
+      if i > 0
+        w.put(", ")
+      p_expr(w, n.kids[i])
+    w.put(")")
+    if n.kids[last].kind != NodeKind.Empty
+      w.put(": ")
+      p_expr(w, n.kids[last])
+  else if k == NodeKind.TyNullable
+    p_expr(w, n.kids[0])
+    w.put("?")
+  else if k == NodeKind.TyGeneric
+    p_expr(w, n.kids[0])
+    w.put("[")
+    for i in 1..(n.kids.len as int)
+      if i > 1
+        w.put(", ")
+      p_expr(w, n.kids[i])
+    w.put("]")
+  else if k == NodeKind.If
+    w.put("if ")
+    p_expr(w, n.kids[0])
+    p_block(w, n.kids[1])
+    if n.kids[2].kind != NodeKind.Empty
+      w.nl()
+      w.put("else")
+      if n.kids[2].kind == NodeKind.If
+        w.put(" ")
+        p_expr(w, n.kids[2])
+      else
+        p_block(w, n.kids[2])
+  else if k == NodeKind.Match
+    w.put("match ")
+    p_expr(w, n.kids[0])
+    w.ind += 2
+    for i in 1..(n.kids.len as int)
+      let arm = n.kids[i]
+      w.nl()
+      w.put("| ")
+      p_expr(w, arm.kids[0])
+      w.put(" =>")
+      p_body(w, arm.kids[2])
+    w.ind -= 2
+  else if k == NodeKind.Unsafe
+    w.put("unsafe")
+    p_body(w, n.kids[0])
+  else if k == NodeKind.Comp
+    w.put("comp ")
+    p_expr(w, n.kids[0])
+  else if k == NodeKind.Return
+    w.put("return")
+    if n.kids[0].kind != NodeKind.Empty
+      w.put(" ")
+      p_expr(w, n.kids[0])
+  else if k == NodeKind.Break
+    w.put("break")
+  else if k == NodeKind.Continue
+    w.put("continue")
+  else if k == NodeKind.Block
+    p_block(w, n)
+  else
+    p_stmt(w, n)
+
+fn p_attr_args(w: W, a: Node)
+  w.put("@" + a.text)
+  if a.kids.len > 0
+    w.put("(")
+    for i, kid in a.kids
+      if i > 0
+        w.put(", ")
+      p_expr(w, kid)
+    w.put(")")
+
+fn names_of(n: Node): str
+  var parts: array[str] = []
+  for kid in n.kids
+    parts.push(kid.text)
+  parts.join(", ")
+
+fn p_stmt(w: W, n: Node)
+  let k = n.kind
+  if k == NodeKind.Block                      # a scope of its own inside a block
+    w.put("do")
+    p_block(w, n)
+  else if k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const
+    w.put(k == NodeKind.Let ? "let " : (k == NodeKind.Var ? "var " : "const "))
+    w.put(n.kids[0].kind == NodeKind.Tuple ? "(" + names_of(n.kids[0]) + ")" : n.kids[0].text)
+    if n.kids[1].kind != NodeKind.Empty
+      w.put(": ")
+      p_expr(w, n.kids[1])
+    if n.kids[2].kind != NodeKind.Empty
+      w.put(" = ")
+      p_expr(w, n.kids[2])
+  else if k == NodeKind.While
+    w.put("while ")
+    p_expr(w, n.kids[0])
+    p_block(w, n.kids[1])
+  else if k == NodeKind.For
+    w.put("for ")
+    if n.kids[0].kind == NodeKind.Tuple
+      w.put(names_of(n.kids[0]))
+    else
+      w.put(n.kids[0].text)
+    w.put(" in ")
+    p_expr(w, n.kids[1])
+    p_block(w, n.kids[2])
+  else if k == NodeKind.Defer
+    w.put("defer ")
+    p_expr(w, n.kids[0])
+  else if k == NodeKind.Fn
+    w.put("fn " + n.text + tparam_text(n))
+    p_params(w, n.kids[0])
+    if n.kids[1].kind != NodeKind.Empty
+      w.put(": ")
+      p_expr(w, n.kids[1])
+    let body = n.kids[2]
+    if body.kind == NodeKind.Block
+      p_block(w, body)
+    else if body.kind != NodeKind.Empty
+      w.put(" = ")
+      p_expr(w, body)
+  else if k == NodeKind.Enum
+    w.put((n.has(FL_FLAGS) ? "flags " : "enum ") + n.text + tparam_text(n))
+    w.ind += 2
+    for v in n.kids
+      w.nl()
+      w.put(v.text)
+      if v.kids[0].kind != NodeKind.Empty
+        p_params(w, v.kids[0])
+    w.ind -= 2
+  else if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface
+    w.put(k == NodeKind.Struct ? "struct " : (k == NodeKind.Interface ? "interface " : "class "))
+    w.put(n.text + tparam_text(n))
+    if n.kids[0].kind == NodeKind.Tuple
+      w.put(" < " + names_of(n.kids[0]))
+    else if n.kids[0].kind != NodeKind.Empty
+      w.put(" < " + n.kids[0].text)
+    w.ind += 2
+    for i in 1..(n.kids.len as int)
+      w.nl()
+      p_stmt(w, n.kids[i])
+    w.ind -= 2
+  else if k == NodeKind.FieldDecl
+    w.put(n.text + ": ")
+    p_expr(w, n.kids[0])
+    if n.kids[1].kind != NodeKind.Empty
+      w.put(" = ")
+      p_expr(w, n.kids[1])
+  else if k == NodeKind.Macro
+    w.put("macro " + n.text)
+    p_params(w, n.kids[0])
+    p_block(w, n.kids[1])
+  else if k == NodeKind.Annotated
+    let last = n.kids.len as int - 1
+    for i in 0..last
+      p_attr_args(w, n.kids[i])
+      w.nl()
+    p_stmt(w, n.kids[last])
+  else if k == NodeKind.Import
+    w.put("import " + n.text)
+    if n.kids[0].kind != NodeKind.Empty
+      w.put(" as " + n.kids[0].text)
+  else if k == NodeKind.ImportC
+    w.put("import c \"" + escape_str(n.text) + "\"")
+    if n.kids[0].kind != NodeKind.Empty
+      w.put(" as " + n.kids[0].text)
+  else
+    p_expr(w, n)
+
+fn print_node(n: Node): str
+  let w = W.new()
+  if n.kind == NodeKind.Block
+    for i, s in n.kids
+      if i > 0
+        w.put("\n")
+      p_stmt(w, s)
+      w.put("\n")
+  else
+    p_stmt(w, n)
+  w.b.to_str()
