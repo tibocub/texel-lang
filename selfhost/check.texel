@@ -26,6 +26,21 @@ class Sig
 class FieldDefaults
   list: array[Node?] = []
 
+struct Shape                    # what a `match` arm tests: -2 = everything, -1 = a literal value, >= 0 = that variant
+  kind: int
+  bindings: array[Node]
+  lit: Node
+
+class MatchCtx
+  n: Node
+  hint: Ty?
+  sc: IExpr
+  st: Ty
+  shapes: array[Shape]
+  arms: array[Node]
+  catch_all: bool
+  loc: Loc
+
 struct Item                     # a function or method whose body is still to be lowered
   node: Node
   key: str
@@ -326,7 +341,37 @@ class Checker
     return ok(true)
 
   # Resolve the fields of the struct declaration `n` into `st`.
+  fn fill_enum(self, n: Node, st: Ty): Result[bool, TexelError]
+    for v in n.kids
+      reserved(v, v.text)?
+      for vv in st.variants
+        if vv.name == v.text
+          return err(bad(v, "variant `#{v.text}` is declared twice"))
+      var fields: array[Field] = []
+      var voids: array[bool] = []
+      if v.kids[0].kind == NodeKind.Params
+        for p in v.kids[0].kids
+          if p.kids[0].kind == NodeKind.Empty
+            return err(bad(p, "field `#{p.text}` needs a type"))
+          if p.kids[1].kind != NodeKind.Empty
+            return err(unsupported(p, "default values for enum fields"))
+          for f in fields
+            if f.name == p.text
+              return err(bad(p, "field `#{p.text}` is declared twice"))
+          let ft = self.type_of(p.kids[0])?
+          if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.length() == 0 && ft.gname.length() == 0
+            self.ensure_resolved(ft.sname)?
+          voids.push(ft.kind == TyKind.Void)
+          if ft.kind != TyKind.Void
+            fields.push(Field(name: p.text, ty: ft))
+      st.variants.push(Variant(name: v.text, fields: fields, voids: voids))
+    if st.variants.len == 0
+      return err(bad(n, "enum #{n.text} needs at least one variant"))
+    return ok(true)
+
   fn fill_type(self, n: Node, st: Ty): Result[bool, TexelError]
+    if n.kind == NodeKind.Enum
+      return self.fill_enum(n, st)
     var defaults: array[Node?] = []
     for i in 1..(n.kids.len as int)
       let m = n.kids[i]
@@ -339,7 +384,7 @@ class Checker
         let ft = self.type_of(m.kids[0])?
         if moves_only(ft) && n.kind == NodeKind.Struct
           return err(bad(m.kids[0], "a struct cannot hold an `own` value", "structs are copied; hold it in a class instead"))
-        if ft.kind == TyKind.Struct && ft.cname.length() == 0 && ft.gname.length() == 0
+        if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.length() == 0 && ft.gname.length() == 0
           self.ensure_resolved(ft.sname)?
         if ft.kind == TyKind.Void
           return err(bad(m.kids[0], "a field cannot be void"))
@@ -491,6 +536,15 @@ class Checker
       return r
     return NULL
 
+  # Is `n` the name of an enum type (not shadowed by a variable)?
+  fn is_enum_name(self, n: Node): bool
+    if n.kind != NodeKind.Name || !self.structs.has(n.text) || self.structs.at(n.text).kind != TyKind.Enum
+      return false
+    for sc in self.scopes
+      if sc.has(n.text)
+        return false
+    return true
+
   fn lit_like(self, n: Node): bool
     let k = lit_kind(n)
     return k == LitKind.Int || k == LitKind.Float
@@ -628,7 +682,7 @@ class Checker
     else if is_shift
       ok_types = is_int(t) && is_int(bt)
     else if o == Op.Eq || o == Op.Ne
-      ok_types = is_numeric(t) || t.kind == TyKind.Bool || t.kind == TyKind.Class
+      ok_types = is_numeric(t) || t.kind == TyKind.Bool || t.kind == TyKind.Class || is_plain_enum(t)
     else if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
       ok_types = is_numeric(t)
     if !ok_types
@@ -728,6 +782,155 @@ class Checker
       args.push(v)
     return ok(IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: want), args: args, loc: l, owned: true))
 
+  # Bindings, then the arm's body; the value is settled before the arm's locals are released.
+  fn match_arm(self, m: MatchCtx, i: int): Result[IExpr, TexelError]
+    let arm = m.arms[i]
+    let l = m.loc
+    self.push_scope()
+    let sh = m.shapes[i]
+    if sh.kind >= 0
+      var k = 0
+      for a in sh.bindings
+        let f = m.st.variants[sh.kind].fields[k]
+        k += 1
+        if a.text == "_"
+          continue
+        reserved(a, a.text)?
+        self.declare(a, a.text, f.ty, false)?
+        let fe = IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: sh.kind as int64_t, sval: f.name, args: [m.sc], loc: l)
+        self.emit(stmt(StmtKind.Var, l, name: a.text, ty: f.ty, a: self.own(fe)))
+        self.track(a.text, f.ty)
+    let body = arm.kids[2]
+    var result = void_expr()
+    if body.kind == NodeKind.Block
+      result = self.block_value(body, m.hint)?
+    else
+      result = self.expr_raw(body, m.hint)?
+    if self.frames[(self.frames.len as int) - 1].len > 0 && (result.ty as Ty).kind != TyKind.Void
+      result = self.settle(result)
+    self.pop_scope()
+    return ok(result)
+
+  fn match_branch(self, m: MatchCtx, i: int, last: bool): Result[Branch, TexelError]
+    let saved = self.begin()
+    var v = void_expr()
+    if last
+      v = self.match_arm(m, i)?
+    else
+      v = self.match_build(m, i)?
+    let (stmts, items) = self.finish_open(saved)
+    return ok(Branch(stmts: stmts, val: v, items: items))
+
+  fn match_build(self, m: MatchCtx, i: int): Result[IExpr, TexelError]
+    let sh = m.shapes[i]
+    let l = m.loc
+    var test: IExpr? = NULL
+    if sh.kind >= 0 && !(i == (m.shapes.len as int) - 1 && !m.catch_all && m.st.kind == TyKind.Enum)
+      let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [m.sc], loc: l)
+      test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as int64_t, l), l)
+    else if sh.kind == -1
+      let pv = self.expr(sh.lit, m.st)?
+      test = self.bin_pair(sh.lit, "==", m.sc, pv)?
+    if test == NULL
+      return self.match_arm(m, i)
+    let t = self.match_branch(m, i, true)?
+    let e = self.match_branch(m, i + 1, false)?
+    return self.finish_select(m.n, test as IExpr, t, e)
+
+  fn match_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    var arms: array[Node] = []
+    for i in 1..(n.kids.len as int)
+      arms.push(n.kids[i])
+    var sc = self.expr_raw(n.kids[0], NULL)?
+    if (sc.ty as Ty).kind == TyKind.Void
+      return err(bad(n.kids[0], "this expression has no value to match on"))
+    if sc.kind != ExprKind.Var       # look at the value once, in a variable of our own
+      let t = self.new_tmp()
+      self.emit(stmt(StmtKind.Var, l, name: t, ty: sc.ty, a: self.own(sc)))
+      self.track(t, sc.ty as Ty)
+      sc = var_ref(t, sc.ty as Ty, l)
+    let st = sc.ty as Ty
+    var shapes: array[Shape] = []
+    var covered: array[bool] = []
+    for v in st.variants
+      covered.push(false)
+    var catch_all = false
+    for arm in arms
+      if arm.kids[1].kind != NodeKind.Empty
+        return err(unsupported(arm.kids[1], "guards in `match` arms"))
+      let pat = arm.kids[0]
+      var sh = Shape(kind: -1, bindings: [], lit: pat)
+      if pat.kind == NodeKind.Name && pat.text == "_"
+        sh.kind = -2
+      else if st.kind == TyKind.Enum
+        var vname = ""
+        var args: array[Node] = []
+        if pat.kind == NodeKind.Name
+          vname = pat.text
+        else if pat.kind == NodeKind.Field
+          if self.is_enum_name(pat.kids[0]) && pat.kids[0].text == st.sname
+            vname = pat.text
+          else
+            return err(bad(pat, "this pattern is not a variant of #{ty_name(st)}"))
+        else if pat.kind == NodeKind.Call
+          let cal = pat.kids[0]
+          if cal.kind == NodeKind.Name
+            vname = cal.text
+          else if cal.kind == NodeKind.Field && self.is_enum_name(cal.kids[0]) && cal.kids[0].text == st.sname
+            vname = cal.text
+          else
+            return err(bad(pat, "this pattern is not a variant of #{ty_name(st)}"))
+          for j in 1..(pat.kids.len as int)
+            args.push(pat.kids[j])
+        else
+          return err(bad(pat, "this pattern is not a variant of #{ty_name(st)}", "write `Variant`, `Variant(a, b)` or `_`"))
+        let vi = variant_index(st, vname)
+        if vi < 0
+          return err(bad(pat, "#{ty_name(st)} has no variant `#{vname}`", "variants: #{variant_names(st)}; use `_` to match anything"))
+        let nf = st.variants[vi].fields.len as int
+        let na = args.len as int
+        if !(na == nf || (nf == 0 && na == 1 && args[0].kind == NodeKind.Name && args[0].text == "_"))
+          return err(bad(pat, "#{ty_name(st)}.#{vname} has #{nf} value(s), the pattern names #{na}"))
+        for a in args
+          if a.kind != NodeKind.Name
+            return err(unsupported(a, "this kind of sub-pattern (use a name or `_`)"))
+        if covered[vi]
+          return err(bad(pat, "variant `#{vname}` is already matched by an earlier arm"))
+        covered[vi] = true
+        sh.kind = vi
+        sh.bindings = nf == 0 ? [] : args
+      else
+        if pat.kind == NodeKind.Name && pat.text != "true" && pat.text != "false" && lit_kind(pat) == LitKind.None
+          return err(bad(pat, "only `_` and literal values can be matched in a #{ty_name(st)}",
+                         "to name the value, write `_` and use the matched expression"))
+      if sh.kind == -2
+        catch_all = true
+      shapes.push(sh)
+    if !catch_all
+      if st.kind == TyKind.Enum
+        var missing: array[str] = []
+        for i in 0..(covered.len as int)
+          if !covered[i]
+            missing.push(st.variants[i].name)
+        if missing.len > 0
+          return err(bad(n, "this `match` does not cover #{missing.join(", ")}", "add the missing arms, or `| _ => ...`"))
+      else if st.kind == TyKind.Bool
+        var has_t = false
+        var has_f = false
+        for sh in shapes
+          if sh.lit.kind == NodeKind.Bool
+            if sh.lit.text == "true"
+              has_t = true
+            else
+              has_f = true
+        if !(has_t && has_f)
+          return err(bad(n, "this `match` on a bool must cover both true and false, or end with `| _ => ...`"))
+      else
+        return err(bad(n, "this `match` on #{st.kind == TyKind.Str ? "a str" : "a " + ty_name(st)} needs a final `| _ => ...` arm"))
+    let mc = MatchCtx.new(n: n, hint: hint, sc: sc, st: st, shapes: shapes, arms: arms, catch_all: catch_all, loc: l)
+    return self.match_build(mc, 0)
+
   fn char_literal(self, n: Node, l: Loc): Result[IExpr, TexelError]
     if n.has(FL_WIDE)
       let r = decode_rune(n.text)
@@ -812,6 +1015,14 @@ class Checker
 
   fn field_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
+    if n.kind == NodeKind.Field && self.is_enum_name(n.kids[0])
+      let et = self.structs.at(n.kids[0].text)
+      let vi = variant_index(et, n.text)
+      if vi < 0
+        return err(bad(n, "#{ty_name(et)} has no variant `#{n.text}`", "variants: #{variant_names(et)}"))
+      if et.variants[vi].fields.len > 0
+        return err(bad(n, "#{ty_name(et)}.#{n.text} carries values: write #{ty_name(et)}.#{n.text}(...)"))
+      return ok(IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as int64_t, loc: l))
     if n.kind == NodeKind.Arrow
       return err(unsupported(n, "`->`"))
     let obj = self.expr(n.kids[0], NULL)?
@@ -860,7 +1071,7 @@ class Checker
       if target.sname == et.sname && et.nullable && !target.nullable
         return ok(IExpr.new(kind: ExprKind.NullCheck, ty: target, args: [e], loc: self.loc_of(n), owned: e.owned))
       return err(unsupported(n, "converting between classes"))
-    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || ty_eq(et, target)
+    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target)
     if !ok_cast
       return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}"))
     if ty_eq(et, target)
@@ -1269,6 +1480,55 @@ class Checker
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
+  fn variant_finish(self, n: Node, et: Ty, vi: int, vals0: array[IExpr]): IExpr
+    var vals = vals0
+    self.sequenced(vals)
+    var args: array[IExpr?] = []
+    for v in vals
+      args.push(v)
+    return IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as int64_t, args: args, loc: self.loc_of(n), owned: needs_rc(et))
+
+  # Build `Enum.Variant(args)`; `args` are the argument nodes (positional or `name: value`).
+  fn variant_value(self, n: Node, et: Ty, vi: int, args: array[Node]): Result[IExpr, TexelError]
+    let v = et.variants[vi]
+    let declared = v.voids.len as int
+    let n_args = args.len as int
+    if !(n_args == declared || (v.fields.len == 0 && n_args == 0))
+      var hint = ""
+      if v.fields.len > 0
+        var fs: array[str] = []
+        for f in v.fields
+          fs.push("#{f.name}: #{ty_name(f.ty)}")
+        hint = "its fields: #{fs.join(", ")}"
+      return err(bad(n, "#{ty_name(et)}.#{v.name} takes #{declared} value(s), found #{n_args}", hint))
+    var vals: array[IExpr] = []
+    var stored = 0
+    for i in 0..n_args
+      let a = args[i]
+      var node = a
+      var k = stored
+      if a.kind == NodeKind.NamedArg
+        k = -1
+        for j in 0..(v.fields.len as int)
+          if v.fields[j].name == a.text
+            k = j
+        if k < 0
+          return err(bad(a, "#{ty_name(et)}.#{v.name} has no field `#{a.text}`"))
+        node = a.kids[0]
+      else if v.voids[i]
+        if !(a.kind == NodeKind.Name && a.text == "void")
+          return err(bad(a, "this field has type void: write `void` (or leave the parentheses empty)"))
+        continue
+      else
+        stored += 1
+      let want = v.fields[k].ty
+      let v0 = self.owned_expr(node, want)?
+      let cv = self.coerce(v0, want)
+      if cv == NULL
+        return err(mismatch(node, "field `#{v.fields[k].name}` of #{ty_name(et)}.#{v.name}", want, v0.ty as Ty))
+      vals.push(cv as IExpr)
+    return ok(self.variant_finish(n, et, vi, vals))
+
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let callee = n.kids[0]
     let l = self.loc_of(n)
@@ -1276,6 +1536,15 @@ class Checker
       let tn = callee.kids[0]
       if callee.text == "new" && tn.kind == NodeKind.Name && self.structs.has(tn.text) && self.structs.at(tn.text).kind == TyKind.Class && self.lookup(tn.text) == NULL
         return self.struct_literal(n, self.structs.at(tn.text))
+      if self.is_enum_name(tn)
+        let et = self.structs.at(tn.text)
+        let vi = variant_index(et, callee.text)
+        if vi < 0
+          return err(bad(callee, "#{ty_name(et)} has no variant `#{callee.text}`", "variants: #{variant_names(et)}"))
+        var rest: array[Node] = []
+        for i in 1..(n.kids.len as int)
+          rest.push(n.kids[i])
+        return self.variant_value(n, et, vi, rest)
       return self.method_call(n)
     if callee.kind != NodeKind.Name
       return err(unsupported(callee, "calling this kind of expression"))
@@ -1308,6 +1577,8 @@ class Checker
       return ok(bool_lit(n.text == "true", l))
     if k == NodeKind.Str
       return ok(str_lit(n.text, l))
+    if k == NodeKind.Match
+      return self.match_expr(n, hint)
     if k == NodeKind.Null
       if hint != NULL && (hint as Ty).kind == TyKind.Class && !(hint as Ty).nullable
         return err(bad(n, "a #{ty_name(hint as Ty)} is never NULL", "declare it `#{ty_name(hint as Ty)}?` if it can be NULL"))
@@ -1763,6 +2034,18 @@ fn decode_rune(s: str): Rune
     code = (code << 6) | ((s[i] as int64_t) & 63)
   return Rune(code: code, len: n)
 
+fn variant_index(t: Ty, name: str): int
+  for i in 0..(t.variants.len as int)
+    if t.variants[i].name == name
+      return i
+  return -1
+
+fn variant_names(t: Ty): str
+  var names: array[str] = []
+  for v in t.variants
+    names.push(v.name)
+  return names.join(", ")
+
 fn is_stmt_kind(k: NodeKind): bool
   return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer
 
@@ -1794,18 +2077,25 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
   let c = new_checker(sm, file)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids
-    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class
+    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum
       reserved(n, n.text)?
       if type_names().has(n.text) || c.struct_nodes.has(n.text)
         return err(bad(n, "the type name `#{n.text}` is already taken"))
+      if n.kind == NodeKind.Enum && n.has(FL_FLAGS)
+        return err(unsupported(n, "`flags` enums"))
       if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
         return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
       if n.tparams.len > 0
         return err(unsupported(n, "generic structs and classes"))
-      if n.kids[0].kind != NodeKind.Empty
+      if n.kind != NodeKind.Enum && n.kids[0].kind != NodeKind.Empty
         return err(unsupported(n.kids[0], "inheritance and interfaces"))
+      var kind = TyKind.Struct
+      if n.kind == NodeKind.Class
+        kind = TyKind.Class
+      else if n.kind == NodeKind.Enum
+        kind = TyKind.Enum
       c.struct_nodes.set(n.text, n)
-      c.structs.set(n.text, Ty.new(kind: n.kind == NodeKind.Class ? TyKind.Class : TyKind.Struct, sname: n.text))
+      c.structs.set(n.text, Ty.new(kind: kind, sname: n.text))
     else if n.kind == NodeKind.Fn
       if n.tparams.len > 0
         return err(unsupported(n, "generic functions"))
@@ -1813,17 +2103,20 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
       return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids
-    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class
+    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum
       c.ensure_resolved(n.text)?
   # 3. function and method signatures
   for n in tree.kids
     if n.kind == NodeKind.Fn
+      let ch = n.text.length() > 0 ? n.text[0] : '+'
+      if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_')
+        return err(unsupported(n, "operator functions"))
       if builtin_names().has(n.text)
         return err(bad(n, "`#{n.text}` is a built-in function"))
       if c.structs.has(n.text)
         return err(bad(n, "`#{n.text}` is already a type"))
       c.register_fn(n, n.text, NULL)?
-    else
+    else if n.kind != NodeKind.Enum
       for i in 1..(n.kids.len as int)
         let m = n.kids[i]
         if m.kind == NodeKind.Fn

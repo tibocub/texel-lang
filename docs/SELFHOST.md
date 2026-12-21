@@ -109,3 +109,9 @@ did not compile, it is now the error "is already declared in this scope" (test `
 - `Map[str, array[Node?]].new()`: a `T?` inside a generic written in an expression is now read as a type.
 - `const NAMES = ["a", "b"]`: a top-level constant may be an array of literals (a fresh array at each use).
 - `for ch in text` / `for i, ch in text` walks the bytes as `uint8_t` (and `size_t` positions). Tests `nim_gaps`, `for_str`.
+
+### Checker, layer 6 (done): enums and `match`
+Plain and payload enums (declaration order independent, dependency-ordered), `Enum.Variant`, `Enum.Variant(args)` with named
+and `void` fields, enum to int casts, `==` on plain enums, `match` as expression and statement (variant arms with bindings,
+`_`, literal arms, exhaustiveness errors). `enums_checker` exercises it: 55 programs equal, 0 differ. Not yet: `flags`
+enums, generic enums (`Result`, `Option`: next, with generics), guards.

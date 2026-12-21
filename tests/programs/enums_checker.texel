@@ -1,0 +1,54 @@
+# expect: red 1 true
+# expect: circle 3 rect 6 empty
+# expect: small big zero
+# expect: 7 cat:Tom
+# Enums: plain (an int in C) and with payloads, match with bindings and `_`, literals, nesting, enums in structs.
+enum Color
+  Red
+  Green
+  Blue
+
+enum Shape
+  Circle(r: int)
+  Rect(w: int, h: int)
+  Empty
+
+struct Pet
+  kind: Animal
+  name: str
+
+enum Animal
+  Cat
+  Dog
+
+fn color_name(c: Color): str
+  return match c
+    | Red => "red"
+    | Green => "green"
+    | Blue => "blue"
+
+fn describe(s: Shape): str
+  return match s
+    | Circle(r) => "circle #{r}"
+    | Rect(w, h) => "rect #{w * h}"
+    | Empty => "empty"
+
+fn size(n: int): str
+  return match n
+    | 0 => "zero"
+    | 1 => "small"
+    | _ => "big"
+
+fn main()
+  let c = Color.Red
+  print("#{color_name(c)} #{Color.Green as int} #{c == Color.Red}")
+  print("#{describe(Shape.Circle(3))} #{describe(Shape.Rect(w: 2, h: 3))} #{describe(Shape.Empty)}")
+  print("#{size(1)} #{size(5)} #{size(0)}")
+  let p = Pet(kind: Animal.Cat, name: "Tom")
+  let tag = match p.kind
+    | Cat => 7
+    | Dog => 8
+  let kind_name = match p.kind
+    | Cat => "cat"
+    | Dog => "dog"
+  print("#{tag} #{kind_name}:#{p.name}")
