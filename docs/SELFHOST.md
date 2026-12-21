@@ -161,9 +161,11 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 - Bugs the port found in the Nim compiler, both fixed with regression tests (`unsafe_call_temps`, `void_arm_calls`): the counted
   temporaries of a block's last call were released *before* the call, and the last call of a `match` arm or `if/else` branch was
   dropped when it returned nothing.
-- Still unsupported in the texel checker (53 corpus programs): inheritance and interfaces, `weak`/`own`, annotations (`@export`, `@nogc`,
-  tags), macros, closures and lambdas, `var`/`ref` parameters, `|>`, operator functions and array operators, `flags` enums, `defer`,
-  nested functions, map literals. The self-hosted sources themselves need none of them except closures in `std/build.texel`.
+- The texel checker now handles every language feature the Nim one does, except `lift` of values other than str/bool/numbers/Ast (same as
+  Nim) and the compile-time program machinery in `check_module` itself: attributes, `own`/`weak`/`box`, inheritance and interfaces, `is`
+  and downcasts, operator functions, `flags`, nested functions, closures, array spread and operators, map literals, `lift`.
+  `tests/check_same.py` / `tests/backend_same.py` compare 163 / 164 programs with 0 differences; the 4 programs they skip are the macro
+  programs, because `checkdump` and `ccdump` do not expand macros (macros are compared by `tests/macros_same.sh` instead).
 
 ## Bootstrap (tests/bootstrap.sh)
 
@@ -175,6 +177,8 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 3. stage 3: stage 2 compiles `selfhost/texelc.texel` again.
 
 The C of stages 1 and 2 must be identical, and equal to what the Nim compiler writes for the same source (50,740 lines, about 80 s with
-the C compile). shortcuts of the texel driver: no macros, interpreter, jit, repl, debugger, `--lib` or `same`; it reads `runtime/rt.h`
+the C compile). shortcuts of the texel driver: no interpreter, jit, repl, debugger, `--lib` or `same`; it reads `runtime/rt.h`
 and `std/` from the current directory (or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does not know mingw targets.
-What it cannot compile yet is exactly the list of checker gaps above (53 corpus programs): the compiler's own sources need none of them.
+Macros work in `texelc` (`selfhost/macros.texel`, a port of `compiler/macros.nim`): the compile-time program is built by the texel compiler
+and run as a compiled program, as the Nim compiler's default path does. `tests/macros_same.sh` runs all 7 macro programs through both
+compilers and requires the same output and exit status. shortcut: the macro driver goes through `mktemp -d` and `rm -rf` (Linux/macOS).

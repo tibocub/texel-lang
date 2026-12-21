@@ -2553,7 +2553,29 @@ class Checker
         return err(mismatch(n.kids[2], "the length of `str_from`", size_ty(self.target), cnt.ty as Ty))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrFrom, ty: t_str(), args: [p, cc], loc: l, owned: true))
     if callee.text == "lift" && !self.funcs.has(callee.text)
-      return err(unsupported(callee, "`lift`"))
+      # a value as syntax (for macros): an Ast stays itself, str/bool/numbers become literals
+      if n.kids.len != 2
+        return err(bad(n, "`lift` takes one value"))
+      let lv = self.expr(n.kids[1], NULL)?
+      let lnm = self.park_name(lv, n.kids[1].lo, n.kids[1].hi)
+      let lt = lv.ty as Ty
+      var lf = ""
+      if lt.kind == TyKind.Class && lt.sname == "Ast"
+        return self.expr_raw(lnm, NULL)
+      else if lt.kind == TyKind.Str
+        lf = "ast_str"
+      else if lt.kind == TyKind.Bool
+        lf = "ast_bool"
+      else if is_int(lt)
+        lf = "ast_int"
+      else if lt.kind == TyKind.Float
+        lf = "ast_float"
+      else
+        return err(bad(n.kids[1], "a #{ty_name(lt)} cannot become syntax", "str, bool, numbers and Ast can"))
+      var larg = lnm
+      if lf == "ast_int"
+        larg = new_node(NodeKind.Cast, lnm.lo, lnm.hi, "", [lnm, new_node(NodeKind.Name, lnm.lo, lnm.hi, "int64_t")])
+      return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, lf), larg]), NULL)
     if callee.text == "weak" && !self.funcs.has("weak")
       if n.kids.len != 2
         return err(bad(n, "`weak` takes one object"))

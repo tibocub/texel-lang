@@ -1,0 +1,264 @@
+# Macro expansion (port of compiler/macros.nim): before type checking, every call of a macro (and every `comp expr`) is
+# replaced by what the macro returns. A macro is ordinary texel code over the `Ast` class of `std/ast`. To expand one round of
+# invocations the compiler writes a small texel program (the "driver"): the macros as functions, and a `main` that builds each
+# invocation's arguments as `Ast` values, calls the macro and prints the resulting tree. That program is compiled and run (by
+# the `run` function the caller supplies), and the printed trees are read back and spliced in. Invocations are expanded
+# outermost first, and what a macro returns is scanned again, so macros may expand to macro calls. Hygiene: a local that the
+# quoted code introduces gets a name unique to this one expansion (`tmp` becomes `tmp__h0_3`).
+import std/str
+import std/os
+import diag
+import ast
+import printer
+import errout
+
+class Site
+  parent: Node
+  index: int
+  node: Node
+
+var kind_values: array[NodeKind] = [NodeKind.Empty, NodeKind.Name, NodeKind.Int, NodeKind.Float, NodeKind.Str, NodeKind.CStr, NodeKind.Char, NodeKind.Bool, NodeKind.Null, NodeKind.Interp, NodeKind.Fmt, NodeKind.Binary, NodeKind.Unary, NodeKind.Assign, NodeKind.Ternary, NodeKind.Cast, NodeKind.Is, NodeKind.Range, NodeKind.Propagate, NodeKind.Call, NodeKind.NamedArg, NodeKind.Index, NodeKind.Field, NodeKind.Arrow, NodeKind.Array, NodeKind.Map, NodeKind.Pair, NodeKind.Tuple, NodeKind.Lambda, NodeKind.Quote, NodeKind.Unquote, NodeKind.TyPtr, NodeKind.TyNullable, NodeKind.TyFn, NodeKind.TyGeneric, NodeKind.Block, NodeKind.Let, NodeKind.Var, NodeKind.Const, NodeKind.If, NodeKind.While, NodeKind.For, NodeKind.Match, NodeKind.Arm, NodeKind.Return, NodeKind.Break, NodeKind.Continue, NodeKind.Defer, NodeKind.Unsafe, NodeKind.Comp, NodeKind.Fn, NodeKind.Params, NodeKind.Param, NodeKind.Struct, NodeKind.Class, NodeKind.Interface, NodeKind.Enum, NodeKind.Variant, NodeKind.FieldDecl, NodeKind.Macro, NodeKind.Annotated, NodeKind.Attr, NodeKind.Import, NodeKind.ImportC]
+
+fn mstr(s: str): Node = new_node(NodeKind.Str, 0, 0, s)
+fn mnum(i: int): Node = new_node(NodeKind.Int, 0, 0, "#{i}")
+fn mname(s: str): Node = new_node(NodeKind.Name, 0, 0, s)
+fn mcall(f: str, args: array[Node]): Node
+  var kids: array[Node] = [mname(f)]
+  for a in args
+    kids.push(a)
+  return new_node(NodeKind.Call, 0, 0, "", kids)
+
+# texel code that builds `n` as an Ast value
+fn node_call(n: Node, sm: SourceMap): Node
+  var kids: array[Node] = []
+  for k in n.kids
+    kids.push(node_call(k, sm))
+  let f = sm.files[sm.file_at(n.lo)]
+  var src = ""
+  if n.hi > n.lo && n.lo >= f.base && n.hi - f.base <= f.src.length()
+    src = f.src.slice(n.lo - f.base, n.hi - f.base)
+  return mcall("node", [mstr(kind_name(n.kind)), mnum(n.lo), mnum(n.hi), mnum(n.has(FL_WIDE) ? 1 : 0), mstr(n.text), mstr(n.tparams.join(",")), mstr(src), new_node(NodeKind.Array, 0, 0, "", kids)])
+
+# The names a pattern binds: `x`, `a, b`, or the arguments of `ok(v)`.
+fn pattern_names(p: Node, into: Map[str, bool])
+  if p.kind == NodeKind.Name
+    into.set(p.text, true)
+  else if p.kind == NodeKind.Tuple
+    for k in p.kids
+      pattern_names(k, into)
+  else if p.kind == NodeKind.Call
+    for i in 1..(p.kids.len as int)           # the callee is a variant, not a binding
+      pattern_names(p.kids[i], into)
+
+# The local names the quoted code introduces itself (not through `$`).
+fn binders(q: Node, into: Map[str, bool])
+  if q.kind == NodeKind.Unquote
+    return
+  if q.kind == NodeKind.Let || q.kind == NodeKind.Var
+    pattern_names(q.kids[0], into)
+  else if q.kind == NodeKind.For
+    pattern_names(q.kids[0], into)
+  else if q.kind == NodeKind.Arm                # `ok(v)` binds v; a bare name (`none`) is a variant
+    if q.kids[0].kind == NodeKind.Call
+      pattern_names(q.kids[0], into)
+  else if q.kind == NodeKind.Param
+    into.set(q.text, true)
+  for k in q.kids
+    binders(k, into)
+
+# texel code that builds the quoted syntax; `$x` becomes `lift(x)`
+fn build_quote(q: Node, hyg: Map[str, bool]): Node
+  if q.kind == NodeKind.Unquote
+    return mcall("lift", [q.kids[0]])
+  # a block holding only `$x` is x itself, as a block (so `$body` does not nest a scope in a scope)
+  if q.kind == NodeKind.Block && q.kids.len == 1 && q.kids[0].kind == NodeKind.Unquote
+    return mcall("as_block", [mcall("lift", [q.kids[0].kids[0]])])
+  var kids: array[Node] = []
+  for k in q.kids
+    if q.kind == NodeKind.Block && k.kind == NodeKind.Unquote       # `$x` as a statement: x's statements join this block
+      kids.push(mcall("splice", [mcall("lift", [k.kids[0]])]))
+    else
+      kids.push(build_quote(k, hyg))
+  var arr = new_node(NodeKind.Array, 0, 0, "", kids)
+  if q.kind == NodeKind.Block
+    arr = mcall("flat", [arr])
+  var text = mstr(q.text)
+  if (q.kind == NodeKind.Name || q.kind == NodeKind.Param) && hyg.has(q.text)
+    text = new_node(NodeKind.Binary, 0, 0, "+", [text, mname("hyg_sfx")])
+  return mcall("node", [mstr(kind_name(q.kind)), mnum(0), mnum(0), mnum(q.has(FL_WIDE) ? 1 : 0), text, mstr(q.tparams.join(",")), mstr(""), arr])
+
+fn expand_quotes(n: Node)
+  var i = 0
+  while i < (n.kids.len as int)
+    let k = n.kids[i]
+    if k.kind == NodeKind.Quote
+      var body = k.kids[0]
+      if body.kind == NodeKind.Block && body.kids.len == 1
+        body = body.kids[0]
+      let hyg = Map[str, bool].new()
+      binders(body, hyg)
+      hyg.remove("_")
+      hyg.remove("self")
+      n.kids[i] = build_quote(body, hyg)
+    else
+      expand_quotes(k)
+    i += 1
+
+class Reader
+  s: str
+  pos: int = 0
+
+  fn word(self): str
+    let start = self.pos
+    while self.pos < self.s.length() && self.s[self.pos] != ' ' && self.s[self.pos] != '\n'
+      self.pos += 1
+    let w = self.s.slice(start, self.pos)
+    if self.pos < self.s.length() && self.s[self.pos] == ' '
+      self.pos += 1                 # a newline ends the tree; the caller skips it
+    return w
+
+  # `len:bytes `
+  fn sized(self): str
+    let start = self.pos
+    while self.s[self.pos] != ':'
+      self.pos += 1
+    let n = (self.s.slice(start, self.pos).parse_int() ?? 0) as int
+    self.pos += 1
+    let r = self.s.slice(self.pos, self.pos + n)
+    self.pos += n + 1
+    return r
+
+fn int_of(s: str): int = (s.parse_int() ?? 0) as int
+
+fn read_node(r: Reader, at: Node): Result[Node, TexelError]
+  let kname = r.word()
+  var kind = NodeKind.Empty
+  var found = false
+  var i = 0
+  while i < (kind_names.len as int)
+    if kind_names[i] == kname
+      kind = kind_values[i]
+      found = true
+    i += 1
+  if !found
+    return err(bad_node(at, "a macro produced a node of an unknown kind `#{kname}`"))
+  let lo = int_of(r.word())
+  let hi = int_of(r.word())
+  let flags = int_of(r.word())
+  let text = r.sized()
+  let extra = r.sized()
+  let count = int_of(r.word())
+  let res = new_node(kind, lo, hi, text)
+  if hi == 0                       # made by the macro: point at the invocation
+    res.lo = at.lo
+    res.hi = at.hi
+  if (flags & 1) != 0
+    res.set(FL_WIDE)
+  if extra.length() > 0
+    res.tparams = extra.split(",")
+  var k = 0
+  while k < count
+    res.kids.push(read_node(r, at)?)
+    k += 1
+  return ok(res)
+
+fn bad_node(n: Node, msg: str): TexelError = new_err(msg, n.lo, n.hi)
+
+fn find_sites(n: Node, macros: Map[str, Node], sites: array[Site])
+  var i = 0
+  while i < (n.kids.len as int)
+    let k = n.kids[i]
+    if k.kind == NodeKind.Comp || (k.kind == NodeKind.Call && k.kids[0].kind == NodeKind.Name && macros.has(k.kids[0].text))
+      sites.push(Site.new(parent: n, index: i, node: k))
+    else
+      find_sites(k, macros, sites)
+    i += 1
+
+fn has_comp(n: Node): bool
+  if n.kind == NodeKind.Comp
+    return true
+  for k in n.kids
+    if has_comp(k)
+      return true
+  return false
+
+# `run(driver_source, what)` compiles and runs the driver and returns what it printed.
+fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node, TexelError]
+  let macros = Map[str, Node].new()
+  var rest: array[Node] = []
+  for d in tree.kids
+    if d.kind == NodeKind.Macro
+      if macros.has(d.text)
+        return err(bad_node(d, "the macro `#{d.text}` is defined twice"))
+      macros.set(d.text, d)
+    else
+      rest.push(d)
+  let root = new_node(tree.kind, tree.lo, tree.hi, "", rest)
+  if macros.count == 0 && !has_comp(root)
+    return ok(root)
+  var round = 0
+  while round < 32
+    let sites: array[Site] = []
+    find_sites(root, macros, sites)
+    if sites.len == 0
+      return ok(root)
+    # the driver program
+    var fns: array[Node] = []
+    var used: array[str] = []
+    var stmts: array[Node] = []
+    var i = 0
+    for s in sites
+      var cl = s.node
+      if s.node.kind == NodeKind.Comp
+        let fname = "comp_#{i}"
+        fns.push(new_node(NodeKind.Fn, 0, 0, fname, [new_node(NodeKind.Params, 0, 0), mname("Ast"), new_node(NodeKind.Block, 0, 0, "", [mcall("lift", [s.node.kids[0]])])]))
+        cl = new_node(NodeKind.Call, 0, 0, "", [mname(fname)])
+      else
+        let m = macros.at(s.node.kids[0].text)
+        var args: array[Node] = []
+        for ai in 1..(s.node.kids.len as int)
+          args.push(s.node.kids[ai])
+        if args.len != m.kids[0].kids.len
+          return err(bad_node(s.node, "the macro `#{m.text}` takes #{m.kids[0].kids.len} argument(s), found #{args.len}"))
+        if !used.has(m.text)
+          used.push(m.text)
+          let params = new_node(NodeKind.Params, 0, 0)
+          params.kids.push(new_node(NodeKind.Param, 0, 0, "hyg_sfx", [mname("str"), new_node(NodeKind.Empty, 0, 0)]))
+          for p in m.kids[0].kids
+            params.kids.push(new_node(NodeKind.Param, 0, 0, p.text, [mname("Ast"), new_node(NodeKind.Empty, 0, 0)]))
+          let body = new_node(NodeKind.Block, 0, 0, "", m.kids[1].kids)
+          expand_quotes(body)
+          fns.push(new_node(NodeKind.Fn, 0, 0, "macro_#{m.text}", [params, mname("Ast"), body]))
+        var cargs: array[Node] = [mname("macro_#{m.text}"), mstr("__h#{round}_#{i}")]
+        for a in args
+          cargs.push(node_call(a, sm))
+        cl = new_node(NodeKind.Call, 0, 0, "", cargs)
+      stmts.push(new_node(NodeKind.Call, 0, 0, "", [mname("print"), new_node(NodeKind.Binary, 0, 0, "+", [mstr("@@R#{i} "), new_node(NodeKind.Call, 0, 0, "", [mname("ast_write"), cl])])]))
+      i += 1
+    fns.push(new_node(NodeKind.Fn, 0, 0, "main", [new_node(NodeKind.Params, 0, 0), new_node(NodeKind.Empty, 0, 0), new_node(NodeKind.Block, 0, 0, "", stmts)]))
+    let driver = "import std/ast\n" + print_node(new_node(NodeKind.Block, 0, 0, "", fns))
+    let output = run(driver, used.len > 0 ? "macro #{used.join(", ")}" : "comp")
+    # read the results back; everything else the macros printed goes to the compiler's output
+    let r = Reader.new(s: output)
+    var done = 0
+    var shown = ""
+    while r.pos < output.length()
+      let marker = output.find("@@R", r.pos)
+      if marker < 0
+        shown += output.tail(r.pos)
+        break
+      shown += output.slice(r.pos, marker)
+      r.pos = marker + 3
+      let idx = int_of(r.word())
+      let site = sites[idx]
+      let res = read_node(r, site.node)?
+      if r.pos < output.length() && output[r.pos] == '\n'
+        r.pos += 1
+      site.parent.kids[site.index] = res
+      done += 1
+    if shown.length() > 0
+      eprint_raw(shown)
+    if done != (sites.len as int)
+      return err(bad_node(sites[0].node, "a macro did not produce a result"))
+    round += 1
+  return err(bad_node(root, "macro expansion does not stop (more than 32 rounds)"))

@@ -12,6 +12,8 @@ import modules
 import ir
 import check
 import backend_c
+import macros
+import errout
 
 class Opts
   cc: str = "cc"
@@ -27,9 +29,22 @@ class Opts
   defines: array[str] = []
   rest: array[str] = []
 
+fn eprint(s: str)
+  eprint_raw(s + "\n")
+
 fn die(msg: str)
-  print("texelc: #{msg}")
+  eprint("texelc: #{msg}")
   exit(2)
+
+var g_opts: Opts = Opts.new()                  # the options of this run, for the macro runner
+var driver_what: str = ""                      # while a compile-time (macro) program is being checked: what it is for
+var driver_path: str = ""
+
+fn fail_at(sm: SourceMap, e: TexelError)
+  eprint(sm.render_error(e))
+  if driver_what.length() > 0
+    eprint("texelc: this is in the compile-time program for #{driver_what}; its source is #{driver_path}")
+  exit(1)
 
 fn quote_shell(s: str): str = "'" + s.replace("'", "'\\''") + "'"
 
@@ -97,9 +112,14 @@ fn front_end(path: str, o: Opts): IProgram
   let sm = SourceMap.new()
   match load_program(sm, path)
     | err(e) =>
-      print(sm.render_error(e))
-      exit(1)
-    | ok(tree) =>
+      fail_at(sm, e)
+    | ok(loaded) =>
+      var tree = loaded
+      match expand_macros(sm, loaded, run_driver)
+        | err(e) =>
+          fail_at(sm, e)
+        | ok(expanded) =>
+          tree = expanded
       var dir = dir_name(path)
       if dir.length() == 0
         dir = "."
@@ -111,12 +131,43 @@ fn front_end(path: str, o: Opts): IProgram
         all_dirs.push(d)
       match check_module(sm, base_name(path), tree, all_dirs, clang_flags(o))
         | err(e) =>
-          print(sm.render_error(e))
-          exit(1)
+          fail_at(sm, e)
         | ok(prog) =>
           return prog
   die("unreachable")
   return IProgram.new()
+
+# Compile and run a macro driver program; its output is what the macros printed.
+fn run_driver(driver: str, what: str): str
+  var dir = ""
+  match capture("mktemp -d")
+    | err(e) =>
+      die("cannot make a temp directory: #{e}")
+    | ok(d) =>
+      dir = d.trim()
+  let path = dir + "/macro_driver.texel"
+  write_file(path, driver)
+  let o2 = Opts.new(cc: g_opts.cc, opt: "0", inc_dirs: g_opts.inc_dirs, lib_dirs: g_opts.lib_dirs, libs: g_opts.libs, defines: g_opts.defines)
+  driver_what = what
+  driver_path = path
+  let prog = front_end(path, o2)
+  driver_what = ""
+  let exe = dir + "/driver"
+  if !compile_c(emit_c(prog, false), "macro_driver", o2, exe)
+    die("the C compiler rejected the compile-time program for #{what}")
+  let out_file = dir + "/out.txt"
+  let err_file = dir + "/err.txt"
+  let code = run(quote_shell(exe) + " > " + quote_shell(out_file) + " 2> " + quote_shell(err_file))
+  let err_text = read_file(err_file) ?? ""
+  if code != 0
+    eprint("texelc: #{what} failed while expanding:")
+    eprint_raw(err_text)
+    exit(1)
+  if err_text.length() > 0
+    eprint_raw(err_text)
+  let out = read_file(out_file) ?? ""
+  run("rm -rf " + quote_shell(dir))
+  return out
 
 fn runtime_header(): str
   let home = getenv("TEXEL_RUNTIME") ?? "runtime"
@@ -168,6 +219,7 @@ fn main()
     die("usage: texelc ir|emit-c|build|run FILE [options]")
   let cmd = arg(1)
   let o = parse_opts(2)
+  g_opts = o
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]

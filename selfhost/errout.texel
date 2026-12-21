@@ -1,0 +1,7 @@
+# Text on the error stream (appending, so it works when stderr is a file or shares a pipe with stdout).
+import c "stdio.h" as io
+
+fn eprint_raw(s: str)
+  unsafe
+    io.fputs(c_str(s), io.stderr)
+    io.fflush(io.stderr)
