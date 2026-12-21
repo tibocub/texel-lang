@@ -14,7 +14,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils, sets]
-import ast, diag, parser, printer, ir, check, backend_c, modules, macros, vm, repl, ffi, tccjit
+import ast, diag, lexer, parser, printer, ir, check, backend_c, modules, macros, vm, repl, ffi, tccjit
 
 const rtHeader = staticRead("../runtime/rt.h")
 const gdbPrinters = staticRead("../runtime/texel-gdb.py")
@@ -199,6 +199,7 @@ when isMainModule:
     scriptArgs = @[getAppFilename()] & o.rest
     cmd = "run"
   elif args.len < 2: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
+  elif cmd == "run" and o.rest.len > 1: scriptArgs = o.rest[1 .. ^1]      # texel run FILE arg1 arg2 ...: arguments of the program
   elif o.rest.len != 1: die("expected exactly one source file")
   let path = if isScript: "build.texel" else: o.rest[0]
   let stem = splitFile(path).name
@@ -250,6 +251,25 @@ when isMainModule:
     stdout.write emitC(frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o)).prog, false, false, true)
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
+  of "tokens":
+    # the token stream of FILE, one token per line: the reference the texel-written lexer (selfhost/) must reproduce
+    proc q(s: string): string =
+      result = "\""
+      for ch in s:
+        if ch == '\\' or ch == '"': result.add '\\'; result.add ch
+        elif ch == '\n': result.add "\\n"
+        elif ch.ord < 32 or ch.ord >= 127: result.add "\\x" & toHex(ch.ord, 2).toLowerAscii
+        else: result.add ch
+      result.add '"'
+    let src = readFile(path)
+    try:
+      for t in lex(src):
+        var line = $ord(t.kind) & " " & q(t.text) & " " & $t.lo & " " & $t.hi & " " & $t.col & " " & $t.indent & " " &
+                   $int(t.firstOnLine) & $int(t.spaceBefore) & $int(t.spaceAfter) & $int(t.wide)
+        for p in t.parts: line.add " " & (if p.isExpr: "E" else: "T") & q(p.text) & "@" & $p.lo
+        echo line
+    except TexelError as e:
+      echo "ERROR " & q(e.msg) & " " & $e.lo & " " & $e.hi & " " & q(e.hint)
   of "print": stdout.write printNode(parseOnly(path))
   of "expand":      # your file after macros have run (what the compiler type checks)
     let (tree, _, sm) = frontEnd(path, false)

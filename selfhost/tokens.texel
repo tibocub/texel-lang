@@ -1,0 +1,41 @@
+# Prints the token stream of a file, in the format of `texel tokens` (compiler/texel.nim), so the two lexers can be compared.
+import std/str
+import std/os
+import lexer
+import diag
+
+fn q(s: str): str
+  let b = StringBuilder.new()
+  b.add("\"")
+  for i in 0..s.length()
+    let c = s[i]
+    if c == '\\' || c == '"'
+      b.add_byte('\\')
+      b.add_byte(c)
+    else if c == '\n'
+      b.add("\\n")
+    else if c < 32 || c >= 127
+      b.add("\\x")
+      let hex = "0123456789abcdef"
+      b.add_byte(hex[(c >> 4) as int])
+      b.add_byte(hex[(c & 15) as int])
+    else
+      b.add_byte(c)
+  b.add("\"")
+  b.to_str()
+
+fn flag(b: bool): str = b ? "1" : "0"
+
+fn main()
+  if arg_count() < 2
+    print("usage: tokens FILE")
+    exit(2)
+  let src = read_file(arg(1)) ?? ""
+  match lex(src)
+    | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
+    | ok(toks) =>
+      for t in toks
+        var line = "#{t.kind as int} #{q(t.text)} #{t.lo} #{t.hi} #{t.col} #{t.indent} #{flag(t.first_on_line)}#{flag(t.space_before)}#{flag(t.space_after)}#{flag(t.wide)}"
+        for p in t.parts
+          line = line + " #{p.is_expr ? "E" : "T"}#{q(p.text)}@#{p.lo}"
+        print(line)

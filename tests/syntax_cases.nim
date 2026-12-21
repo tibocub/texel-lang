@@ -10,6 +10,7 @@ const cases: seq[(string, string)] = @[
   ("let (a, b) = f()\nx = t.0 + t.1\n", ""),
   ("var counter = 0\nvar names: array[str] = []\n", ""),
   ("fn outer()\n  fn inner(x: int): int = x\n  inner(1)\n", ""),
+  ("fn f()\n  for o in [\"a\", \"b\",\n            \"c\"]\n    g(o)\n", ""),
   ("fn f(): (int)\n  1\n", "at least two members"),
   ("let (a) = f()\n", "at least two names"),
   # enums and type parameters

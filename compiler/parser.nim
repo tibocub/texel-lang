@@ -508,7 +508,8 @@ proc parseExpr(p: var Parser, minPrec = 0): Node =
 
 proc parseBlockOf(p: var Parser, item: proc(p: var Parser): Node {.nimcall.}): seq[Node] =
   ## Items of an indented block that must start on a new, deeper line.
-  let hdr = p.toks[p.pos - 1].indent
+  var hdr = p.toks[p.pos - 1].indent
+  if p.nest == 0: hdr = min(hdr, p.indent)     # a header that continues on deeper lines (an array over several lines) is still one statement
   let t = p.tk
   if not (t.firstOnLine and t.col > hdr):
     fail(t, "expected an indented block", "indent the next line by two spaces")

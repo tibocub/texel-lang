@@ -1126,6 +1126,7 @@ proc castExpr(c: Ctx, n: Node): IExpr =
     let held = holdForCast(c, e)
     return IExpr(kind: ieDowncast, ty: target, tyArg: plainClass(target), args: @[held], loc: l)
   let ok = (e.ty.isNumeric and target.isNumeric) or (e.ty.kind == tyBool and target.isInt) or
+           (isPlainEnum(e.ty) and target.isInt) or     # an enum's number, as in C; the other way is not allowed
            (e.ty == target) or (e.ty.isPtr and target.isPtr)
   if e.ty.isPtr and target.isPtr: needUnsafe(c, n, "converting a pointer type")
   if not ok: bad(n, "cannot convert " & e.ty.name & " to " & target.name)

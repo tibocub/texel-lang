@@ -4,6 +4,7 @@
 # expect: other
 # expect: yes no
 # expect: leaf 7 pair 3
+# expect: 0 2 true
 enum Color
   Red
   Green
@@ -55,3 +56,4 @@ fn main()
     | _ => "no"
   print("#{yes} #{no}")
   print("#{describe(Tree.Leaf(7))} #{describe(Tree.Pair("x" + "y", 3))}")
+  print("#{Color.Red as int} #{Color.Blue as int} #{(Color.Green as int) == 1}")

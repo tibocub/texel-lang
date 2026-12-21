@@ -1,0 +1,4 @@
+let c = "\u{1F600}" + "\u{e9}" + "\x41" + c"raw\n" + U'\u{e9}'
+let f = 1.5e+3 + 0x1F + 0b101 + 10u + 3f + 1e5
+let o = a ..= b ... c +%= 1 |> f ?: g ?? h
+#[ nested #[ inner ]# still ]# let y = 1

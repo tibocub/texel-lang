@@ -1,0 +1,375 @@
+# Lexer. A port of compiler/lexer.nim. It makes no INDENT/DEDENT tokens: every token just records whether it
+# starts a line and the column of that line's first token. The parser applies the offside rule itself, which is
+# what lets a multi-line closure sit inside parentheses.
+import std/str
+import diag
+
+enum TokKind
+  Eof
+  Ident
+  Kw
+  Int
+  Float
+  Str
+  CStr
+  Char
+  Op
+
+struct StrPart
+  is_expr: bool
+  text: str          # decoded literal text, or the raw source of an #{...} hole
+  lo: int            # absolute byte offset of that text
+
+struct Token
+  kind: TokKind = TokKind.Eof
+  text: str = ""
+  lo: int = 0
+  hi: int = 0
+  col: int = 0            # 1-based column of this token
+  indent: int = 0         # column of the first token on this token's line
+  first_on_line: bool = false
+  space_before: bool = false    # whitespace (or line start) right before the token
+  space_after: bool = false
+  parts: array[StrPart] = []
+  wide: bool = false      # U'x'
+
+fn is_keyword(w: str): bool
+  match w
+    | "let" => true
+    | "var" => true
+    | "const" => true
+    | "fn" => true
+    | "if" => true
+    | "else" => true
+    | "while" => true
+    | "for" => true
+    | "in" => true
+    | "match" => true
+    | "return" => true
+    | "break" => true
+    | "continue" => true
+    | "defer" => true
+    | "do" => true
+    | "unsafe" => true
+    | "comp" => true
+    | "quote" => true
+    | "macro" => true
+    | "struct" => true
+    | "class" => true
+    | "interface" => true
+    | "enum" => true
+    | "import" => true
+    | "as" => true
+    | "is" => true
+    | "true" => true
+    | "false" => true
+    | "NULL" => true
+    | _ => false
+
+fn is_ident_start(c: uint8_t): bool = is_alpha(c) || c == '_'
+fn is_ident_char(c: uint8_t): bool = is_alnum(c) || c == '_'
+
+# the UTF-8 bytes of a code point
+fn utf8(code: int): str
+  let b = StringBuilder.new()
+  if code < 0x80
+    b.add_byte(code as uint8_t)
+  else if code < 0x800
+    b.add_byte((0xC0 | (code >> 6)) as uint8_t)
+    b.add_byte((0x80 | (code & 0x3F)) as uint8_t)
+  else if code < 0x10000
+    b.add_byte((0xE0 | (code >> 12)) as uint8_t)
+    b.add_byte((0x80 | ((code >> 6) & 0x3F)) as uint8_t)
+    b.add_byte((0x80 | (code & 0x3F)) as uint8_t)
+  else
+    b.add_byte((0xF0 | (code >> 18)) as uint8_t)
+    b.add_byte((0x80 | ((code >> 12) & 0x3F)) as uint8_t)
+    b.add_byte((0x80 | ((code >> 6) & 0x3F)) as uint8_t)
+    b.add_byte((0x80 | (code & 0x3F)) as uint8_t)
+  b.to_str()
+
+# `i` is on an opening quote; the position after the matching closing quote,
+# stepping over escapes and nested #{...} holes.
+fn skip_string(s: str, from: int): int
+  var i = from + 1
+  while i < s.length() && s[i] != '"'
+    if s[i] == '\\'
+      i += 2
+    else if s[i] == '#' && i + 1 < s.length() && s[i + 1] == '{'
+      i += 2
+      var depth = 1
+      while i < s.length() && depth > 0
+        if s[i] == '{'
+          depth += 1
+        else if s[i] == '}'
+          depth -= 1
+        else if s[i] == '"'
+          i = skip_string(s, i)
+          i -= 1
+        i += 1
+    else
+      i += 1
+  i + 1
+
+fn operator_at(text: str, i: int): str
+  for o in ["...", "..=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]
+    if text.has_at(o, i)
+      return o
+  for o in ["|>", "=>", "->", "??", "?:", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+%", "-%", "*%", "+|", "-|", "*|",
+            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".."]
+    if text.has_at(o, i)
+      return o
+  let c = text[i]
+  if "+-*/%&|^~!<>=?:.,()[]{}@$;".contains(char_str(c))
+    return char_str(c)
+  ""
+
+class Lexer
+  text: str
+  base: int
+  sub: bool
+  i: int = 0
+  line_start: int = 0
+  line_indent: int = 1
+  first: bool
+  space_before: bool = true
+  toks: array[Token] = []
+
+  fn fail(self, msg: str, lo: int, hi: int, hint: str = ""): TexelError
+    new_err(msg, self.base + lo, self.base + hi, hint)
+
+  fn add(self, kind: TokKind, s: str, lo: int, hi: int, parts: array[StrPart], wide: bool)
+    let col = lo - self.line_start + 1
+    if self.first
+      self.line_indent = col
+    self.toks.push(Token(kind: kind, text: s, lo: self.base + lo, hi: self.base + hi, col: col,
+                         indent: self.line_indent, first_on_line: self.first, space_before: self.space_before,
+                         parts: parts, wide: wide))
+    self.first = false
+    self.space_before = false
+
+  # `i` is on the char after a backslash
+  fn read_escape(self, quote_lo: int): Result[str, TexelError]
+    let text = self.text
+    if self.i >= text.length()
+      return err(self.fail("unterminated escape", quote_lo, self.i))
+    let c = text[self.i]
+    self.i += 1
+    if c == 'n'
+      return ok("\n")
+    if c == 't'
+      return ok("\t")
+    if c == 'r'
+      return ok("\r")
+    if c == '0'
+      return ok("\0")
+    if c == '\\'
+      return ok("\\")
+    if c == '"'
+      return ok("\"")
+    if c == '\''
+      return ok("'")
+    if c == '#'
+      return ok("#")
+    if c == 'x'
+      if self.i + 1 >= text.length() || !is_hex(text[self.i]) || !is_hex(text[self.i + 1])
+        return err(self.fail("`\\x` needs two hex digits", self.i - 2, self.i))
+      let v = hex_value(text[self.i]) * 16 + hex_value(text[self.i + 1])
+      self.i += 2
+      return ok(char_str(v as uint8_t))
+    if c == 'u'
+      if self.i >= text.length() || text[self.i] != '{'
+        return err(self.fail("expected `\\u{...}`", self.i - 2, self.i))
+      let close = text.find("}", self.i)
+      if close < 0
+        return err(self.fail("unterminated `\\u{`", self.i - 2, self.i))
+      var code = 0
+      for k in (self.i + 1)..close
+        code = code * 16 + hex_value(text[k])
+      self.i = close + 1
+      return ok(utf8(code))
+    err(self.fail("unknown escape `\\#{char_str(c)}`", self.i - 2, self.i))
+
+  fn newline(self)
+    self.i += 1
+    self.line_start = self.i
+    if !self.sub
+      self.first = true
+    self.space_before = true
+
+  fn run(self): Result[array[Token], TexelError]
+    let text = self.text
+    while self.i < text.length()
+      let c = text[self.i]
+      if c == '\n'
+        self.newline()
+        continue
+      if c == ' ' || c == '\r'
+        self.i += 1
+        self.space_before = true
+        continue
+      if c == '\t'
+        return err(self.fail("tabs are not allowed; indent with spaces", self.i, self.i + 1))
+      if c == '#' && self.i + 1 < text.length() && text[self.i + 1] == '['
+        # a block comment `#[ ... ]#`; they nest, so a block of code can be commented out whatever it holds
+        let cstart = self.i
+        var depth = 0
+        while self.i < text.length()
+          if text[self.i] == '#' && self.i + 1 < text.length() && text[self.i + 1] == '['
+            depth += 1
+            self.i += 2
+          else if text[self.i] == ']' && self.i + 1 < text.length() && text[self.i + 1] == '#'
+            depth -= 1
+            self.i += 2
+            if depth == 0
+              break
+          else
+            if text[self.i] == '\n'
+              self.line_start = self.i + 1
+              if !self.sub
+                self.first = true
+            self.i += 1
+        if depth != 0
+          return err(self.fail("unterminated `#[` comment", cstart, cstart + 2))
+        self.space_before = true
+        continue
+      if c == '#'
+        while self.i < text.length() && text[self.i] != '\n'
+          self.i += 1
+        continue
+      let start = self.i
+      let no_parts: array[StrPart] = []
+      if c == 'c' && self.i + 1 < text.length() && text[self.i + 1] == '"'
+        self.i += 2
+        let s = StringBuilder.new()
+        while self.i < text.length() && text[self.i] != '"'
+          if text[self.i] == '\n'
+            return err(self.fail("unterminated string", start, self.i))
+          if text[self.i] == '\\'
+            self.i += 1
+            s.add(self.read_escape(start)?)
+          else
+            s.add_byte(text[self.i])
+            self.i += 1
+        if self.i >= text.length()
+          return err(self.fail("unterminated string", start, self.i))
+        self.i += 1
+        self.add(TokKind.CStr, s.to_str(), start, self.i, no_parts, false)
+      else if c == '"'
+        var parts: array[StrPart] = []
+        var s = StringBuilder.new()
+        self.i += 1
+        while true
+          if self.i >= text.length() || text[self.i] == '\n'
+            return err(self.fail("unterminated string", start, self.i < text.length() ? self.i : text.length()))
+          if text[self.i] == '"'
+            break
+          if text[self.i] == '\\'
+            self.i += 1
+            s.add(self.read_escape(start)?)
+          else if text[self.i] == '#' && self.i + 1 < text.length() && text[self.i + 1] == '{'
+            if s.length() > 0
+              parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i - s.length()))
+            s = StringBuilder.new()
+            let expr_start = self.i + 2
+            self.i = expr_start
+            var depth = 1
+            while self.i < text.length() && depth > 0
+              let d = text[self.i]
+              if d == '{'
+                depth += 1
+              else if d == '}'
+                depth -= 1
+              else if d == '"'
+                self.i = skip_string(text, self.i)
+                continue
+              else if d == '\n'
+                return err(self.fail("interpolation `\#{` is not closed", start, self.i))
+              self.i += 1
+            if depth > 0
+              return err(self.fail("interpolation `\#{` is not closed", start, self.i))
+            parts.push(StrPart(is_expr: true, text: text.slice(expr_start, self.i - 1), lo: self.base + expr_start))
+          else
+            s.add_byte(text[self.i])
+            self.i += 1
+        self.i += 1
+        if parts.len > 0 && s.length() > 0
+          parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i))
+        self.add(TokKind.Str, parts.len == 0 ? s.to_str() : "", start, self.i, parts, false)
+      else if c == '\'' || (c == 'U' && self.i + 1 < text.length() && text[self.i + 1] == '\'')
+        let wide = c == 'U'
+        if wide
+          self.i += 1
+        self.i += 1
+        let s = StringBuilder.new()
+        if self.i < text.length() && text[self.i] == '\\'
+          self.i += 1
+          s.add(self.read_escape(start)?)
+        else
+          while self.i < text.length() && text[self.i] != '\'' && text[self.i] != '\n'
+            s.add_byte(text[self.i])
+            self.i += 1
+        if self.i >= text.length() || text[self.i] != '\''
+          return err(self.fail("unterminated character literal", start, self.i))
+        self.i += 1
+        if s.length() == 0
+          return err(self.fail("empty character literal", start, self.i))
+        self.add(TokKind.Char, s.to_str(), start, self.i, no_parts, wide)
+      else if is_ident_start(c)
+        while self.i < text.length() && is_ident_char(text[self.i])
+          self.i += 1
+        let word = text.slice(start, self.i)
+        self.add(is_keyword(word) ? TokKind.Kw : TokKind.Ident, word, start, self.i, no_parts, false)
+      else if is_digit(c)
+        var is_float = false
+        if c == '0' && self.i + 1 < text.length() && (text[self.i + 1] == 'x' || text[self.i + 1] == 'X')
+          self.i += 2
+          while self.i < text.length() && is_hex(text[self.i])
+            self.i += 1
+        else if c == '0' && self.i + 1 < text.length() && (text[self.i + 1] == 'b' || text[self.i + 1] == 'B')
+          self.i += 2
+          while self.i < text.length() && (text[self.i] == '0' || text[self.i] == '1')
+            self.i += 1
+        else
+          while self.i < text.length() && is_digit(text[self.i])
+            self.i += 1
+          if self.i + 1 < text.length() && text[self.i] == '.' && is_digit(text[self.i + 1])
+            is_float = true
+            self.i += 1
+            while self.i < text.length() && is_digit(text[self.i])
+              self.i += 1
+          if self.i < text.length() && (text[self.i] == 'e' || text[self.i] == 'E') && self.i + 1 < text.length() && (is_digit(text[self.i + 1]) || ((text[self.i + 1] == '+' || text[self.i + 1] == '-') && self.i + 2 < text.length() && is_digit(text[self.i + 2])))
+            is_float = true
+            self.i += 2
+            while self.i < text.length() && is_digit(text[self.i])
+              self.i += 1
+          if !is_float && text[start] == '0' && self.i - start > 1
+            for k in (start + 1)..self.i
+              if text[k] > '7'
+                return err(self.fail("invalid octal literal (a leading 0 means octal, as in C)", start, self.i,
+                                     "write the number without the leading 0"))
+        let digits_end = self.i
+        while self.i < text.length() && is_ident_char(text[self.i])    # suffix: u, ll, ull, f ...
+          self.i += 1
+        let suffix = text.slice(digits_end, self.i)
+        if suffix == "f" || suffix == "F"
+          is_float = true
+        self.add(is_float ? TokKind.Float : TokKind.Int, text.slice(start, self.i), start, self.i, no_parts, false)
+      else
+        let m = operator_at(text, self.i)
+        if m.length() == 0
+          return err(self.fail("unexpected character `#{char_str(c)}`", self.i, self.i + 1))
+        self.i += m.length()
+        self.add(TokKind.Op, m, start, self.i, no_parts, false)
+      # whether whitespace follows the token just added
+      if self.toks.len > 0
+        let last = self.toks[self.toks.len as int - 1]
+        let ch = self.i >= text.length() ? ' ' : text[self.i]
+        self.toks[self.toks.len as int - 1].space_after = self.i >= text.length() || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
+    self.toks.push(Token(kind: TokKind.Eof, lo: self.base + text.length(), hi: self.base + text.length(), col: 1,
+                         indent: 1, first_on_line: true, space_before: true, space_after: true))
+    ok(self.toks)
+
+fn lex(text: str, base: int = 0, sub: bool = false): Result[array[Token], TexelError]
+  let lx = Lexer.new(text: text, base: base, sub: sub, first: !sub)
+  lx.run()

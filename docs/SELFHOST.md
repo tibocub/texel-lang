@@ -45,7 +45,7 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 
 1. L1 to L5, one at a time, each with tests on every backend.
 2. **Done:** `std/str` (find, split, replace, trim, case, parse_int, `StringBuilder`), `std/os` (files, `run`, `capture`, `getenv`, paths), and in the prelude `sort`, `sort_by`, `index_of`, `has`, `reverse`, `sub`, `insert_at`, `remove_at`, `Set`. Shortcuts: `capture` goes through a temp file (no `popen` in C11); no directory listing yet; parse of floats missing.
-3. Port `lexer.nim` and `diag.nim`; the token stream must equal the Nim lexer's on the whole corpus.
+3. **Done:** `selfhost/diag.texel` and `selfhost/lexer.texel` (errors are `Result` values). `tests/lexer_same.sh` compiles `selfhost/tokens.texel` and compares its token dump with `texel tokens FILE` (the Nim lexer) on every `.texel` file of the repository plus 11 error samples (`tests/lexer_errors/`): 296 files, 0 differ; also checked under the interpreter. Found on the way: a header spanning several lines could not be followed by a block (parser fixed); a plain enum can be cast to its number with `as`; `texel run FILE args...` passes arguments to the program; defaults of a generic class can name its type parameters.
 4. Port `parser.nim`, `printer.nim`, `ast.nim` (round-trip test already exists).
 5. `ir.nim`, `layout.nim`, `check.nim`, `backend_c.nim`, `modules.nim`, `macros.nim`, `cimport.nim`.
 6. Bootstrap loop and the generated-C release.

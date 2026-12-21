@@ -13,6 +13,7 @@ tests/export.sh
 tests/repl.sh
 tests/debug.sh
 tests/layout.sh
+tests/lexer_same.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py
 tests/build_script.sh
