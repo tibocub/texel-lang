@@ -46,3 +46,7 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
 - Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS, BSD, Android and iOS are untested.
 - Expressions nest at most 200 levels and chain at most 500 operators in a row (parser limits).
 - No concurrency yet; the design is in `DESIGN.md`.
+
+## Licence
+
+MIT (`LICENSE`). TinyCC is LGPL: texel loads `libtcc` at run time when you ask for `--jit` and never links, embeds or ships it.
