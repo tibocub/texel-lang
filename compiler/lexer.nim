@@ -132,6 +132,28 @@ proc lex*(text: string, base = 0, sub = false): seq[Token] =
       spaceBefore = true
       continue
     if c == '\t': err("tabs are not allowed; indent with spaces", i, i + 1)
+    if c == '#' and i + 1 < text.len and text[i + 1] == '[':
+      # a block comment `#[ ... ]#`; they nest, so a block of code can be commented out whatever it holds
+      let cstart = i
+      var depth = 0
+      while i < text.len:
+        if text[i] == '#' and i + 1 < text.len and text[i + 1] == '[':
+          inc depth
+          i += 2
+        elif text[i] == ']' and i + 1 < text.len and text[i + 1] == '#':
+          dec depth
+          i += 2
+          if depth == 0: break
+        else:
+          if text[i] == '\n':
+            lineStart = i + 1
+            if not sub:
+              atLineStart = true
+              first = true
+          inc i
+      if depth != 0: err("unterminated `#[` comment", cstart, cstart + 2)
+      spaceBefore = true
+      continue
     if c == '#':
       while i < text.len and text[i] != '\n': inc i
       continue

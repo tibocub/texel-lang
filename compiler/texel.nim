@@ -14,7 +14,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils, sets]
-import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi
+import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi, tccjit
 
 const rtHeader = staticRead("../runtime/rt.h")
 const gdbPrinters = staticRead("../runtime/texel-gdb.py")
@@ -43,6 +43,7 @@ type Opts = object
   cc: string
   sanitize, keepC, noLine, werror, lib, debugInfo: bool
   interp, interpMacros: bool   ## run with the interpreter; run macros with it too
+  jit: bool                    ## run the generated C in memory with TinyCC (optional libtcc) instead of a C compiler
   incDirs, libs, libDirs: seq[string]
   opt: string
   defines, tags: seq[string]
@@ -65,6 +66,7 @@ proc parseOpts(args: seq[string]): Opts =
     of "--sanitize": result.sanitize = true
     of "--lib": result.lib = true
     of "--interp": result.interp = true
+    of "--jit": result.jit = true
     of "--interp-macros": result.interpMacros = true
     of "--werror": result.werror = true
     of "--keep-c": result.keepC = true
@@ -185,6 +187,7 @@ when isMainModule:
     replMain()
     quit 0
   if args.len < 1: die("usage: texel dump|print|ir|emit-c|build|run FILE [options]   or   texel build [STEP]")
+  if args[0] == "jit-available": quit(if jitAvailable(): 0 else: 1)     # for scripts and tests: is libtcc there?
   var cmd = args[0]
   var o = parseOpts(args[1 ..< args.len])
   # `texel build` or `texel build STEP` (no source file): run this directory's build.texel
@@ -199,39 +202,42 @@ when isMainModule:
   elif o.rest.len != 1: die("expected exactly one source file")
   let path = if isScript: "build.texel" else: o.rest[0]
   let stem = splitFile(path).name
-  useInterpMacros = o.interpMacros or o.interp
+  useInterpMacros = o.interpMacros or o.interp or o.jit
   activeTags = (hostTags(o.cc, o.interp) & o.tags).toHashSet
   case cmd
   of "same":
-    # the two backends must agree: the same program through the C compiler and through the interpreter
+    # the backends must agree: the same program through the C compiler, through the interpreter, and (if libtcc is
+    # there) jitted by TinyCC. Everything the program prints and its exit status must match; of stderr, the last line.
     let me = getAppFilename()
-    let (so1, e1, c1) = (block:
-      let errF = getTempDir() / ("texel-same-1-" & $getCurrentProcessId())
-      let (o, c) = execCmdEx(quoteShell(me) & " run -O 0 " & quoteShell(path) & " 2> " & quoteShell(errF))
-      (o, readFile(errF), c))
-    let (so2, e2, c2) = (block:
-      let errF = getTempDir() / ("texel-same-2-" & $getCurrentProcessId())
-      let (o, c) = execCmdEx(quoteShell(me) & " run --interp " & quoteShell(path) & " 2> " & quoteShell(errF))
-      (o, readFile(errF), c))
-    removeFile(getTempDir() / ("texel-same-1-" & $getCurrentProcessId()))
-    removeFile(getTempDir() / ("texel-same-2-" & $getCurrentProcessId()))
-    # the interpreter says "texel: ..." with the same text; compare the last line of each stderr
-    let l1 = e1.strip.splitLines
-    let l2 = e2.strip.splitLines
-    if so1 == so2 and c1 == c2 and l1[^1] == l2[^1]: echo "same: " & path; quit 0
-    echo "DIFFERENT: " & path
-    if so1 != so2:
-      let a = so1.splitLines
-      let b = so2.splitLines
-      for i in 0 ..< max(a.len, b.len):
-        let x = if i < a.len: a[i] else: "<end>"
-        let y = if i < b.len: b[i] else: "<end>"
-        if x != y:
-          echo "  stdout line " & $(i + 1) & ": compiled " & x.escape & " / interpreted " & y.escape
-          break
-    if c1 != c2: echo "  exit status: compiled " & $c1 & " / interpreted " & $c2
-    if l1[^1] != l2[^1]: echo "  stderr: compiled " & l1[^1].escape & " / interpreted " & l2[^1].escape
-    quit 1
+    type Run = tuple[mode, so, lastErr: string, code: int]
+    var runs: seq[Run]
+    var modes = @[("compiled", "-O 0"), ("interpreted", "--interp")]
+    if jitAvailable(): modes.add ("jitted", "--jit")
+    for (name, flags) in modes:
+      let errF = getTempDir() / ("texel-same-" & name & "-" & $getCurrentProcessId())
+      let (so, code) = execCmdEx(quoteShell(me) & " run " & flags & " " & quoteShell(path) & " 2> " & quoteShell(errF))
+      let e = readFile(errF).strip.splitLines
+      removeFile(errF)
+      runs.add (name, so, e[^1], code)
+    var differ = false
+    for r in runs[1 .. ^1]:
+      if r.so != runs[0].so or r.code != runs[0].code or r.lastErr != runs[0].lastErr:
+        if not differ: echo "DIFFERENT: " & path
+        differ = true
+        if r.so != runs[0].so:
+          let a = runs[0].so.splitLines
+          let b = r.so.splitLines
+          for i in 0 ..< max(a.len, b.len):
+            let x = if i < a.len: a[i] else: "<end>"
+            let y = if i < b.len: b[i] else: "<end>"
+            if x != y:
+              echo "  stdout line " & $(i + 1) & ": " & runs[0].mode & " " & x.escape & " / " & r.mode & " " & y.escape
+              break
+        if r.code != runs[0].code: echo "  exit status: " & runs[0].mode & " " & $runs[0].code & " / " & r.mode & " " & $r.code
+        if r.lastErr != runs[0].lastErr: echo "  stderr: " & runs[0].mode & " " & runs[0].lastErr.escape & " / " & r.mode & " " & r.lastErr.escape
+    if differ: quit 1
+    echo "same: " & path & " (" & runs.mapIt(it.mode).join(", ") & ")"
+    quit 0
   of "dbg":
     # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
     let r = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o))
@@ -266,6 +272,16 @@ when isMainModule:
       loadLibs(o.libs, o.libDirs)
       quit runMain(prog, @[path] & scriptArgs, leakcheck = "TX_LEAKCHECK" in o.defines).code
     let c = emitC(prog, not o.noLine, o.lib)
+    if o.jit:
+      if cmd != "run": die("error: --jit is for `run`")
+      if o.lib: die("error: --jit runs a program; it cannot build a library")
+      if not jitAvailable(): die("error: no libtcc found (build it with tools/build-libtcc.sh, or set TEXEL_LIBTCC); `texel run` without --jit uses the C compiler")
+      let dir = getTempDir() / ("texel-jit-" & $getCurrentProcessId())
+      createDir(dir)
+      writeFile(dir / "rt.h", rtHeader)
+      let code = jitRun(c, dir, o.incDirs, o.libDirs, o.libs, o.defines, @[path] & scriptArgs)
+      removeDir(dir)
+      quit code
     let ext = when defined(macosx): ".dylib" elif defined(windows): ".dll" else: ".so"
     let winExe = if "mingw" in o.cc or o.cc.endsWith(".exe"): ".exe" else: ""
     let exe = if cmd in ["run", "debug"]: getTempDir() / ("texel-run-" & $getCurrentProcessId() & winExe)

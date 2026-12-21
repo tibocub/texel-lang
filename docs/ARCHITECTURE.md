@@ -111,6 +111,16 @@ with an empty line; `:vars`, `:reset`, `:help`, `:quit`. Positions in error mess
 combined source, so only the line excerpt is shown. A redefined variable's old value is not released (a small leak
 for the length of the session).
 
+## The third way to run: TinyCC (`compiler/tccjit.nim`)
+
+`texel run --jit` takes the C that `emit-c` makes and compiles it in memory with TinyCC, loaded at run time with `dlopen`
+(`TEXEL_LIBTCC`, `libtcc.so` next to the binary, or the system). It is optional and never linked, because TinyCC is LGPL. It needs
+no changes in the front end or the C backend: it is a different consumer of the same C, like `cc`. `tests/programs.nim` adds a
+`tcc jit` configuration whenever `texel jit-available` succeeds, so every test program must give the same result compiled by gcc and
+clang, interpreted and jitted. TinyCC does not optimise and has no sanitizers; release builds and `--sanitize` stay on gcc/clang.
+Macros run in the interpreter under `--jit`, so a jitted run needs no C compiler at all. Not done: the REPL and macro drivers
+through TinyCC, `tcc_add_symbol` for host callbacks, and in-process live replacement of functions.
+
 ## Debugging hooks in the interpreter
 
 `exec` calls `dbgStep` before every statement when a `Debugger` is attached (`Session.dbg`); `panic` calls `dbgAbort` first. They

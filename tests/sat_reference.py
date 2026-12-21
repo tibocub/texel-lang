@@ -23,10 +23,12 @@ for t, (bits, signed) in types.items():
 with tempfile.TemporaryDirectory() as d:
     p = os.path.join(d, "sat.texel")
     open(p, "w").write("\n".join(lines) + "\n")
-    for mode in ([], ["--interp"]):
+    modes = [[], ["--interp"]]
+    if subprocess.run([texel, "jit-available"]).returncode == 0: modes.append(["--jit"])
+    for mode in modes:
         out = subprocess.run([texel, "run"] + mode + [p], capture_output=True, text=True).stdout.split()
         bad = [(i, w, g) for i, (w, g) in enumerate(zip(want, out)) if w != g]
         if len(out) != len(want) or bad:
             print("saturating arithmetic differs from the reference (%s):" % (mode or "compiled"), bad[:5], len(out), len(want))
             sys.exit(1)
-print("saturating arithmetic matches Python on %d cases, compiled and interpreted" % len(want))
+print("saturating arithmetic matches Python on %d cases in %d backends" % (len(want), len(modes)))

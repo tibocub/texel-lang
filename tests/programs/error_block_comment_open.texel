@@ -1,0 +1,4 @@
+# expect-error: unterminated `#[` comment
+fn main()
+  print("x")
+#[ never closed

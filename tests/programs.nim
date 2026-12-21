@@ -23,6 +23,9 @@ if windows:
   configs.add ("mingw -O1 under wine +leakcheck", mingw, @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"])
 # the interpreter runs the same programs and must give the same answers (it is the other backend)
 configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
+# the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
+if execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0:
+  configs.add ("tcc jit +leakcheck", "jit", @["-D", "TX_LEAKCHECK"])
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])
 
@@ -83,7 +86,7 @@ for path in files:
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
     inc checks
-    var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" else: "--cc " & cfg.cc)
+    var cmd = quoteShell(texel) & " run " & (if cfg.cc == "interp": "--interp" elif cfg.cc == "jit": "--jit" else: "--cc " & cfg.cc)
     for f in cfg.flags & extraFlags: cmd.add " " & quoteShell(f)
     cmd.add " " & quoteShell(path)
     # a program that aborts on purpose leaves its objects alive; that is not a leak

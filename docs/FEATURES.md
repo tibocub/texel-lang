@@ -54,6 +54,11 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 - **Spread** `...`: `[0, ...xs, 9]` builds a new array from pieces; `P(...p, x: 7)` copies a struct and changes
   fields (the spread goes first; later fields win). A call cannot take a spread (arrays have no fixed length).
 
+## Comments
+
+- `# ...` to the end of the line; `#[ ... ]#` over several lines or inline. Block comments nest, so any block of code can be
+  commented out whatever it contains. Put a block comment on its own lines or after code, not before code at the start of a line.
+
 ## Control flow and errors
 
 - Everything is an expression: `let x = if c ... else ...`, a `match` returns a value, the last
@@ -108,6 +113,10 @@ a closure through it; there is no helper for that yet.
 
 - `texel repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
   interpreter. For history and line editing: `rlwrap texel repl`.
+- `texel run --jit FILE`: the same generated C, compiled in memory by TinyCC (about 10 ms, no C compiler needed) and run. Optional:
+  needs a shared `libtcc` (`tools/build-libtcc.sh` builds one next to the texel binary; `TEXEL_LIBTCC` names another). texel loads
+  it at run time and never links it (it is LGPL), so a texel without it still works. `texel same FILE` compares compiled, interpreted
+  and jitted runs.
 - `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
   compiled program (`texel same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 

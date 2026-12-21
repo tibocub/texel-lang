@@ -749,4 +749,4 @@ compile; it is the right tool only for the C++-template interop we postponed.
 
 **Proposal:** an optional `compileC(source, symbols)` provider with two implementations, TinyCC (in-process, if its
 library is present) and the system `cc` (as today). The REPL and macros use the fastest available; the interpreter stays
-for platforms without either. Decision pending: whether to depend on TinyCC at all.
+for platforms without either. Decided (2026-12-21): yes, as an optional provider loaded at run time (`--jit`, `tools/build-libtcc.sh`), never embedded or linked; the language must behave identically compiled, interpreted and jitted, and the test corpus runs all three.

@@ -1,0 +1,22 @@
+# expect: 3
+# expect: 7
+# expect: 12
+# expect: ok
+#[ A block comment: everything up to the closing mark is ignored,
+   across lines, even code like  print("never")  or a # line comment. ]#
+fn add(a: int, b: int): int = a + b
+
+#[ they nest: #[ an inner one ]# still inside the outer ]#
+fn main()
+  print("#{add(1, 2)}")
+  #[
+  print("this is commented out")
+  #[ with a nested comment ]#
+  ]#
+  let x = 3 #[ inline ]# + 4
+  print("#{x}")
+  let y = add(5,
+              #[ a comment between arguments ]#
+              7)
+  print("#{y}")
+  print("ok") # a line comment after code still works
