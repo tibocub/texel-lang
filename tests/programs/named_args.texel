@@ -1,0 +1,17 @@
+# expect: 6 15 126 7 12
+# expect: 9 3
+# Named arguments: positional ones first, then `name: value`; a parameter left out takes its default.
+fn f(a: int, b: int = 2, c: int = 3): int
+  return a * 100 + b * 10 + c
+
+fn g(a: int, b: int): int = a * b
+
+struct P
+  v: int
+  fn add(self, x: int, by: int = 1): int
+    return self.v + x * by
+
+fn main()
+  print("#{g(b: 2, a: 3)} #{g(3, b: 5)} #{f(1, c: 6)} #{f(0, c: 7, b: 0)} #{f(a: 0, b: 1, c: 2)}")
+  let p = P(v: 1)
+  print("#{p.add(2, by: 4)} #{p.add(by: 2, x: 1)}")

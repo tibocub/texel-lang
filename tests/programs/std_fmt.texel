@@ -1,0 +1,8 @@
+# expect: 2.0 1.5 0.1 1e+22 -3.0 123456.789
+# expect: 0.30000000000000004 inf nan
+import std/fmt
+
+fn main()
+  print("#{float_repr(2.0)} #{float_repr(1.5)} #{float_repr(0.1)} #{float_repr(1e22)} #{float_repr(-3.0)} #{float_repr(123456.789)}")
+  let zero = 0.0
+  print("#{float_repr(0.1 + 0.2)} #{float_repr(1.0 / zero)} #{float_repr(zero / zero)}")

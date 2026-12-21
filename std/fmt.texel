@@ -1,0 +1,25 @@
+# Number formatting beyond what `#{x}` offers. `import std/fmt`.
+import c "stdio.h" as io
+import c "stdlib.h" as libc
+import c "string.h" as cstr
+import std/str
+
+# the shortest text that reads back as exactly the same double, always with a `.` or an exponent (2.0, 1.5, 1e+22,
+# inf, nan): the form Nim prints and the interpreter and C backends use for IR dumps
+fn float_repr(x: double): str
+  if x != x
+    return "nan"           # whatever the sign bit says
+  var s = ""
+  unsafe
+    let buf = alloc(c.char, 40)
+    var digits: c.int = 1
+    while digits <= 17
+      io.snprintf(buf, 40, c"%.*g", digits, x)
+      if libc.strtod(buf, NULL) == x
+        break
+      digits += 1
+    s = str_from(buf as uint8_t*, cstr.strlen(buf))
+    free(buf)
+  if s.contains(".") || s.contains("e") || s.contains("n") || s.contains("N")
+    return s
+  return s + ".0"

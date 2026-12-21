@@ -1209,6 +1209,30 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
   ## left out at the end: the default expression is then written at the call, so it sees the caller's names.
   let want = params.len - first
   var argNodes = n.kids[fromArg .. ^1]
+  if argNodes.anyIt(it.kind == nkNamedArg):
+    # `f(1, c: 3)`: positional arguments first, then parameters by name; a parameter left out takes its default
+    var slots = newSeq[Node](want)
+    var pos = 0
+    var seenNamed = false
+    for a in argNodes:
+      if a.kind == nkNamedArg:
+        seenNamed = true
+        var idx = -1
+        for k in 0 ..< want:
+          if params[first + k].name == a.text: idx = k
+        if idx < 0: bad(a, "`" & what & "` has no parameter `" & a.text & "`")
+        if not slots[idx].isNil: bad(a, "the argument `" & a.text & "` is given twice")
+        slots[idx] = a.kids[0]
+      else:
+        if seenNamed: bad(a, "a positional argument cannot follow a named one")
+        if pos >= want: bad(n, "`" & what & "` takes " & $want & " argument(s), found " & $(n.kids.len - fromArg))
+        slots[pos] = a
+        inc pos
+    for k in 0 ..< want:
+      if slots[k].isNil:
+        if first + k < defaults.len and not defaults[first + k].isNil: slots[k] = cloneNode(defaults[first + k])
+        else: bad(n, "missing the argument `" & params[first + k].name & "` of `" & what & "`")
+    argNodes = slots
   var required = want
   while required > 0 and first + required - 1 < defaults.len and not defaults[first + required - 1].isNil: dec required
   if argNodes.len < want and argNodes.len >= required:

@@ -21,6 +21,7 @@ const stdSources = {
   "arena": staticRead("../std/arena.texel"),
   "str": staticRead("../std/str.texel"),
   "os": staticRead("../std/os.texel"),
+  "fmt": staticRead("../std/fmt.texel"),
 }.toTable
 
 # ------------------------------------------------------------------ tags

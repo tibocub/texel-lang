@@ -630,13 +630,13 @@ proc emitC*(prog: IProgram, lineDirectives = true, lib = false, layoutChecks = f
       let tag = tagOf(st)
       var ps: seq[string]
       for (fname, ft) in fieldList(st): ps.add cType(ft) & " " & cName(fname)
-      ps.add "const char *loc"
+      ps.add "const char *tx_loc"               # not `loc` or `o`: a field may have that name
       rcDefs.add "TX_UNUSED static inline void tx_drop_" & tag & "(void *p);\n"
       if (st.sname & "__drop") in funcNames: rcDefs.add "void " & cFn(st.sname & "__drop") & "(" & tag & " *self);\n"
       rcDefs.add "TX_UNUSED static inline " & tag & " *tx_new_" & tag & "(" & ps.join(", ") & ") {\n"
-      rcDefs.add "  " & tag & " *o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_" & tag & ", loc);\n"
-      for (fname, _) in fieldList(st): rcDefs.add "  o->" & fpath(st, fname) & " = " & cName(fname) & ";\n"
-      rcDefs.add "  return o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
+      rcDefs.add "  " & tag & " *tx_o = (" & tag & " *)tx_new_obj(sizeof(" & tag & "), tx_drop_" & tag & ", tx_loc);\n"
+      for (fname, _) in fieldList(st): rcDefs.add "  tx_o->" & fpath(st, fname) & " = " & cName(fname) & ";\n"
+      rcDefs.add "  return tx_o;\n}\nTX_UNUSED static inline void tx_drop_" & tag & "(void *p) {\n  " & tag & " *o = (" & tag & " *)p;\n"
       # user `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run
       var hooks: seq[string]
       var anc = st

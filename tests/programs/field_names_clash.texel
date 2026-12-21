@@ -1,0 +1,15 @@
+# expect: 1 2 3
+# Fields named like the generated C constructor's own parameters and locals (`loc`, `o`, `p`, `v`, `a`).
+class Odd
+  loc: int
+  o: int
+  p: int = 3
+
+struct Plain
+  loc: int
+  o: int
+
+fn main()
+  let x = Odd.new(loc: 1, o: 2)
+  let y = Plain(loc: 1, o: 2)
+  print("#{x.loc} #{x.o} #{x.p}")

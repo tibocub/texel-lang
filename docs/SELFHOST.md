@@ -53,3 +53,13 @@ enums with payloads, classes with inheritance, interfaces, `Result`/`Option` wit
 ## Style of the texel code in this repository
 A function ends with an explicit `return x` (the language also allows a bare tail value, but `return` reads better).
 `selfhost/`, `std/` and the new test programs follow this; the examples in `docs/examples/` may still show the tail form.
+
+## Progress on step 5 (ir, layout, check, backend_c, ...)
+- `selfhost/ir.texel`: the whole IR (types, builders, `dump`) is ported; `std/fmt.texel` gives it Nim's float spelling.
+  Checked by a smoke test only: its real comparison (`texel ir` against the texel checker's dump) needs the checker.
+- Found while porting and fixed in the compiler: the C constructor of a class used `loc` and `o` as its own parameter and
+  local names, which broke a class with fields of those names; a function's last line may now be `return`
+  without dead cleanup after it; named arguments `f(a, b: 2)` work for functions and methods (the checker's code relies on them).
+- Next: `layout.nim` (small), then `check.nim` (3,345 lines). Plan for the checker: port it in the order of its sections
+  (types and scopes, expressions, calls, statements, classes/interfaces/enums, generics, closures, modules), and
+  compare `texel ir` with the texel checker's `dump` on the whole corpus after each section.

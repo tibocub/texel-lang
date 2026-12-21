@@ -1,0 +1,732 @@
+# The texel core IR: what the front end produces and every backend consumes. A port of compiler/ir.nim; the rules
+# that keep backends interchangeable are written at the top of that file and apply here unchanged. This module imports
+# nothing from the parser or the AST.
+import std/str
+import std/fmt
+
+struct Target
+  ptr_bits: int = 64     # width of size_t and pointers
+  llp64: bool = false    # C's `long` is 32 bits although pointers are 64 (Windows)
+
+enum TyKind
+  Void
+  Bool
+  Int
+  Float
+  Str
+  Struct
+  Ptr
+  Fn
+  Class
+  Array
+  Enum
+  Closure
+  Weak
+  Own
+
+var tykind_names: array[str] = ["tyVoid", "tyBool", "tyInt", "tyFloat", "tyStr", "tyStruct", "tyPtr", "tyFn", "tyClass", "tyArray", "tyEnum", "tyClosure", "tyWeak", "tyOwn"]
+fn tykind_name(k: TyKind): str = tykind_names[k as int]
+
+enum Op
+  Add
+  Sub
+  Mul
+  Div
+  Mod
+  WAdd
+  WSub
+  WMul
+  SAdd
+  SSub
+  SMul
+  Shl
+  Shr
+  And
+  Or
+  Xor
+  Eq
+  Ne
+  Lt
+  Le
+  Gt
+  Ge
+  LAnd
+  LOr
+
+var op_names: array[str] = ["opAdd", "opSub", "opMul", "opDiv", "opMod", "opWAdd", "opWSub", "opWMul", "opSAdd", "opSSub", "opSMul", "opShl", "opShr", "opAnd", "opOr", "opXor", "opEq", "opNe", "opLt", "opLe", "opGt", "opGe", "opLAnd", "opLOr"]
+fn op_name(k: Op): str = op_names[k as int]
+
+enum UnOp
+  Neg
+  Not
+  BitNot
+
+var unop_names: array[str] = ["uoNeg", "uoNot", "uoBitNot"]
+fn unop_name(k: UnOp): str = unop_names[k as int]
+
+enum Builtin
+  WriteStr
+  WriteInt
+  WriteUint
+  WriteFloat
+  WriteBool
+  Newline
+  StrEq
+  StrLen
+  StrAt
+  StrCat
+  StrCmp
+  StrSlice
+  StrFrom
+  ArrLen
+  ArrPtr
+  StrCStr
+  ArgCount
+  Arg
+  Hash
+  Panic
+  WeakNew
+  WeakGet
+  ArrPush
+  ArrPop
+  Alloc
+  Free
+
+var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree"]
+fn builtin_name(k: Builtin): str = builtin_names[k as int]
+
+enum ExprKind
+  None
+  Int
+  Float
+  Bool
+  Str
+  Var
+  Unary
+  Binary
+  Cast
+  Call
+  Builtin
+  Select
+  Interp
+  ArrayLit
+  ArrAt
+  VariantNew
+  TagOf
+  VarField
+  Closure
+  CallClosure
+  EnvField
+  Field
+  StructLit
+  Addr
+  Deref
+  Index
+  Null
+  Sizeof
+  CCall
+  CallPtr
+  FnRef
+  Retain
+  New
+  NullCheck
+  CStr
+  CVar
+  Box
+  Take
+  IsA
+  Downcast
+
+var exprkind_names: array[str] = ["ieNone", "ieInt", "ieFloat", "ieBool", "ieStr", "ieVar", "ieUnary", "ieBinary", "ieCast", "ieCall", "ieBuiltin", "ieSelect", "ieInterp", "ieArrayLit", "ieArrAt", "ieVariantNew", "ieTagOf", "ieVarField", "ieClosure", "ieCallClosure", "ieEnvField", "ieField", "ieStructLit", "ieAddr", "ieDeref", "ieIndex", "ieNull", "ieSizeof", "ieCCall", "ieCallPtr", "ieFnRef", "ieRetain", "ieNew", "ieNullCheck", "ieCStr", "ieCVar", "ieBox", "ieTake", "ieIsA", "ieDowncast"]
+fn exprkind_name(k: ExprKind): str = exprkind_names[k as int]
+
+enum StmtKind
+  Var
+  Assign
+  If
+  While
+  ForRange
+  Break
+  Continue
+  Return
+  Expr
+  Release
+  Block
+
+var stmtkind_names: array[str] = ["isVar", "isAssign", "isIf", "isWhile", "isForRange", "isBreak", "isContinue", "isReturn", "isExpr", "isRelease", "isBlock"]
+fn stmtkind_name(k: StmtKind): str = stmtkind_names[k as int]
+
+struct Field
+  name: str
+  ty: Ty
+
+struct Variant
+  name: str
+  fields: array[Field] = []    # only what is stored
+  voids: array[bool] = []      # one entry per DECLARED field (true = type void)
+
+class Ty
+  kind: TyKind
+  bits: int = 0          # Int: 8/16/32/64; Float: 32/64
+  signed: bool = false
+  size_t: bool = false   # spelled `size_t`; bits = Target.ptr_bits
+  sname: str = ""        # Struct, Class, Enum: the type's name (a C identifier)
+  shown: str = ""        # how error messages spell it, when that differs from `sname`
+  variants: array[Variant] = []
+  gname: str = ""        # an instance of a generic type: the generic's name ...
+  targs: array[Ty] = []  # ... and its type arguments
+  fields: array[Field] = []
+  elem: Ty? = NULL       # Ptr, Array, Weak, Own: the element (void for `void*`)
+  origin: Ty? = NULL     # Ptr to void: the element type of the typed pointer it was converted from; ignored by `==`
+  cname: str = ""        # Int: C's spelling for a `c.*` type; Struct: the spelling of an imported C type; Fn: exact C spelling
+  opaque: bool = false   # Struct from C whose fields texel does not know
+  nullable: bool = false # Class: may be NULL (`T?`)
+  base: Ty? = NULL       # Class, nullable form: the plain class, which owns the field list
+  super: Ty? = NULL      # Class, plain form: the class it inherits from
+  iface: bool = false    # Class: an interface
+  ifaces: array[Ty] = [] # Class: the interfaces this class lists after `<`
+  params: array[Ty] = [] # Fn, Closure: parameters ...
+  ret: Ty? = NULL        # ... and result
+  variadic: bool = false
+  pspell: array[str] = []
+
+struct Loc
+  file: str = ""
+  line: int = 0
+  lo: int = 0            # the source span (offsets into the whole program text); 0, 0 when made up
+  hi: int = 0
+
+class IExpr
+  kind: ExprKind
+  ty: Ty? = NULL
+  loc: Loc = Loc()
+  ival: int64_t = 0      # Int (bit pattern for unsigned), Bool, WriteFloat digits
+  fval: double = 0.0
+  sval: str = ""         # Str bytes; Var / Call name
+  op: Op = Op.Add
+  uop: UnOp = UnOp.Neg
+  builtin: Builtin = Builtin.WriteStr
+  ty_arg: Ty? = NULL     # Sizeof
+  args: array[IExpr?] = []   # operands; Select = [cond, then, else]; a NULL entry (C struct literals only) leaves the field zero
+  owned: bool = false    # lowering only: the value carries one reference the consumer must take
+  vcls: str = ""         # Call of a method: the static class of args[0]
+  vname: str = ""        # ... and the method's name
+  at: int = 0            # lowering only
+
+class IStmt
+  kind: StmtKind
+  loc: Loc = Loc()
+  name: str = ""
+  ty: Ty? = NULL
+  a: IExpr? = NULL
+  b: IExpr? = NULL
+  inclusive: bool = false
+  body: array[IStmt] = []
+  els: array[IStmt] = []
+
+struct Param
+  name: str
+  ty: Ty
+
+class IFunc
+  name: str
+  env: int = 0           # a lambda body: the closure id whose environment its first parameter `tx_env` is; 0 otherwise
+  cname: str = ""        # an exported function: its public C symbol
+  params: array[Param] = []
+  ret: Ty
+  body: array[IStmt] = []
+  loc: Loc = Loc()
+  abstract: bool = false # an interface method: a signature only
+
+class IClosure
+  lambda: str
+  captures: array[Field] = []
+  params: array[Param] = []
+  ret: Ty
+
+struct Include
+  name: str
+  quoted: bool
+
+struct Global
+  name: str
+  ty: Ty
+
+class IProgram
+  file: str = ""
+  target: Target = Target()
+  structs: array[Ty] = []     # struct types in dependency order
+  ifaces: array[Ty] = []
+  includes: array[Include] = []
+  funcs: array[IFunc] = []
+  closures: array[IClosure] = []   # closure id n is closures[n - 1]
+  globals: array[Global] = []      # top-level `var`s
+
+# the types every program uses
+fn t_void(): Ty = Ty.new(kind: TyKind.Void)
+fn t_bool(): Ty = Ty.new(kind: TyKind.Bool)
+fn t_str(): Ty = Ty.new(kind: TyKind.Str)
+fn t_f64(): Ty = Ty.new(kind: TyKind.Float, bits: 64)
+fn t_f32(): Ty = Ty.new(kind: TyKind.Float, bits: 32)
+
+fn int_ty(bits: int, signed: bool): Ty = Ty.new(kind: TyKind.Int, bits: bits, signed: signed)
+fn size_ty(t: Target): Ty = Ty.new(kind: TyKind.Int, bits: t.ptr_bits, signed: false, size_t: true)
+
+fn elem_of(t: Ty): Ty = t.elem as Ty
+
+fn tys_equal(a: array[Ty], b: array[Ty]): bool
+  if a.len != b.len
+    return false
+  for i in 0..a.len
+    if !ty_eq(a[i], b[i])
+      return false
+  return true
+
+fn ty_eq_n(a: Ty?, b: Ty?): bool
+  if a == NULL || b == NULL
+    return a == NULL && b == NULL
+  return ty_eq(a as Ty, b as Ty)
+
+# type equality, as `==` on Ty in compiler/ir.nim (origin, shown, spelling of function types are ignored)
+fn ty_eq(a: Ty, b: Ty): bool
+  if a.kind != b.kind
+    return false
+  let k = a.kind
+  if k == TyKind.Struct
+    return a.sname == b.sname && a.cname == b.cname
+  if k == TyKind.Enum
+    return a.sname == b.sname
+  if k == TyKind.Class
+    return a.sname == b.sname && a.nullable == b.nullable
+  if k == TyKind.Ptr || k == TyKind.Array || k == TyKind.Weak || k == TyKind.Own
+    return ty_eq_n(a.elem, b.elem)
+  if k == TyKind.Closure
+    if a.params.len != b.params.len || !ty_eq_n(a.ret, b.ret)
+      return false
+    return tys_equal(a.params, b.params)
+  if k == TyKind.Fn
+    if a.params.len != b.params.len || a.variadic != b.variadic || !ty_eq_n(a.ret, b.ret)
+      return false
+    return tys_equal(a.params, b.params)
+  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.cname == b.cname
+
+# how error messages spell a type
+fn ty_name(t: Ty): str
+  let k = t.kind
+  if k == TyKind.Void
+    return "void"
+  if k == TyKind.Bool
+    return "bool"
+  if k == TyKind.Str
+    return "str"
+  if k == TyKind.Float
+    return t.bits == 64 ? "double" : "float"
+  if k == TyKind.Struct
+    return t.cname.length() > 0 ? "c." + t.sname : t.sname
+  if k == TyKind.Class
+    return t.sname + (t.nullable ? "?" : "")
+  if k == TyKind.Ptr
+    return ty_name(elem_of(t)) + "*"
+  if k == TyKind.Enum
+    return t.shown.length() > 0 ? t.shown : t.sname
+  if k == TyKind.Array
+    return "array[" + ty_name(elem_of(t)) + "]"
+  if k == TyKind.Weak
+    return "weak[" + ty_name(elem_of(t)) + "]"
+  if k == TyKind.Own
+    return "own[" + ty_name(elem_of(t)) + "]"
+  if k == TyKind.Closure
+    var ps: array[str] = []
+    for p in t.params
+      ps.push(ty_name(p))
+    let r = t.ret as Ty
+    return "fn(" + ps.join(", ") + ")" + (r.kind == TyKind.Void ? "" : ": " + ty_name(r))
+  if k == TyKind.Fn
+    var ps: array[str] = []
+    for p in t.params
+      ps.push(ty_name(p))
+    if t.variadic
+      ps.push("...")
+    return "fnptr(" + ps.join(", ") + "): " + ty_name(t.ret as Ty)
+  # Int
+  if t.cname.length() > 0
+    var n = t.cname
+    if t.cname == "signed char"
+      n = "schar"
+    else if t.cname == "unsigned char"
+      n = "uchar"
+    else if t.cname == "unsigned short"
+      n = "ushort"
+    else if t.cname == "unsigned int"
+      n = "uint"
+    else if t.cname == "unsigned long"
+      n = "ulong"
+    else if t.cname == "long long"
+      n = "longlong"
+    else if t.cname == "unsigned long long"
+      n = "ulonglong"
+    return "c." + n
+  if t.size_t
+    return "size_t"
+  return (t.signed ? "int" : "uint") + "#{t.bits}_t"
+
+fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)
+fn is_int(t: Ty): bool = t.kind == TyKind.Int
+fn is_ptr(t: Ty): bool = t.kind == TyKind.Ptr
+fn is_float(t: Ty): bool = t.kind == TyKind.Float
+fn is_numeric(t: Ty): bool = t.kind == TyKind.Int || t.kind == TyKind.Float
+
+fn plain_class(t: Ty): Ty
+  if t.kind == TyKind.Class && t.base != NULL
+    return t.base as Ty
+  return t
+
+# Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
+fn field_list(t: Ty): array[Field]
+  let p = plain_class(t)
+  var out: array[Field] = []
+  if p.kind == TyKind.Class && p.super != NULL
+    for f in field_list(p.super as Ty)
+      out.push(f)
+  for f in p.fields
+    out.push(f)
+  return out
+
+fn is_iface(t: Ty): bool = t.kind == TyKind.Class && plain_class(t).iface
+
+# Is interface `i` the interface `want`, or does it extend it (`interface J < I`), at any depth?
+fn iface_of(i: Ty, want: Ty): bool
+  if i.sname == want.sname
+    return true
+  for p in i.ifaces
+    if iface_of(p, want)
+      return true
+  return false
+
+fn add_iface(i: Ty, acc: array[Ty])
+  for have in acc
+    if have.sname == i.sname
+      return
+  acc.push(i)
+  for p in i.ifaces
+    add_iface(p, acc)
+
+# Every interface a class (through its base classes) or an interface lists, parents of parents included, each once.
+fn iface_closure(t: Ty): array[Ty]
+  var out: array[Ty] = []
+  var cur: Ty? = plain_class(t)
+  while cur != NULL
+    let c = cur as Ty
+    for i in c.ifaces
+      add_iface(i, out)
+    if c.iface
+      break
+    cur = c.super
+  return out
+
+# Is class `a` the same class as `b`, derived from it, or (when `b` is an interface) conforming to it, directly or
+# through a base class? Nullability is ignored.
+fn is_subclass(a: Ty, b: Ty): bool
+  var cur: Ty? = plain_class(a)
+  let want = plain_class(b)
+  while cur != NULL
+    let c = cur as Ty
+    if c.sname == want.sname
+      return true
+    if want.iface
+      for i in c.ifaces
+        if iface_of(i, want)
+          return true
+    cur = c.super
+  return false
+
+# The nearest class both derive from, or NULL.
+fn common_class(a: Ty, b: Ty): Ty?
+  var cur: Ty? = plain_class(a)
+  while cur != NULL
+    let c = cur as Ty
+    if is_subclass(b, c)
+      return c
+    cur = c.super
+  return NULL
+
+# `T?` for a class `T` (flag = true), or `T` again from either form (flag = false).
+fn nullable_of(t: Ty, flag: bool): Ty
+  let plain = t.base == NULL ? t : t.base as Ty
+  if !flag
+    return plain
+  return Ty.new(kind: TyKind.Class, sname: plain.sname, nullable: true, base: plain)
+
+# Does a value of this type own counted references (so copying it retains and dropping it releases)? Classes do; so
+# does a texel struct holding one, at any depth. A `str` does too: it may own a heap buffer.
+fn needs_rc(t: Ty): bool
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Str || k == TyKind.Array || k == TyKind.Closure || k == TyKind.Weak || k == TyKind.Own
+    return true
+  if k == TyKind.Enum
+    for v in t.variants
+      for f in v.fields
+        if needs_rc(f.ty)
+          return true
+    return false
+  if k == TyKind.Struct
+    if t.cname.length() > 0
+      return false
+    for f in t.fields
+      if needs_rc(f.ty)
+        return true
+  return false
+
+# Can a value of this type not be copied, because it holds an `own[T]` (itself, or in an enum variant)?
+fn moves_only(t: Ty): bool
+  let k = t.kind
+  if k == TyKind.Own
+    return true
+  if k == TyKind.Enum
+    for v in t.variants
+      for f in v.fields
+        if moves_only(f.ty)
+          return true
+    return false
+  if k == TyKind.Struct
+    if t.cname.length() > 0
+      return false
+    for f in t.fields
+      if moves_only(f.ty)
+        return true
+  return false
+
+# An enum no variant of which stores anything: it is a bare integer in C.
+fn is_plain_enum(t: Ty): bool
+  if t.kind != TyKind.Enum
+    return false
+  for v in t.variants
+    if v.fields.len > 0
+      return false
+  return true
+
+# ----------------------------------------------------------------- builders
+
+fn void_expr(): IExpr = IExpr.new(kind: ExprKind.None, ty: t_void())
+fn int_lit(ty: Ty, v: int64_t, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Int, ty: ty, ival: v, loc: loc)
+fn float_lit(ty: Ty, v: double, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Float, ty: ty, fval: v, loc: loc)
+fn bool_lit(v: bool, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Bool, ty: t_bool(), ival: v ? 1 : 0, loc: loc)
+fn str_lit(s: str, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Str, ty: t_str(), sval: s, loc: loc)
+fn var_ref(name: str, ty: Ty, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Var, ty: ty, sval: name, loc: loc)
+
+fn binary(op: Op, ty: Ty, a: IExpr, b: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Binary, ty: ty, op: op, args: [a, b], loc: loc)
+
+fn unary(op: UnOp, ty: Ty, a: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Unary, ty: ty, uop: op, args: [a], loc: loc)
+
+fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
+  var t = ty
+  let aty = a.ty as Ty
+  if ty.kind == TyKind.Ptr && elem_of(ty).kind == TyKind.Void && aty.kind == TyKind.Ptr
+    # a copy of the void pointer type that remembers what it pointed to
+    t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, sname: ty.sname, shown: ty.shown,
+               variants: ty.variants, gname: ty.gname, targs: ty.targs, fields: ty.fields, elem: ty.elem,
+               cname: ty.cname, opaque: ty.opaque, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
+               ifaces: ty.ifaces, params: ty.params, ret: ty.ret, variadic: ty.variadic, pspell: ty.pspell)
+    t.origin = elem_of(aty).kind == TyKind.Void ? aty.origin : aty.elem
+  return IExpr.new(kind: ExprKind.Cast, ty: t, args: [a], loc: loc)
+
+fn call(name: str, ty: Ty, args: array[IExpr?], loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Call, ty: ty, sval: name, args: args, loc: loc)
+
+fn builtin_call(b: Builtin, args: array[IExpr?], loc: Loc, ival: int64_t = 0): IExpr
+  return IExpr.new(kind: ExprKind.Builtin, ty: t_void(), builtin: b, args: args, loc: loc, ival: ival)
+
+fn select(ty: Ty, c: IExpr, a: IExpr, b: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Select, ty: ty, args: [c, a, b], loc: loc)
+
+fn field(obj: IExpr, name: str, ty: Ty, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Field, ty: ty, sval: name, args: [obj], loc: loc)
+
+fn struct_lit(ty: Ty, vals: array[IExpr?], loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.StructLit, ty: ty, args: vals, loc: loc)
+
+fn addr_of(a: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Addr, ty: ptr_to(a.ty as Ty), args: [a], loc: loc)
+
+fn deref(p: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Deref, ty: elem_of(p.ty as Ty), args: [p], loc: loc)
+
+fn index_ptr(p: IExpr, i: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Index, ty: elem_of(p.ty as Ty), args: [p, i], loc: loc)
+
+# nfixed: for a variadic C function, how many arguments are declared (the interpreter's libffi needs it); else -1
+fn c_call(name: str, ty: Ty, args: array[IExpr?], loc: Loc, nfixed: int64_t = -1): IExpr
+  return IExpr.new(kind: ExprKind.CCall, ty: ty, sval: name, args: args, ival: nfixed, loc: loc)
+
+fn null_lit(ty: Ty, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Null, ty: ty, loc: loc)
+fn size_of_ty(t: Ty, size: Ty, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Sizeof, ty: size, ty_arg: t, loc: loc)
+
+fn stmt(kind: StmtKind, loc: Loc, name: str = "", ty: Ty? = NULL, a: IExpr? = NULL, b: IExpr? = NULL,
+        body: array[IStmt] = [], els: array[IStmt] = [], inclusive: bool = false): IStmt
+  return IStmt.new(kind: kind, loc: loc, name: name, ty: ty, a: a, b: b, body: body, els: els, inclusive: inclusive)
+
+# ------------------------------------------------------------------- dumping
+
+fn show_args(args: array[IExpr?]): array[str]
+  var parts: array[str] = []
+  for a in args
+    parts.push(show(a))
+  return parts
+
+fn drop_first(xs: array[str]): array[str]
+  var out: array[str] = []
+  for i in 1..(xs.len as int)
+    out.push(xs[i])
+  return out
+
+fn show(e: IExpr?): str
+  if e == NULL
+    return "_"
+  let x = e as IExpr
+  let k = x.kind
+  var a0: IExpr? = NULL
+  if x.args.len > 0
+    a0 = x.args[0]
+  if k == ExprKind.None
+    return "void"
+  if k == ExprKind.Int
+    let t = x.ty as Ty
+    if t.signed
+      return "#{x.ival}:#{ty_name(t)}"
+    return "#{x.ival as uint64_t}:#{ty_name(t)}"
+  if k == ExprKind.Float
+    return float_repr(x.fval) + ":" + ty_name(x.ty as Ty)
+  if k == ExprKind.Bool
+    return x.ival != 0 ? "true" : "false"
+  if k == ExprKind.Str
+    return "\"" + x.sval + "\""
+  if k == ExprKind.Var
+    return x.sval
+  if k == ExprKind.Unary
+    return "(" + unop_name(x.uop) + " " + show(a0) + ")"
+  if k == ExprKind.Binary
+    return "(" + show(a0) + " " + op_name(x.op) + " " + show(x.args[1]) + ")"
+  if k == ExprKind.Cast
+    return "(" + ty_name(x.ty as Ty) + ")" + show(a0)
+  if k == ExprKind.Select
+    return "(" + show(a0) + " ? " + show(x.args[1]) + " : " + show(x.args[2]) + ")"
+  if k == ExprKind.Field
+    return show(a0) + "." + x.sval
+  if k == ExprKind.StructLit
+    var parts: array[str] = []
+    for a in x.args
+      parts.push(a == NULL ? "0" : show(a))
+    return ty_name(x.ty as Ty) + "{" + parts.join(", ") + "}"
+  if k == ExprKind.Addr
+    return "&" + show(a0)
+  if k == ExprKind.Deref
+    return "*" + show(a0)
+  if k == ExprKind.Index
+    return show(a0) + "[" + show(x.args[1]) + "]"
+  if k == ExprKind.Null
+    return "NULL"
+  if k == ExprKind.CCall
+    return "c:" + x.sval + "(" + show_args(x.args).join(", ") + ")"
+  if k == ExprKind.CallPtr
+    let parts = show_args(x.args)
+    return "(*" + parts[0] + ")(" + drop_first(parts).join(", ") + ")"
+  if k == ExprKind.FnRef
+    return "&" + x.sval
+  if k == ExprKind.CStr
+    return "c\"" + x.sval + "\""
+  if k == ExprKind.Retain
+    return "retain(" + show(a0) + ")"
+  if k == ExprKind.New
+    return "new " + (x.ty as Ty).sname + "(" + show_args(x.args).join(", ") + ")"
+  if k == ExprKind.NullCheck
+    return "nonnull(" + show(a0) + ")"
+  if k == ExprKind.IsA
+    return "(" + show(a0) + " is " + ty_name(x.ty_arg as Ty) + ")"
+  if k == ExprKind.Downcast
+    return "(" + ty_name(x.ty as Ty) + ")downcast " + show(a0)
+  if k == ExprKind.ArrayLit
+    return "[" + show_args(x.args).join(", ") + "]"
+  if k == ExprKind.ArrAt
+    return show(a0) + "[" + show(x.args[1]) + "]"
+  if k == ExprKind.Closure
+    return "closure##{x.ival}(" + show_args(x.args).join(", ") + ")"
+  if k == ExprKind.CallClosure
+    return show(a0) + ".call(" + drop_first(show_args(x.args)).join(", ") + ")"
+  if k == ExprKind.EnvField
+    return "env##{x.ival}"
+  if k == ExprKind.VariantNew
+    let t = x.ty as Ty
+    return ty_name(t) + "." + t.variants[x.ival as int].name + "(" + show_args(x.args).join(", ") + ")"
+  if k == ExprKind.TagOf
+    return "tag(" + show(a0) + ")"
+  if k == ExprKind.VarField
+    let t0 = (a0 as IExpr).ty as Ty
+    return show(a0) + "." + t0.variants[x.ival as int].name + "::" + x.sval
+  if k == ExprKind.Interp
+    return "interp(" + show_args(x.args).join("; ") + ")"
+  if k == ExprKind.CVar
+    return "c:" + x.sval
+  if k == ExprKind.Box
+    return "box(" + show(a0) + ")"
+  if k == ExprKind.Take
+    return "take(" + show(a0) + ")"
+  if k == ExprKind.Sizeof
+    return "sizeof(" + ty_name(x.ty_arg as Ty) + ")"
+  # Call, Builtin
+  let head = k == ExprKind.Call ? x.sval : builtin_name(x.builtin)
+  return head + "(" + show_args(x.args).join(", ") + ")"
+
+fn show_stmts(s: array[IStmt], ind: str, o: StringBuilder)
+  for x in s
+    show_stmt(x, ind, o)
+
+fn show_stmt(s: IStmt, ind: str, o: StringBuilder)
+  let k = s.kind
+  if k == StmtKind.Var
+    o.add(ind + "var " + s.name + ": " + ty_name(s.ty as Ty) + (s.a == NULL ? "" : " = " + show(s.a)) + "\n")
+  else if k == StmtKind.Assign
+    o.add(ind + show(s.a) + " = " + show(s.b) + "\n")
+  else if k == StmtKind.If
+    o.add(ind + "if " + show(s.a) + "\n")
+    show_stmts(s.body, ind + "  ", o)
+    if s.els.len > 0
+      o.add(ind + "else\n")
+      show_stmts(s.els, ind + "  ", o)
+  else if k == StmtKind.While
+    o.add(ind + "while " + show(s.a) + "\n")
+    show_stmts(s.body, ind + "  ", o)
+  else if k == StmtKind.ForRange
+    o.add(ind + "for " + s.name + ": " + ty_name(s.ty as Ty) + " in " + show(s.a) + (s.inclusive ? " ..= " : " .. ") + show(s.b) + "\n")
+    show_stmts(s.body, ind + "  ", o)
+  else if k == StmtKind.Break
+    o.add(ind + "break\n")
+  else if k == StmtKind.Continue
+    o.add(ind + "continue\n")
+  else if k == StmtKind.Return
+    o.add(ind + "return " + show(s.a) + "\n")
+  else if k == StmtKind.Expr
+    o.add(ind + show(s.a) + "\n")
+  else if k == StmtKind.Release
+    o.add(ind + "release " + show(s.a) + "\n")
+  else
+    o.add(ind + "block\n")
+    show_stmts(s.body, ind + "  ", o)
+
+fn dump(p: IProgram): str
+  let o = StringBuilder.new()
+  for i in p.includes
+    o.add("include " + i.name + "\n")
+  for s in p.structs
+    var fs: array[str] = []
+    for f in s.fields
+      fs.push(f.name + ": " + ty_name(f.ty))
+    o.add("struct " + s.sname + " { " + fs.join(", ") + " }\n")
+  for f in p.funcs
+    var ps: array[str] = []
+    for q in f.params
+      ps.push(q.name + ": " + ty_name(q.ty))
+    o.add("fn " + f.name + "(" + ps.join(", ") + "): " + ty_name(f.ret) + "\n")
+    show_stmts(f.body, "  ", o)
+  return o.to_str()

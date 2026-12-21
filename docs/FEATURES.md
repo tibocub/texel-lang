@@ -70,6 +70,11 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
 
+## Named arguments
+`f(1, c: 3)`: positional arguments first, then `name: value` for the rest, in any order; a parameter you leave out takes
+its default (see default values in the function's declaration). Works for functions and methods; C functions have no
+parameter names, so they take positional arguments only. An unknown or doubled name is an error.
+
 ## Calling and being called from C
 
 - `import c "header.h" as lib` reads the header with libclang when you build (needed only on the
