@@ -1,0 +1,15 @@
+# expect: 7 12
+# expect: 120
+# expect: 3
+# Functions declared inside functions are lifted to the top level (they cannot use the outer function's variables).
+fn main()
+  fn square(x: int): int = x * x
+  fn fact(n: int): int
+    if n <= 1
+      return 1
+    n * fact(n - 1)
+  print("#{square(2) + 3} #{square(3) + 3}")
+  print("#{fact(5)}")
+  if true
+    fn three(): int = 3
+    print("#{three()}")

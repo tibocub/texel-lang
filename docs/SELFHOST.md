@@ -1,0 +1,51 @@
+# Self-hosting: what is missing
+
+Goal: the compiler and the interpreter written in texel, built once by the Nim bootstrap compiler, then rebuilt by
+themselves (stage 2 and stage 3 must emit identical C). The Nim compiler is about 9,500 lines (`check.nim` 3,163,
+`vm.nim` 1,500, `backend_c.nim` 880, `parser.nim` 770). Status of each requirement is tracked here; update it as
+things land. Probed on 2026-12-21 against the compiler at commit `769672b`.
+
+## Language gaps
+
+| # | Gap | Probe result | Status |
+|---|---|---|---|
+| L1 | Tuples and destructuring (`fn f(): (int, int)`, `let (a, b) = f()`) | syntax error | **done**: `(a, b)`, `(A, B)`, `let (a, b) = t`, `t.0`; generic structs `Tuple2`..`Tuple6` in the prelude |
+| L2 | Default parameter values (`fn f(a: int, b: int = 5)`) | "not supported by the compiler yet" | **done** (not in generic functions or `var`/`ref` parameters) |
+| L3 | Mutable top-level variables | "only functions, structs and C imports at the top level" | **done**: `var x = 0` / `var x: T = ...`, set by `__init_globals` before `main`, released after it |
+| L4 | Nested functions | "only allowed at the top level" | **done**: lifted to `outer__inner`; they cannot use the outer function's variables (use a closure for that) |
+| L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name | todo |
+| L6 | Ordering on `str` (`<`, `>`) | "cannot be applied to str" | todo (needed by sorting, maps) |
+| L7 | Methods on `str` (`s.len`, `s.slice`) | "a str has no methods" | todo (functions in `std/str`) |
+
+Works already: `for x in array`, `match` on strings, C file I/O through `import c "stdio.h"`, closures, generics,
+enums with payloads, classes with inheritance, interfaces, `Result`/`Option` with `?`.
+
+## Standard library gaps (`std/`)
+
+- strings: split, find, replace, trim, starts/ends-with, substring, join (exists), repeat, case, int and float parsing
+  and formatting, a string builder
+- files and system: read and write a file, list a directory, file exists, run a process and capture its output,
+  environment variables, current directory, path join/split
+- collections: sorting, a set type, `array` insert/remove/slice/reverse/contains/index_of
+- characters: classification (digit, letter, space) and conversion
+
+## Compiler-specific work
+
+- **Embedded files.** The Nim compiler embeds `runtime/rt.h` and `std/*.texel` with `staticRead`. Texel needs an
+  equivalent (a compile-time file include, or a generated texel source file with string constants).
+- **libclang.** `cimport.nim` (419 lines) moves to texel code calling libclang through the C interop.
+- **Errors.** `check.nim` reports errors by raising a Nim exception. In texel that becomes `Result` and `?`, or an
+  abort carrying a diagnostic.
+- **Bootstrap protocol.** `make bootstrap`: Nim builds stage 1 (texel compiler in texel), stage 1 builds stage 2, stage 2
+  builds stage 3; the generated C of stages 2 and 3 must be identical. Ship the generated C of a known-good stage so
+  users need only a C compiler.
+- **The interpreter** (`vm.nim`) also moves, but it can come after the compiler: the compiler can emit C for it.
+
+## Order
+
+1. L1 to L5, one at a time, each with tests on every backend.
+2. `std/str`, `std/file`, `std/os`, `std/sort`, `std/set`.
+3. Port `lexer.nim` and `diag.nim`; the token stream must equal the Nim lexer's on the whole corpus.
+4. Port `parser.nim`, `printer.nim`, `ast.nim` (round-trip test already exists).
+5. `ir.nim`, `layout.nim`, `check.nim`, `backend_c.nim`, `modules.nim`, `macros.nim`, `cimport.nim`.
+6. Bootstrap loop and the generated-C release.

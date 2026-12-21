@@ -185,6 +185,15 @@ proc parseType(p: var Parser): Node =
       kids.add parseType(p)
     else: kids.add empty(prevHi(p))
     return mk(p, nkTyFn, kw.lo, kw.text, kids)
+  if p.tk.isOp("("):                        # (A, B): a tuple type, the generic struct `Tuple2[A, B]`
+    let open = next(p)
+    var kids: seq[Node]
+    while not p.tk.isOp(")"):
+      kids.add parseType(p)
+      if p.tk.isOp(","): discard next(p) else: break
+    discard expectOp(p, ")")
+    if kids.len < 2: fail(open, "a tuple type has at least two members: `(A, B)`")
+    return mk(p, nkTyGeneric, open.lo, "", @[newNode(nkName, open.lo, open.hi, "Tuple" & $kids.len)] & kids)
   let first = expectIdent(p, "a type")
   var ty = newNode(nkName, first.lo, first.hi, first.text)
   while p.tk.isOp(".") and peek(p).kind == tkIdent:
@@ -369,6 +378,15 @@ proc parsePrimary(p: var Parser): Node =
         dec p.nest
         return mk(p, nkTuple, t.lo)
       let e = parseExpr(p)
+      if p.tk.isOp(","):                      # (a, b): a tuple
+        var items = @[e]
+        while p.tk.isOp(","):
+          discard next(p)
+          if p.tk.isOp(")"): break
+          items.add parseExpr(p)
+        discard expectOp(p, ")")
+        dec p.nest
+        return mk(p, nkTuple, t.lo, "", items)
       discard expectOp(p, ")")
       dec p.nest
       e.flags.incl nfGrouped
@@ -425,9 +443,10 @@ proc parsePostfix(p: var Parser, base: Node): Node =
       if not continues(p, t): break
       discard next(p)
       let f = p.tk
-      if f.kind notin {tkIdent, tkKw}: fail(f, "expected a field name after `" & t.text & "`")
+      if f.kind notin {tkIdent, tkKw, tkInt}: fail(f, "expected a field name after `" & t.text & "`")
       discard next(p)
-      result = mk(p, (if t.text == ".": nkField else: nkArrow), result.lo, f.text, @[result])
+      # `t.0` is the first member of a tuple: the field `_0`
+      result = mk(p, (if t.text == ".": nkField else: nkArrow), result.lo, (if f.kind == tkInt: "_" & f.text else: f.text), @[result])
     of "?":
       if t.spaceBefore: break
       discard next(p)
@@ -520,6 +539,16 @@ proc parseLet(p: var Parser): Node =
   var target: Node
   if p.tk.isOp("$"):                        # `let $name = ...` in quoted code: the name is spliced in
     target = parseUnary(p)
+  elif p.tk.isOp("("):                      # `let (a, b) = pair`
+    let open = next(p)
+    var names: seq[Node]
+    while not p.tk.isOp(")"):
+      let n = expectIdent(p)
+      names.add newNode(nkName, n.lo, n.hi, n.text)
+      if p.tk.isOp(","): discard next(p) else: break
+    discard expectOp(p, ")")
+    if names.len < 2: fail(open, "a tuple pattern has at least two names: `let (a, b) = ...`")
+    target = newNode(nkTuple, open.lo, prevHi(p), "", names)
   else:
     let n = expectIdent(p)
     target = newNode(nkName, n.lo, n.hi, n.text)

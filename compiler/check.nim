@@ -14,6 +14,7 @@ type
     captured: bool            ## a copy a closure made of an outer variable
     moved: bool               ## an `own[T]` whose value has been handed on (reading it is an error until it is assigned again)
     loopDepth: int            ## c.loops where it was declared
+    global: bool              ## a top-level `var`: static storage, never captured by a closure
   CaptureCtx = ref object      ## a lambda being lowered
     base: int                  ## scopes.len when it began: variables below that are outside it
     caps: seq[Field]           ## outer variables it uses, in order (copied into its environment)
@@ -27,6 +28,7 @@ type
     mutSelf: bool
     refs: seq[bool]               ## per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
     ro: seq[bool]                 ## per parameter: it is a `ref` (the callee may only read it)
+    defaults: seq[Node]           ## per parameter: its default value (an expression, checked at each call that omits it) or nil
   Item = tuple[node: Node, key: string, selfTy: Ty, tp: Table[string, Ty]]
   ReplInfo* = ref object
     ## The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables
@@ -59,6 +61,8 @@ type
     sm: SourceMap
     file: string
     consts: Table[string, Node]    ## top-level constants, lowered afresh at each use
+    globalDecls: seq[Node]         ## top-level `var` declarations, in order
+    globalScope: Table[string, VarInfo]
     constDepth: int
     target: Target
     funcs: Table[string, Sig]     ## free functions by name, methods as "Type.name"
@@ -253,6 +257,7 @@ proc lookup(c: Ctx, name: string, info: var VarInfo): bool =
   for i in countdown(c.scopes.high, 0):
     if name in c.scopes[i]:
       info = c.scopes[i][name]
+      if info.global: return true
       var at = i
       # a lambda that uses a variable from outside it takes a copy: record it, and make the
       # name resolve to that copy inside (outermost lambda first, so nesting works)
@@ -273,6 +278,7 @@ proc lookup(c: Ctx, name: string, info: var VarInfo): bool =
   false
 
 proc reserved(n: Node, name: string) =
+  if name == "__init_globals": return               # the compiler's own function (see `lowerModule`)
   if name.startsWith("tx_") or name.startsWith("__"):
     bad(n, "names starting with `tx_` or `__` are reserved for the compiler")
 
@@ -1187,15 +1193,24 @@ proc printCall(c: Ctx, n: Node): IExpr =
   emit(c, stmt(isExpr, l, a = builtinCall(bNewline, @[], l)))
   voidExpr()
 
+proc cloneNode(n: Node): Node
+
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
-               fromArg: int, refs: seq[bool] = @[], ro: seq[bool] = @[]): seq[IExpr] =
-  ## Lower and type-check call arguments n.kids[fromArg..] against params[first..].
+               fromArg: int, refs: seq[bool] = @[], ro: seq[bool] = @[], defaults: seq[Node] = @[]): seq[IExpr] =
+  ## Lower and type-check call arguments n.kids[fromArg..] against params[first..]. A parameter with a default may be
+  ## left out at the end: the default expression is then written at the call, so it sees the caller's names.
   let want = params.len - first
-  let got = n.kids.len - fromArg
+  var argNodes = n.kids[fromArg .. ^1]
+  var required = want
+  while required > 0 and first + required - 1 < defaults.len and not defaults[first + required - 1].isNil: dec required
+  if argNodes.len < want and argNodes.len >= required:
+    for k in argNodes.len ..< want: argNodes.add cloneNode(defaults[first + k])
+  let got = argNodes.len
   if got != want:
-    bad(n, "`" & what & "` takes " & $want & " argument(s), found " & $got)
+    let range = (if required < want: $required & " to " & $want else: $want)
+    bad(n, "`" & what & "` takes " & range & " argument(s), found " & $(n.kids.len - fromArg))
   for i in 0 ..< got:
-    let an = n.kids[fromArg + i]
+    let an = argNodes[i]
     if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
     let pt = params[first + i].ty
     if first + i < refs.len and refs[first + i] and first + i < ro.len and ro[first + i]:
@@ -1439,7 +1454,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     let sig = c.funcs[key]
     let me = expr(c, newNode(nkName, objNode.lo, objNode.hi, "self"))
     var args = @[IExpr(kind: ieCast, ty: c.selfTy.super, args: @[me], loc: l)]
-    args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro)
+    args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro, sig.defaults)
     sequenced(c, args)
     result = call(key, sig.ret, args, l)
     result.owned = needsRc(sig.ret)
@@ -1506,7 +1521,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     checkMutable(c, obj, objNode)
     args.add addrOf(obj, l)
   else: args.add obj
-  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro)
+  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro, sig.defaults)
   sequenced(c, args)
   result = call(key, sig.ret, args, l)
   if obj.ty.kind == tyClass:
@@ -1821,7 +1836,7 @@ proc callExpr(c: Ctx, n: Node, hint: Ty = nil): IExpr =
   if callee.text notin c.funcs:
     bad(callee, "unknown function `" & callee.text & "`")
   let sig = c.funcs[callee.text]
-  var args = checkArgs(c, n, callee.text, sig.params, 0, 1, sig.refs, sig.ro)
+  var args = checkArgs(c, n, callee.text, sig.params, 0, 1, sig.refs, sig.ro, sig.defaults)
   sequenced(c, args)
   result = call(callee.text, sig.ret, args, l)
   result.owned = needsRc(sig.ret)
@@ -1945,7 +1960,26 @@ proc exprRaw(c: Ctx, n: Node, hint: Ty = nil): IExpr =
     IExpr(kind: ieArrayLit, ty: Ty(kind: tyArray, elem: want), args: vals, loc: l, owned: true)
   of nkMap: mapLiteral(c, n, hint)
   of nkTuple:
-    if n.kids.len == 0: voidExpr() else: unsupported(n, "tuples")
+    if n.kids.len == 0: voidExpr()
+    else:
+      # (a, b): the generic struct `Tuple2[A, B]` of the prelude, with the members' types
+      let l = locOf(c, n)
+      if n.kids.len > 6: unsupported(n, "tuples of more than six members")
+      let want = (if hint != nil and hint.gname == "Tuple" & $n.kids.len: hint.targs else: @[])
+      var vals: seq[IExpr]
+      for i, k in n.kids:
+        let v0 = ownedExpr(c, k, (if want.len > 0: want[i] else: nil))
+        if v0.ty.kind == tyVoid: bad(k, "this expression has no value")
+        var v = v0
+        if want.len > 0:
+          v = coerce(v0, want[i])
+          if v.isNil: mismatch(k, "tuple member " & $(i + 1), want[i], v0.ty)
+        vals.add v
+      sequenced(c, vals)
+      let st = instantiateType(c, n, "Tuple" & $n.kids.len, vals.mapIt(it.ty))
+      let tup = structLit(st, vals, l)
+      tup.owned = needsRc(st)
+      tup
   of nkUnary: unaryExpr(c, n, hint)
   of nkBinary: binaryExpr(c, n, hint)
   of nkCast: castExpr(c, n)
@@ -2366,6 +2400,26 @@ proc stmt(c: Ctx, n: Node) =
       stmt(c, n.kids[0])
     c.frames[^1].add ("", nil, code)
   of nkLet, nkVar, nkConst:
+    if n.kids[0].kind == nkTuple:
+      # `let (a, b) = pair`: the pair is held in a hidden variable and each name takes a member of it
+      if n.kind == nkConst: bad(n, "a constant cannot be taken apart; write `const` for one name")
+      if n.kids[2].kind == nkEmpty: bad(n, "a tuple pattern needs a value: `let (a, b) = ...`")
+      let pat = n.kids[0]
+      var ann: Ty = nil
+      if n.kids[1].kind != nkEmpty: ann = typeOf(c, n.kids[1])
+      let v = ownedExpr(c, n.kids[2], ann)
+      if v.ty.gname != "Tuple" & $pat.kids.len:
+        bad(n.kids[2], "this is " & (if v.ty.gname.startsWith("Tuple"): "a tuple of " & v.ty.gname[5 .. ^1] else: "a " & v.ty.name) &
+            ", not a tuple of " & $pat.kids.len, "write one name for each member")
+      let t = newTmpName(c)
+      emit(c, stmt(isVar, v.loc, name = t, ty = v.ty, a = own(c, v)))
+      track(c, t, v.ty)
+      c.scopes[^1][t] = VarInfo(ty: v.ty, mut: false)
+      for i, nm in pat.kids:
+        if nm.text == "_": continue
+        let src = newNode(nkField, nm.lo, nm.hi, "_" & $i, @[newNode(nkName, nm.lo, nm.hi, t)])
+        stmt(c, newNode(n.kind, nm.lo, nm.hi, "", @[nm, empty(nm.hi), src]))
+      return
     let nameNode = n.kids[0]
     var ann: Ty = nil
     if n.kids[1].kind != nkEmpty: ann = typeOf(c, n.kids[1])
@@ -2624,7 +2678,11 @@ proc registerFn(c: Ctx, n: Node, key: string, selfTy: Ty) =
       continue
     if p.text == "self": bad(p, "`self` can only be the first parameter of a method")
     if p.kids[0].kind == nkEmpty: bad(p, "parameter `" & p.text & "` needs a type")
-    if p.kids[1].kind != nkEmpty: unsupported(p, "default parameter values")
+    if p.kids[1].kind != nkEmpty:
+      if n.tparams.len > 0: unsupported(p, "default parameter values in a generic function")
+      if nfVar in p.flags or nfRef in p.flags: bad(p, "a `var` or `ref` parameter cannot have a default value")
+    sig.defaults.setLen(sig.params.len)
+    sig.defaults.add (if p.kids[1].kind != nkEmpty: p.kids[1] else: nil)
     let pty = typeOf(c, p.kids[0])
     if nfRef in p.flags:
       # `ref p: T`: the caller's value, lent read-only without a copy (C: `const T *p`, with `&` and `*` written for you)
@@ -2771,7 +2829,7 @@ proc instantiateType(c: Ctx, at: Node, gname: string, args: seq[Ty]): Ty =
 proc lowerFn(c: Ctx, n: Node, key: string, selfTy: Ty, tp: Table[string, Ty]): IFunc =
   let sig = c.funcs[key]
   c.tp = tp
-  c.scopes = @[]
+  c.scopes = @[c.globalScope]
   c.frames = @[]
   c.loopFrames = @[]
   pushScope(c)
@@ -2942,6 +3000,50 @@ proc desugarFlags(c: Ctx, tree: Node) =
     c.flagSets[T] = names
   tree.kids = res
 
+proc liftNested(tree: Node) =
+  ## A function declared inside another is an ordinary top-level function named `outer__inner`; every use of its name inside
+  ## the outer function (and inside itself) is renamed. It cannot see the outer function's variables: for that, write a
+  ## closure. (Shortcut: the rename is by name, so a local variable called like a nested function is renamed too.)
+  var lifted: seq[Node]
+  proc rename(n: Node, from0, to: string) =
+    if n.kind == nkName and n.text == from0: n.text = to
+    for k in n.kids: rename(k, from0, to)
+  proc collect(owner: string, body: Node) =
+    # take each nested function out of `body` (any depth of blocks), lift it, then do the same inside it
+    var found: seq[Node]
+    proc walk(n: Node) =
+      var i = 0
+      while i < n.kids.len:
+        if n.kids[i].kind == nkFn:
+          found.add n.kids[i]
+          n.kids.delete(i)
+        else:
+          walk(n.kids[i])
+          inc i
+    walk(body)
+    for g in found:
+      let old = g.text
+      let name = owner & "__" & old
+      rename(body, old, name)
+      for h in found: rename(h, old, name)
+      g.text = name
+      lifted.add g
+    for g in found:
+      if g.kids.len > 2 and g.kids[2].kind != nkEmpty: collect(g.text, g.kids[2])
+  for n in tree.kids:
+    var d = n
+    if d.kind == nkAnnotated: d = d.kids[^1]
+    case d.kind
+    of nkFn:
+      if d.tparams.len == 0 and d.kids.len > 2 and d.kids[2].kind != nkEmpty: collect(d.text, d.kids[2])
+    of nkStruct, nkClass:
+      if d.tparams.len == 0:
+        for m in d.kids[1 .. ^1]:
+          if m.kind == nkFn and m.tparams.len == 0 and m.kids.len > 2 and m.kids[2].kind != nkEmpty:
+            collect(d.text & "__" & m.text, m.kids[2])
+    else: discard
+  tree.kids.add lifted
+
 proc addInterfaceDefaults(tree: Node) =
   ## An interface method written with a body is a default: every class that lists the interface (directly, or through
   ## an interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the
@@ -3043,6 +3145,7 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
                      "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
   desugarFlags(c, tree)
   addInterfaceDefaults(tree)
+  liftNested(tree)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids:
     case n.kind
@@ -3081,10 +3184,41 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
       try: c.imports[alias] = openHeader(n.text, quoted, c.includeDirs, target, c.cflags)
       except CImportError as e: bad(n, e.msg)
       prog.includes.add (n.text, quoted)
-    else: bad(n, "only functions, structs and C imports are supported at the top level for now")
+    of nkVar:
+      reserved(n, n.kids[0].text)
+      if n.kids[0].text in c.consts or n.kids[0].text in c.structNodes or n.kids[0].text in c.generics or
+         c.globalDecls.anyIt(it.kids[0].text == n.kids[0].text):
+        bad(n, "the name `" & n.kids[0].text & "` is already defined")
+      c.globalDecls.add n
+    of nkLet: bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable")
+    else: bad(n, "only functions, structs, constants, variables and C imports are supported at the top level for now")
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids:
     if n.kind in {nkStruct, nkClass, nkEnum, nkInterface} and n.tparams.len == 0: ensureResolved(c, n.text)
+  # top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values
+  var initBody: seq[Node]
+  for n in c.globalDecls:
+    let name = n.kids[0].text
+    var ty: Ty = nil
+    if n.kids[1].kind != nkEmpty: ty = typeOf(c, n.kids[1])
+    elif n.kids[2].kind != nkEmpty:
+      case n.kids[2].kind
+      of nkInt: ty = intTy(32, true)
+      of nkFloat: ty = tF64
+      of nkStr: ty = tStr
+      of nkBool: ty = tBool
+      else: discard
+    if ty.isNil: bad(n, "the type of the variable `" & name & "` is not known", "write it: `var " & name & ": T = ...`")
+    if ty.kind in {tyVoid, tyOwn}: bad(n, "a top-level variable cannot be " & ty.name)
+    c.globalScope[name] = VarInfo(ty: ty, mut: true, global: true)
+    prog.globals.add (name, ty)
+    if n.kids[2].kind != nkEmpty:
+      initBody.add newNode(nkAssign, n.lo, n.hi, "=", @[newNode(nkName, n.lo, n.hi, name), n.kids[2]])
+  if prog.globals.len > 0:
+    let at = c.globalDecls[0]
+    let initFn = newNode(nkFn, at.lo, at.hi, "__init_globals",
+                         @[newNode(nkParams, at.lo, at.lo), empty(at.lo), newNode(nkBlock, at.lo, at.hi, "", initBody)])
+    registerFn(c, initFn, "__init_globals", nil)
   # 3. function and method signatures
   for n in tree.kids:
     case n.kind
@@ -3153,6 +3287,20 @@ proc lowerModule*(sm: SourceMap, file: string, tree: Node, target = Target(ptrBi
     let it = c.items[k]
     inc k
     prog.funcs.add lowerFn(c, it.node, it.key, it.selfTy, it.tp)
+  if prog.globals.len > 0:
+    # `main` becomes `tx_user_main`; the new `main` sets the globals up, runs it, and releases what the globals hold
+    for f in prog.funcs:
+      if f.name == "main":
+        f.name = "tx_user_main"
+        let l = f.loc
+        var body = @[stmt(isExpr, l, a = call("__init_globals", tVoid, @[], l))]
+        if f.ret.kind == tyVoid: body.add stmt(isExpr, l, a = call("tx_user_main", tVoid, @[], l))
+        else: body.add stmt(isVar, l, name = "tx_result", ty = f.ret, a = call("tx_user_main", f.ret, @[], l))
+        for i in countdown(prog.globals.high, 0):
+          if needsRc(prog.globals[i].ty): body.add stmt(isRelease, l, a = varRef(prog.globals[i].name, prog.globals[i].ty, l))
+        if f.ret.kind != tyVoid: body.add stmt(isReturn, l, a = varRef("tx_result", f.ret, l))
+        prog.funcs.add IFunc(name: "main", ret: f.ret, body: body, loc: l)
+        break
   prog.structs = c.outStructs
   prog.ifaces = c.outIfaces
   prog.funcs.add c.ifaceFns

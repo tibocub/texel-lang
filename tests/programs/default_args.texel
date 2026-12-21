@@ -1,0 +1,17 @@
+# expect: 6 3 10
+# expect: hi, you! hi, bob?
+# expect: 8 9
+# Default parameter values: the default is written at each call that leaves the argument out.
+fn add(a: int, b: int = 5): int = a + b
+
+fn greet(name: str = "you", mark: str = "!"): str = "hi, " + name + mark
+
+struct Box
+  n: int = 0
+  fn plus(self, d: int = 1): int = self.n + d
+
+fn main()
+  print("#{add(1)} #{add(1, 2)} #{add(5, 5)}")
+  print("#{greet()} #{greet("bob", "?")}")
+  let b = Box(n: 7)
+  print("#{b.plus()} #{b.plus(2)}")

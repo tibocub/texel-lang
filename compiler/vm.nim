@@ -75,6 +75,7 @@ type
     captured: string
     depth: int
     cloLay: seq[Layout]           ## per closure id - 1: the environment's layout
+    globals: Table[string, pointer]   ## top-level variables: zeroed static memory
 
 var S: Session
 
@@ -332,6 +333,7 @@ proc lookup(f: Frame, name: string): pointer =
   while k >= 0:
     if f.names[k].name == name: return f.names[k].a
     dec k
+  if S != nil and name in S.globals: return S.globals[name]
   raise newException(ValueError, "interpreter: unknown variable " & name)
 
 # ------------------------------------------------------------------ raw blocks from alloc() (checked like the sanitizers would)
@@ -1424,6 +1426,7 @@ proc newSession(prog: IProgram, args: seq[string]): Session =
   result = Session(prog: prog, args: args)
   for fn in prog.funcs: result.funcs[fn.name] = fn
   for cl in prog.closures: result.cloLay.add closureLayout(cl.captures)
+  for g in prog.globals: result.globals[g.name] = c_calloc(1, csize_t(max(sizeOfT(g.ty), 8)))
 
 proc runReplIn*(rf: ReplFrame, prog: IProgram, show = ""): tuple[ok: bool, shown: string] =
   ## Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the

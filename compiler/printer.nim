@@ -152,7 +152,7 @@ proc pExpr(w: var W, n: Node, minPrec = 0) =
     w.put "]"
   of nkField:
     pOperand(w, n.kids[0], 150)
-    w.put "." & n.text
+    w.put "." & (if n.text.len > 1 and n.text[0] == '_' and n.text[1].isDigit: n.text[1 .. ^1] else: n.text)   # t._0 is written t.0
   of nkArrow:
     pOperand(w, n.kids[0], 150)
     w.put "->" & n.text
@@ -270,7 +270,7 @@ proc pStmt(w: var W, n: Node) =
     w.put (case n.kind
            of nkLet: "let "
            of nkVar: "var "
-           else: "const ") & n.kids[0].text
+           else: "const ") & (if n.kids[0].kind == nkTuple: "(" & n.kids[0].kids.mapIt(it.text).join(", ") & ")" else: n.kids[0].text)
     if n.kids[1].kind != nkEmpty:
       w.put ": "
       pExpr(w, n.kids[1])

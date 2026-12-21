@@ -219,6 +219,7 @@ type
     includes*: seq[tuple[name: string, quoted: bool]]  ## C headers to include, in order
     funcs*: seq[IFunc]
     closures*: seq[IClosure]  ## closure id n is closures[n - 1]
+    globals*: seq[tuple[name: string, ty: Ty]]  ## top-level `var`s: static storage, zero at start, set by `__init_globals`
 
 let
   tVoid* = Ty(kind: tyVoid)

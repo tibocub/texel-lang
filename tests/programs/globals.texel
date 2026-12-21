@@ -1,0 +1,41 @@
+# expect: 3 hello 2.5
+# expect: 6
+# expect: [1, 2, 3] 3
+# expect: shadow 9 1
+# expect: Counter 2
+# Top-level variables: static storage, zero before `main`, set by their initializers in order, shared by every function.
+var count = 0
+var name = "hello"
+var ratio = 2.5
+var items: array[int] = []
+var total: int64_t
+
+class Counter
+  n: int = 0
+
+var shared: Counter = Counter.new(n: 1)
+
+fn bump()
+  count += 1
+  total += 2
+
+fn push(x: int)
+  items.push(x)
+
+fn shadow(count: int): int
+  count + 1          # the parameter wins inside this function
+
+fn main()
+  bump()
+  bump()
+  bump()
+  print("#{count} #{name} #{ratio}")
+  print("#{total}")
+  push(1)
+  push(2)
+  push(3)
+  print("#{items} #{items.len}")
+  let count = 8
+  print("shadow #{shadow(count)} #{shared.n}")
+  shared.n += 1
+  print("Counter #{shared.n}")

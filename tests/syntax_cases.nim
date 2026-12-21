@@ -4,6 +4,14 @@ import std/strutils
 import ../compiler/[ast, diag, parser, printer]
 
 const cases: seq[(string, string)] = @[
+  # tuples, default arguments, top-level variables, nested functions
+  ("fn f(): (int, str)\n  (1, \"a\")\n", ""),
+  ("fn g(a: int, b: int = 5): int = a + b\n", ""),
+  ("let (a, b) = f()\nx = t.0 + t.1\n", ""),
+  ("var counter = 0\nvar names: array[str] = []\n", ""),
+  ("fn outer()\n  fn inner(x: int): int = x\n  inner(1)\n", ""),
+  ("fn f(): (int)\n  1\n", "at least two members"),
+  ("let (a) = f()\n", "at least two names"),
   # enums and type parameters
   ("enum Color\n  Red\n  Green\n", ""),
   ("enum Shape\n  Circle(r: double)\n  Rect(w: double, h: double)\n  Empty\n", ""),

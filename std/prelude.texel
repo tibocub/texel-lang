@@ -9,6 +9,37 @@ enum Option[T]
   some(value: T)
   none
 
+# Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...
+struct Tuple2[A, B]
+  _0: A
+  _1: B
+
+struct Tuple3[A, B, C]
+  _0: A
+  _1: B
+  _2: C
+
+struct Tuple4[A, B, C, D]
+  _0: A
+  _1: B
+  _2: C
+  _3: D
+
+struct Tuple5[A, B, C, D, E]
+  _0: A
+  _1: B
+  _2: C
+  _3: D
+  _4: E
+
+struct Tuple6[A, B, C, D, E, F]
+  _0: A
+  _1: B
+  _2: C
+  _3: D
+  _4: E
+  _5: F
+
 fn map[T, U](a: array[T], f: fn(T): U): array[U]
   var res: array[U] = []
   for x in a

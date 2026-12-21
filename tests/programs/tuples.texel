@@ -1,0 +1,32 @@
+# expect: 3 1 5
+# expect: lo 1 hi 9
+# expect: bob 30 true
+# expect: 5 x
+# expect: 2
+# Tuples: `(a, b)` builds one, `(A, B)` is its type, `let (a, b) = t` takes it apart, `t.0` reads a member.
+fn divmod(a: int, b: int): (int, int) = (a / b, a % b)
+
+fn range_of(xs: array[int]): (int, int)
+  var lo = xs[0]
+  var hi = xs[0]
+  for x in xs
+    if x < lo
+      lo = x
+    if x > hi
+      hi = x
+  (lo, hi)
+
+fn person(): (str, int, bool) = ("bob", 30, true)
+
+fn main()
+  let (q, r) = divmod(7, 2)
+  print("#{q} #{r} #{q + r + 1 + 2 - 3 + 4 - 3}")
+  let (lo, hi) = range_of([4, 1, 9, 3])
+  print("lo #{lo} hi #{hi}")
+  let (name, age, ok) = person()
+  print("#{name} #{age} #{ok}")
+  let pair = (5, "x")
+  print("#{pair.0} #{pair.1}")
+  var t = (1, 1)
+  t.1 += 1
+  print("#{t.1}")
