@@ -120,12 +120,17 @@ fn clang_flags(o: Opts): array[str]
     out.push("-D" + d)
   return out
 
+# the last front end's tree and source map (`texelc dbg` needs them)
+var fe_tree: Node = new_node(NodeKind.Block, 0, 0)
+var fe_sm: SourceMap = SourceMap.new()
+
 # The program as IR, or an error message printed and the process ended.
 fn front_end(path: str, o: Opts): IProgram
   let src_ok = file_exists(path)
   if !src_ok
     die("cannot read #{path}")
   let sm = SourceMap.new()
+  fe_sm = sm
   match load_program(sm, path, "", o.tags)
     | err(e) =>
       fail_at(sm, e)
@@ -136,6 +141,7 @@ fn front_end(path: str, o: Opts): IProgram
           fail_at(sm, e)
         | ok(expanded) =>
           tree = expanded
+      fe_tree = tree
       var dir = dir_name(path)
       if dir.length() == 0
         dir = "."
@@ -268,6 +274,17 @@ fn main()
       die("error: --lib builds a library; use `build --lib`")
     if exports == 0
       die("error: #{path} exports nothing: mark functions or classes with `@export`")
+  if cmd == "dbg"
+    # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
+    load_libs(o.libs, o.lib_dirs)
+    var ddirs: array[str] = [dir_name(path)]
+    let derr = load_c_sources(prog.includes, ddirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
+    if derr.length() > 0
+      die("error: #{derr}")
+    var dargs: array[str] = []
+    for i in 1..(o.rest.len as int)
+      dargs.push(o.rest[i])
+    exit(debug_main(fe_tree, prog, fe_sm, path, dargs))
   if o.interp
     if cmd != "run"
       die("error: --interp is for `run`")

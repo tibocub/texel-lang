@@ -148,6 +148,8 @@ fn put_str(s: str)
 
 fn eput(s: str)
   unsafe
+    if !capturing
+      io.fflush(io.stdout)        # what was printed so far comes first when both streams share a pipe
     io.fputs(c_str(s), io.stderr)
 
 fn loc_text(l: Loc): str = "#{l.file}:#{l.line}"
@@ -168,6 +170,7 @@ fn panic_at(msg: str, where: str)
   raise_abort(101)
 
 fn vpanic(msg: str, l: Loc)
+  dbg_abort(msg, l)
   panic_at(msg, loc_text(l))
 
 fn unsupported(what: str, l: Loc)
@@ -439,6 +442,7 @@ class Frame
   env: int = 0                    # a lambda: its closure id
   fn_name: str = ""
   file: str = ""
+  line: int = 0                   # the statement it is running (what the debugger shows)
 
 enum Flow
   Next
@@ -456,6 +460,33 @@ class DropInfo
   kind: DropKind
   ty: Ty? = NULL                  # Class: the plain class; Array: the array type; otherwise NULL
   code: uint64_t = 0              # the C function stored in the object's header (C may call it)
+
+# ---- the debugger (selfhost/dbg.texel is the prompt; this file does the stopping)
+enum DbgMode
+  Run
+  Step
+  Next
+  Finish
+
+struct BreakAt
+  file: str
+  line: int
+
+# A debugging session: where to stop, and what to call when stopped. `on_stop` answers false to end the program.
+class Debugger
+  breaks: array[BreakAt] = []
+  fn_breaks: array[str] = []      # stop at the first statement of these functions
+  mode: DbgMode = DbgMode.Run
+  depth: int = 0                  # the call depth `next` and `finish` count from
+  stop_next: bool = false
+  sel: int = 0                    # the frame the user looks at: 0 is the innermost
+  in_stop: bool = false
+  stop_at_abort: bool = false     # stop (to look around) when the program aborts
+  quit: bool = false              # the user ended the session from a stop
+  on_stop: fn(str): bool = fn(why: str) false
+
+var s_dbg: Debugger? = NULL
+var s_stack: array[Frame] = []    # the calls in progress, outermost first
 
 var s_prog: IProgram = IProgram.new()
 var s_funcs: Map[str, IFunc] = Map[str, IFunc].new()
@@ -1358,7 +1389,13 @@ fn invoke(fn_: IFunc, slots: array[uint64_t], dst: uint64_t)
     i += 1
   if dst != 0
     zero_mem(dst, size_of_t(fn_.ret))
+  s_stack.push(f)
+  if s_dbg != NULL
+    let d = s_dbg as Debugger
+    if d.fn_breaks.has(fn_.name)
+      d.stop_next = true
   exec_body(f, fn_.body)
+  s_stack.pop()
   s_depth -= 1
 
 # ---------------------------------------------------------------- expressions
@@ -1470,9 +1507,11 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
   if b == Builtin.WriteStr
     put_str(str_bytes(addr_of_expr(f, ea(e, 0))))
   else if b == Builtin.WriteInt
-    put_str("#{wi(eval_w(f, ea(e, 0)))}")
+    let v = wi(eval_w(f, ea(e, 0)))       # evaluated before the string is built: an abort inside would leave its buffer open
+    put_str("#{v}")
   else if b == Builtin.WriteUint
-    put_str("#{eval_w(f, ea(e, 0))}")
+    let v = eval_w(f, ea(e, 0))
+    put_str("#{v}")
   else if b == Builtin.WriteFloat
     put_str(c_format(e.ival as int, wf(eval_w(f, ea(e, 0)))))
   else if b == Builtin.WriteBool
@@ -1825,6 +1864,8 @@ fn scoped(f: Frame, body: array[IStmt]): Flow
 
 fn exec(f: Frame, s: IStmt): Flow
   let sp0 = sp
+  if s_dbg != NULL
+    dbg_step(f, s)
   var result = Flow.Next
   if s.kind == StmtKind.Var
     let ty = s.ty as Ty
@@ -1854,6 +1895,8 @@ fn exec(f: Frame, s: IStmt): Flow
   else if s.kind == StmtKind.While
     var go = true
     while go && eval_w(f, s.a as IExpr) != 0
+      if s_dbg != NULL
+        f.line = 0                    # each pass through the body is a new line for the debugger
       let fl_ = scoped(f, s.body)
       if fl_ == Flow.Break
         go = false
@@ -1872,6 +1915,8 @@ fn exec(f: Frame, s: IStmt): Flow
     var cur = lo
     while !done
       store_w(slot, t, iw(cur))
+      if s_dbg != NULL
+        f.line = 0
       let fl_ = scoped(f, s.body)
       if fl_ == Flow.Break
         break
@@ -1926,6 +1971,8 @@ fn new_session(prog: IProgram, args: array[str])
   s_prog = prog
   s_args = args
   s_depth = 0
+  s_stack = []
+  s_dbg = NULL
   s_in_drop = false
   s_pending = []
   sinks = []
@@ -1940,15 +1987,235 @@ fn new_session(prog: IProgram, args: array[str])
     let sz = size_of_t(g.ty)
     s_globals.set(g.name, c_calloc(1, sz > 8 ? sz : 8))
 
+# ---------------------------------------------------------------- debugging (selfhost/dbg.texel is the prompt)
+
+fn same_file(a: str, b: str): bool = base_name(a) == base_name(b)
+
+fn dbg_stop(why: str)
+  let d = s_dbg as Debugger
+  if d.in_stop
+    return                         # a `print` evaluated at a stop must not stop again
+  d.in_stop = true
+  d.sel = 0
+  d.stop_next = false
+  flush_out()
+  let stop_fn = d.on_stop
+  let go = stop_fn(why)
+  d.in_stop = false
+  if !go
+    d.quit = true
+    raise_abort(0)                 # the user ended the session: unwinds to the run, which then exits quietly
+
+fn dbg_step(f: Frame, s: IStmt)
+  let d = s_dbg as Debugger
+  if d.in_stop || s.loc.line == 0
+    return
+  # one stop per line and call: several statements on a line (or a loop on one line) do not stop each time
+  let fresh = !(f.line == s.loc.line && f.file == s.loc.file)
+  f.file = s.loc.file
+  f.line = s.loc.line
+  if !fresh && !d.stop_next
+    return
+  var why = ""
+  if d.stop_next
+    why = "function breakpoint"
+  else
+    for b in d.breaks
+      if b.line == s.loc.line && same_file(b.file, s.loc.file)
+        why = "breakpoint"
+    if why == ""
+      if d.mode == DbgMode.Step
+        why = "step"
+      else if d.mode == DbgMode.Next
+        if (s_stack.len as int) <= d.depth
+          why = "next"
+      else if d.mode == DbgMode.Finish
+        if (s_stack.len as int) < d.depth
+          why = "finish"
+  if why != ""
+    dbg_stop(why)
+
+fn dbg_abort(msg: str, l: Loc)
+  if s_dbg == NULL
+    return
+  let d = s_dbg as Debugger
+  if !d.stop_at_abort || d.in_stop
+    return
+  if s_stack.len > 0
+    let top = s_stack[(s_stack.len as int) - 1]
+    top.file = l.file
+    top.line = l.line
+  dbg_stop("the program aborted: #{msg}")
+
+fn hex_of(a: uint64_t): str
+  var out = ""
+  var i = 11
+  while i >= 0
+    let nib = ((a >> (i * 4) as uint64_t) & 15ull) as int
+    if out.length() > 0 || nib != 0
+      out += "0123456789ABCDEF".slice(nib, nib + 1)
+    i -= 1
+  return out
+
+fn join_parts(ps: array[str], sep: str): str
+  var out = ""
+  var first = true
+  for p in ps
+    if !first
+      out += sep
+    out += p
+    first = false
+  return out
+
+# The value stored at `p`, as the debugger shows it.
+fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
+  if t.kind == TyKind.Int
+    let w = load_w(p, t)
+    if t.signed || t.bits < 64
+      return "#{wi(w)}"
+    return "#{w}"
+  if t.kind == TyKind.Bool
+    return load_w(p, t) != 0 ? "true" : "false"
+  if t.kind == TyKind.Float
+    return c_format(-1, wf(load_w(p, t)))
+  if t.kind == TyKind.Str
+    let s = str_bytes(p)
+    var q = "\""
+    var i = 0
+    let n = s.length() < 60 ? s.length() : 60
+    while i < n
+      let ch = s[i]
+      if ch == '"'
+        q += "\\\""
+      else if ch == '\n'
+        q += "\\n"
+      else if ch == '\\'
+        q += "\\\\"
+      else
+        q += s.slice(i, i + 1)
+      i += 1
+    if s.length() > 60
+      q += "..."
+    return q + "\""
+  if t.kind == TyKind.Struct
+    var parts: array[str] = []
+    let lay = layout_of(t)
+    var k = 0
+    for f in t.fields
+      parts.push("#{f.name}: #{fmt_val(p + (lay.offsets[k] as uint64_t), f.ty, depth + 1)}")
+      k += 1
+    return "#{t.sname}(#{join_parts(parts, ", ")})"
+  if t.kind == TyKind.Class || t.kind == TyKind.Weak
+    let o = ld64(p)
+    if o == 0
+      return "NULL"
+    let cls = info_of(o).ty as Ty
+    if depth >= 2
+      return "#{cls.sname}{...}"
+    var parts: array[str] = []
+    let lay = instance_layout(cls)
+    var k = 0
+    for f in field_list(cls)
+      parts.push("#{f.name}: #{fmt_val(o + (lay.offsets[k] as uint64_t), f.ty, depth + 1)}")
+      k += 1
+    return "#{cls.sname}{#{join_parts(parts, ", ")}}"
+  if t.kind == TyKind.Array
+    let a = ld64(p)
+    if a == 0
+      return "NULL"
+    let n = arr_len_of(a)
+    let es = size_of_t(t.elem as Ty)
+    var parts: array[str] = []
+    let m = n < 12 ? n : 12
+    for i in 0..m
+      parts.push(fmt_val(ld64(pa(a, ARR_DATA)) + ((i * es) as uint64_t), t.elem as Ty, depth + 1))
+    return "[#{join_parts(parts, ", ")}#{n > 12 ? ", ... (#{n} items)" : ""}]"
+  if t.kind == TyKind.Enum
+    if is_plain_enum(t)
+      let v = wi(load_w(p, t)) as int
+      if v >= 0 && v < (t.variants.len as int)
+        return t.variants[v].name
+      return "#{v}"
+    let vi = ld32(p) as int
+    if vi < 0 || vi >= (t.variants.len as int)
+      return "?"
+    let vr = t.variants[vi]
+    var parts: array[str] = []
+    var k = 0
+    for f in vr.fields
+      parts.push(fmt_val(p + (variant_field_offset(t, vi, k) as uint64_t), f.ty, depth + 1))
+      k += 1
+    if parts.len == 0
+      return vr.name
+    return "#{vr.name}(#{join_parts(parts, ", ")})"
+  if t.kind == TyKind.Ptr
+    let a = ld64(p)
+    if a == 0
+      return "NULL"
+    return "0x#{hex_of(a)}"
+  if t.kind == TyKind.Own
+    let o = ld64(p)
+    if o == 0
+      return "own(NULL)"
+    return "own(#{fmt_val(o, t.elem as Ty, depth + 1)})"
+  if t.kind == TyKind.Closure
+    return "<closure>"
+  if t.kind == TyKind.Fn
+    let a = ld64(p)
+    if cb_by_code.has(a)
+      return "<fn #{cb_by_code.at(a)}>"
+    return "<fn 0x#{hex_of(a)}>"
+  return "void"
+
+struct LocalInfo
+  name: str
+  ty: str
+  text: str
+
+struct FrameInfo
+  fn_name: str
+  file: str
+  line: int
+  locals: array[LocalInfo]
+
+# The calls in progress, innermost first.
+fn dbg_frames(): array[FrameInfo]
+  var out: array[FrameInfo] = []
+  var k = (s_stack.len as int) - 1
+  while k >= 0
+    let f = s_stack[k]
+    var ls: array[LocalInfo] = []
+    for sl in f.names
+      if !sl.name.starts_with("tx_")
+        ls.push(LocalInfo(name: sl.name, ty: ty_name(sl.ty), text: fmt_val(sl.a, sl.ty)))
+    out.push(FrameInfo(fn_name: f.fn_name, file: f.file, line: f.line, locals: ls))
+    k -= 1
+  return out
+
+struct LocalType
+  name: str
+  ty: Ty
+
+# The variables of frame i with their types, for the checker to resolve names against.
+fn dbg_local_types(i: int): array[LocalType]
+  let f = s_stack[(s_stack.len as int) - 1 - i]
+  var out: array[LocalType] = []
+  for sl in f.names
+    if !sl.name.starts_with("tx_")
+      out.push(LocalType(name: sl.name, ty: sl.ty))
+  return out
+
 # the program being run by `catch_run` (the body below runs it)
 var run_prog: IProgram = IProgram.new()
 var run_args: array[str] = []
 var run_leak: bool = false
 var run_code: int = 0
+var run_dbg: Debugger? = NULL
 
 fn main_body(arg: void*)
   let start_blocks = live_blocks
   new_session(run_prog, run_args)
+  s_dbg = run_dbg
   if !s_funcs.has("main")
     internal("this program has no `main`")
   let mn = s_funcs.at("main")
@@ -1974,12 +2241,13 @@ fn catch_run(body: fnptr(void*)): bool
   return aborted == 0
 
 # Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
-fn run_main(prog: IProgram, args: array[str], leakcheck: bool): int
+fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = NULL): int
   init_stack()
   let sp0 = sp
   run_prog = prog
   run_args = args
   run_leak = leakcheck
+  run_dbg = dbg
   var code = 0
   if catch_run(main_body)
     code = run_code
@@ -2004,6 +2272,7 @@ fn run_capture(prog: IProgram): Captured
   run_prog = prog
   run_args = []
   run_leak = false
+  run_dbg = NULL
   var code = 0
   if catch_run(main_body)
     code = run_code
@@ -2025,16 +2294,19 @@ var repl_run_frame: ReplFrame = ReplFrame.new()
 
 fn repl_body(arg: void*)
   new_session(s_prog, s_args)
+  s_dbg = run_dbg
+  s_stack.push(repl_run_frame.frame)
   exec_body(repl_run_frame.frame, s_funcs.at("repl_input").body)
 
 # Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
-fn run_repl(rf: ReplFrame, prog: IProgram): bool
+fn run_repl(rf: ReplFrame, prog: IProgram, dbg: Debugger? = NULL): bool
   init_stack()
   if rf.top == 0
     rf.top = stk_base
   s_prog = prog
   s_args = ["repl"]
   repl_run_frame = rf
+  run_dbg = dbg
   let f = rf.frame
   f.fn_name = "repl_input"
   let nm = f.names.len
@@ -2048,3 +2320,54 @@ fn run_repl(rf: ReplFrame, prog: IProgram): bool
     f.names.pop()
   sp = rf.top
   return false
+
+# The frame `i` of the stopped program (0 = innermost) as something an expression can be evaluated in.
+fn dbg_handle(i: int): ReplFrame
+  let r = ReplFrame.new()
+  r.frame = s_stack[(s_stack.len as int) - 1 - i]
+  return r
+
+struct ReplResult
+  ok: bool
+  shown: str
+
+var rin_frame: Frame = Frame.new()
+
+fn repl_in_body(arg: void*)
+  exec_body(rin_frame, s_funcs.at("repl_input").body)
+
+# Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the new program's functions are
+# added, and an expression that makes a closure is refused (closure numbers would clash).
+fn run_repl_in(rf: ReplFrame, prog: IProgram, show: str): ReplResult
+  if prog.closures.len != s_prog.closures.len
+    eput("texel: while debugging, an expression cannot create a closure\n")
+    return ReplResult(ok: false, shown: "")
+  for fn_ in prog.funcs         # the running program keeps its own functions (their source positions are the user's)
+    if fn_.name == "repl_input" || !s_funcs.has(fn_.name)
+      s_funcs.set(fn_.name, fn_)
+  let f = rf.frame
+  let nm = f.names.len
+  let sp0 = sp
+  let stack0 = s_stack.len
+  let depth0 = s_depth
+  rin_frame = f
+  var res = ReplResult(ok: true, shown: "")
+  if catch_run(repl_in_body)
+    flush_out()
+    if show.length() > 0          # the value of the variable the caller made, as the debugger shows values
+      var k = (f.names.len as int) - 1
+      while k >= 0
+        if f.names[k].name == show
+          res.shown = fmt_val(f.names[k].a, f.names[k].ty)
+          break
+        k -= 1
+  else
+    flush_out()
+    res.ok = false
+    while s_stack.len > stack0
+      s_stack.pop()
+    s_depth = depth0
+  while f.names.len > nm
+    f.names.pop()
+  sp = sp0
+  return res
