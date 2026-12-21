@@ -1,0 +1,208 @@
+# The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
+# program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line.
+#
+# shortcuts (the Nim `texel` has all of these): no macros (the checker rejects them), no `--interp`/`--jit`/`--lib`, no repl, debugger or
+# `same`; the runtime header and `std/` are read from `runtime/` and `std/` in the current directory (or $TEXEL_RUNTIME, $TEXEL_STD)
+# instead of being embedded; the temp directory comes from `mktemp -d`.
+import std/str
+import std/os
+import diag
+import ast
+import modules
+import ir
+import check
+import backend_c
+
+class Opts
+  cc: str = "cc"
+  sanitize: bool = false
+  keep_c: bool = false
+  no_line: bool = false
+  werror: bool = false
+  opt: str = "1"
+  output: str = ""
+  inc_dirs: array[str] = []
+  lib_dirs: array[str] = []
+  libs: array[str] = []
+  defines: array[str] = []
+  rest: array[str] = []
+
+fn die(msg: str)
+  print("texelc: #{msg}")
+  exit(2)
+
+fn quote_shell(s: str): str = "'" + s.replace("'", "'\\''") + "'"
+
+fn parse_opts(first: int): Opts
+  let o = Opts.new()
+  o.cc = getenv("CC") ?? "cc"
+  var i = first
+  while i < arg_count()
+    let a = arg(i)
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L"
+      i += 1
+      if i >= arg_count()
+        die("option #{a} needs a value")
+      let v = arg(i)
+      if a == "--cc"
+        o.cc = v
+      else if a == "-O"
+        o.opt = v
+      else if a == "-D"
+        o.defines.push(v)
+      else if a == "-I"
+        o.inc_dirs.push(v)
+      else if a == "-L"
+        o.lib_dirs.push(v)
+      else if a == "-l"
+        o.libs.push(v)
+      else
+        o.output = v
+    else if a == "--sanitize"
+      o.sanitize = true
+    else if a == "--werror"
+      o.werror = true
+    else if a == "--keep-c"
+      o.keep_c = true
+    else if a == "--no-line"
+      o.no_line = true
+    else if a.length() > 2 && a[0] == '-' && (a[1] == 'l' || a[1] == 'I' || a[1] == 'L' || a[1] == 'D')
+      let v = a.tail(2)
+      if a[1] == 'l'
+        o.libs.push(v)
+      else if a[1] == 'I'
+        o.inc_dirs.push(v)
+      else if a[1] == 'L'
+        o.lib_dirs.push(v)
+      else
+        o.defines.push(v)
+    else
+      o.rest.push(a)
+    i += 1
+  return o
+
+# Flags for libclang when it reads C headers: the defines.
+# shortcut: no cross-compiler (mingw) target flags.
+fn clang_flags(o: Opts): array[str]
+  var out: array[str] = []
+  for d in o.defines
+    out.push("-D" + d)
+  return out
+
+# The program as IR, or an error message printed and the process ended.
+fn front_end(path: str, o: Opts): IProgram
+  let src_ok = file_exists(path)
+  if !src_ok
+    die("cannot read #{path}")
+  let sm = SourceMap.new()
+  match load_program(sm, path)
+    | err(e) =>
+      print(sm.render_error(e))
+      exit(1)
+    | ok(tree) =>
+      var dir = dir_name(path)
+      if dir.length() == 0
+        dir = "."
+      let dirs = [dir]
+      var all_dirs: array[str] = []
+      for d in dirs
+        all_dirs.push(d)
+      for d in o.inc_dirs
+        all_dirs.push(d)
+      match check_module(sm, base_name(path), tree, all_dirs, clang_flags(o))
+        | err(e) =>
+          print(sm.render_error(e))
+          exit(1)
+        | ok(prog) =>
+          return prog
+  die("unreachable")
+  return IProgram.new()
+
+fn runtime_header(): str
+  let home = getenv("TEXEL_RUNTIME") ?? "runtime"
+  var text = ""
+  match read_file("#{home}/rt.h")
+    | err(e) =>
+      die("cannot read the runtime header: #{e}")
+    | ok(t) =>
+      text = t
+  return text
+
+# Write the generated C and the runtime header to a temp dir and invoke the C compiler.
+fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
+  let made = capture("mktemp -d")
+  var dir = ""
+  match made
+    | err(e) =>
+      die("cannot make a temp directory: #{e}")
+    | ok(d) =>
+      dir = d.trim()
+  write_file("#{dir}/rt.h", runtime_header())
+  let cfile = "#{dir}/#{stem}.c"
+  write_file(cfile, csrc)
+  var cmd = quote_shell(o.cc) + " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + quote_shell(dir) + " " + quote_shell(cfile) + " -o " + quote_shell(exe)
+  if o.sanitize
+    cmd += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+  if o.werror
+    cmd += " -Werror"
+  for d in o.inc_dirs
+    cmd += " -I " + quote_shell(d)
+  for d in o.lib_dirs
+    cmd += " -L" + quote_shell(d)
+  for l in o.libs
+    cmd += " -l" + quote_shell(l)
+  cmd += " -lm"
+  for d in o.defines
+    cmd += " -D" + quote_shell(d)
+  let code = run(cmd)
+  if o.keep_c
+    print("texelc: generated C kept in #{cfile}")
+  else
+    run("rm -rf " + quote_shell(dir))
+  if code != 0
+    print("texelc: internal error: the generated C did not compile (exit #{code})")
+  return code == 0
+
+fn main()
+  if arg_count() < 3
+    die("usage: texelc ir|emit-c|build|run FILE [options]")
+  let cmd = arg(1)
+  let o = parse_opts(2)
+  if o.rest.len < 1
+    die("expected a source file")
+  let path = o.rest[0]
+  var stem = base_name(path)
+  if stem.ends_with(".texel")
+    stem = stem.slice(0, stem.length() - 6)
+  let prog = front_end(path, o)
+  if cmd == "ir"
+    print(ir.dump(prog))
+    return
+  var has_main = false
+  for f in prog.funcs
+    if f.name == "main"
+      has_main = true
+  var csrc = emit_c(prog, !o.no_line)
+  if cmd == "emit-c"
+    if o.output.length() > 0
+      write_file(o.output, csrc)
+    else
+      print(csrc)
+    return
+  if cmd != "build" && cmd != "run"
+    die("unknown command: #{cmd}")
+  if !has_main
+    die("error: #{path} has no `main` function, so it cannot be run or built as a program")
+  var exe = o.output.length() > 0 ? o.output : stem
+  if cmd == "run"
+    exe = "/tmp/texelc-run-#{stem}"
+  o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
+  if !compile_c(csrc, stem, o, exe)
+    exit(3)
+  if cmd == "run"
+    var run_cmd = quote_shell(exe)
+    for i in 1..(o.rest.len as int)
+      run_cmd += " " + quote_shell(o.rest[i])
+    let code = run(run_cmd)
+    run("rm -f " + quote_shell(exe))
+    exit(code)

@@ -66,9 +66,6 @@ fn parent_dir(p: str): str
     return ""
   return p.slice(0, i)
 
-fn base_name(p: str): str
-  return p.tail(last_slash(p) + 1)
-
 # the file name without its last extension: `lexer` for `a/lexer.texel`
 fn file_stem(p: str): str
   let b = base_name(p)

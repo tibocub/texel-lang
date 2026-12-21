@@ -164,3 +164,17 @@ Every other self-hosted file is now blocked only by C imports (`std/os`, `std/fm
 - Still unsupported in the texel checker (53 corpus programs): inheritance and interfaces, `weak`/`own`, annotations (`@export`, `@nogc`,
   tags), macros, closures and lambdas, `var`/`ref` parameters, `|>`, operator functions and array operators, `flags` enums, `defer`,
   nested functions, map literals. The self-hosted sources themselves need none of them except closures in `std/build.texel`.
+
+## Bootstrap (tests/bootstrap.sh)
+
+`selfhost/texelc.texel` is the compiler driver in texel (`texelc ir|emit-c|build|run FILE`, with `-o -l -L -I -D --cc -O --sanitize --werror
+--keep-c --no-line`). The loop that proves it self-hosts:
+
+1. stage 1: the Nim compiler builds `texelc` (`-l clang`);
+2. stage 2: stage 1 compiles `selfhost/texelc.texel` and the C compiler turns the result into a program;
+3. stage 3: stage 2 compiles `selfhost/texelc.texel` again.
+
+The C of stages 1 and 2 must be identical, and equal to what the Nim compiler writes for the same source (50,740 lines, about 80 s with
+the C compile). shortcuts of the texel driver: no macros, interpreter, jit, repl, debugger, `--lib` or `same`; it reads `runtime/rt.h`
+and `std/` from the current directory (or $TEXEL_RUNTIME, $TEXEL_STD) instead of embedding them; it does not know mingw targets.
+What it cannot compile yet is exactly the list of checker gaps above (53 corpus programs): the compiler's own sources need none of them.
