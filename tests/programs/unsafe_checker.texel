@@ -1,0 +1,41 @@
+# expect: 7 9 12
+# expect: 3 5 hi
+# expect: ok
+# `unsafe` blocks and raw pointers: alloc/free, &x, *p, p[i], p->field, pointer casts, sizeof, str_from, NULL tests.
+struct Point
+  x: int
+  y: int
+
+fn fill(p: int*, n: size_t)
+  unsafe
+    for i in 0..n
+      p[i] = (i as int) + 1
+
+fn total(p: Point*): int
+  var r = 0
+  unsafe
+    r = p->x + p->y
+  return r
+
+fn main()
+  var a = 7
+  unsafe
+    let q = &a
+    *q = *q + 2
+    print("7 #{*q} #{a + 3}")
+    let buf = alloc(int, 5)
+    fill(buf, 5)
+    var sum = 0
+    for i in 0..5
+      sum += buf[i]
+    free(buf)
+    let pt = Point(x: 1, y: 2)
+    let pp = &pt
+    let bytes = alloc(uint8_t, 2)
+    bytes[0] = 'h'
+    bytes[1] = 'i'
+    print("#{total(pp)} #{sum - 10} #{str_from(bytes, 2)}")
+    free(bytes)
+    var nothing: int* = NULL
+    if nothing == NULL
+      print("ok")

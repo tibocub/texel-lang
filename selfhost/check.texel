@@ -189,6 +189,7 @@ class Checker
   param_scope: int = 0                          # index of the scope that holds the current function's parameters
   consts: Map[str, Node] = Map[str, Node].new()          # top-level constants: their value is written out at each use
   const_depth: int = 0
+  unsafe_depth: int = 0
   global_decls: array[Node] = []                         # top-level `var` declarations, in order
   global_scope: Map[str, VarInfo] = Map[str, VarInfo].new()
   globals: array[Global] = []
@@ -470,7 +471,15 @@ class Checker
     self.scopes[self.scopes.len as int - 1].set(name, VarInfo.new(ty: ty, mut: mut, loop_depth: self.loops))
     return ok(true)
 
+  fn need_unsafe(self, n: Node, what: str): Result[bool, TexelError]
+    if self.unsafe_depth == 0
+      return err(bad(n, "#{what} is only allowed inside `unsafe`", "wrap it in an `unsafe` block"))
+    return ok(true)
+
   fn type_of(self, n: Node): Result[Ty, TexelError]
+    if n.kind == NodeKind.TyPtr
+      let inner = self.type_of(n.kids[0])?
+      return ok(ptr_to(inner))
     if n.kind == NodeKind.TyNullable
       let inner = self.type_of(n.kids[0])?
       if inner.kind != TyKind.Class
@@ -589,6 +598,8 @@ class Checker
       if !t.nullable
         return err(bad(n, "a #{ty_name(t)} is never NULL, so it cannot be a condition", "declare it `#{ty_name(t)}?` if it can be NULL"))
       return ok(binary(Op.Ne, t_bool(), e, null_lit(t, l), l))
+    if t.kind == TyKind.Ptr || t.kind == TyKind.Fn
+      return ok(binary(Op.Ne, t_bool(), e, null_lit(t, l), l))
     return err(bad(n, "a #{ty_name(t)} cannot be used as a condition",
                    "conditions are bool, numbers (0 is false) or pointers, as in C"))
 
@@ -603,6 +614,10 @@ class Checker
     let et = e.ty as Ty
     if ty_eq(et, want)
       return e
+    if want.kind == TyKind.Ptr && (want.elem as Ty).kind == TyKind.Void && et.kind == TyKind.Ptr
+      # as in C, any object pointer converts to `void*` by itself
+      return IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
+                       ty_arg: e.ty_arg, args: e.args, owned: e.owned, vcls: e.vcls, vname: e.vname, at: e.at, loc: e.loc)
     if want.kind == TyKind.Class && et.kind == TyKind.Class && want.sname == et.sname && want.nullable && !et.nullable
       let r = IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
                         ty_arg: e.ty_arg, args: e.args, owned: e.owned, vcls: e.vcls, vname: e.vname, at: e.at, loc: e.loc)
@@ -779,7 +794,7 @@ class Checker
     else if is_shift
       ok_types = is_int(t) && is_int(bt)
     else if o == Op.Eq || o == Op.Ne
-      ok_types = is_numeric(t) || t.kind == TyKind.Bool || t.kind == TyKind.Class || is_plain_enum(t)
+      ok_types = is_numeric(t) || t.kind == TyKind.Bool || t.kind == TyKind.Ptr || t.kind == TyKind.Fn || t.kind == TyKind.Class || is_plain_enum(t)
     else if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
       ok_types = is_numeric(t)
     if !ok_types
@@ -927,6 +942,21 @@ class Checker
       if !is_int(e.ty as Ty)
         return err(bad(n, "`~` needs an integer, found #{ty_name(e.ty as Ty)}"))
       return ok(unary(UnOp.BitNot, e.ty as Ty, e, l))
+    if n.text == "&"
+      self.need_unsafe(n, "taking an address")?
+      let e = self.expr(k, NULL)?
+      if !self.is_lvalue(e)
+        return err(bad(n, "cannot take the address of this expression"))
+      return ok(addr_of(e, l))
+    if n.text == "*"
+      let e = self.expr(k, NULL)?
+      let et = e.ty as Ty
+      if et.kind == TyKind.Own
+        return ok(deref(e, l))      # an owned block is never NULL or dangling: no `unsafe`
+      self.need_unsafe(n, "dereferencing a pointer")?
+      if et.kind != TyKind.Ptr || (et.elem as Ty).kind == TyKind.Void
+        return err(bad(n, "cannot dereference a #{ty_name(et)}"))
+      return ok(deref(e, l))
     return err(unsupported(n, "the prefix operator `#{n.text}`"))
 
   fn array_literal(self, n: Node, hint: Ty?, l: Loc): Result[IExpr, TexelError]
@@ -1196,10 +1226,21 @@ class Checker
       if et.variants[vi].fields.len > 0
         return err(bad(n, "#{ty_name(et)}.#{n.text} carries values: write #{ty_name(et)}.#{n.text}(...)"))
       return ok(IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as int64_t, loc: l))
+    var obj = self.expr(n.kids[0], NULL)?
     if n.kind == NodeKind.Arrow
-      return err(unsupported(n, "`->`"))
-    let obj = self.expr(n.kids[0], NULL)?
+      let ot = obj.ty as Ty
+      if ot.kind == TyKind.Class
+        return err(bad(n, "`->` is for raw pointers; use `.` on a class"))
+      if !(ot.kind == TyKind.Ptr && (ot.elem as Ty).kind == TyKind.Struct)
+        return err(bad(n, "`->` needs a pointer to a struct, found #{ty_name(ot)}", "use `.` on a struct value"))
+      self.need_unsafe(n, "following a pointer")?
+      obj = deref(obj, l)
+    else if (obj.ty as Ty).kind == TyKind.Ptr
+      return err(bad(n, "this is a #{ty_name(obj.ty as Ty)}; use `->` to reach its fields"))
     let t = obj.ty as Ty
+    if t.kind == TyKind.Array && n.text == "ptr"
+      self.need_unsafe(n, "taking the address of an array's elements")?
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPtr, ty: ptr_to(t.elem as Ty), args: [obj], loc: l))
     if t.kind == TyKind.Str && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size_ty(self.target), args: [obj], loc: l))
     if t.kind == TyKind.Array && n.text == "len"
@@ -1222,8 +1263,14 @@ class Checker
     else
       base = self.expr(n.kids[0], NULL)?
     let bt = base.ty as Ty
+    if bt.kind == TyKind.Ptr && (bt.elem as Ty).kind != TyKind.Void
+      self.need_unsafe(n, "indexing a pointer")?
+      let pi = self.expr(n.kids[1], NULL)?
+      if !is_int(pi.ty as Ty)
+        return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(pi.ty as Ty)}"))
+      return ok(index_ptr(base, pi, l))
     if bt.kind != TyKind.Str && bt.kind != TyKind.Array
-      return err(unsupported(n, "indexing a #{ty_name(bt)}"))
+      return err(bad(n, "cannot index a #{ty_name(bt)}"))
     let i = self.expr(n.kids[1], NULL)?
     let it = i.ty as Ty
     if !is_int(it)
@@ -1244,7 +1291,9 @@ class Checker
       if target.sname == et.sname && et.nullable && !target.nullable
         return ok(IExpr.new(kind: ExprKind.NullCheck, ty: target, args: [e], loc: self.loc_of(n), owned: e.owned))
       return err(unsupported(n, "converting between classes"))
-    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target)
+    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target) || (et.kind == TyKind.Ptr && target.kind == TyKind.Ptr)
+    if et.kind == TyKind.Ptr && target.kind == TyKind.Ptr
+      self.need_unsafe(n, "converting a pointer type")?
     if !ok_cast
       return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}"))
     if ty_eq(et, target)
@@ -1632,6 +1681,23 @@ class Checker
         obj = IExpr.new(kind: ExprKind.NullCheck, ty: nullable_of(ot, false), args: [obj], loc: l)
       obj = self.stable_arg(obj)
     let rt = obj.ty as Ty
+    if rt.kind == TyKind.Class && rt.sname == "Arena" && callee.text == "alloc"
+      # arena.alloc(T, n): room for n values of type T, as a T*; lives until the arena goes (std/arena.texel)
+      self.need_unsafe(callee, "`alloc` on an Arena")?
+      if n.kids.len != 3
+        return err(bad(n, "`alloc` takes a type and a count", "arena.alloc(Point, 3)"))
+      let at = self.type_of(n.kids[1])?
+      if at.kind == TyKind.Void
+        return err(bad(n.kids[1], "cannot allocate void"))
+      let cnt = self.expr(n.kids[2], size_ty(self.target))?
+      if !ty_eq(cnt.ty as Ty, size_ty(self.target))
+        return err(mismatch(n.kids[2], "the count of `alloc`", size_ty(self.target), cnt.ty as Ty))
+      var aargs: array[IExpr] = [obj, IExpr.new(kind: ExprKind.Sizeof, ty: size_ty(self.target), ty_arg: at, loc: l), cnt]
+      self.sequenced(aargs)
+      var aopt: array[IExpr?] = []
+      for a in aargs
+        aopt.push(a)
+      return ok(cast_to(ptr_to(at), call("Arena__take", ptr_to(int_ty(8, false)), aopt, l), l))
     let key = self.find_method(rt, callee.text)
     if key.length() == 0
       let u = self.ufcs(n, obj)?
@@ -1910,6 +1976,45 @@ class Checker
       if (msg.ty as Ty).kind != TyKind.Str
         return err(bad(n.kids[1], "`panic` needs a str, found #{ty_name(msg.ty as Ty)}"))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Panic, ty: t_void(), args: [msg], loc: l))
+    if callee.text == "str_from" && !self.funcs.has("str_from")
+      self.need_unsafe(callee, "`str_from`")?
+      if n.kids.len != 3
+        return err(bad(n, "`str_from` takes a pointer and a length", "str_from(bytes, n)"))
+      let p = self.expr(n.kids[1], NULL)?
+      let pt = p.ty as Ty
+      if !(pt.kind == TyKind.Ptr && (pt.elem as Ty).kind == TyKind.Int && (pt.elem as Ty).bits == 8 && !(pt.elem as Ty).signed)
+        return err(bad(n.kids[1], "`str_from` needs a `uint8_t*`, found #{ty_name(pt)}"))
+      let cnt = self.expr(n.kids[2], size_ty(self.target))?
+      let cc = self.coerce(cnt, size_ty(self.target))
+      if cc == NULL
+        return err(mismatch(n.kids[2], "the length of `str_from`", size_ty(self.target), cnt.ty as Ty))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrFrom, ty: t_str(), args: [p, cc], loc: l, owned: true))
+    if callee.text == "sizeof" && !self.funcs.has("sizeof")
+      if n.kids.len != 2
+        return err(bad(n, "`sizeof` takes one type"))
+      let st = self.type_of(n.kids[1])?
+      if st.kind == TyKind.Void
+        return err(bad(n.kids[1], "void has no size"))
+      return ok(size_of_ty(st, size_ty(self.target), l))
+    if callee.text == "alloc" && !self.funcs.has("alloc")
+      self.need_unsafe(callee, "`alloc`")?
+      if n.kids.len != 3
+        return err(bad(n, "`alloc` takes a type and a count", "alloc(int32_t, 100)"))
+      let at = self.type_of(n.kids[1])?
+      if at.kind == TyKind.Void
+        return err(bad(n.kids[1], "cannot allocate void"))
+      let cnt = self.expr(n.kids[2], size_ty(self.target))?
+      if !ty_eq(cnt.ty as Ty, size_ty(self.target))
+        return err(mismatch(n.kids[2], "the count of `alloc`", size_ty(self.target), cnt.ty as Ty))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Alloc, ty: ptr_to(at), ty_arg: at, args: [cnt], loc: l))
+    if callee.text == "free" && !self.funcs.has("free")
+      self.need_unsafe(callee, "`free`")?
+      if n.kids.len != 2
+        return err(bad(n, "`free` takes one pointer"))
+      let fp = self.expr(n.kids[1], NULL)?
+      if (fp.ty as Ty).kind != TyKind.Ptr
+        return err(bad(n.kids[1], "`free` needs a pointer, found #{ty_name(fp.ty as Ty)}"))
+      return ok(builtin_call(Builtin.Free, [fp], l))
     if callee.text == "print"
       return self.print_call(n)
     if self.structs.has(callee.text)
@@ -1939,6 +2044,17 @@ class Checker
       return ok(bool_lit(n.text == "true", l))
     if k == NodeKind.Str
       return ok(str_lit(n.text, l))
+    if k == NodeKind.Unsafe
+      self.unsafe_depth += 1
+      var uv: Result[IExpr, TexelError] = err(bad(n, "unreachable"))
+      if n.kids[0].kind == NodeKind.Block
+        uv = self.block_value(n.kids[0], hint)
+      else
+        uv = self.expr(n.kids[0], hint)
+      self.unsafe_depth -= 1
+      return uv
+    if k == NodeKind.Arrow
+      return self.field_expr(n)
     if k == NodeKind.Match
       return self.match_expr(n, hint)
     if k == NodeKind.Propagate
@@ -1946,7 +2062,7 @@ class Checker
     if k == NodeKind.Null
       if hint != NULL && (hint as Ty).kind == TyKind.Class && !(hint as Ty).nullable
         return err(bad(n, "a #{ty_name(hint as Ty)} is never NULL", "declare it `#{ty_name(hint as Ty)}?` if it can be NULL"))
-      if hint == NULL || (hint as Ty).kind != TyKind.Class
+      if hint == NULL || ((hint as Ty).kind != TyKind.Class && (hint as Ty).kind != TyKind.Ptr && (hint as Ty).kind != TyKind.Fn)
         return err(bad(n, "NULL needs a pointer type from its context", "write `let p: T* = NULL`"))
       return ok(null_lit(hint as Ty, l))
     if k == NodeKind.Array
@@ -2123,13 +2239,19 @@ class Checker
       if info == NULL
         return err(bad(t, "unknown name `#{t.text}`"))
       lhs = self.var_of(t.text, info as VarInfo, self.loc_of(t))
-    else if t.kind == NodeKind.Field
+    else if t.kind == NodeKind.Field || t.kind == NodeKind.Arrow
       lhs = self.field_expr(t)?
     else if t.kind == NodeKind.Index
       let b = self.expr(t.kids[0], NULL)?
+      if (b.ty as Ty).gname == "Map"
+        return err(unsupported(t, "assigning to a map element"))
       lhs = self.index_expr(t, b)?
+    else if t.kind == NodeKind.Unary
+      if t.text != "*"
+        return err(bad(t, "cannot assign to this expression"))
+      lhs = self.expr(t, NULL)?
     else
-      return err(unsupported(t, "assigning to this kind of target"))
+      return err(bad(t, "cannot assign to this expression"))
     if !self.is_lvalue(lhs)
       return err(bad(t, "cannot assign to this expression"))
     self.check_mutable(lhs, t)?
@@ -2314,6 +2436,7 @@ class Checker
     let sig = self.funcs.at(item.key)
     self.self_ty = item.self_ty
     self.tp = item.tp
+    self.unsafe_depth = 0
     self.scopes = [self.global_scope]      # the globals' scope
     self.frames = []
     self.loop_frames = []

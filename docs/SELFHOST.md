@@ -137,3 +137,8 @@ What blocks most of the rest: C imports and `unsafe` (31 + 8 programs: `std/str`
 ### Checker: top-level `const` and `var` (done)
 `const` (a number, bool, string or array of literals, written out at each use) and `var` (static storage; `__init_globals`
 runs before `main`, counted globals are released after it). `globals_checker`: 64 programs equal, 0 differ.
+
+### Checker: `unsafe` and raw pointers (done)
+`unsafe` blocks, `T*` types, `&x`, `*p`, `p[i]`, `p->f`, assignment through them, pointer casts, `NULL` for pointers,
+`==`/`!=` and conditions on pointers, `T*` to `void*`, `alloc`, `free`, `sizeof`, `str_from`, `arena.alloc(T, n)`, `a.ptr`.
+`std/str` and `selfhost/ast.texel` now check completely. 78 programs equal, 0 differ.
