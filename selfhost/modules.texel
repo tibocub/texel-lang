@@ -1,0 +1,428 @@
+# Finding, parsing and merging the files of one program. A port of compiler/modules.nim (read its header for the rules).
+#
+# Differences while bootstrapping, all marked `shortcut:` below:
+#  - `std/x` is read from the `std/` folder (or $TEXEL_STD) at run time instead of being embedded in the binary;
+#  - the host tags are fixed to Linux x86_64 compiled code.
+import std/str
+import std/os
+import diag
+import ast
+import parser
+
+fn std_names(): array[str]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt"]
+
+fn builtin_tags(): array[str]
+  return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
+          "x86_64", "x86", "aarch64", "arm", "riscv64", "bits32", "bits64", "interp", "compiled"]
+
+# attributes that are not tags
+fn real_attrs(): array[str]
+  return ["export", "cabi", "nogc"]
+
+# shortcut: Linux x86_64 only; the driver port reads the real target from the C compiler.
+fn host_tags(interp: bool): array[str]
+  return ["linux", "posix", "x86_64", "bits64", interp ? "interp" : "compiled"]
+
+fn std_source(name: str): Result[str, str]
+  let home = getenv("TEXEL_STD") ?? "std"
+  return read_file("#{home}/#{name}.texel")
+
+fn edit_distance(a: str, b: str): int
+  var prev: array[int] = []
+  for j in 0..b.length() + 1
+    prev.push(j)
+  for i in 1..a.length() + 1
+    var cur: array[int] = [i]
+    for j in 1..b.length() + 1
+      var best = prev[j] + 1
+      if cur[j - 1] + 1 < best
+        best = cur[j - 1] + 1
+      let sub_cost = prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)
+      if sub_cost < best
+        best = sub_cost
+      cur.push(best)
+    prev = cur
+  return prev[b.length()]
+
+# ---- file names (strings: `a/b.texel`)
+
+fn join_path(dir: str, name: str): str
+  if dir.length() == 0
+    return name
+  return dir + "/" + name
+
+fn last_slash(p: str): int
+  var i = p.length() - 1
+  while i >= 0
+    if p[i] == '/'
+      return i
+    i -= 1
+  return -1
+
+fn parent_dir(p: str): str
+  let i = last_slash(p)
+  if i < 0
+    return ""
+  return p.slice(0, i)
+
+fn base_name(p: str): str
+  return p.tail(last_slash(p) + 1)
+
+# the file name without its last extension: `lexer` for `a/lexer.texel`
+fn file_stem(p: str): str
+  let b = base_name(p)
+  var i = b.length() - 1
+  while i > 0
+    if b[i] == '.'
+      return b.slice(0, i)
+    i -= 1
+  return b
+
+# `a/./b/../c` -> `a/c`, so two routes to one file give one key
+fn normalize_path(p: str): str
+  var parts: array[str] = []
+  for seg in p.split("/")
+    if seg == "" || seg == "."
+      continue
+    if seg == ".." && parts.len > 0 && parts[parts.len as int - 1] != ".."
+      parts.pop()
+    else
+      parts.push(seg)
+  let lead = p.starts_with("/") ? "/" : ""
+  return lead + parts.join("/")
+
+fn shift(n: Node, by: int)
+  if by == 0
+    return
+  n.lo += by
+  n.hi += by
+  for k in n.kids
+    shift(k, by)
+
+fn decl_name(n: Node): str
+  if n.kind == NodeKind.Fn || n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface
+    return n.text
+  if n.kind == NodeKind.Const || n.kind == NodeKind.Var
+    return n.kids[0].text
+  if n.kind == NodeKind.Annotated
+    return decl_name(n.kids[n.kids.len as int - 1])
+  return ""
+
+fn rename_in(n: Node, from0: str, to: str)
+  if n.kind == NodeKind.Name && n.text == from0
+    n.text = to
+  for k in n.kids
+    rename_in(k, from0, to)
+
+# Names this module uses as variables: parameters, and any name that is not just `name.something`.
+fn variable_names(n: Node, object_of_field: bool, into: Map[str, bool])
+  if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
+    return
+  if n.kind == NodeKind.Param
+    into.set(n.text, true)
+  if n.kind == NodeKind.Name && !object_of_field
+    into.set(n.text, true)
+  for k in n.kids
+    variable_names(k, n.kind == NodeKind.Field, into)
+
+class Mod
+  key: str
+  tree: Node
+  aliases: Map[str, str]            # import alias -> module key
+
+class Loader
+  sm: SourceMap
+  tags: Map[str, bool]              # what `@linux`, `@!windows`, `@any(a, b)` test
+  decls: array[Node] = []
+  owner: Map[str, str] = Map[str, str].new()                 # top-level name -> module key that defined it
+  dups: Map[str, array[str]] = Map[str, array[str]].new()    # name -> every module key that defines it (more than one: renamed)
+  shown_as: Map[str, str] = Map[str, str].new()              # module key -> name for messages
+  seen: Map[str, bool] = Map[str, bool].new()                # modules already loaded
+  active: array[str] = []                                    # modules being loaded, to catch import cycles
+  c_imports: Map[str, bool] = Map[str, bool].new()           # `header as alias`, so two modules may import the same header
+  mods: array[Mod] = []
+  declared: Map[str, Map[str, bool]] = Map[str, Map[str, bool]].new()   # module key -> its top-level names
+
+  # ---- tags
+
+  fn name_holds(self, name: str, at: Node): Result[bool, TexelError]
+    if !self.tags.has(name)
+      for b in builtin_tags()           # a typo of a built-in tag would silently disable the code: refuse it
+        if name != b && name.length() > 2 && edit_distance(name, b) <= 1
+          return err(new_err("unknown tag `#{name}`", at.lo, at.hi,
+                             "did you mean `#{b}`? (a tag of your own is switched on with --tag #{name})"))
+    return ok(self.tags.has(name))
+
+  fn test_tag(self, a: Node): Result[bool, TexelError]
+    if a.kind == NodeKind.Name
+      return self.name_holds(a.text, a)
+    if a.kind == NodeKind.Unary
+      if a.text != "!"
+        return err(new_err("only `!` can be used inside a tag test", a.lo, a.hi))
+      let inner = self.test_tag(a.kids[0])?
+      return ok(!inner)
+    return err(new_err("a tag test names tags, like `linux` or `!windows`", a.lo, a.hi))
+
+  # Does the tag test `n` (an attribute `@x`, `@!x`, `@any(..)`, `@all(..)`) hold?
+  fn tag_holds(self, n: Node): Result[bool, TexelError]
+    if n.text == "any"
+      for k in n.kids
+        if self.test_tag(k)?
+          return ok(true)
+      return ok(false)
+    if n.text == "all"
+      for k in n.kids
+        if !self.test_tag(k)?
+          return ok(false)
+      return ok(true)
+    if n.kids.len > 0
+      return err(new_err("tag `@#{n.text}` takes no arguments", n.lo, n.hi, "use `@any(a, b)` or `@all(a, b)` to combine tags"))
+    if n.text.starts_with("!")
+      let h = self.name_holds(n.text.tail(1), n)?
+      return ok(!h)
+    return self.name_holds(n.text, n)
+
+  # Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
+  fn filter_tags(self, n: Node): Result[bool, TexelError]
+    var keep: array[Node] = []
+    for k in n.kids
+      if k.kind == NodeKind.Annotated
+        var holds = true
+        var real: array[Node] = []
+        let last = k.kids.len as int - 1
+        for i in 0..last
+          let a = k.kids[i]
+          if real_attrs().has(a.text)
+            real.push(a)
+          else if !self.tag_holds(a)?
+            holds = false
+        if !holds
+          continue
+        if real.len == 0
+          keep.push(k.kids[last])
+        else
+          real.push(k.kids[last])
+          k.kids = real
+          keep.push(k)
+      else
+        keep.push(k)
+    n.kids = keep
+    for k in n.kids
+      self.filter_tags(k)?
+    return ok(true)
+
+  # ---- loading
+
+  fn visit(self, key: str, name: str, shown: str, src: str, dir: str): Result[bool, TexelError]
+    if self.seen.has(key)
+      return ok(true)
+    let base = self.sm.add(name, shown, src)
+    var tree = new_node(NodeKind.Block, 0, 0)
+    match parse_module(src)
+      | err(e) =>
+        return err(new_err(e.msg, e.lo + base, e.hi + base, e.hint))
+      | ok(t) =>
+        tree = t
+    shift(tree, base)
+    self.filter_tags(tree)?
+    self.active.push(key)
+    self.shown_as.set(key, name)
+    let aliases = Map[str, str].new()
+    let c_aliases = Map[str, bool].new()
+    for n in tree.kids
+      if n.kind == NodeKind.ImportC
+        c_aliases.set(n.kids[0].kind == NodeKind.Name ? n.kids[0].text : file_stem(n.text), true)
+    for n in tree.kids
+      if n.kind != NodeKind.Import
+        continue
+      var k2 = ""
+      var name2 = ""
+      var shown2 = ""
+      var src2 = ""
+      var dir2 = ""
+      if n.text.starts_with("std/")
+        let m = n.text.tail(4)
+        if !std_names().has(m)
+          var all: array[str] = []
+          for s in std_names()
+            all.push("std/#{s}")
+          return err(new_err("there is no module `#{n.text}`", n.lo, n.hi, "available: #{all.join(", ")}"))
+        k2 = "std:#{m}"
+        name2 = "std/#{m}.texel"
+        shown2 = name2
+        match std_source(m)
+          | err(msg) =>
+            return err(new_err(msg, n.lo, n.hi))
+          | ok(s) =>
+            src2 = s
+      else
+        let path = join_path(dir, n.text + ".texel")
+        if !file_exists(path)
+          return err(new_err("cannot find module `#{n.text}`", n.lo, n.hi, "looked for #{path}"))
+        k2 = normalize_path(path)
+        name2 = n.text + ".texel"
+        shown2 = path
+        match read_file(path)
+          | err(msg) =>
+            return err(new_err(msg, n.lo, n.hi))
+          | ok(s) =>
+            src2 = s
+        dir2 = parent_dir(path)
+      if self.active.has(k2)
+        return err(new_err("modules import each other in a circle (through `#{n.text}`)", n.lo, n.hi))
+      self.visit(k2, name2, shown2, src2, dir2)?
+      var alias = base_name(n.text)
+      if n.kids[0].kind == NodeKind.Name
+        alias = n.kids[0].text
+      if aliases.has(alias) && aliases.at(alias) != k2
+        return err(new_err("`#{alias}` names two different modules here", n.lo, n.hi, "use `import ... as other`"))
+      if c_aliases.has(alias)
+        return err(new_err("`#{alias}` is also the name of a C import in this file", n.lo, n.hi, "use `import ... as other`"))
+      aliases.set(alias, k2)
+    self.active.pop()
+    self.seen.set(key, true)
+    let is_prelude = key == "std:prelude"
+    let mine = Map[str, bool].new()
+    for n in tree.kids
+      let dn = decl_name(n)
+      if dn.length() > 0
+        mine.set(dn, true)
+    self.declared.set(key, mine)
+    self.mods.push(Mod.new(key: key, tree: tree, aliases: aliases))
+    for n in tree.kids
+      if n.kind == NodeKind.Import
+        continue
+      if n.kind == NodeKind.ImportC
+        let id = n.text + " as " + (n.kids[0].kind == NodeKind.Name ? n.kids[0].text : "")
+        if self.c_imports.has(id)
+          continue
+        self.c_imports.set(id, true)
+      let nm = decl_name(n)
+      if nm.length() > 0 && self.owner.has(nm)
+        if self.owner.at(nm) == "std:prelude" && !is_prelude
+          var keep: array[Node] = []            # your declaration replaces the prelude's
+          for d in self.decls
+            if decl_name(d) != nm
+              keep.push(d)
+          self.decls = keep
+      if nm.length() > 0
+        if !self.dups.has(nm)
+          self.dups.set(nm, [])
+        let lst = self.dups.at(nm)
+        if !lst.has(key)
+          lst.push(key)
+        self.owner.set(nm, key)
+      self.decls.push(n)
+    return ok(true)
+
+  # The module's name as part of a renamed declaration: `lexer` for `lexer.texel`.
+  fn stem_of(self, key: str): str
+    var out = ""
+    let s = file_stem(self.shown_as.at(key))
+    for i in 0..s.length()
+      let ch = s[i]
+      out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
+    return out
+
+  fn walk_names(self, key: str, aliases: Map[str, str], private_owner: Map[str, str],
+                clash: Map[str, Map[str, str]], n: Node): Result[bool, TexelError]
+    let mine = self.declared.at(key)
+    if n.kind == NodeKind.Field && n.kids.len == 1 && n.kids[0].kind == NodeKind.Name && aliases.has(n.kids[0].text)
+      let target = aliases.at(n.kids[0].text)
+      if !self.declared.at(target).has(n.text)
+        return err(new_err("module `#{self.shown_as.at(target)}` has no `#{n.text}`", n.lo, n.hi))
+      n.kind = NodeKind.Name
+      n.kids = []
+      if clash.has(n.text) && clash.at(n.text).has(target)
+        n.text = clash.at(n.text).at(target)
+    else if n.kind == NodeKind.Name && clash.has(n.text) && !mine.has(n.text)
+      # a plain name that several modules define: the one module among this one's imports that has it
+      var from0: array[str] = []
+      for a, target in aliases
+        if clash.at(n.text).has(target) && !from0.has(target)
+          from0.push(target)
+      if from0.len == 1
+        n.text = clash.at(n.text).at(from0[0])
+      else if from0.len > 1
+        var shown: array[str] = []
+        for t in from0
+          shown.push("`#{file_stem(self.shown_as.at(t))}.#{n.text}`")
+        return err(new_err("`#{n.text}` is defined in #{from0.len} of the modules imported here", n.lo, n.hi, "write #{shown.join(" or ")}"))
+    if n.kind == NodeKind.Name && private_owner.has(n.text) && private_owner.at(n.text) != key && !mine.has(n.text)
+      return err(new_err("`#{n.text}` is private to module `#{self.shown_as.at(private_owner.at(n.text))}`", n.lo, n.hi,
+                         "names starting with `_` can only be used in the file that defines them"))
+    for k in n.kids
+      self.walk_names(key, aliases, private_owner, clash, k)?
+    return ok(true)
+
+  # Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
+  fn resolve_names(self): Result[bool, TexelError]
+    let clash = Map[str, Map[str, str]].new()          # name -> module key -> its new name
+    for nm, keys in self.dups
+      var real: array[str] = []
+      for k in keys
+        if k != "std:prelude"
+          real.push(k)
+      if real.len < 2
+        continue
+      let by_mod = Map[str, str].new()
+      for k in real
+        by_mod.set(k, self.stem_of(k) + "__" + nm)
+      clash.set(nm, by_mod)
+    # the definitions, and every mention inside the module that defines them
+    for m in self.mods
+      for nm, by_mod in clash
+        if by_mod.has(m.key)
+          for d in m.tree.kids
+            var dd = d
+            if dd.kind == NodeKind.Annotated
+              dd = dd.kids[dd.kids.len as int - 1]
+            if decl_name(dd) != nm
+              continue
+            if dd.kind == NodeKind.Const || dd.kind == NodeKind.Var
+              dd.kids[0].text = by_mod.at(m.key)
+            else
+              dd.text = by_mod.at(m.key)
+          rename_in(m.tree, nm, by_mod.at(m.key))
+    let private_owner = Map[str, str].new()
+    for key, names in self.declared
+      if key == "std:prelude"
+        continue
+      for nm, flag in names
+        if nm.starts_with("_") && !clash.has(nm)
+          private_owner.set(nm, key)
+    for m in self.mods
+      let aliases = Map[str, str].new()
+      let vars = Map[str, bool].new()
+      variable_names(m.tree, false, vars)
+      for a, target in m.aliases
+        if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
+          aliases.set(a, target)
+      self.walk_names(m.key, aliases, private_owner, clash, m.tree)?
+    return ok(true)
+
+# The merged top-level declarations of `path` and everything it imports, prelude first.
+fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = []): Result[Node, TexelError]
+  let l = Loader.new(sm: sm, tags: Map[str, bool].new())
+  for t in host_tags(false)
+    l.tags.set(t, true)
+  for t in tags
+    l.tags.set(t, true)
+  var prelude = ""
+  match std_source("prelude")
+    | err(msg) =>
+      return err(new_err(msg, 0, 0))
+    | ok(s) =>
+      prelude = s
+  l.visit("std:prelude", "std/prelude.texel", "std/prelude.texel", prelude, "")?
+  var src = text
+  if src.length() == 0
+    match read_file(path)
+      | err(msg) =>
+        return err(new_err(msg, 0, 0))
+      | ok(s) =>
+        src = s
+  l.visit(normalize_path(path), base_name(path), path, src, parent_dir(path))?
+  l.resolve_names()?
+  return ok(new_node(NodeKind.Block, 0, 0, "", l.decls))

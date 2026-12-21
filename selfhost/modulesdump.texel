@@ -1,0 +1,24 @@
+# Prints the user's declarations after imports, tags and renames, like `texel expand FILE` without macros
+# (compiler/texel.nim); for comparing the two module loaders.
+import std/str
+import std/os
+import diag
+import ast
+import parser
+import printer
+import modules
+import tokens_fmt
+
+fn main()
+  if arg_count() < 2
+    print("usage: modulesdump FILE")
+    exit(2)
+  let sm = SourceMap.new()
+  match load_program(sm, arg(1))
+    | err(e) => print("ERROR #{q(e.msg)}")
+    | ok(tree) =>
+      var mine: array[Node] = []
+      for d in tree.kids
+        if sm.file_at(d.lo) == 1 && d.kind != NodeKind.ImportC
+          mine.push(d)
+      print(print_node(new_node(NodeKind.Block, 0, 0, "", mine)))

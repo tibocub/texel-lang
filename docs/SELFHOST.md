@@ -122,3 +122,14 @@ the same way as `check.nim`; generic functions with inference from arguments and
 (`first[T](a: array[T])`); `Opt.Some(3)`, `Opt[int].Nothing()`, `Pair[int, str](...)`, `Box[double].new(...)`.
 `generics_checker` and `generic_fns` match: 58 programs equal, 0 differ. Not yet: function arguments to generic functions
 (closures), `Result`/`Option` and `?`/`??` (they come with the prelude), generic interfaces.
+
+### Module loader and the prelude (done): `selfhost/modules.texel`
+A port of `compiler/modules.nim`: `import a/b` and `import std/x`, `as` aliases, `alias.name` rewriting, renames when two
+modules define one name, `_private` names, tag filtering (`@linux`, `@!windows`, `@any(..)`, typo detection), and the implicit
+prelude (a declaration of your own replaces the prelude's). `tests/modules_same.sh` compares the merged declarations with
+`texel expand` on 286 programs: 0 differ. Shortcuts for the bootstrap: `std/x` is read from `std/` (or `$TEXEL_STD`) instead
+of being embedded, and the host tags are fixed to Linux x86_64.
+The checker now gets the merged tree, so the prelude is in scope: `ok/err/some/none`, `?`, `??`/`?:`, and the builtins
+`arg_count`, `arg`, `str_slice`, `hash`, `panic`. 61 programs equal, 0 differ.
+What blocks most of the rest: C imports and `unsafe` (31 + 8 programs: `std/str`, `std/os` and the C tests), then
+`Annotated` (`@export`, `@nogc`), closures and `|>`, top-level `const`/`var`, interfaces and inheritance, macros.

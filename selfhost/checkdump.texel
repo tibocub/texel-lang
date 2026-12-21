@@ -4,7 +4,7 @@ import std/str
 import std/os
 import diag
 import ast
-import parser
+import modules
 import ir
 import check
 import tokens_fmt
@@ -13,12 +13,10 @@ fn main()
   if arg_count() < 2
     print("usage: checkdump FILE")
     exit(2)
-  let src = read_file(arg(1)) ?? ""
-  match parse_module(src)
+  let sm = SourceMap.new()
+  match load_program(sm, arg(1))
     | err(e) => print("ERROR #{q(e.msg)}")
     | ok(tree) =>
-      let sm = SourceMap.new()
-      sm.add(arg(1), arg(1), src)
       match check_module(sm, arg(1), tree)
         | err(e) =>
           if e.msg.ends_with("is not supported by the compiler yet")
