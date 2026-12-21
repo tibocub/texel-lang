@@ -584,7 +584,12 @@ proc finishSelect(c: Ctx, n: Node, cnd: IExpr, tS: seq[IStmt], tV: IExpr, tI: Fr
   if tV.ty.kind == tyVoid or eV.ty.kind == tyVoid:
     if tV.ty.kind != eV.ty.kind:
       bad(n, "one branch has a value and the other does not")
-    emit(c, stmt(isIf, l, a = cnd, body = tS & tRel, els = eS & eRel))
+    # a void value is usually a call: it must still run (before the branch's temporaries are released)
+    let tx = capture(c):
+      keepEffect(c, tV)
+    let ex = capture(c):
+      keepEffect(c, eV)
+    emit(c, stmt(isIf, l, a = cnd, body = tS & tx & tRel, els = eS & ex & eRel))
     return voidExpr()
   let rt = meet(tV.ty, eV.ty)
   if rt.isNil:

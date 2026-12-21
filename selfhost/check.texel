@@ -5,9 +5,11 @@
 # Errors are `Result` values, as in the parser.
 import std/str
 import std/fmt
+import std/os
 import diag
 import ast
 import ir
+import cimport
 
 class VarInfo
   ty: Ty
@@ -194,6 +196,10 @@ class Checker
   global_scope: Map[str, VarInfo] = Map[str, VarInfo].new()
   globals: array[Global] = []
   ops: Map[str, Op] = Map[str, Op].new()
+  imports: Map[str, Header] = Map[str, Header].new()     # `import c "x.h" as ns`
+  include_dirs: array[str] = []
+  cflags: array[str] = []
+  includes: array[Include] = []
 
   fn loc_of(self, n: Node): Loc
     let (file, line) = self.sm.line_at(n.lo)
@@ -497,6 +503,33 @@ class Checker
       if el.kind == TyKind.Void
         return err(bad(n.kids[1], "an array of void makes no sense"))
       return ok(Ty.new(kind: TyKind.Array, elem: el))
+    if n.kind == NodeKind.TyFn
+      if n.text != "fnptr"
+        return err(unsupported(n, "closure types `fn(A): R`"))
+      let ft = Ty.new(kind: TyKind.Fn, ret: t_void())
+      let last = (n.kids.len as int) - 1
+      for i in 0..last
+        ft.params.push(self.type_of(n.kids[i])?)
+      if n.kids[last].kind != NodeKind.Empty
+        ft.ret = self.type_of(n.kids[last])?
+      return ok(ft)
+    if n.kind == NodeKind.Field && n.kids[0].kind == NodeKind.Name
+      let ns = n.kids[0].text
+      if ns == "c"
+        let ct = c_type_named(self.target, n.text)
+        if ct == NULL
+          return err(bad(n, "`c.#{n.text}` is not a C type", "c.int, c.uint, c.long, c.char, c.void, ..."))
+        return ok(ct as Ty)
+      if self.imports.has(ns)
+        let h = self.imports.at(ns)
+        match type_named(h, n.text)
+          | err(e) =>
+            return err(bad(n, e))
+          | ok(nt) =>
+            if nt == NULL
+              return err(bad(n, "`#{n.text}` is not a type declared by #{h.name}"))
+            return ok(nt as Ty)
+      return err(bad(n, "unknown namespace `#{ns}`"))
     if n.kind != NodeKind.Name
       return err(unsupported(n, "this kind of type"))
     let t = n.text
@@ -657,9 +690,141 @@ class Checker
       return err(bad(d.kids[2], "a top-level constant must be a number, bool, string or array of those", "its value is copied into every use"))
     return ok(v)
 
+  # Is `n` the name of an imported header (and not shadowed by a variable)?
+  fn is_ns(self, n: Node): bool
+    if n.kind != NodeKind.Name || !self.imports.has(n.text)
+      return false
+    for sc in self.scopes
+      if sc.has(n.text)
+        return false
+    return true
+
   fn lit_like(self, n: Node): bool
     let k = lit_kind(n)
-    return k == LitKind.Int || k == LitKind.Float
+    if k == LitKind.Int || k == LitKind.Float
+      return true
+    if n.kind == NodeKind.Field && self.is_ns(n.kids[0])
+      match member(self.imports.at(n.kids[0].text), n.text)
+        | ok(m) =>
+          return m.kind == MemberKind.Int || m.kind == MemberKind.Float
+        | err(e) =>
+          return false
+    return false
+
+  # `ns.NAME` where ns is an imported header: a constant or a global variable.
+  fn ns_member(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    var m: CMember = CMember.new(kind: MemberKind.Type)
+    match member(self.imports.at(n.kids[0].text), n.text)
+      | err(e) =>
+        return err(bad(n, e))
+      | ok(mm) =>
+        m = mm
+    if m.kind == MemberKind.Int
+      let fits_int = m.ival >= -2147483648ll && m.ival <= 2147483647ll
+      var h = hint
+      if h == NULL || !is_numeric(h as Ty)
+        h = c_type_named(self.target, fits_int ? "int" : "long")
+      if is_float(h as Ty)
+        return err(bad(n, "`#{n.text}` is an integer constant, expected #{ty_name(h as Ty)}", "convert with `as`"))
+      let mag = m.ival < 0 ? (0ull - (m.ival as uint64_t)) : (m.ival as uint64_t)
+      let node = new_node(NodeKind.Int, n.lo, n.hi, "#{mag}")
+      return self.int_literal(node, h, m.ival < 0, n)
+    if m.kind == MemberKind.Float
+      let mag = m.fval < 0.0 ? -m.fval : m.fval
+      let node = new_node(NodeKind.Float, n.lo, n.hi, float_repr(mag))
+      return self.float_literal(node, hint, m.fval < 0.0, n)
+    if m.kind == MemberKind.Var
+      return ok(IExpr.new(kind: ExprKind.CVar, ty: m.ty, sval: n.text, loc: l))
+    if m.kind == MemberKind.Func
+      return err(bad(n, "`#{n.text}` is a C function; call it with (...)"))
+    return err(bad(n, "`#{n.text}` is a type, not a value"))
+
+  # `ns.name(args)`: a C function, or construction of a C struct.
+  fn c_call(self, n: Node): Result[IExpr, TexelError]
+    let callee = n.kids[0]
+    let l = self.loc_of(n)
+    let h = self.imports.at(callee.kids[0].text)
+    var m: CMember = CMember.new(kind: MemberKind.Type)
+    var failure = ""
+    match member(h, callee.text)
+      | err(e) =>
+        failure = e
+      | ok(mm) =>
+        m = mm
+    if failure.length() > 0 || m.kind != MemberKind.Func
+      var t: Ty? = NULL
+      match type_named(h, callee.text)
+        | err(e) =>
+          return err(bad(callee, e))
+        | ok(nt) =>
+          t = nt
+      if t != NULL && (t as Ty).kind == TyKind.Struct
+        let st = t as Ty
+        if st.opaque
+          return err(bad(callee, "#{ty_name(st)} has fields texel cannot see, so it cannot be built here"))
+        return self.struct_literal(n, st)
+      return err(bad(callee, failure.length() > 0 ? failure : "`#{callee.text}` is not a function"))
+    self.need_unsafe(callee, "calling a C function")?
+    let ft = m.ty as Ty
+    let given = (n.kids.len as int) - 1
+    let nparams = ft.params.len as int
+    if given < nparams || (given > nparams && !ft.variadic)
+      return err(bad(n, "`#{callee.text}` takes #{ft.variadic ? "at least " : ""}#{nparams} argument(s), found #{given}"))
+    var args: array[IExpr] = []
+    for i in 0..given
+      let an = n.kids[i + 1]
+      if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
+        return err(unsupported(an, "named and block arguments"))
+      if i < nparams
+        let want = ft.params[i]
+        var e = self.expr(an, want)?
+        if !ty_eq(e.ty as Ty, want)
+          let cv = self.coerce(e, want)           # a pointer to void*, as in C
+          if cv == NULL
+            return err(mismatch(an, "argument #{i + 1} of `#{callee.text}`", want, e.ty as Ty))
+          # keep the pointer's own type visible as a cast (the interpreter needs it to lend memory to C)
+          if (e.ty as Ty).kind == TyKind.Ptr && want.kind == TyKind.Ptr
+            e = cast_to(want, e, e.loc)
+          else
+            e = cv as IExpr
+        # C declares the callback with its own spelling (`const void *`); cast to exactly that
+        if want.kind == TyKind.Fn && want.cname.length() > 0 && e.kind == ExprKind.FnRef
+          e = cast_to(want, e, e.loc)
+        if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0 && (e.ty as Ty).kind == TyKind.Ptr
+          e = cast_to(Ty.new(kind: TyKind.Ptr, elem: (e.ty as Ty).elem, cname: ft.pspell[i]), e, e.loc)
+        args.push(e)
+      else        # the `...` part: C passes these with its default promotions, so only allow what needs none
+        let e = self.expr(an, NULL)?
+        let et = e.ty as Ty
+        let ok_va = (is_int(et) && et.bits >= 32) || (et.kind == TyKind.Float && et.bits == 64) || is_ptr(et) || et.kind == TyKind.Bool
+        if !ok_va
+          return err(bad(an, "a #{ty_name(et)} cannot be passed as a variadic argument",
+                         et.kind == TyKind.Float ? "pass a `double`: `x as double`" : "convert it to c.int or a 64-bit type with `as`"))
+        args.push(e)
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as int64_t) : -1))
+
+  # Call through a function-pointer value.
+  fn ptr_call(self, n: Node, fn_expr: IExpr): Result[IExpr, TexelError]
+    let ft = fn_expr.ty as Ty
+    let given = (n.kids.len as int) - 1
+    if given != (ft.params.len as int)
+      return err(bad(n, "this function pointer takes #{ft.params.len} argument(s), found #{given}"))
+    var args: array[IExpr?] = [fn_expr]
+    var vals: array[IExpr] = [fn_expr]
+    for i in 0..given
+      let an = n.kids[i + 1]
+      let e = self.expr(an, ft.params[i])?
+      if !ty_eq(e.ty as Ty, ft.params[i])
+        return err(mismatch(an, "argument #{i + 1}", ft.params[i], e.ty as Ty))
+      args.push(e)
+      vals.push(e)
+    self.sequenced(vals)
+    return ok(IExpr.new(kind: ExprKind.CallPtr, ty: ft.ret as Ty, args: args, loc: self.loc_of(n)))
 
   fn expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let r = self.hoist_owned(self.expr_raw(n, hint)?)
@@ -1310,7 +1475,14 @@ class Checker
     if tv.kind == TyKind.Void || ev.kind == TyKind.Void
       if tv.kind != ev.kind
         return err(bad(n, "one branch has a value and the other does not"))
-      self.emit(stmt(StmtKind.If, l, a: cnd, body: cat(t.stmts, t_rel), els: cat(e.stmts, e_rel)))
+      # a void value is usually a call: it must still run (before the branch's temporaries are released)
+      let sv1 = self.begin()
+      self.keep_effect(t.val)
+      let tx = self.finish(sv1)
+      let sv2 = self.begin()
+      self.keep_effect(e.val)
+      let ex = self.finish(sv2)
+      self.emit(stmt(StmtKind.If, l, a: cnd, body: cat(cat(t.stmts, tx), t_rel), els: cat(cat(e.stmts, ex), e_rel)))
       return ok(void_expr())
     var rt = tv
     if !ty_eq(tv, ev)
@@ -1603,6 +1775,8 @@ class Checker
         vals.push(v0)
         idx.push(f)
         continue
+      if st.cname.length() > 0
+        continue                                  # a C struct: fields left out are zero, as in C
       let d = self.defaults.at(st.sname).list[f]
       if d == NULL
         return err(bad(n, "missing field `#{fl[f].name}` of #{st.sname}"))
@@ -1893,6 +2067,8 @@ class Checker
         return self.struct_literal(n, t)
       return err(bad(callee, "`#{ty_name(t)}` is not a struct#{t.kind == TyKind.Class ? "; construct it with `#{ty_name(t)}.new(...)`" : ""}"))
     if callee.kind == NodeKind.Field
+      if self.is_ns(callee.kids[0])
+        return self.c_call(n)
       let tn = callee.kids[0]
       if self.is_generic_ref(tn)               # Box[int].new(...), Opt[int].Some(3)
         let t = self.type_of(to_type_node(tn))?
@@ -1928,6 +2104,11 @@ class Checker
       return self.method_call(n)
     if callee.kind != NodeKind.Name
       return err(unsupported(callee, "calling this kind of expression"))
+    let local = self.lookup(callee.text)
+    if local != NULL && (local as VarInfo).ty.kind == TyKind.Fn
+      return self.ptr_call(n, self.var_of(callee.text, local as VarInfo, l))
+    if local != NULL && (local as VarInfo).ty.kind == TyKind.Closure
+      return err(unsupported(callee, "calling a closure"))
     if self.generic_fns.has(callee.text) && self.lookup(callee.text) == NULL
       return self.generic_call(n, hint)
     let galias = variant_alias(callee.text)         # ok(..), err(..), some(..), none from the prelude
@@ -1993,6 +2174,14 @@ class Checker
       if cc == NULL
         return err(mismatch(n.kids[2], "the length of `str_from`", size_ty(self.target), cnt.ty as Ty))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrFrom, ty: t_str(), args: [p, cc], loc: l, owned: true))
+    if callee.text == "c_str" && !self.funcs.has("c_str")
+      self.need_unsafe(callee, "`c_str`")?
+      if n.kids.len != 2
+        return err(bad(n, "`c_str` takes one str"))
+      let sv = self.expr(n.kids[1], NULL)?
+      if (sv.ty as Ty).kind != TyKind.Str
+        return err(bad(n.kids[1], "`c_str` needs a str, found #{ty_name(sv.ty as Ty)}"))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrCStr, ty: ptr_to(c_type_named(self.target, "char") as Ty), args: [sv], loc: l))
     if callee.text == "sizeof" && !self.funcs.has("sizeof")
       if n.kids.len != 2
         return err(bad(n, "`sizeof` takes one type"))
@@ -2108,7 +2297,11 @@ class Checker
       return self.char_literal(n, l)
     if k == NodeKind.Interp
       return self.interp_expr(n, l)
+    if k == NodeKind.CStr
+      return ok(IExpr.new(kind: ExprKind.CStr, ty: ptr_to(c_type_named(self.target, "char") as Ty), sval: n.text, loc: l))
     if k == NodeKind.Field
+      if self.is_ns(n.kids[0])
+        return self.ns_member(n, hint)
       return self.field_expr(n)
     if k == NodeKind.Index
       return self.index_expr(n, NULL)
@@ -2121,6 +2314,14 @@ class Checker
           return self.generic_variant(n, ga, n.text, none_args, hint)
         if self.consts.has(n.text)
           return self.const_expr(n, hint)
+        if self.funcs.has(n.text)
+          let sig = self.funcs.at(n.text)
+          if sig.is_method
+            return err(bad(n, "`#{n.text}` is a method; call it as `value.#{n.text}(...)`"))
+          let ft = Ty.new(kind: TyKind.Fn, ret: sig.ret)
+          for p in sig.params
+            ft.params.push(p.ty)
+          return ok(IExpr.new(kind: ExprKind.FnRef, ty: ft, sval: n.text, loc: l))
         return err(bad(n, "unknown name `#{n.text}`"))
       return ok(self.var_of(n.text, info as VarInfo, l))
     if k == NodeKind.Unary
@@ -2675,8 +2876,10 @@ fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "arg_count", "arg", "str_slice", "str_from"]
 
 # Check one parsed program. For now: top-level functions and structs.
-fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelError]
+fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = []): Result[IProgram, TexelError]
   let c = new_checker(sm, file)
+  c.include_dirs = include_dirs
+  c.cflags = cflags
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids
     if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum
@@ -2720,6 +2923,24 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
       if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || dup
         return err(bad(n, "the name `#{vn}` is already defined"))
       c.global_decls.push(n)
+    else if n.kind == NodeKind.ImportC
+      var alias = base_name(n.text)
+      if n.kids[0].kind == NodeKind.Name
+        alias = n.kids[0].text
+      else
+        alias = without_extension(alias)
+      if c.imports.has(alias) || alias == "c"
+        return err(bad(n, "the name `#{alias}` is already used by another import"))
+      var quoted = false
+      for d in c.include_dirs
+        if file_exists(d + "/" + n.text)
+          quoted = true
+      match open_header(n.text, quoted, c.include_dirs, c.target, c.cflags)
+        | err(e) =>
+          return err(bad(n, e))
+        | ok(h) =>
+          c.imports.set(alias, h)
+      c.includes.push(Include(name: n.text, quoted: quoted))
     else if n.kind == NodeKind.Let
       return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))
     else
@@ -2803,6 +3024,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node): Result[IProgram, TexelErr
         prog.funcs.push(IFunc.new(name: "main", ret: f.ret, body: body, loc: l))
         break
   prog.globals = c.globals
+  prog.includes = c.includes
   prog.structs = c.out_structs
   for f in c.lambdas
     prog.funcs.push(f)

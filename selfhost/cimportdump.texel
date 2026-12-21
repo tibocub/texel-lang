@@ -28,5 +28,9 @@ fn main()
                 if t == NULL
                   print("#{nm}: ERROR #{e}")
                 else
-                  print("#{nm}: type #{ty_name(t as Ty)}")
+                  let tt = t as Ty
+                  var fl = ""
+                  for f in tt.fields
+                    fl += " " + f.name
+                  print("#{nm}: type #{ty_name(tt)} opaque=#{tt.opaque} fields:#{fl}")
               | err(e2) => print("#{nm}: ERROR #{e2}")

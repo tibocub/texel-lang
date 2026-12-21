@@ -1,0 +1,45 @@
+# expect: 1 2 6
+# expect: 9
+# The last statement of a `match` arm or an `if`/`else` branch may be a call that returns nothing:
+# it must run (it used to be dropped when the other branch also had no value).
+var hits = 0
+
+fn bump()
+  hits += 1
+
+fn res(x: int): Result[int, str]
+  if x > 0
+    return ok(x)
+  return err("neg")
+
+fn main()
+  match res(3)
+    | ok(t) =>
+      bump()
+    | err(e) =>
+      bump()
+  var a: array[int] = []
+  match res(3)
+    | ok(t) =>
+      a.push(t)
+    | err(e) =>
+      a.push(0)
+  if hits > 0
+    a.push(1)
+  else
+    bump()
+  print("#{hits} #{a.len} #{a[0] + a[1] + a[a.len as int - 1] + 1}")
+  var names: array[str] = []
+  match res(0 - 1)
+    | ok(t) =>
+      names.push("ok" + "#{t}")
+    | err(e) =>
+      names.push("err " + e)
+  if names.len > 0
+    names.push("x" + "y")
+  else
+    names.push("z")
+  var total = 0
+  for s in names
+    total += s.len as int
+  print("#{total}")

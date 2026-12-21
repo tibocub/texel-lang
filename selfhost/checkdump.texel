@@ -17,7 +17,10 @@ fn main()
   match load_program(sm, arg(1))
     | err(e) => print("ERROR #{q(e.msg)}")
     | ok(tree) =>
-      match check_module(sm, arg(1), tree)
+      var dir = dir_name(arg(1))
+      if dir.length() == 0
+        dir = "."
+      match check_module(sm, arg(1), tree, [dir])
         | err(e) =>
           if e.msg.ends_with("is not supported by the compiler yet")
             print("UNSUPPORTED #{e.msg}")
