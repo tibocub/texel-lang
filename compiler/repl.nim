@@ -11,7 +11,7 @@
 ## What is not here: line editing, history, completion (use `rlwrap texel repl`), and C calls
 ## (the interpreter cannot call C yet).
 import std/[os, strutils, sequtils, terminal, sets]
-import ast, diag, parser, printer, ir, check, modules, macros, interp, dbg
+import ast, diag, parser, printer, ir, check, modules, macros, interp, dbg, tccjit
 
 type Repl = ref object
   decls: seq[tuple[name, text: string]]   ## kept declarations, in order
@@ -81,11 +81,15 @@ proc attempt(r: Repl, newDecls, stmts: seq[Node], quietErrors: bool): Outcome =
   try:
     var tree = loadProgram(sm, getCurrentDir() / "<repl>", src)
     tree = expandMacros(sm, tree, macroRunner())
-    prog = lowerModule(sm, "<repl>", tree, repl = info)
+    prog = lowerModule(sm, "<repl>", tree, repl = info, includeDirs = @[getCurrentDir()])
   except TexelError as e:
     if not quietErrors:
       # the position would be in the session's combined source, which the user never wrote: leave it out
       stderr.writeLine renderMap(sm, e).splitLines.filterIt(not it.strip.startsWith("--> ")).join("\n")
+    return oError
+  let cerr = loadCSources(prog.includes, @[getCurrentDir()], @[], @[], @[], @[])
+  if cerr.len > 0:
+    if not quietErrors: stderr.writeLine "error: " & cerr
     return oError
   if stmts.len > 0:
     var ok: bool

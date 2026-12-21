@@ -1,0 +1,25 @@
+# expect: 12
+# expect: 25.0
+# expect: 60
+# expect: 3
+# expect: 40
+# expect: 42
+# A C source file imported directly: compiled and jitted programs include it, the interpreter compiles it in memory with TinyCC.
+import c "lib/mathx.c" as mx
+
+fn plus_ten(n: c.int): c.int = n + 10
+
+fn main()
+  unsafe
+    print("#{mx.mx_add(5, 7)}")
+    let v = mx.mx_vec(x: 3.0, y: 4.0)
+    print("#{mx.mx_len2(v):.1}")
+    let nums = alloc(int32_t, 3)
+    nums[0] = 10
+    nums[1] = 20
+    nums[2] = 30
+    print("#{mx.mx_sum(nums, 3)}")
+    free(nums)
+    print("#{mx.mx_count_a(c"banana")}")
+    print("#{mx.mx_apply_twice(plus_ten, 20)}")
+    print("#{mx.MX_LIMIT}")

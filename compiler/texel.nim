@@ -242,6 +242,8 @@ when isMainModule:
     # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
     let r = frontEnd(path, true, @[parentDir(absolutePath(path))] & o.incDirs, clangFlags(o))
     loadLibs(o.libs, o.libDirs)
+    let cerr = loadCSources(r.prog.includes, @[parentDir(absolutePath(path))] & o.incDirs, o.incDirs, o.libDirs, o.libs, o.defines)
+    if cerr.len > 0: die("error: " & cerr)
     quit debugMain(r.tree, r.prog, r.sm, path, scriptArgs)
   of "dump":
     for s in parseOnly(path).kids: echo ast.dump(s)
@@ -270,8 +272,11 @@ when isMainModule:
     if o.interp:
       if cmd != "run": die("error: --interp is for `run`")
       loadLibs(o.libs, o.libDirs)
+      let cerr = loadCSources(prog.includes, @[parentDir(absolutePath(path))] & o.incDirs, o.incDirs, o.libDirs, o.libs, o.defines)
+      if cerr.len > 0: die("error: " & cerr)
       quit runMain(prog, @[path] & scriptArgs, leakcheck = "TX_LEAKCHECK" in o.defines).code
     let c = emitC(prog, not o.noLine, o.lib)
+    o.incDirs.add parentDir(absolutePath(path))      # `import c "x.c"` is a quoted #include of the file next to the source
     if o.jit:
       if cmd != "run": die("error: --jit is for `run`")
       if o.lib: die("error: --jit runs a program; it cannot build a library")

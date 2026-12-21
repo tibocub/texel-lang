@@ -117,6 +117,11 @@ a closure through it; there is no helper for that yet.
   needs a shared `libtcc` (`tools/build-libtcc.sh` builds one next to the texel binary; `TEXEL_LIBTCC` names another). texel loads
   it at run time and never links it (it is LGPL), so a texel without it still works. `texel same FILE` compares compiled, interpreted
   and jitted runs.
+- **C source files:** `import c "lib/mathx.c" as mx` imports a plain `.c` file next to your source (its declarations come from
+  libclang like a header's). Compiled, the file is `#include`d into the generated C, so no shared library or link step is
+  needed; jitted, the same; in the interpreter and the REPL it is compiled in memory by TinyCC and its functions are called through
+  libffi. In the REPL, a changed file is compiled again on the next input (live editing); its global variables start over.
+  A `static` function in the file is callable compiled but not from the interpreter (TinyCC does not export it).
 - `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
   compiled program (`texel same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 

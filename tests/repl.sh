@@ -65,5 +65,16 @@ check ":vars and :reset" 'let q = 1
 :vars
 :reset
 :vars' 'q: int32_t  (let)'
+# a C source file imported into a session is compiled in memory (TinyCC) and recompiled when it changes
+if ./build/texel jit-available; then
+  T=$PWD/build/texel; D=$(mktemp -d)
+  printf 'int answer(void) { return 41; }\n' > "$D/live.c"
+  got=$(cd "$D" && { printf 'import c "live.c" as lv\nunsafe\n  print("#{lv.answer()}")\n\n'; sleep 1
+                     printf 'int answer(void) { return 42; }\n' > live.c
+                     printf 'unsafe\n  print("#{lv.answer()}")\n\n'; } | "$T" repl 2>&1)
+  rm -rf "$D"
+  if [ "$got" != "41
+42" ]; then echo "FAIL repl: live C file"; echo "  got: $got"; fail=1; fi
+fi
 [ $fail = 0 ] && echo "repl ok"
 exit $fail

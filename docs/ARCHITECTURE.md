@@ -118,6 +118,8 @@ for the length of the session).
 no changes in the front end or the C backend: it is a different consumer of the same C, like `cc`. `tests/programs.nim` adds a
 `tcc jit` configuration whenever `texel jit-available` succeeds, so every test program must give the same result compiled by gcc and
 clang, interpreted and jitted. TinyCC does not optimise and has no sanitizers; release builds and `--sanitize` stay on gcc/clang.
+A second use in the same file: an imported C source (`import c "x.c"`) is compiled in memory by `loadCSources` for the interpreter
+and the REPL, and `ffi.extraSymbols` makes `findSymbol` look in those units first, so the existing libffi call path serves it.
 Macros run in the interpreter under `--jit`, so a jitted run needs no C compiler at all. Not done: the REPL and macro drivers
 through TinyCC, `tcc_add_symbol` for host callbacks, and in-process live replacement of functions.
 

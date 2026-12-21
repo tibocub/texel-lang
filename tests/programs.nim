@@ -24,7 +24,8 @@ if windows:
 # the interpreter runs the same programs and must give the same answers (it is the other backend)
 configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
 # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
-if execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0:
+let jitThere = execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0
+if jitThere:
   configs.add ("tcc jit +leakcheck", "jit", @["-D", "TX_LEAKCHECK"])
 if findExe("clang").len > 0:
   configs.add ("clang -O1 +ubsan/asan", "clang", @["-O", "1", "--sanitize", "--werror"])
@@ -81,6 +82,8 @@ for path in files:
     continue
   for cfg in configs:
     if interpOnly and cfg.cc != "interp": continue
+    # a C source file imported into the interpreter is compiled with TinyCC
+    if cfg.cc == "interp" and not jitThere and readFile(path).contains(".c\" as"): continue
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
     if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory

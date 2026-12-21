@@ -81,7 +81,12 @@ proc loadLibs*(names, dirs: seq[string]) =
           break
       if found: break
 
+var extraSymbols*: proc (name: string): pointer = nil     ## C compiled in this process (see tccjit.nim) is searched first
+
 proc findSymbol*(name: string): pointer =
+  if extraSymbols != nil:
+    let q = extraSymbols(name)
+    if q != nil: return q
   for h in handles:
     let p = symAddr(h, name)
     if p != nil: return p
