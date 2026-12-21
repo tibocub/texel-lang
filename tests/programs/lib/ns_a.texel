@@ -1,0 +1,15 @@
+# one of two modules with the same names (tests/programs/namespaces.texel)
+struct Item
+  id: int = 1
+
+var count = 100
+
+fn describe(): str = "module a"
+
+fn _secret(): int = 10
+
+fn bump(): int
+  count += 1
+  _secret() + count
+
+fn make(): Item = Item(id: 1)

@@ -13,7 +13,7 @@ things land. Probed on 2026-12-21 against the compiler at commit `769672b`.
 | L2 | Default parameter values (`fn f(a: int, b: int = 5)`) | "not supported by the compiler yet" | **done** (not in generic functions or `var`/`ref` parameters) |
 | L3 | Mutable top-level variables | "only functions, structs and C imports at the top level" | **done**: `var x = 0` / `var x: T = ...`, set by `__init_globals` before `main`, released after it |
 | L4 | Nested functions | "only allowed at the top level" | **done**: lifted to `outer__inner`; they cannot use the outer function's variables (use a closure for that) |
-| L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name | todo |
+| L5 | Per-module namespaces (all names share one space; `_` makes a name file-private) | two modules cannot define one public name | **done**: a name two modules define is renamed `module__name` in each; `m.name` picks one; the plain name is an error when two imported modules define it |
 | L6 | Ordering on `str` (`<`, `>`) | "cannot be applied to str" | todo (needed by sorting, maps) |
 | L7 | Methods on `str` (`s.len`, `s.slice`) | "a str has no methods" | todo (functions in `std/str`) |
 

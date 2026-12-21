@@ -1,5 +1,0 @@
-# expect-error: `scale` is already defined in module
-import lib/shapes
-import lib/clash
-fn main()
-  print("x")

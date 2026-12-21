@@ -1,0 +1,17 @@
+# expect: module a module b
+# expect: 1 2 bee
+# expect: 111 222 112
+# expect: 5
+# Two modules may define the same names (types, functions, variables, private helpers): each definition stays inside its own
+# module, and `module.name` picks one.
+import lib/ns_a as a
+import lib/ns_b as b
+
+fn main()
+  print("#{a.describe()} #{b.describe()}")
+  let x = a.make()
+  let y = b.make()
+  print("#{x.id} #{y.id} #{y.name}")
+  print("#{a.bump()} #{b.bump() + 1} #{a.bump()}")
+  let item: b.Item = b.Item(id: 5)
+  print("#{item.id}")

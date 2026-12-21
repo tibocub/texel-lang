@@ -1,0 +1,16 @@
+# the other module with the same names (tests/programs/namespaces.texel)
+struct Item
+  id: int = 2
+  name: str = "b"
+
+var count = 200
+
+fn describe(): str = "module b"
+
+fn _secret(): int = 20
+
+fn bump(): int
+  count += 1
+  _secret() + count
+
+fn make(): Item = Item(id: 2, name: "bee")

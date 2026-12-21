@@ -1,0 +1,6 @@
+# expect-error: is defined in 2 of the modules imported here
+import lib/ns_a
+import lib/ns_b
+
+fn main()
+  print(describe())

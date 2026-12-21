@@ -2,10 +2,13 @@
 ##
 ## `import a/b` reads `a/b.texel` next to the importing file; `import std/x` reads texel's own
 ## library, which is embedded in the compiler. Every module is parsed once, its imports first,
-## and all top-level declarations are merged into one flat namespace, so two modules defining the
-## same name is an error; a declaration of your own replaces one from `std/prelude`, which every
-## program imports implicitly. On top of that namespace: `import a/b as y` and `y.name` (the
-## compiler rewrites `y.name` to `name`, and checks that the module has it), and a top-level
+## and all top-level declarations are merged into one tree. A name that only one module defines
+## stays as written. When two modules define the same name, each definition is renamed
+## `module__name` (and every use inside that module follows); another module then picks one with
+## `import a/b as y` and `y.name`, or, when it imports only one of them, by writing the plain name;
+## when both are imported, the plain name is an error that says to qualify it. A declaration of your
+## own replaces one from `std/prelude`, which every program imports implicitly. `y.name` is
+## rewritten to the (possibly renamed) name, after checking that the module has it, and a top-level
 ## name starting with `_` is private: any other module that mentions it is an error.
 import std/[os, strutils, tables, sets, sequtils]
 import ast, diag, parser
@@ -116,7 +119,7 @@ proc bad(n: Node, msg, hint: string) {.noreturn.} = raise newErr(msg, n.lo, n.hi
 proc declName(n: Node): string =
   case n.kind
   of nkFn, nkStruct, nkClass, nkEnum, nkInterface: n.text
-  of nkConst: n.kids[0].text
+  of nkConst, nkVar: n.kids[0].text
   of nkAnnotated: declName(n.kids[^1])
   else: ""
 
@@ -124,6 +127,7 @@ type Loader = ref object
   sm: SourceMap
   decls: seq[Node]
   owner: Table[string, string]     ## top-level name -> module key that defined it
+  dups: Table[string, seq[string]] ## top-level name -> every module key that defines it (more than one: renamed)
   shownAs: Table[string, string]   ## module key -> name for messages
   seen: HashSet[string]            ## modules already loaded
   active: seq[string]              ## modules being loaded, to catch import cycles
@@ -201,10 +205,10 @@ proc visit(l: Loader, key, name, shown, src, dir: string) =
         for d in l.decls:
           if declName(d) != nm: keep.add d
         l.decls = keep
-      elif l.owner[nm] != key:
-        raise newErr("`" & nm & "` is already defined in module `" & l.shownAs[l.owner[nm]] & "`", n.lo, n.hi,
-                     "rename one of them")
-    if nm.len > 0: l.owner[nm] = key
+    if nm.len > 0:
+      if nm notin l.dups: l.dups[nm] = @[]
+      if key notin l.dups[nm]: l.dups[nm].add key
+      l.owner[nm] = key
     l.decls.add n
 
 proc variableNames(n: Node, objectOfField: bool, into: var HashSet[string]) =
@@ -214,25 +218,65 @@ proc variableNames(n: Node, objectOfField: bool, into: var HashSet[string]) =
   if n.kind == nkName and not objectOfField: into.incl n.text
   for k in n.kids: variableNames(k, n.kind == nkField, into)
 
-proc walkNames(l: Loader, key: string, aliases: Table[string, string], privateOwner: Table[string, string], n: Node) =
+proc stemOf(l: Loader, key: string): string =
+  ## The module's name as part of a renamed declaration: `lexer` for `lexer.texel`.
+  for ch in l.shownAs[key].splitFile.name:
+    result.add (if ch.isAlphaNumeric or ch == '_': ch else: '_')
+
+proc renameIn(n: Node, from0, to: string) =
+  if n.kind == nkName and n.text == from0: n.text = to
+  for k in n.kids: renameIn(k, from0, to)
+
+proc walkNames(l: Loader, key: string, aliases: Table[string, string], privateOwner: Table[string, string],
+               clash: Table[string, Table[string, string]], n: Node) =
   if n.kind == nkField and n.kids.len == 1 and n.kids[0].kind == nkName and n.kids[0].text in aliases:
     let target = aliases[n.kids[0].text]
     if n.text notin l.declared[target]:
       raise newErr("module `" & l.shownAs[target] & "` has no `" & n.text & "`", n.lo, n.hi)
     n.kind = nkName
     n.kids = @[]
+    if n.text in clash and target in clash[n.text]: n.text = clash[n.text][target]
+  elif n.kind == nkName and n.text in clash and n.text notin l.declared[key]:
+    # a plain name that several modules define: the one module among this one's imports that has it
+    var from0: seq[string]
+    for a, target in aliases:
+      if target in clash[n.text] and target notin from0: from0.add target
+    if from0.len == 1: n.text = clash[n.text][from0[0]]
+    elif from0.len > 1:
+      var shown: seq[string]
+      for t in from0: shown.add "`" & l.shownAs[t].splitFile.name & "." & n.text & "`"
+      raise newErr("`" & n.text & "` is defined in " & $from0.len & " of the modules imported here", n.lo, n.hi, "write " & shown.join(" or "))
   if n.kind == nkName and n.text in privateOwner and privateOwner[n.text] != key and n.text notin l.declared[key]:
     raise newErr("`" & n.text & "` is private to module `" & l.shownAs[privateOwner[n.text]] & "`", n.lo, n.hi,
                  "names starting with `_` can only be used in the file that defines them")
-  for k in n.kids: walkNames(l, key, aliases, privateOwner, k)
+  for k in n.kids: walkNames(l, key, aliases, privateOwner, clash, k)
 
 proc resolveNames(l: Loader) =
-  ## `alias.name` -> `name`, and the privacy of `_names`, for every module.
+  ## Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
+  var clash: Table[string, Table[string, string]]       ## name -> module key -> its new name
+  for nm, keys in l.dups:
+    var real: seq[string]
+    for k in keys:
+      if k != "std:prelude": real.add k
+    if real.len < 2: continue
+    clash[nm] = initTable[string, string]()
+    for k in real: clash[nm][k] = l.stemOf(k) & "__" & nm
+  # the definitions, and every mention inside the module that defines them
+  for i in 0 ..< l.mods.len:
+    let key = l.mods[i].key
+    for nm, byMod in clash:
+      if key in byMod:
+        for d in l.mods[i].tree.kids:
+          var dd = d
+          if dd.kind == nkAnnotated: dd = dd.kids[^1]
+          if declName(dd) != nm: continue
+          if dd.kind in {nkConst, nkVar}: dd.kids[0].text = byMod[key] else: dd.text = byMod[key]
+        renameIn(l.mods[i].tree, nm, byMod[key])
   var privateOwner = initTable[string, string]()
   for key, names in l.declared:
     if key == "std:prelude": continue
     for nm in names:
-      if nm.startsWith("_"): privateOwner[nm] = key
+      if nm.startsWith("_") and nm notin clash: privateOwner[nm] = key
   for i in 0 ..< l.mods.len:
     let key = l.mods[i].key
     var aliases = l.mods[i].aliases
@@ -240,7 +284,7 @@ proc resolveNames(l: Loader) =
     variableNames(l.mods[i].tree, false, vars)
     for a in toSeq(aliases.keys):
       if a in vars: aliases.del a          # a variable of that name: the variable wins, as in any scope
-    walkNames(l, key, aliases, privateOwner, l.mods[i].tree)
+    walkNames(l, key, aliases, privateOwner, clash, l.mods[i].tree)
 
 proc loadProgram*(sm: SourceMap, path: string, text = ""): Node =
   ## The merged top-level declarations of `path` and everything it imports, prelude first.
