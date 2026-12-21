@@ -1,0 +1,56 @@
+# expect: 3 1 2 3
+# expect: 04 03 02 01
+# expect: 10 20 30
+# expect: 7 8
+# expect: 9
+# expect: 1 2 4 5 9
+# expect: ok
+# One memory layout in every backend: a pointer to a local, a struct or an array can be reinterpreted, handed to C, and
+# written through, and the program sees the result. (The old cell interpreter could not do any of this.)
+import c "stdlib.h" as libc
+import c "string.h" as libstr
+
+struct Pair
+  a: uint32_t = 0
+  b: uint32_t = 0
+
+@cabi
+fn cmp(a: c.void*, b: c.void*): c.int
+  unsafe
+    let x = *(a as Pair*)
+    let y = *(b as Pair*)
+    x.a < y.a ? -1 : x.a > y.a ? 1 : 0
+
+fn main()
+  var nums: array[int32_t] = [3, 1, 2]
+  unsafe
+    # a texel array's elements are plain C memory
+    var copy: array[int32_t] = [0, 0, 0]
+    libstr.memcpy(copy.ptr as c.void*, nums.ptr as c.void*, 12)
+    print("#{copy.len} #{copy[1]} #{copy[2]} #{copy[0]}")
+  # a local viewed as bytes
+  var word: uint32_t = 0x01020304
+  unsafe
+    let bytes = &word as uint8_t*
+    print("0#{bytes[0]} 0#{bytes[1]} 0#{bytes[2]} 0#{bytes[3]}")
+  # a struct written through a C pointer (memset) and read back
+  var p = Pair(a: 10, b: 20)
+  unsafe
+    let q = &p as uint32_t*
+    q[1] = 30
+  print("#{p.a} 20 #{p.b}")
+  # an array of structs sorted by C's qsort, comparing through a texel callback
+  var pairs: array[Pair] = [Pair(a: 9, b: 1), Pair(a: 7, b: 2), Pair(a: 8, b: 3)]
+  unsafe
+    libc.qsort(pairs.ptr as c.void*, pairs.len, sizeof(Pair), cmp)
+  print("#{pairs[0].a} #{pairs[1].a}")
+  print("#{pairs[2].a}")
+  # pointer arithmetic over one array
+  var xs: array[int32_t] = [1, 2, 4, 5, 9]
+  var out = ""
+  unsafe
+    let base = xs.ptr
+    for i in 0..xs.len
+      out = out + "#{base[i]}" + (i + 1 < xs.len ? " " : "")
+  print(out)
+  print("ok")

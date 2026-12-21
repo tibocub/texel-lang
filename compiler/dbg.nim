@@ -1,13 +1,13 @@
 ## The debugger's command prompt, used by `texel dbg FILE` and by the REPL (`:break`, `:debug on`).
 ##
-## The interpreter (`interp.nim`) does the stopping: it calls `Debugger.onStop` before a statement that has a
+## The interpreter (`vm.nim`) does the stopping: it calls `Debugger.onStop` before a statement that has a
 ## breakpoint, or after a `step`/`next`/`finish`, or when the program aborts. This file is what answers: it reads
 ## commands from stdin (so a script can be piped in) and changes the `Debugger` or shows what the stack holds.
 ## `print EXPR` is evaluated by the caller (`evalIn`): the front end type-checks the text against the variables of
 ## the selected frame and the interpreter runs it there, so `print x + 1`, `print p.y`, `print f(3)` and even
 ## `print x = 5` all work.
 import std/[strutils, os, terminal]
-import ir, interp
+import ir, vm
 
 type DbgEnv* = ref object
   d*: Debugger

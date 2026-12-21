@@ -36,7 +36,7 @@ passes all of them. Today there is one backend, so the matrix is C compilers.
 |---|---|
 | C (done) | none: the IR was shaped for it; the runtime is `runtime/rt.h` |
 | C++ | mostly the C emitter with `<cstdint>` spellings; interop with C++ headers is a separate, larger topic |
-| interpreter (done, `compiler/interp.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (done, see below) |
+| interpreter (done, `compiler/vm.nim`) | reuse `rt.h` semantics exactly; C interop via libffi (done, see below) |
 | JavaScript | 64-bit integers (BigInt or pairs), and `uint32_t` wraparound; the IR states exact widths so a backend can choose, but speed on `int64_t` will suffer |
 
 ## C headers
@@ -55,18 +55,18 @@ temporaries and runtime symbols start with `tx_`, a prefix texel code may not us
 
 ## The interpreter, and keeping it the same as the C backend
 
-`texel run --interp FILE` runs the typed IR directly (`compiler/interp.nim`, no C compiler involved);
+`texel run --interp FILE` runs the typed IR directly (`compiler/vm.nim`, no C compiler involved);
 `texel repl` is the interactive session on top of it; `--interp-macros` (implied by `--interp`, always on in the
 REPL) runs macros in it too, so they cost no C compile. It follows the C runtime rule for rule: checked integer
 arithmetic with the same messages, the same reference counts (a `drop` runs at the same moment, `weak` sees the
 same death, the leak check counts the same objects), the same formatting (it calls the C library's `snprintf`),
-the same hash. Structs and enums are copied when read from a place, pointers are a cell plus an offset.
+the same hash. **Its memory is C's memory** (see below): the sizes and offsets of every type come from `compiler/layout.nim`.
 
 Four rules keep the two backends from drifting apart:
 
 1. **One IR, no `else`.** Both backends handle IR nodes with a `case` that has no `else` branch, so adding an
    `ExprKind`, `StmtKind` or `Builtin` to `ir.nim` stops both from compiling until each says what it means.
-   `tests/layering.sh` also keeps `interp.nim` from importing anything but `ir` (and `diag`).
+   `tests/layering.sh` also keeps `vm.nim` from importing anything but `ir`, `layout`, `diag` and `ffi`.
 2. **One corpus, every backend.** `tests/programs.nim` runs every test program in each configuration, the
    interpreter included, against the same `# expect:` lines. A feature is not done until it passes both.
 3. **Differential check.** `texel same FILE` runs a program compiled and interpreted and reports the first
@@ -76,26 +76,34 @@ Four rules keep the two backends from drifting apart:
 4. **The C runtime is the specification.** Behaviour is decided in `runtime/rt.h` and `docs/DESIGN.md`; when the
    two disagree the interpreter is changed, not the other way round.
 
-C calls in the interpreter (`compiler/ffi.nim` binds libffi and `dlopen`; `interp.nim` does the marshalling):
-- `-l NAME` / `-L DIR` load libraries (`libNAME.so`, also versioned names) and the process's own symbols (libc, libm) are
-  always visible. A function with no symbol (a macro, or `static inline` in a header) says so: only the compiled
-  program, which includes the header, can use it.
-- Interpreter memory is typed cells, not bytes. A pointer to it is **copied into a C buffer for the length of one call and
-  copied back afterwards** (so `qsort` sorts the array, an out-parameter such as `&db` receives C's pointer). The element type
-  comes from the pointer's type (`Ty.origin` remembers it through a conversion to `void*`). Consequences: a pointer
-  to a plain variable or field lends only that one value; C must not keep such a pointer after the call returns.
-- Pointers that come from C stay raw addresses: they can be passed back, compared with `NULL`, and read or written one element
-  at a time (`p[i]`, `*p`, `p[i].field = v`), so a struct in C memory can be changed field by field.
-- `fnptr` / lambdas passed to C become libffi closures that call into the interpreter (a texel abort inside one unwinds through
-  C's frames, which works but is not clean C).
-- `c"..."` and `s.c_str()` are NUL-terminated copies kept for the whole run. C variables (`stdout`) are read from their symbol.
+### Memory layout
+
+Every value in the interpreter lives in real memory laid out as the C backend's structs are, so there is nothing to convert:
+- `compiler/layout.nim` computes the size, alignment and field offsets of every texel type with C's rules (a `str` is 24 bytes,
+  a class is a 16-byte `tx_obj` header then its fields with the base class first, an array is `{ hdr; len; cap; data }`, a
+  data enum is `{ int32_t tag; union }`, a closure environment is `{ tx_clo; captures }`).
+- **The C compiler checks those numbers.** `texel layout-check FILE` prints the generated C plus a `_Static_assert` for every
+  size and offset; `tests/layout.sh` compiles that for the whole corpus, so a type that the interpreter lays out differently
+  from the compiled program fails to build.
+- Locals, arguments and temporaries are on one big interpreter stack (512 MB of untouched zero pages). Objects, arrays,
+  closures and strings are `calloc`ed counted objects, retained and released exactly as `rt.h` does (the object header
+  holds a real C function pointer, a libffi closure per class, so code outside the interpreter can call it).
+- C calls (`compiler/ffi.nim` binds libffi and `dlopen`; `vm.nim` builds the call): `-l NAME` / `-L DIR` load libraries, and
+  the process's own symbols (libc, libm) are always visible. A function with no symbol (a macro, or `static inline`) says
+  so: only the compiled program, which includes the header, can use it. Arguments are passed as they are: **a pointer to
+  a local, a struct, an array element or an object field is a real address**, so `qsort` sorts a texel array in place, C can
+  keep a pointer, and a pointer can be cast to any other type (`tests/programs/memory_layout.texel`).
+- `fnptr` / lambdas passed to C become libffi closures that call into the interpreter (a texel abort inside one unwinds
+  through C's frames, which works but is not clean C). A `fnptr` value is that code address.
+- `c"..."` and `s.c_str()` are NUL-terminated. C variables (`stdout`) are read from their symbol.
 - Struct arguments and results, variadic calls (`printf`) and 8..64-bit integers, floats, bools and plain enums are handled.
-- **`alloc` is real C memory** (`calloc`, zeroed), so a block can be cast to another pointer type (`bytes as uint32_t*`), handed
-  to C, kept by C, and used by `Arena`. The interpreter keeps a table of its blocks with a 16-byte guard after each, and checks
-  every access to one: **use after free**, **out of bounds** and **double free** abort with the same exit status 101 the
-  compiled program gets from the sanitizers (the C build leaves these to ASan/valgrind). `TX_LEAKCHECK` also counts
-  blocks that were never freed. Tests for the checks are `interp-only` (`tests/programs/abort_raw_*.texel`).
-- Still unsupported: casting a pointer into *interpreter* memory (a local, a field, an array element) to another type.
+- **`alloc` is real C memory** (`calloc`, zeroed). The interpreter keeps a table of its blocks with a 16-byte guard after
+  each, and checks every access through a pointer into one: **use after free**, **out of bounds** and **double free** abort
+  with the same exit status 101 the compiled program gets from the sanitizers (the C build leaves these to ASan/valgrind).
+  `TX_LEAKCHECK` also counts blocks that were never freed. Tests for the checks are `interp-only`
+  (`tests/programs/abort_raw_*.texel`). Memory that is not from `alloc` (stack, objects, C's) is not bounds-checked.
+- The REPL keeps its variables at the bottom of the stack between inputs; the debugger evaluates expressions in a paused
+  frame's own memory, so `print n = 7` writes the running program's variable.
 
 Other differences: it allows 5000 nested calls and then reports "stack overflow" (compiled code simply crashes
 at some larger depth), and the leak check counts objects, arrays and closures but not strings (compiled code counts strings too).

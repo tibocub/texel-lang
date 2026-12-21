@@ -14,7 +14,7 @@
 ##
 ## build/run options: --cc CC, --sanitize, --werror, --keep-c, --no-line, -O LEVEL, -D MACRO
 import std/[strtabs, os, osproc, strutils, sequtils, sets]
-import ast, diag, parser, printer, ir, check, backend_c, modules, macros, interp, repl, ffi, tccjit
+import ast, diag, parser, printer, ir, check, backend_c, modules, macros, vm, repl, ffi, tccjit
 
 const rtHeader = staticRead("../runtime/rt.h")
 const gdbPrinters = staticRead("../runtime/texel-gdb.py")

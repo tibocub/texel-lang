@@ -32,9 +32,12 @@ if findExe("clang").len > 0:
 
 var files: seq[string]
 var quick = false
+var only = ""
 for a in commandLineParams():
   if a == "--quick": quick = true
+  elif a.startsWith("--only="): only = a[7 .. ^1]
   else: files.add a
+if only.len > 0: configs = configs.filterIt(it.cc == only)
 if quick: configs = configs.filterIt(it.cc == "gcc")[0 .. 0]
 putEnv("WINEDEBUG", "-all")
 putEnv("WINEDLLOVERRIDES", "mscoree,mshtml=")

@@ -1,5 +1,5 @@
 ## Calling C from the interpreter: thin bindings to libffi and the dynamic loader.
-## Nothing here knows about texel types; `interp.nim` maps them to `ffi_type`s and marshals values.
+## Nothing here knows about texel types; `vm.nim` maps them to `ffi_type`s and marshals values.
 ## Needs the libffi development files to build the compiler (ffi.h) and libffi at run time.
 import std/dynlib
 

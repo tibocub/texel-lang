@@ -4,14 +4,14 @@
 ##   * declarations (fn, struct, class, enum, interface, const, macro, import) are kept and
 ##     re-checked with every input, so a later one can refer to an earlier one (and replace it)
 ##   * statements run as the body of a function `repl_input`; its top-level `let`/`var` stay
-##     alive for the next input (see `ReplInfo` in check.nim and `runRepl` in interp.nim)
+##     alive for the next input (see `ReplInfo` in check.nim and `runRepl` in vm.nim)
 ##   * a final expression is printed (`1 + 2` shows `3`); anything that cannot be printed is just run
 ##   * an input that fails to check or aborts changes nothing
 ##
 ## What is not here: line editing, history, completion (use `rlwrap texel repl`), and C calls
 ## (the interpreter cannot call C yet).
 import std/[os, strutils, sequtils, terminal, sets]
-import ast, diag, parser, printer, ir, check, modules, macros, interp, dbg, tccjit
+import ast, diag, parser, printer, ir, check, modules, macros, vm, dbg, tccjit
 
 type Repl = ref object
   decls: seq[tuple[name, text: string]]   ## kept declarations, in order
