@@ -1,0 +1,28 @@
+# expect: alive true
+# expect: after remove: alive false, 1 left
+# expect: str values: 1
+# A removed entry must let go of its key and value at once, not when the map next grows. A stale reference keeps an object alive
+# (and with it whatever cycle it is part of); the coroutine test found it with a task table that held finished tasks.
+class Thing
+  name: str = ""
+
+fn put(m: Map[str, Thing], key: str): weak[Thing]
+  let t = Thing.new(name: key)
+  m[key] = t
+  return weak(t)                 # t itself goes away at the end of this function: the map holds the only strong reference
+
+fn alive(w: weak[Thing]): bool
+  return w.get() != NULL         # the strong reference that get() makes is gone when this returns
+
+fn main()
+  let m: Map[str, Thing] = {}
+  let w = put(m, "k")
+  put(m, "keep")
+  print("alive #{alive(w)}")
+  m.remove("k")
+  print("after remove: alive #{alive(w)}, #{m.count} left")
+  let words: Map[int, str] = {}
+  words[1] = "one"
+  words[2] = "two"
+  words.remove(2)
+  print("str values: #{words.count}")

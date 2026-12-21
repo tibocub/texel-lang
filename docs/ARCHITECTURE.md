@@ -22,6 +22,14 @@ the abort format and exit status 101.
 So adding a backend means writing one module `emit(prog: IProgram): X` (source text, bytecode, or
 an interpreter loop), plus its runtime for the builtins (`bWriteStr`, ... about six today).
 
+## The Nim compiler is frozen for new features (2026-12-21)
+
+`compiler/` (Nim) is the bootstrap stage and the reference the `*_same` tests compare against. It gets bug fixes only. A new language feature is
+built in `selfhost/` (the compiler written in texel) alone, with its tests in `tests/texelc/`: `tests/run.sh` runs those programs only in the
+configurations driven by `texelc` (compiled, interpreter, JIT), and the comparison scripts never see them because they read `tests/programs/`.
+Rules that follow: `selfhost/` and `std/` must not use a feature the Nim compiler lacks (stage 1 has to parse and compile them) until the seed is
+regenerated and the Nim stage is retired; the runtime (`runtime/rt.h`) and the standard library are shared and may change freely.
+
 ## Keeping backends honest
 
 Different backends only stay equivalent if someone compares them (wax and Haxe diverged because

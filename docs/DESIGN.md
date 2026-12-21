@@ -145,7 +145,10 @@ counted is ever touched by two threads. Nothing is hidden: a function that can s
    `state` field and every local that lives across a suspension, plus a `resume` function with an `if` chain on `state`), a
    scheduler and a channel, all as ordinary texel (`Chan[T]`, `Sched`, `Task`). The same file gave the same output compiled
    (with sanitizers and the leak check), interpreted and jitted, with **no compiler change**. A task parked forever on a
-   channel nobody feeds is freed with the scheduler, no leak. So the lowering can run before the backends and they need
+   channel nobody feeds is freed with the scheduler, no leak. (The leak check first said 25 objects leaked: `Map.remove`
+   kept the removed value alive until the next `grow`, which kept a whole scheduler-frame cycle alive. Fixed in the
+   prelude, with a test. A frame that holds its scheduler strongly is still a cycle; the real scheduler is per thread and
+   frames will not hold it.) So the lowering can run before the backends and they need
    nothing new. Speed, 3,000,000 messages (6,000,004 resumes): compiled `-O2` 0.89 s, TinyCC 2.9 s, interpreter 410 s.
    The interpreter number is linear (10,000 messages 1.3 s, 80,000 10.5 s) and comes from `Map` and `Chan` being
    interpreted library code (about 65 microseconds per resume, a few hundred IR operations), not from the coroutines; a
@@ -246,15 +249,25 @@ must not depend on the order of messages from different senders.
 3. C2 in `std/`, with the spike as its first test.
 4. C3, then event sources and the browser, then C4.
 
-### Decisions needed from you
+### Decisions (2026-12-21: all four taken as recommended)
 
-- **D1 (model):** stackless `async`/`await` with a visible colour (recommended), or stackful fibers.
-- **D2 (where to build):** every new language feature is currently needed in two compilers, Nim and texel, and in two
+- **D1 (model):** stackless `async`/`await` with a visible colour. Not stackful fibers.
+- **D2 (where to build): decided, the Nim compiler is frozen for new features.** Every new language feature is currently needed in two compilers, Nim and texel, and in two
   checkers, backends and interpreters. I recommend **freezing the Nim compiler for new features** (bug fixes only) and
   building concurrency only in `texelc`, tested by running its three backends against each other, with the Nim-versus-texel
   comparison left on the existing corpus. Doubling the work for the lowering pass is the main cost this would avoid.
-- **D3 (interpreter threads):** workers as scheduled tasks in the interpreter (recommended), or one machine per thread.
-- **D4 (names):** `gen fn`/`yield`, `async fn`/`await`, `spawn`, `scope`, `Chan`; `spawn_thread` or `thread.spawn`.
+- **D3 (interpreter threads):** workers run as scheduled tasks in the interpreter, not one machine per thread.
+- **D4 (names):** `gen fn`/`yield`, `async fn`/`await`, `spawn`, `scope`, `Chan`, and `spawn_thread` (a plain function, no namespace).
+
+### Built so far
+
+- **C0, the runtime:** `runtime/rt.h` under `-DTX_THREADS` keeps its string-building stack, deferred-free queue and panic flag per thread (`TX_TLS`),
+  counts objects in an atomic, and frees a thread's buffers when it ends (a pthread key on POSIX, a fiber-local-storage callback on Windows).
+  Without `TX_THREADS` nothing is thread-local, so ordinary programs pay nothing and Windows programs need no DLL. TinyCC refuses `TX_THREADS` with
+  a clear error. Checked by `tests/rt_threads.c` through `tests/threads.sh` (gcc and clang with address and undefined sanitizers, clang with the thread
+  sanitizer, mingw under wine, the TinyCC refusal) and by `tests/programs/threads_raw.texel` (four pthreads through C interop). gcc's thread
+  sanitizer is not installed here.
+- `Map.remove` releases the removed key and value at once (`tests/programs/map_remove_releases.texel`).
 
 Multi-clause block macros: Nim's parser hard-codes six continuation keywords (`do`, `of`,
 `elif`, `except`, `finally`, `else`) that attach to a preceding block call. We need a

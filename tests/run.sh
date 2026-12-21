@@ -9,7 +9,7 @@ nim c --hints:off --warnings:off -o:build/texel compiler/texel.nim
 tests/layering.sh
 ./build/syntax_cases
 ./build/roundtrip docs/examples/*.texel tests/programs/*.texel tests/programs/lib/*.texel std/*.texel | tail -1
-./build/programs "$@" tests/programs/*.texel docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel docs/examples/1[0-4]_*.texel
+./build/programs "$@" tests/programs/*.texel $(ls tests/texelc/*.texel 2>/dev/null) docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel docs/examples/1[0-4]_*.texel
 tests/export.sh
 tests/repl.sh
 tests/debug.sh
@@ -25,6 +25,7 @@ tests/macros_same.sh
 tests/repl_same.sh
 tests/debug_same.sh
 tests/seed.sh
+tests/threads.sh
 tests/bootstrap.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py

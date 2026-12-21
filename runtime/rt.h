@@ -13,6 +13,22 @@
 #include <string.h>
 #include <stdarg.h>
 
+/* Threads. A program that starts threads is built with -DTX_THREADS (the compiler adds it for `spawn_thread`). The runtime's own state
+ * (the string-building stack, the deferred-free queue, the "panicking" flag) is then per thread, and the leak counter is atomic.
+ * Without it nothing is thread-local, so ordinary programs pay nothing: thread-local storage on mingw drags a DLL into every program,
+ * and TinyCC (--jit) cannot run it at all. Reference counts stay non-atomic: no counted object is ever shared between threads. */
+#ifdef TX_THREADS
+#  ifdef __TINYC__
+#    error "texel: threads need a C compiler with thread-local storage; TinyCC (--jit) has none"
+#  endif
+#  include <stdatomic.h>
+#  define TX_TLS _Thread_local
+typedef _Atomic long tx_counter;
+#else
+#  define TX_TLS
+typedef long tx_counter;
+#endif
+
 /* A string: bytes + length, and the counted buffer that owns them (NULL for a literal). */
 struct tx_obj;
 typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
@@ -21,7 +37,7 @@ static inline void tx_no_copy(void) { fputs("texel: internal error: an own value
 static int tx_argc;
 static char **tx_argv;
 
-static int tx_panicking = 0;
+static TX_TLS int tx_panicking = 0;
 static inline _Noreturn void tx_panic(const char *what, const char *loc) {
   tx_panicking = 1;
   fflush(stdout);
@@ -204,8 +220,8 @@ static inline uint64_t tx_f2i_u64(double x, const char *loc) {
 /* ---- output ---- */
 /* Output goes to stdout, or into the innermost string being built by an interpolation. */
 typedef struct { char *p; size_t n, cap; } tx_buf;
-static tx_buf *tx_sinks = NULL;
-static size_t tx_nsinks = 0, tx_capsinks = 0;
+static TX_TLS tx_buf *tx_sinks = NULL;
+static TX_TLS size_t tx_nsinks = 0, tx_capsinks = 0;
 static inline void tx_put(const char *p, size_t n) {
   if (!tx_nsinks) { fwrite(p, 1, n, stdout); return; }
   tx_buf *b = &tx_sinks[tx_nsinks - 1];
@@ -247,10 +263,53 @@ static inline void tx_newline(void) { tx_put("\n", 1); }
  * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */
 typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } tx_obj;
 
-static long tx_live = 0;                 /* objects alive now; checked at exit with -DTX_LEAKCHECK */
-static void **tx_pending = NULL;
-static size_t tx_npending = 0, tx_cappending = 0;
-static int tx_in_drop = 0;
+static tx_counter tx_live = 0;           /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */
+static TX_TLS void **tx_pending = NULL;
+static TX_TLS size_t tx_npending = 0, tx_cappending = 0;
+static TX_TLS int tx_in_drop = 0;
+
+/* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it
+ * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */
+#ifdef TX_THREADS
+static void tx_thread_free(void) {
+  free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;
+  free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;
+}
+static TX_TLS int tx_thread_registered;
+#  ifdef _WIN32
+#    ifndef WIN32_LEAN_AND_MEAN
+#      define WIN32_LEAN_AND_MEAN
+#    endif
+#    ifndef NOMINMAX
+#      define NOMINMAX
+#    endif
+#    include <windows.h>
+static DWORD tx_fls = FLS_OUT_OF_INDEXES;
+static INIT_ONCE tx_fls_once = INIT_ONCE_STATIC_INIT;
+static VOID NTAPI tx_fls_callback(PVOID p) { (void)p; tx_thread_free(); }
+static BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }
+static inline void tx_thread_register(void) {
+  if (tx_thread_registered) return;
+  InitOnceExecuteOnce(&tx_fls_once, tx_fls_init, NULL, NULL);
+  FlsSetValue(tx_fls, (PVOID)1);
+  tx_thread_registered = 1;
+}
+#  else
+#    include <pthread.h>
+static pthread_key_t tx_tkey;
+static pthread_once_t tx_tonce = PTHREAD_ONCE_INIT;
+static void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }
+static void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }
+static inline void tx_thread_register(void) {
+  if (tx_thread_registered) return;
+  pthread_once(&tx_tonce, tx_tkey_init);
+  pthread_setspecific(tx_tkey, (void *)1);
+  tx_thread_registered = 1;
+}
+#  endif
+#else
+static inline void tx_thread_register(void) {}
+#endif
 
 static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
   tx_obj *o = (tx_obj *)calloc(1, size);
@@ -272,6 +331,7 @@ static inline void tx_release_(void *p) {
   if (!p || --((tx_obj *)p)->rc != 0) return;
   if (tx_in_drop) {
     if (tx_npending == tx_cappending) {
+      tx_thread_register();
       tx_cappending = tx_cappending ? tx_cappending * 2 : 64;
       tx_pending = (void **)realloc(tx_pending, tx_cappending * sizeof(void *));
       if (!tx_pending) { fputs("texel: out of memory\n", stderr); exit(101); }
@@ -335,6 +395,7 @@ static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
 }
 static inline void tx_sink_push(void) {
   if (tx_nsinks == tx_capsinks) {
+    tx_thread_register();
     tx_capsinks = tx_capsinks ? tx_capsinks * 2 : 8;
     tx_sinks = (tx_buf *)realloc(tx_sinks, tx_capsinks * sizeof(tx_buf));
     if (!tx_sinks) { fputs("texel: out of memory\n", stderr); exit(101); }
@@ -383,7 +444,7 @@ static inline void *tx_nn(void *p, const char *loc) {
 static void tx_leakcheck(void) {
   if (tx_live != 0 && !tx_panicking) {
     fflush(stdout);
-    fprintf(stderr, "texel: leak: %ld object(s) never released\n", tx_live);
+    fprintf(stderr, "texel: leak: %ld object(s) never released\n", (long)tx_live);
     _Exit(102);
   }
 }

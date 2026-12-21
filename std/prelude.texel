@@ -186,12 +186,21 @@ class Map[K, V]
 
   fn has(self, k: K): bool = self.find(k) >= 0
 
+  # The entry stays in the arrays (insertion order is kept and `grow` drops it later), but what it held is released now: a removed value
+  # or key must not stay alive until the next `grow`. A dead slot is never read, so it is overwritten with a zeroed value.
   fn remove(self, k: K): bool
     let e = self.find(k)
     if e >= 0
       self.alive[e] = false
       self.count -= 1
       self.changes += 1
+      unsafe
+        let z = alloc(K, 1)
+        self.keys[e] = z[0]
+        free(z)
+        let zv = alloc(V, 1)
+        self.vals[e] = zv[0]
+        free(zv)
     return e >= 0
 
 # ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)

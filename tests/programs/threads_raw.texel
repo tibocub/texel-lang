@@ -1,0 +1,26 @@
+# expect: 223335 223335 223335 223335
+# flags: -D TX_THREADS
+# needs: threads
+# Real threads through plain C interop (pthread). Each worker builds strings through the runtime's string-building stack, which is
+# per thread under TX_THREADS; without that this crashed 6 runs out of 6. The leak check covers the per-thread buffers.
+import c "pthread.h" as pt
+
+fn worker(arg: void*): void*
+  var total = 0
+  for i in 0..20000
+    let s = "w#{i}-#{i * 2}"
+    total += s.len as int
+  unsafe
+    let out = arg as int*
+    *out = total
+  return NULL
+
+fn main()
+  var r: array[int] = [0, 0, 0, 0]
+  unsafe
+    var t: array[pt.pthread_t] = [0, 0, 0, 0]
+    for k in 0..4
+      pt.pthread_create(&t[k], NULL, worker, &r[k] as void*)
+    for k in 0..4
+      pt.pthread_join(t[k], NULL)
+  print("#{r[0]} #{r[1]} #{r[2]} #{r[3]}")
