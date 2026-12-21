@@ -1719,9 +1719,13 @@ class Checker
         return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}", "they share no class or interface"))
       let held = self.hold_for_cast(e)
       return ok(IExpr.new(kind: ExprKind.Downcast, ty: target, ty_arg: plain_class(target), args: [held], loc: self.loc_of(n)))
-    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target) || (et.kind == TyKind.Ptr && target.kind == TyKind.Ptr)
+    # a 64-bit integer is an address, as in C: `p as uint64_t`, `addr as T*` (the interpreter keeps addresses in integers)
+    let addr_int = (et.kind == TyKind.Ptr && is_int(target) && target.bits == 64) || (is_int(et) && et.bits == 64 && target.kind == TyKind.Ptr)
+    let ok_cast = (is_numeric(et) && is_numeric(target)) || (et.kind == TyKind.Bool && is_int(target)) || (is_plain_enum(et) && is_int(target)) || ty_eq(et, target) || (et.kind == TyKind.Ptr && target.kind == TyKind.Ptr) || addr_int
     if et.kind == TyKind.Ptr && target.kind == TyKind.Ptr
       self.need_unsafe(n, "converting a pointer type")?
+    if addr_int
+      self.need_unsafe(n, "converting between a pointer and an integer")?
     if !ok_cast
       return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}"))
     if ty_eq(et, target)

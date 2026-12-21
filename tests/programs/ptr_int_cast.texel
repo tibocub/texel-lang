@@ -1,0 +1,28 @@
+# expect: 77 0
+# expect: 259
+# expect: true
+# A 64-bit integer is an address, as in C: `p as uint64_t` and `addr as T*`, only inside `unsafe`.
+import c "stdlib.h" as libc
+
+fn ld32(a: uint64_t): int32_t
+  var v: int32_t = 0
+  unsafe
+    v = *(a as int32_t*)
+  return v
+
+fn st32(a: uint64_t, v: int32_t)
+  unsafe
+    *(a as int32_t*) = v
+
+fn main()
+  unsafe
+    let m = libc.calloc(4, 4)
+    let a = m as uint64_t
+    st32(a + 4, 77)
+    print("#{ld32(a + 4)} #{ld32(a)}")
+    let q = (a + 8) as uint8_t*
+    q[0] = 3
+    q[1] = 1
+    print("#{ld32(a + 8)}")
+    print("#{(q as uint64_t) == a + 8}")
+    libc.free(m)

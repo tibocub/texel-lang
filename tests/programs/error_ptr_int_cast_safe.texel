@@ -1,0 +1,4 @@
+# expect-error: converting between a pointer and an integer
+fn main()
+  let x: uint64_t = 4096
+  let p = x as int32_t*

@@ -1137,10 +1137,13 @@ proc castExpr(c: Ctx, n: Node): IExpr =
       bad(n, "cannot convert " & e.ty.name & " to " & target.name, "they share no class or interface")
     let held = holdForCast(c, e)
     return IExpr(kind: ieDowncast, ty: target, tyArg: plainClass(target), args: @[held], loc: l)
+  # a 64-bit integer is an address, as in C: `p as uint64_t`, `addr as T*` (the interpreter keeps addresses in integers)
+  let addrInt = (e.ty.isPtr and target.isInt and target.bits == 64) or (e.ty.isInt and e.ty.bits == 64 and target.isPtr)
   let ok = (e.ty.isNumeric and target.isNumeric) or (e.ty.kind == tyBool and target.isInt) or
            (isPlainEnum(e.ty) and target.isInt) or     # an enum's number, as in C; the other way is not allowed
-           (e.ty == target) or (e.ty.isPtr and target.isPtr)
+           (e.ty == target) or (e.ty.isPtr and target.isPtr) or addrInt
   if e.ty.isPtr and target.isPtr: needUnsafe(c, n, "converting a pointer type")
+  if addrInt: needUnsafe(c, n, "converting between a pointer and an integer")
   if not ok: bad(n, "cannot convert " & e.ty.name & " to " & target.name)
   if e.ty == target: e else: castTo(target, e, locOf(c, n))
 

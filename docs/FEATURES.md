@@ -84,6 +84,8 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
+- A 64-bit integer is an address, as in C: `p as uint64_t` and `addr as T*` work inside `unsafe` (other integer sizes do not,
+  so a cast can never silently drop address bits). The interpreter written in texel keeps every address in a `uint64_t`.
 - A lambda that uses no outside variable can be passed straight to C as a function pointer; a
   named function can too. One that captures a variable cannot (a C pointer has nowhere to keep it).
 
