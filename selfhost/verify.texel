@@ -48,9 +48,47 @@ class Verify
     for a in x.args
       self.expr(a, loc)
 
-  fn stmts(self, ss: array[IStmt])
+  # a variable that was released earlier in this block (or an enclosing one) must not be read again: the backends free at the release
+  fn after_release(self, e: IExpr?, loc: Loc, released: array[str])
+    if e == NULL
+      return
+    let x = e as IExpr
+    if x.kind == ExprKind.Var && released.has(x.sval)
+      self.bad(x.loc.line > 0 ? x.loc : loc, "`#{x.sval}` is used after it was released")
+    for a in x.args
+      self.after_release(a, loc, released)
+
+  fn stmts(self, ss: array[IStmt], outer: array[str] = [])
+    var released: array[str] = []
+    var dead = false
+    for r in outer
+      released.push(r)
     for s in ss
       let k = s.kind
+      if dead
+        continue                 # never reached: the releases a `return` repeats at the end of its scopes
+      if k == StmtKind.Release || k == StmtKind.Assign
+        # the target of an assignment is written, not read; a release names what it frees (the earlier-release check above covers a double release)
+        if k == StmtKind.Assign && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var
+          var kept: array[str] = []
+          for r in released
+            if r != (s.a as IExpr).sval
+              kept.push(r)
+          released = kept
+        else
+          self.after_release(s.a, s.loc, released)
+        self.after_release(s.b, s.loc, released)
+        if k == StmtKind.Release && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var
+          released.push((s.a as IExpr).sval)
+      else
+        self.after_release(s.a, s.loc, released)
+        self.after_release(s.b, s.loc, released)
+        if k == StmtKind.Var || k == StmtKind.ForRange
+          var kept2: array[str] = []
+          for r in released
+            if r != s.name
+              kept2.push(r)
+          released = kept2
       if k == StmtKind.Var && s.ty == NULL
         self.bad(s.loc, "the variable `#{s.name}` has no type")
       if k == StmtKind.Assign && s.a != NULL
@@ -62,8 +100,10 @@ class Verify
           self.bad(s.loc, "a release of something that is not counted")
       self.expr(s.a, s.loc)
       self.expr(s.b, s.loc)
-      self.stmts(s.body)
-      self.stmts(s.els)
+      self.stmts(s.body, released)
+      self.stmts(s.els, released)
+      if k == StmtKind.Return || k == StmtKind.Break || k == StmtKind.Continue
+        dead = true
 
 # Every broken rule, as `file:line: message` (empty: the IR is well formed).
 fn verify(prog: IProgram): array[str]

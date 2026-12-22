@@ -1,0 +1,5 @@
+# Programs on which the texel compiler is deliberately different from the frozen Nim compiler: a bug was fixed in selfhost/ only (the Nim compiler
+# gets no more changes). check_same.py, backend_same.py and bootstrap.sh skip these paths. One path per line, then why. Everything else must still
+# be identical, so an accidental difference is still caught. When the Nim compiler is deleted, delete this file with the *_same tests.
+tests/programs/void_arm_calls.texel  # a `match` arm that ends in a call returning nothing ran it AFTER releasing the arm's temporaries (2026-12-22)
+selfhost/texelc.texel                # the compiler's own source has such arms

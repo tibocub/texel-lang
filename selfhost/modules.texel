@@ -9,7 +9,7 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "utf8", "random"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "utf8", "random", "json"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -91,6 +91,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/utf8.texel"))
   if name == "random"
     return ok(embed("../std/random.texel"))
+  if name == "json"
+    return ok(embed("../std/json.texel"))
   return err("no standard library module `#{name}`")
 
 fn edit_distance(a: str, b: str): int

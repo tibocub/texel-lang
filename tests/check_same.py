@@ -15,8 +15,11 @@ def blocks(text):
     return out
 
 files = sorted(glob.glob("docs/examples/*.texel") + glob.glob("tests/programs/*.texel") + glob.glob("selfhost/*.texel") + [f for f in glob.glob("std/*.texel") if f != "std/thread.texel"])   # std/thread uses what only texelc has (threads tag, sendable_copy)
+known = {l.split("#")[0].split()[0] for l in open("tests/same_exceptions.txt") if l.split("#")[0].strip()}   # fixed in selfhost/ only, so they differ from the Nim compiler on purpose
 same = skipped = bad = 0
 for f in files:
+    if f in known:
+        continue
     want = subprocess.run(["./build/texel", "ir", f], capture_output=True, text=True)
     if want.returncode != 0:
         continue                     # a program the Nim checker rejects: error tests are not compared here

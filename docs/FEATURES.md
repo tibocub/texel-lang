@@ -313,6 +313,11 @@ a closure through it; there is no helper for that yet.
   `_private` helper), each stays inside its module: write `import lib/a as a` and `a.name` to pick one. The plain
   name works when only one imported module has it, and is an error saying how to qualify it when several do.
   (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
+- `std/utf8` (`decode`, `rune_count`, `runes`, `from_runes`, `valid`: text as code points; a bad byte reads as U+FFFD, never aborts),
+  `std/random` (PCG32: `rng(seed)`, `r.below(n)`, `r.range(lo, hi)`, `r.next_float()`, `r.shuffle(xs)`, `clock_rng()`; the same seed gives the same
+  numbers everywhere) and `std/json` (`parse(text)`: a `Result[Json, str]` whose error names the line and column; `stringify`, `pretty`, `get`, `at`,
+  `as_str`/`as_num`/`as_bool`, `put`; `enum Json` with `Null, Bool, Num, Str, Arr, Obj`, so `Json.Num(1.0)` builds and `| Num(n) =>` matches). The
+  JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (files, processes, environment, paths) are written in
   texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 

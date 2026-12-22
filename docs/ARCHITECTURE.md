@@ -49,6 +49,10 @@ Rules that hold (`selfhost/verify.texel` enforces them):
    the backends' back, which is why `@nogc`, the optimizer and a future bytecode VM can all work on the IR alone.
 4. A call to a known function passes as many arguments as it has parameters.
 5. A counted temporary declared with a value (`var tx_t1 = retain(...)`) is never assigned again.
+6. A variable is not read after its `release` in the same block (or a block inside it), unless it is assigned or declared again first. Code after a
+   `return`, `break` or `continue` is never reached and is not checked. This rule found a checker bug that no test had: a `match` arm ending in a
+   call that returns nothing ran the call after the arm's releases (`b.add(wrap(s))` read a freed string). It was in `std/prelude` too (`Task.poll`,
+   `Gen.advance`), where it went unnoticed because the freed payload was still kept alive by the enum.
 
 Things that look like rules but are not (a pass must handle them; each one was found the hard way):
 - A temporary's name can be declared **more than once** in a function: a `defer` body is emitted at every exit.

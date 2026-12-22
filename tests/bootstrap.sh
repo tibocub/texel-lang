@@ -16,7 +16,8 @@ trap 'rm -rf "$T"' EXIT
 "$T/stage2" emit-c selfhost/texelc.texel -o "$T/c2.c" || { echo "FAIL: stage 2 could not emit C"; exit 1; }
 ./build/texel emit-c selfhost/texelc.texel -o "$T/c0.c"
 cmp -s "$T/c1.c" "$T/c2.c" || { echo "FAIL: stage 2 wrote different C than stage 1"; exit 1; }
-cmp -s "$T/c0.c" "$T/c2.c" || { echo "FAIL: the texel compiler wrote different C than the Nim compiler"; exit 1; }
+# equal to the Nim compiler's C, unless the compiler's own source is a listed exception (a bug fixed in selfhost/ only)
+grep -q '^selfhost/texelc.texel ' tests/same_exceptions.txt || cmp -s "$T/c0.c" "$T/c2.c" || { echo "FAIL: the texel compiler wrote different C than the Nim compiler"; exit 1; }
 "$T/stage2" build -l ffi selfhost/texelc.texel -O 0 -o "$T/stage3" > /dev/null 2>&1 || { echo "FAIL: stage 2 could not build stage 3"; exit 1; }
 cmp -s "$T/stage2" "$T/stage3" || { echo "FAIL: the compiler built by stage 2 is not the same program as stage 2"; exit 1; }
-echo "bootstrap ok: stage 1 and stage 2 write identical C ($(wc -l < "$T/c2.c") lines), equal to the Nim compiler's; stage 2 and stage 3 are the same binary"
+echo "bootstrap ok: stage 1 and stage 2 write identical C ($(wc -l < "$T/c2.c") lines), equal to the Nim compiler's unless listed in same_exceptions.txt; stage 2 and stage 3 are the same binary"

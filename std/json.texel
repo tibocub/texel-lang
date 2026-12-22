@@ -1,0 +1,375 @@
+# JSON (RFC 8259). `import std/json`.
+#   let v = parse("{\"a\": [1, 2.5, true, null]}")?      # Result[Json, str]: the error says line and column
+#   match v | Obj(keys, vals) => ...                     # or the helpers: v.get("a"), arr.at(0), n.as_num()
+#   stringify(v)  /  pretty(v)                            # compact / indented text
+# Numbers are doubles (like JavaScript): a whole number below 1e15 prints without ".0". NaN and infinity print as null.
+# The text must be valid UTF-8 (it is copied as it is). `\uXXXX` escapes are decoded, a lone surrogate is an error. Nesting deeper than 200
+# is an error (a hostile text must not be able to exhaust the stack). Two equal keys in one object: the last value wins.
+import std/str
+import std/fmt
+
+enum Json
+  Null
+  Bool(b: bool)
+  Num(n: double)
+  Str(s: str)
+  Arr(items: array[Json])
+  Obj(keys: array[str], vals: array[Json])
+
+const _MAX_DEPTH = 200
+
+class _Parser
+  text: str = ""
+  pos: int = 0
+  depth: int = 0
+
+  # "json: <what> at line L, column C" for the current position
+  fn fail(self, what: str): str
+    var line = 1
+    var col = 1
+    for i in 0..self.pos
+      if self.text[i] == '\n'
+        line += 1
+        col = 1
+      else
+        col += 1
+    return "json: #{what} at line #{line}, column #{col}"
+
+  fn skip_ws(self)
+    while self.pos < self.text.length() && is_space(self.text[self.pos])
+      self.pos += 1
+
+  # the next byte, or -1 at the end
+  fn peek(self): int
+    if self.pos < self.text.length()
+      return self.text[self.pos] as int
+    return -1
+
+  fn word(self, w: str, v: Json): Result[Json, str]
+    if has_at(self.text, w, self.pos)
+      self.pos += w.length()
+      return ok(v)
+    return err(self.fail("unexpected character"))
+
+  fn hex4(self): Result[int, str]
+    if self.pos + 4 > self.text.length()
+      return err(self.fail("cut-off \\u escape"))
+    var n = 0
+    for i in 0..4
+      let c = self.text[self.pos + i]
+      if !is_hex(c)
+        return err(self.fail("bad \\u escape"))
+      n = n * 16 + (is_digit(c) ? c - '0' : to_lower_char(c) - 'a' + 10) as int
+    self.pos += 4
+    return ok(n)
+
+  # a string, from its opening quote to its closing quote
+  fn string(self): Result[str, str]
+    self.pos += 1
+    let sb = StringBuilder.new()
+    while true
+      if self.pos >= self.text.length()
+        return err(self.fail("unterminated string"))
+      let c = self.text[self.pos]
+      self.pos += 1
+      if c == '"'
+        return ok(sb.to_str())
+      if c < 0x20
+        return err(self.fail("control character in a string"))
+      if c != '\\'
+        sb.add_byte(c)
+      else
+        if self.pos >= self.text.length()
+          return err(self.fail("unterminated string"))
+        let e = self.text[self.pos]
+        self.pos += 1
+        if e == 'n'
+          sb.add_byte('\n')
+        else if e == 't'
+          sb.add_byte('\t')
+        else if e == 'r'
+          sb.add_byte('\r')
+        else if e == 'b'
+          sb.add_byte(8)
+        else if e == 'f'
+          sb.add_byte(12)
+        else if e == '"' || e == '\\' || e == '/'
+          sb.add_byte(e)
+        else if e == 'u'
+          var cp = self.hex4()?
+          if cp >= 0xD800 && cp <= 0xDBFF
+            if !has_at(self.text, "\\u", self.pos)
+              return err(self.fail("a high surrogate needs a low one after it"))
+            self.pos += 2
+            let lo = self.hex4()?
+            if lo < 0xDC00 || lo > 0xDFFF
+              return err(self.fail("a high surrogate needs a low one after it"))
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+          else if cp >= 0xDC00 && cp <= 0xDFFF
+            return err(self.fail("a low surrogate without a high one"))
+          sb.add((cp as rune) as str)
+        else
+          self.pos -= 1
+          return err(self.fail("bad escape"))
+    return err(self.fail("unreachable"))
+
+  fn digits(self): bool
+    let start = self.pos
+    while self.pos < self.text.length() && is_digit(self.text[self.pos])
+      self.pos += 1
+    return self.pos > start
+
+  fn number(self): Result[Json, str]
+    let start = self.pos
+    if self.peek() == '-'
+      self.pos += 1
+    if self.peek() == '0'
+      self.pos += 1
+    else if !self.digits()
+      return err(self.fail("bad number"))
+    if self.peek() == '.'
+      self.pos += 1
+      if !self.digits()
+        return err(self.fail("a digit must follow the ."))
+    if self.peek() == 'e' || self.peek() == 'E'
+      self.pos += 1
+      if self.peek() == '+' || self.peek() == '-'
+        self.pos += 1
+      if !self.digits()
+        return err(self.fail("a digit must follow the e"))
+    let n = parse_float(slice(self.text, start, self.pos))
+    if n > 1.7976931348623157e308 || n < -1.7976931348623157e308
+      return err(self.fail("number out of range"))
+    return ok(Json.Num(n))
+
+  fn array(self): Result[Json, str]
+    self.pos += 1
+    var items: array[Json] = []
+    self.skip_ws()
+    if self.peek() == ']'
+      self.pos += 1
+      return ok(Json.Arr(items))
+    while true
+      items.push(self.value()?)
+      self.skip_ws()
+      let c = self.peek()
+      self.pos += 1
+      if c == ']'
+        return ok(Json.Arr(items))
+      if c != ','
+        self.pos -= 1
+        return err(self.fail("expected , or ]"))
+    return err(self.fail("unreachable"))
+
+  fn object(self): Result[Json, str]
+    self.pos += 1
+    var keys: array[str] = []
+    var vals: array[Json] = []
+    var seen = Map[str, int].new()
+    self.skip_ws()
+    if self.peek() == '}'
+      self.pos += 1
+      return ok(Json.Obj(keys, vals))
+    while true
+      self.skip_ws()
+      if self.peek() != '"'
+        return err(self.fail("expected a string as the key"))
+      let k = self.string()?
+      self.skip_ws()
+      if self.peek() != ':'
+        return err(self.fail("expected :"))
+      self.pos += 1
+      let v = self.value()?
+      if seen.has(k)
+        vals[seen.at(k)] = v
+      else
+        seen.set(k, keys.len as int)
+        keys.push(k)
+        vals.push(v)
+      self.skip_ws()
+      let c = self.peek()
+      self.pos += 1
+      if c == '}'
+        return ok(Json.Obj(keys, vals))
+      if c != ','
+        self.pos -= 1
+        return err(self.fail("expected , or }"))
+    return err(self.fail("unreachable"))
+
+  fn value(self): Result[Json, str]
+    self.skip_ws()
+    let c = self.peek()
+    if c < 0
+      return err(self.fail("the text ends where a value should be"))
+    if c == '"'
+      return ok(Json.Str(self.string()?))
+    if c == '-' || (c >= '0' && c <= '9')
+      return self.number()
+    if c == 't'
+      return self.word("true", Json.Bool(true))
+    if c == 'f'
+      return self.word("false", Json.Bool(false))
+    if c == 'n'
+      return self.word("null", Json.Null)
+    if c != '[' && c != '{'
+      return err(self.fail("unexpected character"))
+    if self.depth >= _MAX_DEPTH
+      return err(self.fail("nested deeper than 200"))
+    self.depth += 1
+    let r = c == '[' ? self.array() : self.object()
+    self.depth -= 1
+    return r
+
+fn parse(text: str): Result[Json, str]
+  let p = _Parser.new(text: text)
+  let v = p.value()?
+  p.skip_ws()
+  if p.pos < text.length()
+    return err(p.fail("text after the value"))
+  return ok(v)
+
+# the text of a string with quotes and escapes
+fn quote_string(s: str): str
+  let sb = StringBuilder.new()
+  sb.add_byte('"')
+  for i in 0..s.length()
+    let c = s[i]
+    if c == '"'
+      sb.add("\\\"")
+    else if c == '\\'
+      sb.add("\\\\")
+    else if c == '\n'
+      sb.add("\\n")
+    else if c == '\r'
+      sb.add("\\r")
+    else if c == '\t'
+      sb.add("\\t")
+    else if c == 8
+      sb.add("\\b")
+    else if c == 12
+      sb.add("\\f")
+    else if c < 0x20
+      let hex = "0123456789abcdef"
+      sb.add("\\u00")
+      sb.add_byte(hex[(c >> 4) as int])
+      sb.add_byte(hex[(c & 15) as int])
+    else
+      sb.add_byte(c)
+  sb.add_byte('"')
+  return sb.to_str()
+
+fn _num_str(n: double): str
+  if n >= -1.0e15 && n <= 1.0e15
+    let i = n as int64_t
+    if (i as double) == n
+      return "#{i}"
+  if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308
+    return "null"
+  return float_repr(n)
+
+fn _pad(sb: StringBuilder, indent: int, level: int)
+  sb.add_byte('\n')
+  sb.add(" ".repeat(level * indent))
+
+fn _write_arr(sb: StringBuilder, items: array[Json], indent: int, level: int)
+  if items.len == 0
+    sb.add("[]")
+    return
+  sb.add_byte('[')
+  for i, x in items
+    if i > 0
+      sb.add_byte(',')
+    if indent >= 0
+      _pad(sb, indent, level + 1)
+    _write(sb, x, indent, level + 1)
+  if indent >= 0
+    _pad(sb, indent, level)
+  sb.add_byte(']')
+
+fn _write_obj(sb: StringBuilder, keys: array[str], vals: array[Json], indent: int, level: int)
+  if keys.len == 0
+    sb.add("{}")
+    return
+  sb.add_byte('{')
+  for i, k in keys
+    if i > 0
+      sb.add_byte(',')
+    if indent >= 0
+      _pad(sb, indent, level + 1)
+    sb.add(quote_string(k))
+    sb.add(indent >= 0 ? ": " : ":")
+    _write(sb, vals[i], indent, level + 1)
+  if indent >= 0
+    _pad(sb, indent, level)
+  sb.add_byte('}')
+
+# `indent` below 0: compact
+fn _write(sb: StringBuilder, v: Json, indent: int, level: int)
+  match v
+    | Null => sb.add("null")
+    | Bool(b) => sb.add(b ? "true" : "false")
+    | Num(n) => sb.add(_num_str(n))
+    | Str(s) => sb.add(quote_string(s))
+    | Arr(items) => _write_arr(sb, items, indent, level)
+    | Obj(keys, vals) => _write_obj(sb, keys, vals, indent, level)
+
+# compact text, no spaces
+fn stringify(v: Json): str
+  let sb = StringBuilder.new()
+  _write(sb, v, -1, 0)
+  return sb.to_str()
+
+# indented text, `indent` spaces per level
+fn pretty(v: Json, indent: int = 2): str
+  let sb = StringBuilder.new()
+  _write(sb, v, indent, 0)
+  return sb.to_str()
+
+fn _find(keys: array[str], vals: array[Json], key: str): Option[Json]
+  var i = keys.len as int - 1
+  while i >= 0
+    if keys[i] == key
+      return some(vals[i])
+    i -= 1
+  return none
+
+# the value of `key` in an object (the last one if the object has the key twice because it was built by hand)
+fn get(v: Json, key: str): Option[Json]
+  match v
+    | Obj(keys, vals) => _find(keys, vals, key)
+    | _ => none
+
+# element i of an array
+fn at(v: Json, i: int): Option[Json]
+  match v
+    | Arr(items) => i >= 0 && i < items.len as int ? some(items[i]) : none
+    | _ => none
+
+fn as_str(v: Json): Option[str]
+  match v
+    | Str(s) => some(s)
+    | _ => none
+
+fn as_num(v: Json): Option[double]
+  match v
+    | Num(n) => some(n)
+    | _ => none
+
+fn as_bool(v: Json): Option[bool]
+  match v
+    | Bool(b) => some(b)
+    | _ => none
+
+fn _put(keys: array[str], vals: array[Json], key: str, val: Json)
+  for i, k in keys
+    if k == key
+      vals[i] = val
+      return
+  keys.push(key)
+  vals.push(val)
+
+# sets `key` in an object, replacing the value if the key is there; aborts if v is not an object
+fn put(v: Json, key: str, val: Json)
+  match v
+    | Obj(keys, vals) => _put(keys, vals, key, val)
+    | _ => panic("json.put: not an object")

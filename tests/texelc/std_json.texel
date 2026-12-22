@@ -1,0 +1,72 @@
+# expect: {"a":[1,2.5,true,null,"x\ny"],"b":{"c":-0.5,"d":[]},"e":{}}
+# expect: 1 2.5 true s "missing"
+# expect: ["é😀","é😀","\u0001"]
+# expect: json: bad number at line 1, column 2
+# expect: json: expected , or ] at line 1, column 4
+# expect: json: the text ends where a value should be at line 2, column 1
+# expect: json: text after the value at line 1, column 3
+# expect: json: nested deeper than 200 at line 1, column 201
+# expect: json: bad escape at line 1, column 3
+# expect: json: a low surrogate without a high one at line 1, column 8
+# expect: json: control character in a string at line 1, column 3
+# expect: json: number out of range at line 1, column 6
+# expect: [1e+20,1e+21,0.1,0,1e+300]
+# expect: {"z":1,"k":2}
+# expect: {
+# expect:   "a": [
+# expect:     1,
+# expect:     2
+# expect:   ],
+# expect:   "o": {}
+# expect: }
+# expect: {"n":2,"s":"hi \"there\""}
+# expect: true 108891
+# Checked against Python's json module on 700 random and corrupted texts (same accept/reject, same output); see docs/FEATURES.md.
+import std/json
+import std/str
+
+fn show(text: str)
+  match parse(text)
+    | ok(v) => print(stringify(v))
+    | err(e) => print(e)
+
+fn fail(e: str): Json
+  panic(e)
+  return Json.Null
+
+fn must(text: str): Json
+  match parse(text)
+    | ok(v) => v
+    | err(e) => fail(e)
+
+fn main()
+  show(" { \"a\" : [1, 2.5, true, null, \"x\\ny\"], \"b\": {\"c\": -0.5, \"d\": []}, \"e\": {} } ")
+  let v = must("{\"a\": [1, 2.5, true, \"s\"]}")
+  let a = get(v, "a") ?? Json.Null
+  print("#{as_num(at(a, 0) ?? Json.Null) ?? 0.0} #{as_num(at(a, 1) ?? Json.Null) ?? 0.0} #{as_bool(at(a, 2) ?? Json.Null) ?? false} #{as_str(at(a, 3) ?? Json.Null) ?? "?"} #{stringify(get(v, "zz") ?? Json.Str("missing"))}")
+  show("[\"\\u00e9\\ud83d\\ude00\", \"é😀\", \"\\u0001\"]")
+  show("-")
+  show("[1 2]")
+  show("[1,\n")
+  show("1 2")
+  show("[".repeat(201))
+  show("\"\\q\"")
+  show("\"\\udc00\"")
+  show("\"\t\"")
+  show("1e999")
+  show("[100000000000000000000, 1e21, 0.1, -0.0, 1e300]")
+  show("{\"z\":1,\"k\":1,\"k\":2}")
+  print(pretty(must("{\"a\":[1,2],\"o\":{}}")))
+  var keys: array[str] = []
+  var vals: array[Json] = []
+  let o = Json.Obj(keys, vals)
+  o.put("n", Json.Num(1.0))
+  o.put("n", Json.Num(2.0))
+  o.put("s", Json.Str("hi \"there\""))
+  print(stringify(o))
+  var parts: array[str] = []
+  for i in 0..20000
+    parts.push("#{i}")
+  let big = "[" + parts.join(",") + "]"
+  let back = stringify(must(big))
+  print("#{back == big} #{back.length()}")

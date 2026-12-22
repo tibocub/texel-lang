@@ -1,0 +1,36 @@
+# expect: 27 5
+# expect: <xyz> 3
+# A `match` arm that ends in a call returning nothing must run that call BEFORE the arm's temporaries are released. The checker used to leave the
+# call as the arm's value, so `b.add(wrap(s))` read the string `wrap(s)` after it was freed (found by std/json, which wrote text with it).
+# Run under the sanitizers (the matrix does), and the IR verifier checks the order for every program.
+import std/str
+
+enum E
+  A(s: str)
+  B
+
+class Buf
+  n: int = 0
+  last: str = ""
+  fn add(self, s: str)
+    # allocate and free while `s` must still be alive: a freed `s` is overwritten by this
+    let noise = "noise" + "noise" + "noise" + "noise" + "noise"
+    self.n += s.len as int + noise.len as int - 20
+    self.last = s
+
+fn wrap(s: str): str = "<" + s + ">"
+
+fn put(b: Buf, e: E)
+  match e
+    | A(s) => b.add(wrap(s))
+    | B => b.add("b")
+
+fn main()
+  let b = Buf.new()
+  put(b, E.A("xyz" + "w"))
+  put(b, E.B)
+  put(b, E.A("xy" + "z"))
+  print("#{b.n} #{b.last.len}")
+  let c = Buf.new()
+  put(c, E.A("xyz"))
+  print("#{c.last} #{c.n - 3 * 2 - 1}")
