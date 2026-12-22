@@ -601,9 +601,8 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Modules (PROVISIONAL, implemented in `compiler/modules.nim`):** `import a/b` reads `a/b.texel`
   relative to the importing file; `import std/x` reads texel's own library from `std/`, which is
   embedded in the compiler (add a file to `std/` and to the table in `modules.nim`). Each module is
-  parsed once, imports first, and all declarations merge into **one flat namespace**: no `mod.name`
-  qualification, no privacy, no `import x as y` yet. Two modules defining the same name is an error
-  (it names both files); your own declaration silently replaces one from `std/prelude`, which every
+  parsed once, imports first, and the declarations are merged for the checker (since modules v2/v3 each module keeps its own names:
+  `import x as y`, `y.name`, `_private`, and a clash is renamed `module__name`; see "Modules, v2" below and `FEATURES.md`). Your own declaration silently replaces one from `std/prelude`, which every
   program imports implicitly (Result, Option, map, filter, fold, sum, take...). Import cycles are
   an error. All positions are global offsets in one `SourceMap` (`diag.nim`), so errors, `#line`
   directives and abort messages name the right file. `@export` works in any module, so a library
@@ -789,11 +788,11 @@ be the answer for hot paths that today need raw pointers. Not started.
 
 - `import std/math as m` / `import lib/shapes as s` and `m.sqrt(x)`, `s.Vec2(...)`, `m.Color.Red`: the compiler rewrites
   `alias.name` to `name` and reports `module X has no name`. Without `as` the alias is the last path segment
-  (`math.sqrt`). The namespace underneath is still flat: two modules cannot define the same public name, so
-  the qualification is for readability and a check, not for resolving clashes. A variable with the same name as an alias
-  wins (the alias is then not rewritten in that file); use `as` to avoid the clash.
+  (`math.sqrt`). **Superseded by v3** (tested 2026-12-22): two modules may define the same name, even a `_private` one; the clashing
+  definitions are renamed `module__name` underneath, the plain name works when only one imported module has it, and is an error saying how to
+  qualify it when several do. A variable with the same name as an alias wins (the alias is then not rewritten in that file); use `as`.
 - **Privacy:** a top-level name starting with `_` is private to its file; mentioning it in another module is an error.
-  Private names are still unique program-wide (no renaming), so two modules cannot both have a `_helper`.
+  (Private names used to be unique program-wide; with v3 two modules can both have a `_helper`.)
 - `@nogc` now works on methods (`@nogc` on the line before the `fn` inside a class or struct) and on generic
   functions (it applies to every copy made for a type). A lambda that copies a counted reference or builds a closure
   is rejected inside a `@nogc` function like any other code. Per-file and per-class `@nogc` are not planned: write it on
