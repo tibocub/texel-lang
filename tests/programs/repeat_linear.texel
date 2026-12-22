@@ -1,0 +1,11 @@
+# expect: 200000 98
+# `repeat` builds its result in a builder. It used to copy the whole text for every piece, so this took minutes (found by bench/lexer).
+import std/str
+
+fn main()
+  let s = "ab".repeat(100000)
+  var b = 0
+  for i in 0..s.length()
+    if s[i] == 'b'
+      b += 1
+  print("#{s.length()} #{s[1]}")

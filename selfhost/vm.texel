@@ -14,6 +14,7 @@ import c "stdlib.h" as libc
 import c "string.h" as cs
 import c "stdio.h" as io
 import c "math.h" as cm
+import c "time.h" as ctime
 
 # ---------------------------------------------------------------- raw memory (addresses are uint64_t)
 
@@ -750,7 +751,71 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
   drop_by_code.set(code, i)
   return i
 
+# ---------------------------------------------------------------- the profile (texelc run --interp --stats)
+# Counts what the program does and where the time goes, per function: calls, time in the function itself, time with its callees, and how many
+# IR nodes (statements and expressions) it ran. Off unless asked: each hook is one test of `prof_on`.
+var prof_on: bool = false
+var prof_fn: IFunc? = NULL                  # the function running now
+var prof_child: array[int64_t] = []         # per running call: the time its callees took so far (ns)
+var prof_nodes: int64_t = 0
+var prof_obj: int64_t = 0
+var prof_retain: int64_t = 0
+var prof_release: int64_t = 0
+var prof_free: int64_t = 0
+var prof_grow: int64_t = 0
+
+fn prof_enable()
+  prof_on = true
+
+fn now_ns(): int64_t
+  var ns: int64_t = 0
+  unsafe
+    var ts = ctime.timespec(tv_sec: 0, tv_nsec: 0)
+    ctime.timespec_get(&ts, ctime.TIME_UTC)
+    ns = (ts.tv_sec as int64_t) * 1000000000 + (ts.tv_nsec as int64_t)
+  return ns
+
+fn prof_step()
+  prof_nodes += 1
+  if prof_fn != NULL
+    (prof_fn as IFunc).psteps += 1
+
+fn prof_pad_r(s: str, n: int): str
+  var r = s
+  while r.length() < n
+    r += " "
+  return r
+
+fn prof_pad_l(s: str, n: int): str
+  var r = s
+  while r.length() < n
+    r = " " + r
+  return r
+
+fn prof_report()
+  var rows: array[IFunc] = []
+  var self_total: int64_t = 0
+  for fn_ in s_prog.funcs
+    if fn_.pcalls > 0
+      rows.push(fn_)
+      self_total += fn_.pself
+  sort_by(rows, fn(a: IFunc, b: IFunc) a.pself > b.pself)
+  flush_out()
+  eput("texel profile (interpreter): the time is wall-clock; timing each call costs about as much as a small function\n")
+  eput("  " + prof_pad_r("function", 34) + prof_pad_l("calls", 12) + prof_pad_l("self ms", 11) + prof_pad_l("self %", 8) + prof_pad_l("total ms", 11) + prof_pad_l("nodes run", 13) + "\n")
+  var shown = 0
+  for r in rows
+    if shown < 20
+      let pct = self_total > 0 ? (r.pself as double) * 100.0 / (self_total as double) : 0.0
+      eput("  " + prof_pad_r(r.name, 34) + prof_pad_l("#{r.pcalls}", 12) + prof_pad_l("#{(r.pself as double) / 1000000.0:.1}", 11) + prof_pad_l("#{pct:.1}", 8) + prof_pad_l("#{(r.ptotal as double) / 1000000.0:.1}", 11) + prof_pad_l("#{r.psteps}", 13) + "\n")
+    shown += 1
+  if rows.len > 20
+    eput("  ... and #{rows.len - 20} more functions\n")
+  eput("  nodes run #{prof_nodes}, objects made #{prof_obj}, retains #{prof_retain}, releases #{prof_release}, objects freed #{prof_free}, array growths #{prof_grow}\n")
+
 fn new_obj(size: int, di: int, l: Loc): uint64_t
+  if prof_on
+    prof_obj += 1
   let p = c_calloc(1, size)
   if p == 0
     vpanic("out of memory", l)
@@ -760,11 +825,15 @@ fn new_obj(size: int, di: int, l: Loc): uint64_t
   return p
 
 fn free_obj(p: uint64_t)
+  if prof_on
+    prof_free += 1
   live -= 1
   c_free(p)
 
 fn retain_p(p: uint64_t)
   if p != 0
+    if prof_on
+      prof_retain += 1
     sti32(pa(p, OBJ_RC), ldi32(pa(p, OBJ_RC)) + 1)
 
 fn info_of(p: uint64_t): DropInfo
@@ -841,6 +910,8 @@ fn own_free(elem: Ty, p: uint64_t)
 fn release_obj(p: uint64_t)
   if p == 0
     return
+  if prof_on
+    prof_release += 1
   let rc = ldi32(pa(p, OBJ_RC)) - 1
   sti32(pa(p, OBJ_RC), rc)
   if rc != 0
@@ -966,6 +1037,8 @@ fn arr_push(arr_ty: Ty, a: uint64_t, v: uint64_t, l: Loc)
   var cap = ldi64(pa(a, ARR_CAP)) as int
   if n == cap
     let ncap = cap > 0 ? cap * 2 : 4
+    if prof_on
+      prof_grow += 1
     if ncap < cap || ncap > 2147483647 / es
       vpanic("array too large", l)
     let d = c_realloc(ld64(pa(a, ARR_DATA)), ncap * es)
@@ -1394,7 +1467,28 @@ fn invoke(fn_: IFunc, slots: array[uint64_t], dst: uint64_t)
     let d = s_dbg as Debugger
     if d.fn_breaks.has(fn_.name)
       d.stop_next = true
+  var prof_t0: int64_t = 0
+  var prof_prev: IFunc? = NULL
+  if prof_on
+    prof_t0 = now_ns()
+    fn_.pcalls += 1
+    fn_.pactive += 1
+    prof_child.push(0)
+    prof_prev = prof_fn
+    prof_fn = fn_
   exec_body(f, fn_.body)
+  if prof_on
+    let el = now_ns() - prof_t0
+    let li = (prof_child.len as int) - 1
+    let ch = prof_child[li]
+    prof_child.pop()
+    fn_.pself += el - ch
+    fn_.pactive -= 1
+    if fn_.pactive == 0
+      fn_.ptotal += el
+    if li > 0
+      prof_child[li - 1] += el
+    prof_fn = prof_prev
   s_stack.pop()
   s_depth -= 1
 
@@ -1660,6 +1754,8 @@ fn is_dst_kind(k: ExprKind): bool
   return k == ExprKind.Call || k == ExprKind.CallClosure || k == ExprKind.CallPtr || k == ExprKind.CCall || k == ExprKind.Builtin || k == ExprKind.Interp || k == ExprKind.Str || k == ExprKind.VarField || k == ExprKind.CVar
 
 fn eval_w(f: Frame, e: IExpr): uint64_t
+  if prof_on
+    prof_step()
   let k = e.kind
   if k == ExprKind.None
     return 0
@@ -1874,6 +1970,8 @@ fn scoped(f: Frame, body: array[IStmt]): Flow
   return r
 
 fn exec(f: Frame, s: IStmt): Flow
+  if prof_on
+    prof_step()
   let sp0 = sp
   if s_dbg != NULL
     dbg_step(f, s)
@@ -2266,6 +2364,8 @@ fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = 
     code = abort_code
   flush_out()
   sp = sp0
+  if prof_on
+    prof_report()
   return code
 
 # Run `main` of a compile-time program and return what it printed; `code` says how it ended (0 = normally).

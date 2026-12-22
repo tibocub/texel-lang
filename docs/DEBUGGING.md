@@ -48,6 +48,21 @@ Builds with `-g -O0`, then starts gdb on it with a temporary breakpoint at the s
 shows `"texel"`). Variables named `tx_t1`... are compiler temporaries. Pass the source directory to gdb is automatic.
 The printers live in `runtime/texel-gdb.py` (`source` it to use gdb directly on a build made with `texel build --keep-c`).
 
+## Finding what is slow (`--stats`, `prof`, `--time`)
+
+Numbers first, then the tool that says where: see `BENCHMARKS.md` for what things cost.
+
+- `texelc run --stats FILE` counts what the program makes the runtime do and prints it when the program ends: objects made (and how many
+  are strings), retains, releases, frees, `alloc()` calls, array growths, checked arithmetic operations, bounds checks. A program with
+  1.9 million retains for 1.9 million bytes of text is retaining per byte. It works compiled and with `--jit` (the C is built with
+  `-DTX_STATS`; nothing is counted otherwise). With `--interp` it prints a **profile** instead: for each function the calls, the time in
+  the function itself, the time with its callees, and the IR nodes it ran, then the same object counts. (Timing each call costs about as
+  much as a small function, so read the shares, not the digits.)
+- `texelc prof FILE [args]` builds with `-O2 -g` and runs Linux `perf` on it: where the time goes **by library** (your program, libc),
+  **by function** (`fib`, `Account.deposit`; `tx_*` is the runtime) and **by source line** (your `.texel` lines). Self time only; call
+  graphs need `kernel.perf_event_paranoid` lowered. `--keep-c` keeps `perf.data` for `perf annotate`.
+- `texelc build --time FILE` prints how long each phase of the compiler took (read and parse, macros, type check, emit C, the C compiler).
+
 ## What does not work (yet)
 
 - Stepping through *macro-generated* code shows the line of the macro use.

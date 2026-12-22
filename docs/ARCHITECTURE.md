@@ -30,6 +30,9 @@ configurations driven by `texelc` (compiled, interpreter, JIT), and the comparis
 Rules that follow: `selfhost/` and `std/` must not use a feature the Nim compiler lacks (stage 1 has to parse and compile them) until the seed is
 regenerated and the Nim stage is retired; the runtime (`runtime/rt.h`) and the standard library are shared and may change freely.
 
+Known, left alone because the Nim stage only bootstraps: its source-position lookup (`lineCol`) rescans the file for every node, so it type-checks the
+compiler's own source in 9.3 s where `texelc` takes 0.9 s since `SourceMap` keeps each file's line starts (found with `texelc prof`, see `BENCHMARKS.md`).
+
 ## Keeping backends honest
 
 Different backends only stay equivalent if someone compares them (wax and Haxe diverged because

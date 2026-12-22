@@ -1,0 +1,17 @@
+# sieve: a big array of bools, strided writes. Counts the primes up to n.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000000) as int
+  var flags: array[bool] = []
+  for i in 0..(n + 1)
+    flags.push(true)
+  var count = 0
+  for i in 2..(n + 1)
+    if flags[i]
+      count += 1
+      var j = i * 2
+      while j <= n
+        flags[j] = false
+        j += i
+  print("#{count}")

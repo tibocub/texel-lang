@@ -1,0 +1,19 @@
+# collatz: 64-bit integer arithmetic and branches (checked arithmetic in texel). Longest chain below n.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 100000) as int64_t
+  var best = 0 as int64_t
+  var best_steps = 0 as int64_t
+  var start = 1 as int64_t
+  while start < n
+    var x = start
+    var steps = 0 as int64_t
+    while x != 1
+      x = x % 2 == 0 ? x / 2 : 3 * x + 1
+      steps += 1
+    if steps > best_steps
+      best_steps = steps
+      best = start
+    start += 1
+  print("#{best} #{best_steps}")

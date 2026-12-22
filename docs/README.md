@@ -37,7 +37,8 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
 | `ARCHITECTURE.md` | the pipeline, the typed IR, how backends stay equal, which test guards which stage |
 | `AST.md` | the syntax-tree conventions macros see |
 | `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
-| `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers |
+| `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow |
+| `BENCHMARKS.md` | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, how to run them |
 | `SELFHOST.md` | how the compiler is written in texel and checked against the Nim one |
 
 ## Known limits

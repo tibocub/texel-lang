@@ -4,3 +4,4 @@ nimcache/
 *.exe
 /tests/bin/
 tests/build_project/build/
+bench/results.md

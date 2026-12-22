@@ -50,6 +50,7 @@ struct SourceFile
   shown: str       # path shown in diagnostics
   src: str
   base: int
+  starts: array[int]   # where each line starts (byte offsets, the first is 0), so a position finds its line by binary search
 
 class SourceMap
   files: array[SourceFile] = []
@@ -58,7 +59,13 @@ class SourceMap
   fn add(self, name: str, shown: str, src: str): int
     let n = self.files.len as int
     let base = n == 0 ? 0 : self.files[n - 1].base + self.files[n - 1].src.length() + 1
-    self.files.push(SourceFile(name: name, shown: shown, src: src, base: base))
+    # every IR node asks for its line, so this is built once here: scanning the file from its start for each node took 90% of the
+    # front end's time (found with `texelc prof`)
+    var starts: array[int] = [0]
+    for i in 0..src.length()
+      if src[i] == '\n'
+        starts.push(i + 1)
+    self.files.push(SourceFile(name: name, shown: shown, src: src, base: base, starts: starts))
     return base
 
   fn file_at(self, pos: int): int
@@ -71,8 +78,16 @@ class SourceMap
 
   fn line_at(self, pos: int): (str, int)
     let f = self.files[self.file_at(pos)]
-    let (line, col) = line_col(f.src, pos - f.base)
-    return (f.name, line)
+    let local = pos - f.base
+    var lo = 0                                       # the last line start at or before `local`
+    var hi = f.starts.len as int
+    while hi - lo > 1
+      let mid = (lo + hi) / 2
+      if f.starts[mid] <= local
+        lo = mid
+      else
+        hi = mid
+    return (f.name, lo + 1)
 
   fn render_error(self, e: TexelError): str
     if self.files.len == 0

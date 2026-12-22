@@ -1,6 +1,6 @@
 # The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
 # program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
-# --lib (a shared library plus its header, see tests/export.sh), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
+# --lib (a shared library plus its header, see tests/export.sh), --stats (counters; with --interp a per-function profile), `prof` (perf), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
 #
 # shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
 # and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
@@ -28,6 +28,8 @@ class Opts
   lib: bool = false
   interp: bool = false
   jit: bool = false
+  stats: bool = false
+  time: bool = false
   runner: str = ""
   debug_info: bool = false
   opt: str = "1"
@@ -97,6 +99,11 @@ fn parse_opts(first: int): Opts
       o.interp = true
     else if a == "--jit"
       o.jit = true
+    else if a == "--time"
+      o.time = true                        # how long each phase of the compiler took, on stderr
+    else if a == "--stats"
+      o.stats = true                       # compiled and jit: -DTX_STATS (counters printed at exit); interp: the profile (set below)
+      o.defines.push("TX_STATS")
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -145,6 +152,16 @@ var fe_tree: Node = new_node(NodeKind.Block, 0, 0)
 var fe_sm: SourceMap = SourceMap.new()
 
 # The program as IR, or an error message printed and the process ended.
+var phase_mark: int64_t = 0
+
+# `--time`: the time since the previous call, under `name` (the first call only starts the clock)
+fn phase(name: str)
+  if g_opts.time
+    let now = now_ns()
+    if phase_mark > 0
+      eprint("texelc time: #{name} #{(now - phase_mark) as double / 1000000.0:.1} ms")
+    phase_mark = now
+
 fn front_end(path: str, o: Opts): IProgram
   let src_ok = file_exists(path)
   if !src_ok
@@ -155,12 +172,14 @@ fn front_end(path: str, o: Opts): IProgram
     | err(e) =>
       fail_at(sm, e)
     | ok(loaded) =>
+      phase("read, lex, parse, imports:")
       var tree = loaded
       match expand_macros(sm, loaded, run_driver)
         | err(e) =>
           fail_at(sm, e)
         | ok(expanded) =>
           tree = expanded
+      phase("macros:                   ")
       fe_tree = tree
       var dir = dir_name(path)
       if dir.length() == 0
@@ -175,6 +194,7 @@ fn front_end(path: str, o: Opts): IProgram
         | err(e) =>
           fail_at(sm, e)
         | ok(prog) =>
+          phase("type check to IR:         ")
           return prog
   die("unreachable")
   return IProgram.new()
@@ -356,13 +376,14 @@ fn main()
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()
     return
   let o = parse_opts(2)
   g_opts = o
+  phase("")
   host_interp = o.interp
   host_jit = o.jit
   host_cc = o.cc
@@ -413,6 +434,8 @@ fn main()
     var prog_args: array[str] = [path]
     for i in 1..(o.rest.len as int)
       prog_args.push(o.rest[i])
+    if o.stats
+      prof_enable()
     var leak = false
     for d in o.defines
       if d == "TX_LEAKCHECK"
@@ -422,13 +445,14 @@ fn main()
     print(emit_c(prog, false, false, true))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
     return
   var csrc = emit_c(prog, !o.no_line, o.lib)
+  phase("emit C:                   ")
   if cmd == "emit-c"
     if o.output.length() > 0
       write_file(o.output, csrc)
     else
       print(csrc)
     return
-  if cmd != "build" && cmd != "run" && cmd != "debug"
+  if cmd != "build" && cmd != "run" && cmd != "debug" && cmd != "prof"
     die("unknown command: #{cmd}")
   if !has_main && !o.lib
     die("error: #{path} has no `main` function, so it cannot be run or built as a program")
@@ -444,16 +468,19 @@ fn main()
   var exe = o.output.length() > 0 ? o.output : stem
   if o.lib && o.output.length() == 0
     exe = "lib#{stem}#{ext}"
-  if cmd == "run" || cmd == "debug"
+  if cmd == "run" || cmd == "debug" || cmd == "prof"
     match capture("mktemp -d")
       | err(e) =>
         die("cannot make a temp directory: #{e}")
       | ok(d) =>
         run_dir = d.trim()
-    exe = "#{run_dir}/run#{win_exe}"
+    exe = "#{run_dir}/#{cmd == "prof" ? stem : "run"}#{win_exe}"          # perf names the program by its file
   if cmd == "debug"
     o.debug_info = true
     o.opt = "0"
+  if cmd == "prof"
+    o.debug_info = true                    # -g and frame pointers, so perf can name the functions and walk the calls
+    o.opt = "2"
   o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
   if o.jit
     if cmd != "run"
@@ -477,6 +504,7 @@ fn main()
     exit(jcode)
   if !compile_c(csrc, stem, o, exe)
     exit(3)
+  phase("C compiler (and link):    ")
   if o.lib
     let header = dir_name(exe) + "/" + stem + ".h"
     write_file(header, emit_header(prog, stem))
@@ -492,6 +520,35 @@ fn main()
     let gcode = run(gcmd)
     run("rm -rf " + quote_shell(run_dir))
     exit(gcode)
+  if cmd == "prof"
+    # perf on the program built with -O2 -g, three views of the same samples: by library (your program, libc, ...), by function (the generated
+    # names turned back into texel's: u_fib is fib, u_Account__deposit is Account.deposit; tx_* is the runtime) and by source line (the
+    # generated C carries `#line`, so lines are your .texel lines, or rt.h's for the runtime). Self time only: perf may not record call graphs
+    # unless kernel.perf_event_paranoid is lowered.
+    if run("command -v perf > /dev/null 2>&1") != 0
+      die("error: `texelc prof` needs perf (the Linux profiler: install the `perf` package). Without it, `texelc run --stats` counts what the program does, and valgrind --tool=callgrind works on a `texelc build -O 2` binary")
+    let data = "#{run_dir}/perf.data"
+    var pcmd = "perf record -q -F 4999 -e cpu-clock:u -o " + quote_shell(data) + " " + quote_shell(exe)
+    for i in 1..(o.rest.len as int)
+      pcmd += " " + quote_shell(o.rest[i])
+    let pcode = run(pcmd)
+    let rep = "perf report -i " + quote_shell(data) + " --stdio --no-children "
+    let tidy = " 2>/dev/null | grep -v '^#' | grep -v '^$'"
+    print("")
+    print("texel profile (perf, 4999 samples per second, time spent in each place itself, not in what it calls)")
+    print("by library:")
+    run(rep + "--sort dso --percent-limit 1" + tidy)
+    print("by function:")
+    run(rep + "--sort symbol --percent-limit 0.5" + tidy + " | sed -E 's/\\bu_([A-Za-z0-9_]+)__([A-Za-z0-9_]+)/\\1.\\2/; s/\\bu_([A-Za-z0-9_]+)/\\1/'")
+    print("by source line:")
+    run(rep + "--sort srcline --percent-limit 1.5" + tidy)
+    if o.keep_c
+      print("")
+      print("kept in #{run_dir}: perf.data and the program (perf annotate -i perf.data shows the instructions)")
+    else
+      run("rm -rf " + quote_shell(run_dir))
+    exit(pcode)
+    return
   if cmd == "run"
     var run_cmd = ""
     if o.sanitize

@@ -1,0 +1,19 @@
+# strings: build a long text piece by piece, then scan its bytes. Prints its length, its word count and the sum of its digits.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  let sb = StringBuilder.new()
+  for i in 0..n
+    sb.add("#{i}")
+    sb.add_byte(' ')
+  let s = sb.to_str()
+  var words = 0 as int64_t
+  var digits = 0 as int64_t
+  for i in 0..s.length()
+    let c = s[i]
+    if is_digit(c)
+      digits += (c - '0') as int64_t
+    else if c == ' '
+      words += 1
+  print("#{s.length()} #{words} #{digits}")

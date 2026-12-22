@@ -1,0 +1,30 @@
+# lexer: scan a long source text byte by byte, classify tokens, hash the identifiers. Prints the token counts and the hash.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 100) as int
+  let snippet = "fn compute_total(items, rate) { let x1 = items[i] * 3.14 + rate; if (x1 >= 100) return x1 - 42; }\n"
+  let s = snippet.repeat(n)
+  let len = s.length()
+  var i = 0
+  var idents = 0
+  var numbers = 0
+  var puncts = 0
+  var h = 0 as int64_t
+  while i < len
+    let c = s[i]
+    if is_space(c)
+      i += 1
+    else if is_alpha(c) || c == '_'
+      while i < len && (is_alnum(s[i]) || s[i] == '_')
+        h = (h * 31 + (s[i] as int64_t)) % 1000003
+        i += 1
+      idents += 1
+    else if is_digit(c)
+      while i < len && (is_digit(s[i]) || s[i] == '.')
+        i += 1
+      numbers += 1
+    else
+      puncts += 1
+      i += 1
+  print("#{idents} #{numbers} #{puncts} #{h}")

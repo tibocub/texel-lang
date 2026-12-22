@@ -1,0 +1,55 @@
+# fannkuch: small integer arrays, permutations, many swaps. The Benchmarks Game problem; prints checksum and max flips.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 7) as int
+  var perm1: array[int] = []
+  var perm: array[int] = []
+  var count: array[int] = []
+  for i in 0..n
+    perm1.push(i)
+    perm.push(0)
+    count.push(0)
+  var max_flips = 0
+  var checksum = 0
+  var perm_count = 0
+  var r = n
+  var done = false
+  while !done
+    while r != 1
+      count[r - 1] = r
+      r -= 1
+    for i in 0..n
+      perm[i] = perm1[i]
+    var flips = 0
+    var k = perm[0]
+    while k != 0
+      var i = 0
+      var j = k
+      while i < j
+        let t = perm[i]
+        perm[i] = perm[j]
+        perm[j] = t
+        i += 1
+        j -= 1
+      flips += 1
+      k = perm[0]
+    if flips > max_flips
+      max_flips = flips
+    checksum += perm_count % 2 == 0 ? flips : -flips
+    var more = true
+    while more && !done
+      if r == n
+        done = true
+      else
+        let p0 = perm1[0]
+        for i in 0..r
+          perm1[i] = perm1[i + 1]
+        perm1[r] = p0
+        count[r] -= 1
+        if count[r] > 0
+          more = false
+        else
+          r += 1
+    perm_count += 1
+  print("#{checksum} #{max_flips}")

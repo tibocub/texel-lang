@@ -1,0 +1,36 @@
+# dispatch: calling a method through an interface, over a mixed array of objects. Prints the sum of all areas.
+import std/str
+
+interface Shape
+  fn area(self): double
+
+class Sq < Shape
+  s: double
+  fn area(self): double = self.s * self.s
+
+class Rect < Shape
+  w: double
+  h: double
+  fn area(self): double = self.w * self.h
+
+class Tri < Shape
+  b: double
+  h: double
+  fn area(self): double = 0.5 * self.b * self.h
+
+fn main()
+  let sweeps = (parse_int(arg(1)) ?? 10) as int
+  var shapes: array[Shape] = []
+  for i in 0..1000
+    let k = i % 3
+    if k == 0
+      shapes.push(Sq.new(s: (i % 10 + 1) as double))
+    else if k == 1
+      shapes.push(Rect.new(w: (i % 7 + 1) as double, h: (i % 5 + 1) as double))
+    else
+      shapes.push(Tri.new(b: (i % 9 + 1) as double, h: (i % 4 + 1) as double))
+  var total = 0.0
+  for r in 0..sweeps
+    for s in shapes
+      total += s.area()
+  print("#{total:.1}")

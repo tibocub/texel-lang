@@ -111,10 +111,11 @@ fn trim_end(s: str): str
 fn trim(s: str): str = s.trim_start().trim_end()
 
 fn repeat(s: str, n: int): str
-  var out = ""
+  # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)
+  let b = StringBuilder.new()
   for i in 0..n
-    out = out + s
-  return out
+    b.add(s)
+  return b.to_str()
 
 fn to_lower(s: str): str
   var b = StringBuilder.new()

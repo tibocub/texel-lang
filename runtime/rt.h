@@ -51,6 +51,27 @@ static inline _Noreturn void tx_panic_str(tx_str what, const char *loc) {
   exit(101);
 }
 
+/* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.
+ * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
+#ifdef TX_STATS
+enum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_N };
+static long tx_st[TXS_N];
+#define TX_STAT(i) (tx_st[i]++)
+#define TX_STAT_ADD(i, n) (tx_st[i] += (long)(n))
+static void tx_stats_report(void) {
+  fflush(stdout);
+  fprintf(stderr, "texel stats:\n");
+  fprintf(stderr, "  objects made      %12ld   (strings %ld, %ld bytes)\n", tx_st[TXS_OBJ], tx_st[TXS_STR], tx_st[TXS_BYTES]);
+  fprintf(stderr, "  retains           %12ld\n  releases          %12ld\n  objects freed     %12ld\n", tx_st[TXS_RETAIN], tx_st[TXS_RELEASE], tx_st[TXS_FREE]);
+  fprintf(stderr, "  alloc() calls     %12ld\n  array growths     %12ld\n", tx_st[TXS_ALLOC], tx_st[TXS_GROW]);
+  fprintf(stderr, "  checked arithmetic %11ld   (+ - * with an overflow check)\n  bounds checks     %12ld   (array and string indexing)\n", tx_st[TXS_ARITH], tx_st[TXS_BOUNDS]);
+}
+__attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_report); }
+#else
+#define TX_STAT(i) ((void)0)
+#define TX_STAT_ADD(i, n) ((void)0)
+#endif
+
 /* alloc(T, n): zeroed memory; calloc itself rejects n * size overflow. alloc(T, 0) is a valid pointer. */
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC diagnostic push
@@ -58,6 +79,7 @@ static inline _Noreturn void tx_panic_str(tx_str what, const char *loc) {
 #endif
 static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
   void *p = calloc(n ? n : 1, size ? size : 1);
+  TX_STAT(TXS_ALLOC);
   if (!p) tx_panic("out of memory", loc);
   return p;
 }
@@ -67,15 +89,15 @@ static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
 
 /* ---- signed integers narrower than 64 bits: compute in int64_t and range-check ---- */
 #define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \
-  static inline T tx_add_##N(T a, T b, const char *loc) {                               \
+  static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \
     int64_t r = (int64_t)a + (int64_t)b;                                                \
     if (r < (MIN) || r > (MAX)) tx_panic("integer overflow", loc);                      \
     return (T)r; }                                                                      \
-  static inline T tx_sub_##N(T a, T b, const char *loc) {                               \
+  static inline T tx_sub_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \
     int64_t r = (int64_t)a - (int64_t)b;                                                \
     if (r < (MIN) || r > (MAX)) tx_panic("integer overflow", loc);                      \
     return (T)r; }                                                                      \
-  static inline T tx_mul_##N(T a, T b, const char *loc) {                               \
+  static inline T tx_mul_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \
     int64_t r = (int64_t)a * (int64_t)b;                                                \
     if (r < (MIN) || r > (MAX)) tx_panic("integer overflow", loc);                      \
     return (T)r; }
@@ -128,20 +150,20 @@ TX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)
 #endif
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)
-static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   int64_t r; if (__builtin_add_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
-static inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   int64_t r; if (__builtin_sub_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
-static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   int64_t r; if (__builtin_mul_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
 #else
-static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) tx_panic("integer overflow", loc);
   return a + b; }
-static inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) tx_panic("integer overflow", loc);
   return a - b; }
-static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) {
+static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   if (a > 0) { if (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a) tx_panic("integer overflow", loc); }
   else { if (b > 0 ? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a)) tx_panic("integer overflow", loc); }
   return a * b; }
@@ -454,18 +476,22 @@ static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *lo
   o->rc = 1;
   o->drop = drop;
   tx_live++;
+  TX_STAT(TXS_OBJ);
+  TX_STAT_ADD(TXS_BYTES, size);
   return o;
 }
-static inline void tx_free_mem(tx_obj *o) { tx_live--; free(o); }
+static inline void tx_free_mem(tx_obj *o) { tx_live--; TX_STAT(TXS_FREE); free(o); }
 static inline void tx_run_drop(void *p) {
   tx_obj *o = (tx_obj *)p;
   o->weak++;
   o->drop(o);
   if (--o->weak == 0) tx_free_mem(o);
 }
-static inline void *tx_retain_(void *p) { if (p) ((tx_obj *)p)->rc++; return p; }
+static inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }
 static inline void tx_release_(void *p) {
-  if (!p || --((tx_obj *)p)->rc != 0) return;
+  if (!p) return;
+  TX_STAT(TXS_RELEASE);
+  if (--((tx_obj *)p)->rc != 0) return;
   if (tx_in_drop) {
     if (tx_npending == tx_cappending) {
       tx_thread_register();
@@ -507,10 +533,12 @@ static inline uint64_t tx_hash_str(tx_str s) {
 /* ---- arrays: the backend generates one struct and a few functions per element type
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
 static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {
+  TX_STAT(TXS_BOUNDS);
   if (i < 0 || (uint64_t)i >= len) tx_panic("index out of bounds", loc);
 }
 static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
   size_t ncap = cap ? cap * 2 : 4;
+  TX_STAT(TXS_GROW);
   if (ncap < cap || ncap > SIZE_MAX / elem) tx_panic("array too large", loc);
   return ncap;
 }
@@ -525,6 +553,7 @@ static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
 static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
 static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
   tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
+  TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   if (n) memcpy(d, p, n);
   d[n] = 0;
@@ -575,12 +604,14 @@ static inline tx_str tx_arg(int32_t i, const char *loc) {
   return (tx_str){ tx_argv[i], strlen(tx_argv[i]), NULL };
 }
 static inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {
+  TX_STAT(TXS_BOUNDS);
   if (i < 0 || (uint64_t)i >= s.n) tx_panic("index out of bounds", loc);
   return (uint8_t)s.p[i];
 }
 static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {
   if (a.n > SIZE_MAX - b.n - 1) tx_panic("string too long", loc);
   tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + a.n + b.n + 1, tx_drop_plain, loc);
+  TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   if (a.n) memcpy(d, a.p, a.n);
   if (b.n) memcpy(d + a.n, b.p, b.n);

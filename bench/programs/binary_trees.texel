@@ -1,0 +1,28 @@
+# binary_trees: allocation and freeing of many small objects (reference counting in texel). Prints the total node count.
+import std/str
+
+class Node
+  left: Node?
+  right: Node?
+
+fn build(d: int): Node
+  if d == 0
+    return Node.new(left: NULL, right: NULL)
+  return Node.new(left: build(d - 1), right: build(d - 1))
+
+fn check(n: Node, d: int): int
+  if d == 0
+    return 1
+  return 1 + check(n.left as Node, d - 1) + check(n.right as Node, d - 1)
+
+fn main()
+  let max_depth = (parse_int(arg(1)) ?? 10) as int
+  var total = 0 as int64_t
+  var d = 4
+  while d <= max_depth
+    let iters = 1 << (max_depth - d + 4)
+    for i in 0..iters
+      total += check(build(d), d) as int64_t
+    d += 4
+  let long_lived = build(max_depth)
+  print("#{total} #{check(long_lived, max_depth)}")

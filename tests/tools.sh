@@ -1,0 +1,47 @@
+#!/bin/bash
+# The tools that say where the time goes: `--stats` (counters; with --interp a per-function profile), `prof` (perf), `--time` (compiler phases).
+# They are diagnostics, so the checks look at what they must show, not at exact timings.
+cd "$(dirname "$0")/.." || exit 1
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+fail=0
+TEXELC=${TEXELC:-build/texelc}
+ok()  { echo "tools: $1 ok"; }
+bad() { echo "FAIL tools: $1"; head -12 "$T/out"; fail=1; }
+cat > "$T/p.texel" <<'TX'
+class Box
+  v: int
+
+fn make(n: int): Box
+  return Box.new(v: n)
+
+fn main()
+  var t = 0
+  for i in 0..100
+    let b = make(i)
+    t += b.v
+  print("#{t}")
+TX
+# compiled: 100 boxes made and freed, and the sum is right
+$TEXELC run --stats "$T/p.texel" > "$T/out" 2>&1
+if grep -q '^4950$' "$T/out" && grep -q 'objects made  *100 ' "$T/out" && grep -q 'objects freed  *100$' "$T/out"; then ok "run --stats (compiled counts objects)"; else bad "run --stats"; fi
+if build/texelc run --jit --stats "$T/p.texel" > "$T/out" 2>&1 || grep -q 'no libtcc' "$T/out"; then
+  if grep -q 'no libtcc' "$T/out"; then echo "tools: run --jit --stats skipped (no libtcc)"
+  elif grep -q 'objects made  *100 ' "$T/out"; then ok "run --jit --stats"; else bad "run --jit --stats"; fi
+fi
+# the interpreter: a table with the program's functions and the same counts
+$TEXELC run --interp --stats "$T/p.texel" > "$T/out" 2>&1
+if grep -q '^4950$' "$T/out" && grep -q 'texel profile (interpreter)' "$T/out" && grep -Eq '^  make  +100 ' "$T/out" && grep -q 'objects made 100,' "$T/out"; then ok "run --interp --stats (profile)"; else bad "run --interp --stats"; fi
+# the phases of the compiler
+$TEXELC build --time -O 0 "$T/p.texel" -o "$T/p" > "$T/out" 2>&1
+if [ "$(grep -c '^texelc time:' "$T/out")" = 5 ] && "$T/p" | grep -q '^4950$'; then ok "build --time (five phases)"; else bad "build --time"; fi
+# perf: only where it can record
+if command -v perf > /dev/null && perf record -q -e cpu-clock:u -o "$T/probe.data" true > /dev/null 2>&1; then
+  $TEXELC prof "$T/p.texel" > "$T/out" 2>&1
+  if grep -q '^by library:' "$T/out" && grep -q '^by function:' "$T/out" && grep -q '^by source line:' "$T/out"; then ok "prof (perf)"; else bad "prof"; fi
+else echo "tools: prof skipped (perf cannot record here)"; fi
+# line numbers still come out right after the line table was precomputed: an error three lines in names line 3
+printf 'fn main()\n  let a = 1\n  let b: str = a\n' > "$T/e.texel"
+$TEXELC build "$T/e.texel" -o "$T/e" > "$T/out" 2>&1
+if grep -q 'e.texel:3:' "$T/out"; then ok "error positions"; else bad "error positions"; fi
+exit $fail

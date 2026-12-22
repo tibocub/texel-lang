@@ -244,6 +244,11 @@ class IFunc
   body: array[IStmt] = []
   loc: Loc = Loc()
   abstract: bool = false # an interface method: a signature only
+  pcalls: int64_t = 0    # the interpreter's profile (texelc run --interp --stats): calls, own time, time with callees (both in ns), nodes run,
+  pself: int64_t = 0     # and how many calls of it are running now (so a recursive call's time is counted once)
+  ptotal: int64_t = 0
+  psteps: int64_t = 0
+  pactive: int = 0
 
 class IClosure
   lambda: str

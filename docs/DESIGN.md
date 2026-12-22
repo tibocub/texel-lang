@@ -924,7 +924,7 @@ Measured here (x86-64 Linux, TinyCC built standalone from cjit's vendored copy, 
 71 test programs built with TinyCC gave the same output as the interpreter (the one that differed was the interpreter
 timing out). Not tested: other CPUs, Windows/macOS, the in-process `libtcc` calls (`tcc_add_symbol`, `tcc_relocate`).
 
-**Measured again, December 2026** (the interpreter is now the one written in texel; `fib(32)`, one run each, this machine):
+**Measured again, December 2026** (full table, 13 programs and the costs behind it: `BENCHMARKS.md`; the interpreter is now the one written in texel; `fib(32)`, one run each, this machine):
 Lua 5.4 0.38 s, LuaJIT 0.23 s, **texel `--jit` 0.09 s** (compile and run), texel compiled to C 0.25 s with the gcc compile, **texel
 `--interp` 10.5 s** (28x slower than Lua). Start-up: interpreter 0 s, JIT 0.03 s, gcc 0.16 s. A sieve of 2,000,000 and `fib(32)` together:
 0.20 s jitted, 17 s interpreted. The interpreter is the slow tier, and it is not slow because of the types: values are untagged
