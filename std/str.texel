@@ -70,14 +70,16 @@ fn count(s: str, p: str): int
 fn replace(s: str, a: str, b: str): str
   if a.length() == 0
     return s
-  var out = ""
+  let out = StringBuilder.new()      # not `out = out + ...`: that copies the whole text per match (quadratic; found by bench/scaling.py)
   var from = 0
   var i = find(s, a)
   while i >= 0
-    out = out + slice(s, from, i) + b
+    out.add(slice(s, from, i))
+    out.add(b)
     from = i + a.length()
     i = find(s, a, from)
-  return out + tail(s, from)
+  out.add(tail(s, from))
+  return out.to_str()
 
 # the pieces of s between the separators; split("a,b", ",") is ["a", "b"], and an empty s gives [""]
 fn split(s: str, sep: str): array[str]

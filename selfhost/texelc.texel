@@ -19,6 +19,7 @@ import vm
 import repl
 import tcc
 import opt
+import verify
 
 class Opts
   cc: str = "cc"
@@ -31,10 +32,12 @@ class Opts
   jit: bool = false
   stats: bool = false
   time: bool = false
+  verify: bool = false     # --verify: check the IR's own rules (verify.texel) before and after the optimizer
   optimize: bool = false   # --opt: run the IR optimizer (opt.texel); off by default while the language is young
   runner: str = ""
   debug_info: bool = false
-  opt: str = "1"
+  opt: str = "1"           # the C compiler's -O level: 1 to run quickly, 2 for `build` (the binary you ship) unless -O says otherwise
+  opt_set: bool = false
   output: str = ""
   inc_dirs: array[str] = []
   lib_dirs: array[str] = []
@@ -79,6 +82,7 @@ fn parse_opts(first: int): Opts
         o.runner = v
       else if a == "-O"
         o.opt = v
+        o.opt_set = true
       else if a == "-D"
         o.defines.push(v)
       else if a == "--tag"
@@ -108,6 +112,8 @@ fn parse_opts(first: int): Opts
       o.defines.push("TX_STATS")
     else if a == "--opt"
       o.optimize = true
+    else if a == "--verify"
+      o.verify = true
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -165,6 +171,14 @@ fn phase(name: str)
     if phase_mark > 0
       eprint("texelc time: #{name} #{(now - phase_mark) as double / 1000000.0:.1} ms")
     phase_mark = now
+
+# --verify: stop at the first broken IR rule, saying which stage made it
+fn check_ir(prog: IProgram, stage: str)
+  let probs = verify(prog)
+  if probs.len > 0
+    for p in probs
+      eprint("verify (#{stage}): #{p}")
+    die("error: the IR broke #{probs.len} of its own rules #{stage}")
 
 fn front_end(path: str, o: Opts): IProgram
   let src_ok = file_exists(path)
@@ -380,7 +394,7 @@ fn main()
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -400,9 +414,13 @@ fn main()
   if stem.ends_with(".texel")
     stem = stem.slice(0, stem.length() - 6)
   let prog = front_end(path, o)
+  if o.verify
+    check_ir(prog, "after the checker")
   if o.optimize && cmd != "dbg" && cmd != "layout-check"
     let gone = optimize(prog)
     phase("optimize (#{gone} retains gone):")
+    if o.verify
+      check_ir(prog, "after the optimizer")
   if cmd == "ir"
     print(ir.dump(prog))
     return
@@ -482,6 +500,8 @@ fn main()
       | ok(d) =>
         run_dir = d.trim()
     exe = "#{run_dir}/#{cmd == "prof" ? stem : "run"}#{win_exe}"          # perf names the program by its file
+  if cmd == "build" && !o.opt_set
+    o.opt = "2"
   if cmd == "debug"
     o.debug_info = true
     o.opt = "0"

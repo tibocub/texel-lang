@@ -1,0 +1,29 @@
+# expect: 3 a,b
+# expect: 5 a,b,x
+# A `defer` body is emitted at every exit of its function, so the checker's temporaries inside it are declared more than once under the
+# same name. The IR optimizer (--opt) must not treat those copies as one: if it dropped the retain in one copy and kept it in the other
+# it would delete a release it must keep (a leak or a use-after-free). Same output with and without it.
+import std/str
+
+class Log
+  lines: array[str] = []
+
+  fn note(self, s: str)
+    self.lines.push(s)
+
+fn fresh(a: str, b: str): str = a + b
+
+fn work(l: Log, early: bool): int
+  defer l.note(l.lines.join(","))
+  if early
+    return l.lines.len as int
+  l.note(fresh("x", ""))
+  return l.lines.len as int + 1
+
+fn main()
+  let a = Log.new()
+  a.lines = [fresh("a", ""), "b"]
+  print("#{work(a, true) + 1} #{a.lines[0]},#{a.lines[1]}")
+  let b = Log.new()
+  b.lines = [fresh("a", ""), "b"]
+  print("#{work(b, false) + 1} #{b.lines[0]},#{b.lines[1]},#{b.lines[2]}")

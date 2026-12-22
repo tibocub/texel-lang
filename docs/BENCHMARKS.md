@@ -173,10 +173,32 @@ value and releases whatever it holds last (my first version missed that, and the
 use-after-free, and the language is still changing; the test matrix runs it every time (`+opt` configurations) and
 `tests/programs/opt_alias.texel` is written to crash under the sanitizers if the analysis is wrong (checked by breaking it on purpose).
 
+## Does anything grow faster than its input? (`bench/scaling.py`)
+
+Constant factors are the second question. The first is whether an operation is quietly quadratic, because that is what turns "slow" into
+"never finishes". `bench/scaling.texel` has one timed operation of the standard library per run (string building, `join`, `split`,
+`replace`, `trim`, number parsing and printing, array push/pop/extend/sort/filter, `Map` with sequential, strided and string keys, with churn
+and iteration, freeing a long chain of objects, `float_repr`). `bench/scaling.py` runs each at a size and at 4x that size and prints the
+exponent: 1.0 is linear, 1.1 is n log n, 2.0 is quadratic. `tests/scaling.sh` fails the full test run above 1.5.
+
+First run: 20 of 22 were linear (0.65 to 1.16). Two were not: **`join` (2.45) and `replace` (2.32)**, both written `acc = acc + x` in a loop,
+which copies the whole text for every part. Fixed with a byte buffer and a `StringBuilder`; they are now 1.02 and 0.97 (a `join` of 20,000
+words went from 345 ms to under 5). Also found out by measuring: `Map`'s hash and probing are fine (strided keys, churn with removals and
+iteration all scale linearly), and freeing a 300,000-object chain does not recurse once per node.
+
+What is still quadratic **by nature**, and is not a bug: `s = s + x` in a user loop (each `+` makes a new string; use `StringBuilder`),
+`insert_at`/`remove_at` at the front of an array, and `find` of a pattern that almost matches (`O(n*m)`).
+
+`Map`'s own constant factor: a profile of the hashmap benchmark puts 69% in `Map.find`, and 22% of the run in `tx_release_` from the
+retain/release pairs around `self.slots[i]`, `self.alive[e]` and `self.keys[e]`. `--opt` removes them (0.74 to 0.65 s). The checker cannot
+drop them itself, because the same lowering also serves `&a[i]`, `var` arguments and assignment targets, where the hold protects a pointer.
+That is another reason `--opt` is worth making the default once it has had time.
+
 ## The tools
 
 | tool | what it tells you |
 |---|---|
+| `texelc ir --verify [--opt] FILE` | checks the IR's own rules (`ARCHITECTURE.md`, "IR rules"); not a speed tool, but what keeps an optimizer honest |
 | `texelc run --stats FILE` | counters printed at exit: objects made (and how many are strings, bytes), retains, releases, frees, `alloc()` calls, array growths, checked arithmetic operations, bounds checks. Compiled and `--jit` (defines `TX_STATS`; free when off). With `--interp` it prints a **per-function profile**: calls, own time, time with callees, IR nodes run, plus the same object counts |
 | `texelc prof FILE [args]` | builds with `-O2 -g` and runs `perf`: time **by library** (your program, libc, ...), **by function** (the generated names turned back into `fib`, `Account.deposit`; `tx_*` is the runtime) and **by source line** (your `.texel` lines through `#line`, or `rt.h`'s). Self time only: call graphs need `kernel.perf_event_paranoid` lowered. Needs Linux `perf` |
 | `texelc build --time FILE` | how long each phase of the compiler took: read and parse, macros, type check, optimize (with `--opt`), emit C, the C compiler |

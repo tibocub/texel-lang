@@ -5,3 +5,5 @@ nimcache/
 /tests/bin/
 tests/build_project/build/
 bench/results.md
+build/scaling
+build/scaling.out

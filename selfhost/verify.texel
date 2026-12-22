@@ -1,0 +1,85 @@
+# The IR's own rules, checked. `texelc ... --verify` runs this on the IR the checker (and then the optimizer, with --opt) made and stops at the first
+# broken rule. The rules are the ones the backends and the optimizer lean on (see docs/ARCHITECTURE.md, "IR rules"); tests/verify.sh runs it over every
+# test program, so a change to the checker, the optimizer or a future backend that breaks one is caught where it happens, not as a crash in a program.
+import std/str
+import ir
+
+class Verify
+  prog: IProgram
+  fn_name: str = ""
+  known: Map[str, bool] = Map[str, bool].new()       # names a Var expression may use in the function being checked
+  inited: Map[str, bool] = Map[str, bool].new()      # its compiler temporaries (tx_t...) declared with a value (a `?:` result temporary is declared empty and assigned in each branch)
+  globals: Map[str, bool] = Map[str, bool].new()
+  funcs: Map[str, IFunc] = Map[str, IFunc].new()
+  problems: array[str] = []
+
+  fn bad(self, loc: Loc, msg: str)
+    self.problems.push("#{loc.file}:#{loc.line}: in `#{self.fn_name}`: #{msg}")
+
+  fn declare(self, ss: array[IStmt])
+    for s in ss
+      if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
+        self.known.set(s.name, true)
+      # a name may be declared more than once (a `defer` body is emitted at every exit): a pass must not assume one declaration per name
+      if s.kind == StmtKind.Var && s.name.starts_with("tx_t") && s.a != NULL
+        self.inited.set(s.name, true)
+      self.declare(s.body)
+      self.declare(s.els)
+
+  fn expr(self, e: IExpr?, loc: Loc)
+    if e == NULL
+      return
+    let x = e as IExpr
+    let k = x.kind
+    if k != ExprKind.None && x.ty == NULL
+      self.bad(x.loc.line > 0 ? x.loc : loc, "an expression of kind #{exprkind_name(k)} has no type")
+      return
+    if k == ExprKind.Var
+      if !self.known.has(x.sval) && !self.globals.has(x.sval)
+        self.bad(x.loc.line > 0 ? x.loc : loc, "`#{x.sval}` is used but never declared")
+    else if k == ExprKind.Retain
+      if x.args.len != 1 || x.args[0] == NULL || !needs_rc((x.args[0] as IExpr).ty as Ty)
+        self.bad(x.loc.line > 0 ? x.loc : loc, "a retain of something that is not counted")
+    else if k == ExprKind.Call && x.vcls.length() == 0
+      if self.funcs.has(x.sval)
+        let f = self.funcs.at(x.sval)
+        if f.params.len != x.args.len
+          self.bad(x.loc.line > 0 ? x.loc : loc, "`#{x.sval}` takes #{f.params.len} arguments, the call passes #{x.args.len}")
+    for a in x.args
+      self.expr(a, loc)
+
+  fn stmts(self, ss: array[IStmt])
+    for s in ss
+      let k = s.kind
+      if k == StmtKind.Var && s.ty == NULL
+        self.bad(s.loc, "the variable `#{s.name}` has no type")
+      if k == StmtKind.Assign && s.a != NULL
+        let t = s.a as IExpr
+        if t.kind == ExprKind.Var && self.inited.has(t.sval) && t.ty != NULL && needs_rc(t.ty as Ty)
+          self.bad(s.loc, "the counted temporary `#{t.sval}` was declared with a value and is assigned again (temporaries that hold a reference are set once)")
+      if k == StmtKind.Release
+        if s.a == NULL || (s.a as IExpr).ty == NULL || !needs_rc((s.a as IExpr).ty as Ty)
+          self.bad(s.loc, "a release of something that is not counted")
+      self.expr(s.a, s.loc)
+      self.expr(s.b, s.loc)
+      self.stmts(s.body)
+      self.stmts(s.els)
+
+# Every broken rule, as `file:line: message` (empty: the IR is well formed).
+fn verify(prog: IProgram): array[str]
+  let v = Verify.new(prog: prog)
+  for g in prog.globals
+    v.globals.set(g.name, true)
+  for f in prog.funcs
+    v.funcs.set(f.name, f)
+  for f in prog.funcs
+    if f.abstract
+      continue
+    v.fn_name = f.name
+    v.known = Map[str, bool].new()
+    v.inited = Map[str, bool].new()
+    for p in f.params
+      v.known.set(p.name, true)
+    v.declare(f.body)
+    v.stmts(f.body)
+  return v.problems

@@ -27,6 +27,8 @@ tests/debug_same.sh
 tests/seed.sh
 tests/threads.sh
 tests/tools.sh
+tests/verify.sh
+case " $* " in *" --quick "*) ;; *) tests/scaling.sh ;; esac
 tests/bootstrap.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py

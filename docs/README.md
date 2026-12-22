@@ -27,6 +27,8 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
     build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
     build/texelc emit-c FILE                               # read the C it generates
 
+`run` compiles the C at `-O1` (quick to start); `build` uses `-O2` (the binary you keep) unless you pass `-O N`.
+
 ## Documents
 
 | File | What it is |
@@ -38,7 +40,7 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
 | `AST.md` | the syntax-tree conventions macros see |
 | `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
 | `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow |
-| `BENCHMARKS.md` | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, how to run them |
+| `BENCHMARKS.md` | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, the scaling check, how to run them |
 | `SELFHOST.md` | how the compiler is written in texel and checked against the Nim one |
 
 ## Known limits

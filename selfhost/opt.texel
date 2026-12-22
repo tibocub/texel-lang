@@ -50,6 +50,8 @@ class Opt
   locals: Map[str, bool] = Map[str, bool].new()      # the function being looked at: its parameters and variables
   addr: Map[str, bool] = Map[str, bool].new()        # ... those whose address is taken (a callee may write them)
   dead: Map[str, bool] = Map[str, bool].new()        # temporaries whose retain is gone: their releases go too
+  assigned: Map[str, bool] = Map[str, bool].new()    # variables assigned somewhere in the function (never a candidate: it is not one value)
+  twice: Map[str, bool] = Map[str, bool].new()       # names declared more than once (a `defer` body is emitted at every exit): releases are removed by name, so never a candidate
   removed: int = 0
 
   # the implementations a call through a class or interface may reach
@@ -169,7 +171,11 @@ class Opt
   fn scan(self, ss: array[IStmt])
     for s in ss
       if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
+        if self.locals.has(s.name)
+          self.twice.set(s.name, true)
         self.locals.set(s.name, true)
+      if s.kind == StmtKind.Assign && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var
+        self.assigned.set((s.a as IExpr).sval, true)
       self.scan_expr(s.a)
       self.scan_expr(s.b)
       self.scan(s.body)
@@ -178,6 +184,8 @@ class Opt
   fn setup(self, f: IFunc)
     self.locals = Map[str, bool].new()
     self.addr = Map[str, bool].new()
+    self.assigned = Map[str, bool].new()
+    self.twice = Map[str, bool].new()
     for p in f.params
       self.locals.set(p.name, true)
     self.scan(f.body)
@@ -272,7 +280,7 @@ class Opt
     for i in 0..ss.len
       let s = ss[i]
       # only the checker's own temporaries (never assigned after their declaration); a user variable owns its value and releases whatever it holds last
-      if s.kind == StmtKind.Var && s.name.starts_with("tx_t") && s.a != NULL && (s.a as IExpr).kind == ExprKind.Retain
+      if s.kind == StmtKind.Var && s.name.starts_with("tx_t") && !self.assigned.has(s.name) && !self.twice.has(s.name) && s.a != NULL && (s.a as IExpr).kind == ExprKind.Retain
         self.try_retain(ss, i as int)
 
   fn strip(self, ss: array[IStmt]): array[IStmt]

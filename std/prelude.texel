@@ -370,9 +370,17 @@ class Set[T]
 
 # `parts.join(", ")`: the strings of an array, with `sep` between them
 fn join(parts: array[str], sep: str): str
-  var acc = ""
+  # one buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py)
+  var bytes: array[uint8_t] = []
   for i in 0..parts.len
     if i > 0
-      acc = acc + sep
-    acc = acc + parts[i as int64_t]
-  return acc
+      for k in 0..sep.len
+        bytes.push(sep[k])
+    let p = parts[i as int64_t]
+    for k in 0..p.len
+      bytes.push(p[k])
+  var out = ""
+  if bytes.len > 0
+    unsafe
+      out = str_from(bytes.ptr, bytes.len)
+  return out

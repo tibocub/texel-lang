@@ -33,6 +33,28 @@ regenerated and the Nim stage is retired; the runtime (`runtime/rt.h`) and the s
 Known, left alone because the Nim stage only bootstraps: its source-position lookup (`lineCol`) rescans the file for every node, so it type-checks the
 compiler's own source in 9.3 s where `texelc` takes 0.9 s since `SourceMap` keeps each file's line starts (found with `texelc prof`, see `BENCHMARKS.md`).
 
+## IR rules
+
+The typed IR is what every backend and the optimizer read, so its rules are what is expensive to change later. `texelc ... --verify` checks
+the ones below on the IR the checker made (and again after `--opt`); `tests/verify.sh` runs it over every test program.
+
+Rules that hold (`selfhost/verify.texel` enforces them):
+1. Every expression has a type (except the empty one). A variable declaration has a type.
+2. Every variable an expression names is a parameter, a variable declared in the function, or a global.
+3. Reference counting is explicit: a `retain` takes a counted value; a `release` statement releases a counted value. Nothing is counted behind
+   the backends' back, which is why `@nogc`, the optimizer and a future bytecode VM can all work on the IR alone.
+4. A call to a known function passes as many arguments as it has parameters.
+5. A counted temporary declared with a value (`var tx_t1 = retain(...)`) is never assigned again.
+
+Things that look like rules but are not (a pass must handle them; each one was found the hard way):
+- A temporary's name can be declared **more than once** in a function: a `defer` body is emitted at every exit.
+- A `?:` or `??` result temporary is declared **empty** and assigned in each branch (`var tx_t2: str` ... `tx_t2 = ...`).
+- A `return`, `break` or `continue` repeats the releases of the scopes it leaves, inside its own branch. So a temporary has **more than one
+  `release`** and removing its retain means removing every release of that name.
+- A temporary's release is usually in the block that declared it, but not always the next statement; other code runs in between.
+- Passing a counted value is borrowing, with the caller holding it unless it is a plain local (`DESIGN.md`, "When the caller holds an argument").
+- `return expr` evaluates `expr` before deferred code runs.
+
 ## The IR optimizer (`selfhost/opt.texel`, opt-in)
 
 Between the checker and a backend `texelc --opt` runs one pass over the IR, so the compiled code, the JIT and the interpreter see the same

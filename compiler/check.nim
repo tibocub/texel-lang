@@ -266,7 +266,7 @@ proc emitReturn(c: Ctx, l: Loc, v: IExpr) =
   var pending = false
   for f in c.frames:
     for it in f:
-      if it.name != skip: pending = true
+      if it.name != skip or it.code.len > 0: pending = true     # deferred code is pending too: its name is "", which is also `skip` when the value is not a variable
   if not v.isNil and pending and rv.kind notin {ieInt, ieFloat, ieBool, ieStr, ieNull}:
     let t = newTmpName(c)
     emit(c, stmt(isVar, l, name = t, ty = rv.ty, a = rv))

@@ -1,0 +1,211 @@
+# One timed operation of the standard library per run: `scaling OP N` prints "MILLISECONDS CHECKSUM".
+# bench/scaling.py runs each OP at N and 4N and flags any whose time grows much faster than 4x (a hidden quadratic).
+import std/str
+import std/os
+import std/time
+import std/fmt
+
+class Node
+  v: int
+  next: Node? = NULL
+
+fn words(n: int): array[str]
+  var xs: array[str] = []
+  for i in 0..n
+    xs.push("w#{i}")
+  return xs
+
+fn op_sb_add(n: int): int64_t
+  let b = StringBuilder.new()
+  for i in 0..n
+    b.add("ab")
+  return b.to_str().length() as int64_t
+
+fn op_repeat(n: int): int64_t = "abc".repeat(n).length() as int64_t
+
+fn op_join(n: int): int64_t = words(n).join(",").length() as int64_t
+
+fn op_split(n: int, s: str): int64_t = s.split(",").len as int64_t
+
+fn op_replace(n: int, s: str): int64_t = s.replace(",", ";;").length() as int64_t
+
+fn op_count(n: int, s: str): int64_t = s.count(",") as int64_t
+
+fn op_find_miss(n: int, s: str): int64_t = s.find("zzz") as int64_t
+
+fn op_trim(n: int): int64_t
+  let s = " ".repeat(n) + "x" + " ".repeat(n)
+  return s.trim().length() as int64_t
+
+fn op_lower(n: int, s: str): int64_t = s.to_lower().length() as int64_t
+
+fn op_parse_int(n: int): int64_t
+  var t: int64_t = 0
+  for i in 0..n
+    t += (parse_int("12345") ?? 0)
+  return t
+
+fn op_interp(n: int): int64_t
+  var t = 0
+  for i in 0..n
+    let s = "item #{i} of #{n}"
+    t += s.length()
+  return t as int64_t
+
+fn op_array_push_pop(n: int): int64_t
+  var a: array[int] = []
+  for i in 0..n
+    a.push(i)
+  var t: int64_t = 0
+  while a.len > 0
+    t += a.pop() as int64_t
+  return t
+
+fn op_extend(n: int): int64_t
+  var a: array[int] = []
+  for i in 0..n
+    a.push(i)
+  var b: array[int] = []
+  extend(b, a)
+  extend(b, a)
+  return b.len as int64_t
+
+fn op_sort(n: int): int64_t
+  var a: array[int] = []
+  var x: int64_t = 12345
+  for i in 0..n
+    x = (x * 48271) % 2147483647
+    a.push(x as int)
+  sort_by(a, fn(p: int, q: int) p < q)
+  return a[0] as int64_t
+
+fn op_filter_fold(n: int): int64_t
+  var a: array[int] = []
+  for i in 0..n
+    a.push(i)
+  let ev = filter(a, fn(x: int) x % 2 == 0)
+  return fold(ev, 0, fn(s: int, x: int) s + x % 7) as int64_t
+
+fn op_map_int(n: int): int64_t
+  let m = Map[int, int].new()
+  for i in 0..n
+    m.set(i, i)
+  var t: int64_t = 0
+  for i in 0..n
+    t += m.at(i) as int64_t
+  return t
+
+fn op_map_stride(n: int): int64_t
+  # keys that are all multiples of 4096: a weak hash would put them in a few buckets
+  let m = Map[int64_t, int].new()
+  for i in 0..n
+    m.set((i as int64_t) * 4096, i)
+  var t: int64_t = 0
+  for i in 0..n
+    t += m.at((i as int64_t) * 4096) as int64_t
+  return t
+
+fn op_map_str(n: int): int64_t
+  let m = Map[str, int].new()
+  let ks = words(n)
+  for i in 0..n
+    m.set(ks[i], i)
+  var t: int64_t = 0
+  for i in 0..n
+    t += (m.get(ks[i]) ?? 0) as int64_t
+  return t
+
+fn op_map_churn(n: int): int64_t
+  # one live entry, n different keys added and removed: dead entries must not pile up
+  let m = Map[int, int].new()
+  m.set(-1, 0)
+  var t: int64_t = 0
+  for i in 0..n
+    m.set(i, i)
+    if m.remove(i)
+      t += 1
+  return t + m.count as int64_t
+
+fn op_map_iter(n: int): int64_t
+  let m = Map[int, int].new()
+  for i in 0..n
+    m.set(i, i)
+  var t: int64_t = 0
+  for k, v in m
+    t += v as int64_t
+  return t
+
+fn op_list_drop(n: int): int64_t
+  # a long chain of objects freed at once: must not recurse once per node
+  var head: Node? = NULL
+  for i in 0..n
+    head = Node.new(v: i, next: head)
+  var t: int64_t = 0
+  var p = head
+  while p != NULL
+    t += 1
+    p = (p as Node).next
+  head = NULL
+  p = NULL
+  return t
+
+fn op_float_repr(n: int): int64_t
+  var t = 0
+  for i in 0..n
+    t += float_repr(i as double / 7.0).length()
+  return t as int64_t
+
+fn main()
+  let op = arg(1)
+  let n = (parse_int(arg(2)) ?? 1000) as int
+  let csv = ("ab,").repeat(n)
+  let t0 = now_ms()
+  var r: int64_t = 0
+  if op == "sb_add"
+    r = op_sb_add(n)
+  else if op == "repeat"
+    r = op_repeat(n)
+  else if op == "join"
+    r = op_join(n)
+  else if op == "split"
+    r = op_split(n, csv)
+  else if op == "replace"
+    r = op_replace(n, csv)
+  else if op == "count"
+    r = op_count(n, csv)
+  else if op == "find_miss"
+    r = op_find_miss(n, csv)
+  else if op == "trim"
+    r = op_trim(n)
+  else if op == "lower"
+    r = op_lower(n, csv)
+  else if op == "parse_int"
+    r = op_parse_int(n)
+  else if op == "interp"
+    r = op_interp(n)
+  else if op == "array_push_pop"
+    r = op_array_push_pop(n)
+  else if op == "extend"
+    r = op_extend(n)
+  else if op == "sort"
+    r = op_sort(n)
+  else if op == "filter_fold"
+    r = op_filter_fold(n)
+  else if op == "map_int"
+    r = op_map_int(n)
+  else if op == "map_stride"
+    r = op_map_stride(n)
+  else if op == "map_str"
+    r = op_map_str(n)
+  else if op == "map_churn"
+    r = op_map_churn(n)
+  else if op == "map_iter"
+    r = op_map_iter(n)
+  else if op == "list_drop"
+    r = op_list_drop(n)
+  else if op == "float_repr"
+    r = op_float_repr(n)
+  else
+    print("unknown op #{op}")
+    exit(2)
+  print("#{now_ms() - t0} #{r}")

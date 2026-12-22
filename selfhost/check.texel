@@ -481,7 +481,7 @@ class Checker
     var pending = false
     for f in self.frames
       for it in f
-        if it.name != skip
+        if it.name != skip || it.code.len > 0       # deferred code is pending too: its name is "", which is also `skip` when the value is not a variable
           pending = true
     if v != NULL && pending
       let r = rv as IExpr

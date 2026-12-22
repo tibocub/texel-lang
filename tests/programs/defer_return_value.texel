@@ -1,0 +1,24 @@
+# expect: 1 11
+# expect: 1 11
+# `return expr` evaluates expr first, then runs the deferred code (as in Go, Swift and Zig). It used to read a field AFTER the deferred call
+# had run, because deferred code was not counted as pending work when the value was not a variable.
+class C
+  n: int = 1
+
+  fn bump(self)
+    self.n = self.n + 10
+
+fn f(c: C): int
+  defer c.bump()
+  return c.n
+
+fn g(c: C): int
+  defer c.bump()
+  let r = c.n
+  return r
+
+fn main()
+  let a = C.new()
+  print("#{f(a)} #{a.n}")
+  let b = C.new()
+  print("#{g(b)} #{b.n}")
