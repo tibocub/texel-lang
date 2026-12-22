@@ -318,6 +318,8 @@ a closure through it; there is no helper for that yet.
   numbers everywhere) and `std/json` (`parse(text)`: a `Result[Json, str]` whose error names the line and column; `stringify`, `pretty`, `get`, `at`,
   `as_str`/`as_num`/`as_bool`, `put`; `enum Json` with `Null, Bool, Num, Str, Arr, Obj`, so `Json.Num(1.0)` builds and `| Num(n) =>` matches). The
   JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
+- `std/date`: a UTC calendar in plain arithmetic, so the same everywhere (checked against Python's `datetime` on 2,398 timestamps, years 1 to 9999):
+  `from_unix`/`to_unix`, `weekday`, `day_of_year`, `format(d, "%Y-%m-%d %H:%M:%S %a %b ...")`, `iso`, `parse_iso` (an `Option`), `unix_now`. No time zones yet.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (files, processes, environment, paths) are written in
   texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 

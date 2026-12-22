@@ -1,0 +1,163 @@
+# Calendar dates and times (proleptic Gregorian, UTC). `import std/date`. Pure arithmetic, so the same on every machine and backend; the only
+# call into C is `unix_now`. Time zones are not handled here: a `Date` is a UTC date and time.
+#   let d = from_unix(1766400000)       # Date(year: 2025, month: 12, day: 22, ...)
+#   format(d, "%Y-%m-%d %H:%M")         # "2025-12-22 10:40"
+#   parse_iso("2026-12-22T10:30:00Z")   # some(Date)
+import std/str
+import std/time
+
+struct Date
+  year: int = 1970
+  month: int = 1       # 1..12
+  day: int = 1         # 1..31
+  hour: int = 0
+  minute: int = 0
+  second: int = 0
+
+const _DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const _MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+
+fn is_leap(y: int): bool = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+
+fn days_in_month(y: int, m: int): int
+  if m == 2
+    return is_leap(y) ? 29 : 28
+  if m == 4 || m == 6 || m == 9 || m == 11
+    return 30
+  return 31
+
+# days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid
+fn days_from_civil(year: int, month: int, day: int): int64_t
+  var y = year as int64_t
+  let m = month as int64_t
+  if m <= 2
+    y -= 1
+  let era = (y >= 0 ? y : y - 399) / 400
+  let yoe = y - era * 400
+  let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + (day as int64_t) - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  return era * 146097 + doe - 719468
+
+# seconds since 1970-01-01 00:00:00 UTC
+fn to_unix(d: Date): int64_t
+  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as int64_t) * 3600 + (d.minute as int64_t) * 60 + (d.second as int64_t)
+
+fn from_unix(t: int64_t): Date
+  var days = t / 86400
+  var rem = t % 86400
+  if rem < 0
+    rem += 86400
+    days -= 1
+  let z = days + 719468
+  let era = (z >= 0 ? z : z - 146096) / 146097
+  let doe = z - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let day = doy - (153 * mp + 2) / 5 + 1
+  let month = mp < 10 ? mp + 3 : mp - 9
+  let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
+  return Date(year: year as int, month: month as int, day: day as int, hour: (rem / 3600) as int, minute: ((rem % 3600) / 60) as int, second: (rem % 60) as int)
+
+# 0 is Sunday ... 6 is Saturday
+fn weekday(d: Date): int
+  let r = (days_from_civil(d.year, d.month, d.day) % 7) as int
+  return (r + 4 + 7) % 7
+
+# 1..366
+fn day_of_year(d: Date): int
+  return (days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1)) as int + 1
+
+# the date really exists (month 1..12, day within the month, a time of day below 24:00:00)
+fn valid(d: Date): bool
+  return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= days_in_month(d.year, d.month) && d.hour >= 0 && d.hour < 24 && d.minute >= 0 && d.minute < 60 && d.second >= 0 && d.second < 60
+
+fn _num(n: int, width: int): str
+  var s = "#{n < 0 ? -n : n}"
+  while s.length() < width
+    s = "0" + s
+  return n < 0 ? "-" + s : s
+
+# `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,
+# %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.
+fn format(d: Date, fmt: str): str
+  let sb = StringBuilder.new()
+  var i = 0
+  while i < fmt.length()
+    let c = fmt[i]
+    i += 1
+    if c != '%'
+      sb.add_byte(c)
+      continue
+    if i >= fmt.length()
+      panic("date.format: a % at the end")
+    let f = fmt[i]
+    i += 1
+    if f == 'Y'
+      sb.add(_num(d.year, 4))
+    else if f == 'y'
+      sb.add(_num(((d.year % 100) + 100) % 100, 2))
+    else if f == 'm'
+      sb.add(_num(d.month, 2))
+    else if f == 'd'
+      sb.add(_num(d.day, 2))
+    else if f == 'H'
+      sb.add(_num(d.hour, 2))
+    else if f == 'M'
+      sb.add(_num(d.minute, 2))
+    else if f == 'S'
+      sb.add(_num(d.second, 2))
+    else if f == 'j'
+      sb.add(_num(day_of_year(d), 3))
+    else if f == 'a'
+      sb.add(slice(_DAY_NAMES[weekday(d)], 0, 3))
+    else if f == 'A'
+      sb.add(_DAY_NAMES[weekday(d)])
+    else if f == 'b'
+      sb.add(slice(_MONTH_NAMES[d.month - 1], 0, 3))
+    else if f == 'B'
+      sb.add(_MONTH_NAMES[d.month - 1])
+    else if f == 'F'
+      sb.add(format(d, "%Y-%m-%d"))
+    else if f == 'T'
+      sb.add(format(d, "%H:%M:%S"))
+    else if f == '%'
+      sb.add_byte('%')
+    else
+      panic("date.format: unknown %" + char_str(f))
+  return sb.to_str()
+
+# "2026-12-22T10:30:00Z"
+fn iso(d: Date): str = format(d, "%Y-%m-%dT%H:%M:%SZ")
+
+fn _digits(s: str, at: int, n: int): int
+  if at + n > s.length()
+    return -1
+  var v = 0
+  for i in 0..n
+    if !is_digit(s[at + i])
+      return -1
+    v = v * 10 + (s[at + i] - '0') as int
+  return v
+
+# "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM:SS" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist
+fn parse_iso(s: str): Option[Date]
+  if s.length() < 10 || s[4] != '-' || s[7] != '-'
+    return none
+  var d = Date(year: _digits(s, 0, 4), month: _digits(s, 5, 2), day: _digits(s, 8, 2))
+  var end = 10
+  if s.length() > 10
+    if (s[10] != 'T' && s[10] != ' ') || s.length() < 19 || s[13] != ':' || s[16] != ':'
+      return none
+    d.hour = _digits(s, 11, 2)
+    d.minute = _digits(s, 14, 2)
+    d.second = _digits(s, 17, 2)
+    end = 19
+    if s.length() > end && s[end] == 'Z'
+      end += 1
+  if end != s.length() || d.year < 0 || d.month < 0 || d.day < 0 || d.hour < 0 || d.minute < 0 || d.second < 0 || !valid(d)
+    return none
+  return some(d)
+
+# the clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on)
+fn unix_now(): int64_t = now_ms() / 1000

@@ -1,0 +1,36 @@
+# expect: 2025-12-22T10:40:00Z Mon 356 1
+# expect: 2000-02-29T00:00:00Z Tue 060 2
+# expect: 1969-12-31T23:59:59Z Wed 365 3
+# expect: 2100-01-01T00:00:00Z Fri 001 5
+# expect: true true true false
+# expect: 1797935400 2026-12-22 10:30:00 Tuesday December
+# expect: none none none none none none none
+# expect: 29 29 28 true
+# expect: 12/22/25 100%
+# The expected values come from Python's datetime. (The two-digit year of 2025 is 25.)
+import std/date
+
+fn show(t: int64_t)
+  let d = from_unix(t)
+  print("#{iso(d)} #{format(d, "%a %j")} #{weekday(d)}")
+
+fn found(o: Option[Date]): bool
+  match o
+    | some(_) => true
+    | none => false
+
+fn main()
+  show(1766400000)
+  show(951782400)
+  show(-1)
+  show(4102444800)
+  print("#{is_leap(2000)} #{is_leap(2024)} #{!is_leap(1900)} #{is_leap(2100)}")
+  let p = parse_iso("2026-12-22T10:30:00Z") ?? Date()
+  print("#{to_unix(p)} #{format(p, "%F %T %A %B")}")
+  let bad = ["2026-02-29", "2026-13-01", "2026-12-32", "2026-12-22T24:00:00", "2026-12-22T10:30", "20261222", "2026-12-22T10:30:00Zx"]
+  var line = ""
+  for s in bad
+    line = line + (found(parse_iso(s)) ? "SOME " : "none ")
+  print(line.trim())
+  print("#{days_in_month(2024, 2)} #{days_in_month(2024, 2) + 0} #{days_in_month(2025, 2)} #{(parse_iso("2024-02-29") ?? Date()).day == 29}")
+  print("#{format(from_unix(1766400000), "%m/%d/%y")} 100%%".replace("%%", "%"))
