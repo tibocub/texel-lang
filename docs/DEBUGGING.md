@@ -61,7 +61,7 @@ Numbers first, then the tool that says where: see `BENCHMARKS.md` for what thing
 - `texelc prof FILE [args]` builds with `-O2 -g` and runs Linux `perf` on it: where the time goes **by library** (your program, libc),
   **by function** (`fib`, `Account.deposit`; `tx_*` is the runtime) and **by source line** (your `.texel` lines). Self time only; call
   graphs need `kernel.perf_event_paranoid` lowered. `--keep-c` keeps `perf.data` for `perf annotate`.
-- `texelc build --time FILE` prints how long each phase of the compiler took (read and parse, macros, type check, emit C, the C compiler).
+- `texelc build --time FILE` prints how long each phase of the compiler took (read and parse, macros, type check, optimize with `--opt`, emit C, the C compiler).
 
 ## What does not work (yet)
 

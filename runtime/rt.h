@@ -29,6 +29,17 @@ typedef _Atomic long tx_counter;
 typedef long tx_counter;
 #endif
 
+/* Branch hints: a check that fails is rare, and what it calls never returns, so keep it out of the way of the code that runs. */
+#if defined(__GNUC__) || defined(__clang__)
+#  define TX_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#  define TX_COLD __attribute__((cold, noinline, unused))
+#  define TX_NOINLINE __attribute__((noinline))
+#else
+#  define TX_UNLIKELY(x) (x)
+#  define TX_COLD
+#  define TX_NOINLINE
+#endif
+
 /* A string: bytes + length, and the counted buffer that owns them (NULL for a literal). */
 struct tx_obj;
 typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
@@ -38,13 +49,13 @@ static int tx_argc;
 static char **tx_argv;
 
 static TX_TLS int tx_panicking = 0;
-static inline _Noreturn void tx_panic(const char *what, const char *loc) {
+static TX_COLD _Noreturn void tx_panic(const char *what, const char *loc) {
   tx_panicking = 1;
   fflush(stdout);
   fprintf(stderr, "texel: %s at %s\n", what, loc);
   exit(101);
 }
-static inline _Noreturn void tx_panic_str(tx_str what, const char *loc) {
+static TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
   tx_panicking = 1;
   fflush(stdout);
   fprintf(stderr, "texel: %.*s at %s\n", (int)what.n, what.p, loc);
@@ -87,7 +98,18 @@ static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
 #pragma GCC diagnostic pop
 #endif
 
-/* ---- signed integers narrower than 64 bits: compute in int64_t and range-check ---- */
+/* ---- signed integers narrower than 64 bits ---- */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE) && !defined(__TINYC__)
+/* the compiler's overflow built-ins: one add and one jump on overflow */
+#define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \
+  static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \
+    T r; if (TX_UNLIKELY(__builtin_add_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; } \
+  static inline T tx_sub_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \
+    T r; if (TX_UNLIKELY(__builtin_sub_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; } \
+  static inline T tx_mul_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \
+    T r; if (TX_UNLIKELY(__builtin_mul_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; }
+#else
+/* compute in int64_t and range-check */
 #define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \
   static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \
     int64_t r = (int64_t)a + (int64_t)b;                                                \
@@ -101,6 +123,7 @@ static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
     int64_t r = (int64_t)a * (int64_t)b;                                                \
     if (r < (MIN) || r > (MAX)) tx_panic("integer overflow", loc);                      \
     return (T)r; }
+#endif
 
 /* ---- operations shared by every signed width ---- */
 #define TX_SIGNED_COMMON(N, T, MIN, MAX, BITS)                                          \
@@ -151,11 +174,11 @@ TX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)
 
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)
 static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
-  int64_t r; if (__builtin_add_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
+  int64_t r; if (TX_UNLIKELY(__builtin_add_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; }
 static inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
-  int64_t r; if (__builtin_sub_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
+  int64_t r; if (TX_UNLIKELY(__builtin_sub_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; }
 static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
-  int64_t r; if (__builtin_mul_overflow(a, b, &r)) tx_panic("integer overflow", loc); return r; }
+  int64_t r; if (TX_UNLIKELY(__builtin_mul_overflow(a, b, &r))) tx_panic("integer overflow", loc); return r; }
 #else
 static inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);
   if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) tx_panic("integer overflow", loc);
@@ -471,8 +494,9 @@ static inline void tx_mbox_close(void *h) {
 #endif
 
 static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
-  tx_obj *o = (tx_obj *)calloc(1, size);
-  if (!o) tx_panic("out of memory", loc);
+  tx_obj *o = (tx_obj *)malloc(size);          /* malloc and clear: calloc is slower for small objects */
+  if (TX_UNLIKELY(!o)) tx_panic("out of memory", loc);
+  memset(o, 0, size);
   o->rc = 1;
   o->drop = drop;
   tx_live++;
@@ -488,10 +512,8 @@ static inline void tx_run_drop(void *p) {
   if (--o->weak == 0) tx_free_mem(o);
 }
 static inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }
-static inline void tx_release_(void *p) {
-  if (!p) return;
-  TX_STAT(TXS_RELEASE);
-  if (--((tx_obj *)p)->rc != 0) return;
+/* the count reached zero: run the destructor (and, one level at a time, the destructors of what it held) */
+static TX_NOINLINE void tx_release_slow(void *p) {
   if (tx_in_drop) {
     if (tx_npending == tx_cappending) {
       tx_thread_register();
@@ -506,6 +528,11 @@ static inline void tx_release_(void *p) {
   tx_run_drop(p);
   while (tx_npending) tx_run_drop(tx_pending[--tx_npending]);
   tx_in_drop = 0;
+}
+static inline void tx_release_(void *p) {
+  if (!p) return;
+  TX_STAT(TXS_RELEASE);
+  if (TX_UNLIKELY(--((tx_obj *)p)->rc == 0)) tx_release_slow(p);
 }
 static inline void *tx_weak_retain(void *p) { if (p) ((tx_obj *)p)->weak++; return p; }
 static inline void tx_weak_release(void *p) {
@@ -534,7 +561,7 @@ static inline uint64_t tx_hash_str(tx_str s) {
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
 static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {
   TX_STAT(TXS_BOUNDS);
-  if (i < 0 || (uint64_t)i >= len) tx_panic("index out of bounds", loc);
+  if (TX_UNLIKELY(i < 0 || (uint64_t)i >= len)) tx_panic("index out of bounds", loc);
 }
 static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
   size_t ncap = cap ? cap * 2 : 4;
@@ -605,7 +632,7 @@ static inline tx_str tx_arg(int32_t i, const char *loc) {
 }
 static inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {
   TX_STAT(TXS_BOUNDS);
-  if (i < 0 || (uint64_t)i >= s.n) tx_panic("index out of bounds", loc);
+  if (TX_UNLIKELY(i < 0 || (uint64_t)i >= s.n)) tx_panic("index out of bounds", loc);
   return (uint8_t)s.p[i];
 }
 static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {

@@ -46,7 +46,7 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
 - Cycles of counted objects leak unless one side is `weak[T]`; there is no cycle collector yet.
 - Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS, BSD, Android and iOS are untested.
 - Expressions nest at most 200 levels and chain at most 500 operators in a row (parser limits).
-- No concurrency yet; the design is in `DESIGN.md`.
+- A global passed straight to a function is borrowed, not retained, so a callee that replaces the global frees the value it was given (a read-after-free). Fields and variables are protected; globals are not yet. Found by `tests/programs/opt_alias.texel`'s first draft; the fix is to retain global reads the way field reads are retained.
 
 ## Licence
 

@@ -1,0 +1,72 @@
+# expect: 6
+# expect: 7
+# expect: 3
+# expect: 5
+# expect: 8
+# expect: 14
+# What the IR optimizer (--opt) must not get wrong: a value is read out of a field or an array slot, and a callee replaces
+# it while the caller still uses the old one. If the optimizer drops the protecting retain/release here, the sanitizers see a
+# use-after-free (or the leak check a leak). Same output with and without it.
+import std/str
+
+interface Swapper
+  fn swap(self, b: Box)
+
+class Box
+  items: array[str] = []
+  name: str = ""
+
+  fn replace_items(self)
+    self.items = ["x"]
+
+  fn rename(self, s: str)
+    self.name = s
+
+class Renamer < Swapper
+  fn swap(self, b: Box)
+    b.rename("replaced")
+
+fn fresh(a: str, b: str): str = a + b
+
+# 1. a field read, then the field is replaced inside the call
+fn total(items: array[str], b: Box): int
+  b.replace_items()
+  var t = 0
+  for s in items
+    t += s.length() as int
+  return t
+
+# 2. the same for a string field
+fn len_after(s: str, b: Box): int
+  b.rename("tiny")
+  return s.length() as int
+
+# 3. an array slot read, then the element is removed from the array
+fn eat(s: str, xs: array[str]): int
+  xs.pop()
+  return s.length() as int
+
+# 4. a call through an interface that writes the field
+fn through(w: Swapper, s: str, b: Box): int
+  w.swap(b)
+  return s.length() as int
+
+# 5. a call through a closure that writes the field
+fn via_closure(f: fn(): void, s: str): int
+  f()
+  return s.length() as int
+
+fn main()
+  let b = Box.new()
+  b.items = [fresh("ab", "cd"), "ef"]
+  print("#{total(b.items, b)}")
+  b.name = fresh("seven", "xx")
+  print("#{len_after(b.name, b)}")
+  let xs = [fresh("a", "bc"), fresh("d", "ef")]
+  print("#{eat(xs[1], xs) + 0}")
+  b.name = fresh("five", "5")
+  print("#{through(Renamer.new(), b.name, b)}")
+  b.name = fresh("eight", "888")
+  print("#{via_closure(fn() b.rename("c"), b.name)}")
+  b.name = fresh("nine", "99999")
+  print("#{len_after(b.name, b) + 5}")

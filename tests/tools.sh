@@ -25,6 +25,25 @@ TX
 # compiled: 100 boxes made and freed, and the sum is right
 $TEXELC run --stats "$T/p.texel" > "$T/out" 2>&1
 if grep -q '^4950$' "$T/out" && grep -q 'objects made  *100 ' "$T/out" && grep -q 'objects freed  *100$' "$T/out"; then ok "run --stats (compiled counts objects)"; else bad "run --stats"; fi
+# the IR optimizer (--opt, off by default) removes retain/release pairs and the output stays the same
+cat > "$T/q.texel" <<'TX'
+class Buf
+  bytes: array[uint8_t] = []
+
+  fn add(self, c: uint8_t)
+    self.bytes.push(c)
+
+fn main()
+  let b = Buf.new()
+  for i in 0..100
+    b.add(7)
+  print("#{b.bytes.len}")
+TX
+$TEXELC run --stats "$T/q.texel" > "$T/plain" 2>&1
+$TEXELC run --stats --opt "$T/q.texel" > "$T/opt" 2>&1
+r0=$(grep -E '^ *retains' "$T/plain" | awk '{print $2}'); r1=$(grep -E '^ *retains' "$T/opt" | awk '{print $2}')
+cp "$T/opt" "$T/out"
+if grep -q '^100$' "$T/opt" && [ -n "$r0" ] && [ -n "$r1" ] && [ "$r1" -lt "$r0" ]; then ok "run --opt (retains $r0 -> $r1)"; else bad "run --opt (retains $r0 -> $r1)"; fi
 if build/texelc run --jit --stats "$T/p.texel" > "$T/out" 2>&1 || grep -q 'no libtcc' "$T/out"; then
   if grep -q 'no libtcc' "$T/out"; then echo "tools: run --jit --stats skipped (no libtcc)"
   elif grep -q 'objects made  *100 ' "$T/out"; then ok "run --jit --stats"; else bad "run --jit --stats"; fi

@@ -33,6 +33,12 @@ regenerated and the Nim stage is retired; the runtime (`runtime/rt.h`) and the s
 Known, left alone because the Nim stage only bootstraps: its source-position lookup (`lineCol`) rescans the file for every node, so it type-checks the
 compiler's own source in 9.3 s where `texelc` takes 0.9 s since `SourceMap` keeps each file's line starts (found with `texelc prof`, see `BENCHMARKS.md`).
 
+## The IR optimizer (`selfhost/opt.texel`, opt-in)
+
+Between the checker and a backend `texelc --opt` runs one pass over the IR, so the compiled code, the JIT and the interpreter see the same
+smaller program. It is not part of the comparison with the Nim compiler: `check_same`, `backend_same` and the seed read the IR before it, and
+`texelc ir` prints the unoptimized IR unless you add `--opt`. What it does and why it is off by default: `BENCHMARKS.md`.
+
 ## Keeping backends honest
 
 Different backends only stay equivalent if someone compares them (wax and Haxe diverged because

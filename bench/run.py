@@ -121,7 +121,10 @@ def main():
     ap.add_argument("--write", action="store_true")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--drop", default="")
+    ap.add_argument("--rebuild", action="store_true", help="build the texel programs again (the runtime or the compiler changed)")
     a = ap.parse_args()
+    if a.rebuild:
+        shutil.rmtree(os.path.join(OUT, "texel"), ignore_errors=True)
     cache = load_cache() if (a.resume or a.drop) else {}
     for k in [k for k in cache if k[1] in a.drop.split(",")]:
         del cache[k]

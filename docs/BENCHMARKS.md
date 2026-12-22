@@ -152,13 +152,34 @@ than Lua 5.4 on most of these), and replace the tree walker with a register byte
    output is byte-identical. (The frozen Nim compiler has the same problem: 9.3 s on the same input. It is not fixed there.)
 3. The `self.field.push` retain/release pair above, and the `nbody` memory note, are findings that are written down, not fixed.
 
+## First speed changes (kept small on purpose)
+
+The rule is still: understand first, optimize late. Two things were done, both measured, neither changes what a program means:
+
+| change | where | measured |
+|---|---|---|
+| failing checks are marked cold and unlikely (`TX_COLD`, `TX_UNLIKELY`), narrow signed `+ - *` use the compiler's overflow built-ins, the zero-count path of `release` is out of line, objects use `malloc` + `memset` | `runtime/rt.h`, a few lines | fib 0.74 to 0.64 s, binary_trees 0.51 to 0.44 s; the other 11 programs within noise |
+| retain/release pairs the checker added "just in case" are removed when nothing between them can change what they protect | `selfhost/opt.texel`, **opt-in with `--opt`** | lexer 0.75 to 0.59 s; 4,273 of the compiler's own 6,254 retains go (68%); the analysis takes 190 ms on the compiler's source |
+
+Not done, waiting until the language settles: a bytecode interpreter, a faster allocator, a native `Map`.
+
+How the optimizer decides: a temporary made by `var tx_t1 = retain(self.bytes)` keeps the array alive while the next lines use it. It can
+be a plain alias (no count, no release) when the value cannot change in between: a string literal has no count; a local is only changed
+by an assignment in the function itself; a field `x.f` is only changed by a write to some field named `f`, here or in anything called.
+Each function gets a summary of the field names, array slots and globals it may write, closed over the call graph; a call nobody can
+see into (a closure, a function pointer, C) may write anything. Only the checker's own temporaries are touched: a user variable owns its
+value and releases whatever it holds last (my first version missed that, and the sanitizers found it at once). `__resume` bodies
+(generators, async) are left alone because their locals live across other code. It is **off by default** because a wrong elision is a
+use-after-free, and the language is still changing; the test matrix runs it every time (`+opt` configurations) and
+`tests/programs/opt_alias.texel` is written to crash under the sanitizers if the analysis is wrong (checked by breaking it on purpose).
+
 ## The tools
 
 | tool | what it tells you |
 |---|---|
 | `texelc run --stats FILE` | counters printed at exit: objects made (and how many are strings, bytes), retains, releases, frees, `alloc()` calls, array growths, checked arithmetic operations, bounds checks. Compiled and `--jit` (defines `TX_STATS`; free when off). With `--interp` it prints a **per-function profile**: calls, own time, time with callees, IR nodes run, plus the same object counts |
 | `texelc prof FILE [args]` | builds with `-O2 -g` and runs `perf`: time **by library** (your program, libc, ...), **by function** (the generated names turned back into `fib`, `Account.deposit`; `tx_*` is the runtime) and **by source line** (your `.texel` lines through `#line`, or `rt.h`'s). Self time only: call graphs need `kernel.perf_event_paranoid` lowered. Needs Linux `perf` |
-| `texelc build --time FILE` | how long each phase of the compiler took: read and parse, macros, type check, emit C, the C compiler |
+| `texelc build --time FILE` | how long each phase of the compiler took: read and parse, macros, type check, optimize (with `--opt`), emit C, the C compiler |
 | `python3 bench/run.py` | the comparison above |
 
 Reading the output: if most of the time is in `libc` (`malloc`, `free`), the program allocates a lot; look at `--stats` objects made and

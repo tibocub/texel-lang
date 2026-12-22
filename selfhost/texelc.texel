@@ -18,6 +18,7 @@ import errout
 import vm
 import repl
 import tcc
+import opt
 
 class Opts
   cc: str = "cc"
@@ -30,6 +31,7 @@ class Opts
   jit: bool = false
   stats: bool = false
   time: bool = false
+  optimize: bool = false   # --opt: run the IR optimizer (opt.texel); off by default while the language is young
   runner: str = ""
   debug_info: bool = false
   opt: str = "1"
@@ -104,6 +106,8 @@ fn parse_opts(first: int): Opts
     else if a == "--stats"
       o.stats = true                       # compiled and jit: -DTX_STATS (counters printed at exit); interp: the profile (set below)
       o.defines.push("TX_STATS")
+    else if a == "--opt"
+      o.optimize = true
     else if a == "--keep-c"
       o.keep_c = true
     else if a == "--no-line"
@@ -376,7 +380,7 @@ fn main()
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -396,6 +400,9 @@ fn main()
   if stem.ends_with(".texel")
     stem = stem.slice(0, stem.length() - 6)
   let prog = front_end(path, o)
+  if o.optimize && cmd != "dbg" && cmd != "layout-check"
+    let gone = optimize(prog)
+    phase("optimize (#{gone} retains gone):")
   if cmd == "ir"
     print(ir.dump(prog))
     return

@@ -1,0 +1,301 @@
+# The IR optimizer: runs between the type checker and a backend (off with `--no-opt`), so the compiled code, the JIT and the interpreter
+# all get the same IR. The checker and its comparison against the Nim compiler never see it.
+#
+# Today it removes reference-count traffic that cannot matter. The checker protects a field or variable it reads with
+#     var tx_t1: array[uint8_t] = retain(self.bytes)     # count + 1
+#     ... use tx_t1 ...
+#     release tx_t1                                       # count - 1, and a branch
+# because something in between might replace `self.bytes` and free the array. Two cases are provably safe without the pair:
+#   1. the value is a string literal: it has no count at all;
+#   2. nothing between the retain and the release can change what the expression points to. A local variable is only changed
+#      by an assignment in this function. A field `x.f` is changed by an assignment to some field named `f`, here or in anything
+#      the code calls; so every function gets a summary "which field names (and array slots, and globals) may this write", closed
+#      over the call graph. A call that cannot be seen (a closure, a function pointer, C) may write anything.
+# The temporary then just holds the same pointer without owning it, and its release goes away.
+import std/str
+import ir
+
+# What a piece of code may write. Keys: a field name; "[]" an array slot; "VF" an enum payload; "$x" a global; "%x" a local
+# of the function being looked at (never passed on to its callers).
+class Eff
+  top: bool = false                                  # may write anything (a call nobody can see into)
+  keys: Map[str, bool] = Map[str, bool].new()
+  calls: Map[str, bool] = Map[str, bool].new()       # functions it calls; their effects are added by `close`
+
+  fn add(self, k: str)
+    self.keys.set(k, true)
+
+  fn hits(self, k: str): bool
+    return self.top || self.keys.has(k)
+
+  fn merge(self, o: Eff): bool
+    var grew = false
+    if o.top && !self.top
+      self.top = true
+      grew = true
+    for k, v in o.keys
+      if !self.keys.has(k)
+        self.keys.set(k, true)
+        grew = true
+    return grew
+
+class Impls
+  names: array[str] = []
+
+class Opt
+  prog: IProgram
+  sums: Map[str, Eff] = Map[str, Eff].new()
+  fnames: Map[str, bool] = Map[str, bool].new()
+  virt: Map[str, Impls] = Map[str, Impls].new()
+  locals: Map[str, bool] = Map[str, bool].new()      # the function being looked at: its parameters and variables
+  addr: Map[str, bool] = Map[str, bool].new()        # ... those whose address is taken (a callee may write them)
+  dead: Map[str, bool] = Map[str, bool].new()        # temporaries whose retain is gone: their releases go too
+  removed: int = 0
+
+  # the implementations a call through a class or interface may reach
+  fn impls(self, cls: str, m: str): Impls
+    let key = cls + "." + m
+    if self.virt.has(key)
+      return self.virt.at(key)
+    let out = Impls.new()
+    let want = Ty.new(kind: TyKind.Class, sname: cls)
+    for t in self.prog.structs
+      if t.kind == TyKind.Class && is_subclass(t, want)
+        var cur: Ty? = plain_class(t)
+        while cur != NULL
+          let c = cur as Ty
+          let cand = c.sname + "__" + m
+          if self.fnames.has(cand)
+            out.names.push(cand)
+            break
+          cur = c.super
+    self.virt.set(key, out)
+    return out
+
+  fn slot(self, name: str): str
+    if self.locals.has(name)
+      return "%" + name
+    return "$" + name
+
+  # --- what a piece of code may write ---
+
+  fn expr(self, e: IExpr?, w: Eff)
+    if e == NULL
+      return
+    let x = e as IExpr
+    let k = x.kind
+    if k == ExprKind.Call
+      if x.vcls.length() > 0
+        let im = self.impls(x.vcls, x.vname)
+        if im.names.len == 0
+          w.top = true
+        for n in im.names
+          w.calls.set(n, true)
+      else
+        w.calls.set(x.sval, true)
+    else if k == ExprKind.CallClosure || k == ExprKind.CallPtr || k == ExprKind.CCall
+      w.top = true
+    else if k == ExprKind.Builtin
+      let b = x.builtin
+      if b == Builtin.ArrPop
+        w.add("[]")
+      else if b == Builtin.RtCall || b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin
+        w.top = true
+    else if k == ExprKind.Take
+      self.target(x.args[0], w)
+    for a in x.args
+      self.expr(a, w)
+
+  # `t` is written (assigned, released, moved out of)
+  fn target(self, t: IExpr?, w: Eff)
+    if t == NULL
+      return
+    let x = t as IExpr
+    let k = x.kind
+    if k == ExprKind.Var
+      w.add(self.slot(x.sval))
+    else if k == ExprKind.Field
+      w.add(x.sval)
+    else if k == ExprKind.ArrAt || k == ExprKind.Index
+      w.add("[]")
+    else if k == ExprKind.VarField
+      w.add("VF")
+    else if k == ExprKind.Deref
+      let ty = x.ty as Ty
+      if needs_rc(ty) || ty.kind == TyKind.Struct || ty.kind == TyKind.Enum
+        w.top = true
+    else
+      w.top = true
+
+  fn stmt(self, s: IStmt, w: Eff)
+    let k = s.kind
+    if k == StmtKind.Assign
+      self.expr(s.b, w)
+      self.expr(s.a, w)
+      self.target(s.a, w)
+    else if k == StmtKind.Release
+      self.target(s.a, w)
+    else
+      self.expr(s.a, w)
+      self.expr(s.b, w)
+      for c in s.body
+        self.stmt(c, w)
+      for c in s.els
+        self.stmt(c, w)
+
+  # add what the functions it calls may write
+  fn close(self, w: Eff)
+    for c, v in w.calls
+      if self.sums.has(c)
+        w.merge(self.sums.at(c))
+      else
+        w.top = true
+
+  # --- per function ---
+
+  fn scan_expr(self, e: IExpr?)
+    if e == NULL
+      return
+    let x = e as IExpr
+    if x.kind == ExprKind.Addr
+      var r: IExpr? = x.args[0]
+      while r != NULL && ((r as IExpr).kind == ExprKind.Field || (r as IExpr).kind == ExprKind.ArrAt || (r as IExpr).kind == ExprKind.Index)
+        r = (r as IExpr).args[0]
+      if r != NULL && (r as IExpr).kind == ExprKind.Var
+        self.addr.set((r as IExpr).sval, true)
+    for a in x.args
+      self.scan_expr(a)
+
+  fn scan(self, ss: array[IStmt])
+    for s in ss
+      if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
+        self.locals.set(s.name, true)
+      self.scan_expr(s.a)
+      self.scan_expr(s.b)
+      self.scan(s.body)
+      self.scan(s.els)
+
+  fn setup(self, f: IFunc)
+    self.locals = Map[str, bool].new()
+    self.addr = Map[str, bool].new()
+    for p in f.params
+      self.locals.set(p.name, true)
+    self.scan(f.body)
+
+  fn summarize(self)
+    for f in self.prog.funcs
+      self.fnames.set(f.name, true)
+    for f in self.prog.funcs
+      self.setup(f)
+      let w = Eff.new()
+      for s in f.body
+        self.stmt(s, w)
+      # what happens to a local stays in the function
+      let own = Eff.new()
+      own.top = w.top
+      own.calls = w.calls
+      for k, v in w.keys
+        if !k.starts_with("%")
+          own.add(k)
+      self.sums.set(f.name, own)
+    var changed = true
+    while changed
+      changed = false
+      for f in self.prog.funcs
+        let w = self.sums.at(f.name)
+        for c, v in w.calls
+          if self.sums.has(c)
+            if w.merge(self.sums.at(c))
+              changed = true
+          else if !w.top
+            w.top = true
+            changed = true
+
+  # Can the value of `e` change while `w` runs?
+  fn stable(self, e: IExpr?, w: Eff): bool
+    if e == NULL
+      return false
+    let x = e as IExpr
+    let k = x.kind
+    if k == ExprKind.Str
+      return true
+    if k == ExprKind.Var
+      if self.locals.has(x.sval)
+        return !w.keys.has("%" + x.sval) && !self.addr.has(x.sval)
+      return !w.hits("$" + x.sval)
+    if k == ExprKind.Field
+      return !w.hits(x.sval) && self.stable(x.args[0], w)
+    if k == ExprKind.ArrAt
+      return !w.hits("[]") && self.stable(x.args[0], w)
+    if k == ExprKind.VarField
+      return !w.hits("VF") && self.stable(x.args[0], w)
+    if k == ExprKind.Deref
+      return self.stable(x.args[0], w)
+    return false
+
+  fn is_release_of(self, s: IStmt, name: str): bool
+    if s.kind != StmtKind.Release || s.a == NULL
+      return false
+    let a = s.a as IExpr
+    return a.kind == ExprKind.Var && a.sval == name
+
+  # ss[i] is `var tmp = retain(E)`
+  fn try_retain(self, ss: array[IStmt], i: int)
+    let s = ss[i]
+    let inner = (s.a as IExpr).args[0]
+    if inner == NULL
+      return
+    if (inner as IExpr).kind == ExprKind.Str
+      s.a = inner
+      self.dead.set(s.name, true)
+      self.removed += 1
+      return
+    let n = ss.len as int
+    var j = i + 1
+    while j < n && !self.is_release_of(ss[j], s.name)
+      j += 1
+    if j >= n
+      return
+    let w = Eff.new()
+    for m in (i + 1)..j
+      self.stmt(ss[m], w)
+    self.close(w)
+    if self.stable(inner, w)
+      s.a = inner
+      self.dead.set(s.name, true)
+      self.removed += 1
+
+  fn block(self, ss: array[IStmt])
+    for s in ss
+      self.block(s.body)
+      self.block(s.els)
+    for i in 0..ss.len
+      let s = ss[i]
+      # only the checker's own temporaries (never assigned after their declaration); a user variable owns its value and releases whatever it holds last
+      if s.kind == StmtKind.Var && s.name.starts_with("tx_t") && s.a != NULL && (s.a as IExpr).kind == ExprKind.Retain
+        self.try_retain(ss, i as int)
+
+  fn strip(self, ss: array[IStmt]): array[IStmt]
+    var out: array[IStmt] = []
+    for s in ss
+      if s.kind == StmtKind.Release && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var && self.dead.has((s.a as IExpr).sval)
+        continue
+      s.body = self.strip(s.body)
+      s.els = self.strip(s.els)
+      out.push(s)
+    return out
+
+# Returns how many retain/release pairs it removed.
+fn optimize(prog: IProgram): int
+  let o = Opt.new(prog: prog)
+  o.summarize()
+  for f in prog.funcs
+    # a suspended function (a generator or async body) keeps its locals across other code running: leave it alone
+    if f.abstract || f.name.ends_with("__resume")
+      continue
+    o.setup(f)
+    o.dead = Map[str, bool].new()
+    o.block(f.body)
+    if o.dead.count > 0
+      f.body = o.strip(f.body)
+  return o.removed

@@ -30,9 +30,12 @@ configs.add ("interpreter +leakcheck", "interp", @["-D", "TX_LEAKCHECK"])
 let texelc = getAppDir() / "texelc"
 if fileExists(texelc):
   configs.add ("texel interpreter (texelc) +leakcheck", "tinterp", @["-D", "TX_LEAKCHECK"])
+  configs.add ("texel interpreter (texelc) +leakcheck +opt", "tinterp", @["-D", "TX_LEAKCHECK", "--opt"])
 # the compiler written in texel drives the C compiler too ("texelc:" in front of the compiler name selects it): its own host tags, header flags, runner
 if fileExists(texelc):
   configs.add ("texelc: gcc -O0 +ubsan/asan +leakcheck", "texelc:gcc", @["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"])
+  # the same with the IR optimizer on (--opt, off by default): a wrong elision shows up as a leak or a use-after-free
+  configs.add ("texelc: gcc -O0 +ubsan/asan +leakcheck +opt", "texelc:gcc", @["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK", "--opt"])
   if windows:
     configs.add ("texelc: mingw -O1 under wine +leakcheck", "texelc:" & mingw, winFlags)
 # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)

@@ -115,6 +115,13 @@ typedef struct s_ReplResult s_ReplResult;
 typedef struct s_DbgEnv s_DbgEnv;
 typedef struct s_Decl s_Decl;
 typedef struct s_Repl s_Repl;
+typedef struct s_Eff s_Eff;
+typedef struct s_Impls s_Impls;
+typedef struct s_Option__Eff s_Option__Eff;
+typedef struct s_Map__str__Eff s_Map__str__Eff;
+typedef struct s_Option__Impls s_Option__Impls;
+typedef struct s_Map__str__Impls s_Map__str__Impls;
+typedef struct s_Opt s_Opt;
 typedef struct s_Opts s_Opts;
 typedef struct s_SameRun s_SameRun;
 typedef struct s_Option__Layout s_Option__Layout;
@@ -212,6 +219,8 @@ typedef struct s_arr_s_TexelError s_arr_s_TexelError;
 typedef struct s_arr_s_Slot s_arr_s_Slot;
 typedef struct s_arr_s_LocalInfo s_arr_s_LocalInfo;
 typedef struct s_arr_s_Decl s_arr_s_Decl;
+typedef struct s_arr_s_EffP s_arr_s_EffP;
+typedef struct s_arr_s_ImplsP s_arr_s_ImplsP;
 typedef struct s_arr_s_LayoutP s_arr_s_LayoutP;
 typedef struct s_arr_s_Why s_arr_s_Why;
 typedef struct s_arr_s_arr_s_CallSiteP s_arr_s_arr_s_CallSiteP;
@@ -1041,6 +1050,59 @@ struct s_Repl {
   tx_str last_src;
 };
 enum { s_Outcome_Ok, s_Outcome_Error, s_Outcome_Aborted };
+struct s_Eff {
+  tx_obj tx_hdr;
+  bool top;
+  s_Map__str__bool* keys;
+  s_Map__str__bool* calls;
+};
+struct s_Impls {
+  tx_obj tx_hdr;
+  s_arr_tx_str* names;
+};
+enum { s_Option__Eff_some, s_Option__Eff_none };
+struct s_Option__Eff {
+  int32_t tag;
+  union {
+    struct { s_Eff* value; } v_some;
+  } u;
+};
+struct s_Map__str__Eff {
+  tx_obj tx_hdr;
+  s_arr_tx_str* keys;
+  s_arr_s_EffP* vals;
+  s_arr_bool* alive;
+  s_arr_int32_t* slots;
+  int32_t count;
+  int32_t changes;
+};
+enum { s_Option__Impls_some, s_Option__Impls_none };
+struct s_Option__Impls {
+  int32_t tag;
+  union {
+    struct { s_Impls* value; } v_some;
+  } u;
+};
+struct s_Map__str__Impls {
+  tx_obj tx_hdr;
+  s_arr_tx_str* keys;
+  s_arr_s_ImplsP* vals;
+  s_arr_bool* alive;
+  s_arr_int32_t* slots;
+  int32_t count;
+  int32_t changes;
+};
+struct s_Opt {
+  tx_obj tx_hdr;
+  s_IProgram* prog;
+  s_Map__str__Eff* sums;
+  s_Map__str__bool* fnames;
+  s_Map__str__Impls* virt;
+  s_Map__str__bool* locals;
+  s_Map__str__bool* addr;
+  s_Map__str__bool* dead;
+  int32_t removed;
+};
 struct s_Opts {
   tx_obj tx_hdr;
   tx_str cc;
@@ -1053,6 +1115,7 @@ struct s_Opts {
   bool jit;
   bool stats;
   bool time;
+  bool optimize;
   tx_str runner;
   bool debug_info;
   tx_str opt;
@@ -1857,6 +1920,40 @@ TX_UNUSED static inline s_Decl tx_retain_s_Decl(s_Decl v) {
 TX_UNUSED static inline void tx_release_s_Decl(s_Decl v) {
   tx_release_str(v.name);
   tx_release_str(v.text);
+}
+TX_UNUSED static inline s_Option__Eff tx_retain_s_Option__Eff(s_Option__Eff v) {
+  switch (v.tag) {
+  case s_Option__Eff_some:
+    (void)((s_Eff*)tx_retain_(v.u.v_some.value));
+    break;
+  default: break;
+  }
+  return v;
+}
+TX_UNUSED static inline void tx_release_s_Option__Eff(s_Option__Eff v) {
+  switch (v.tag) {
+  case s_Option__Eff_some:
+    tx_release_(v.u.v_some.value);
+    break;
+  default: break;
+  }
+}
+TX_UNUSED static inline s_Option__Impls tx_retain_s_Option__Impls(s_Option__Impls v) {
+  switch (v.tag) {
+  case s_Option__Impls_some:
+    (void)((s_Impls*)tx_retain_(v.u.v_some.value));
+    break;
+  default: break;
+  }
+  return v;
+}
+TX_UNUSED static inline void tx_release_s_Option__Impls(s_Option__Impls v) {
+  switch (v.tag) {
+  case s_Option__Impls_some:
+    tx_release_(v.u.v_some.value);
+    break;
+  default: break;
+  }
 }
 TX_UNUSED static inline s_SameRun tx_retain_s_SameRun(s_SameRun v) {
   (void)tx_retain_str(v.mode);
@@ -3518,8 +3615,90 @@ TX_UNUSED static inline void tx_drop_s_Repl(void *p) {
   tx_release_str(o->shown);
   tx_release_str(o->last_src);
 }
+TX_UNUSED static inline void tx_drop_s_Eff(void *p);
+TX_UNUSED static inline s_Eff *tx_new_s_Eff(bool top, s_Map__str__bool* keys, s_Map__str__bool* calls, const char *tx_loc) {
+  s_Eff *tx_o = (s_Eff *)tx_new_obj(sizeof(s_Eff), tx_drop_s_Eff, tx_loc);
+  tx_o->top = top;
+  tx_o->keys = keys;
+  tx_o->calls = calls;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Eff(void *p) {
+  s_Eff *o = (s_Eff *)p;
+  tx_release_(o->keys);
+  tx_release_(o->calls);
+}
+TX_UNUSED static inline void tx_drop_s_Impls(void *p);
+TX_UNUSED static inline s_Impls *tx_new_s_Impls(s_arr_tx_str* names, const char *tx_loc) {
+  s_Impls *tx_o = (s_Impls *)tx_new_obj(sizeof(s_Impls), tx_drop_s_Impls, tx_loc);
+  tx_o->names = names;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Impls(void *p) {
+  s_Impls *o = (s_Impls *)p;
+  tx_release_(o->names);
+}
+TX_UNUSED static inline void tx_drop_s_Map__str__Eff(void *p);
+TX_UNUSED static inline s_Map__str__Eff *tx_new_s_Map__str__Eff(s_arr_tx_str* keys, s_arr_s_EffP* vals, s_arr_bool* alive, s_arr_int32_t* slots, int32_t count, int32_t changes, const char *tx_loc) {
+  s_Map__str__Eff *tx_o = (s_Map__str__Eff *)tx_new_obj(sizeof(s_Map__str__Eff), tx_drop_s_Map__str__Eff, tx_loc);
+  tx_o->keys = keys;
+  tx_o->vals = vals;
+  tx_o->alive = alive;
+  tx_o->slots = slots;
+  tx_o->count = count;
+  tx_o->changes = changes;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Map__str__Eff(void *p) {
+  s_Map__str__Eff *o = (s_Map__str__Eff *)p;
+  tx_release_(o->keys);
+  tx_release_(o->vals);
+  tx_release_(o->alive);
+  tx_release_(o->slots);
+}
+TX_UNUSED static inline void tx_drop_s_Map__str__Impls(void *p);
+TX_UNUSED static inline s_Map__str__Impls *tx_new_s_Map__str__Impls(s_arr_tx_str* keys, s_arr_s_ImplsP* vals, s_arr_bool* alive, s_arr_int32_t* slots, int32_t count, int32_t changes, const char *tx_loc) {
+  s_Map__str__Impls *tx_o = (s_Map__str__Impls *)tx_new_obj(sizeof(s_Map__str__Impls), tx_drop_s_Map__str__Impls, tx_loc);
+  tx_o->keys = keys;
+  tx_o->vals = vals;
+  tx_o->alive = alive;
+  tx_o->slots = slots;
+  tx_o->count = count;
+  tx_o->changes = changes;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Map__str__Impls(void *p) {
+  s_Map__str__Impls *o = (s_Map__str__Impls *)p;
+  tx_release_(o->keys);
+  tx_release_(o->vals);
+  tx_release_(o->alive);
+  tx_release_(o->slots);
+}
+TX_UNUSED static inline void tx_drop_s_Opt(void *p);
+TX_UNUSED static inline s_Opt *tx_new_s_Opt(s_IProgram* prog, s_Map__str__Eff* sums, s_Map__str__bool* fnames, s_Map__str__Impls* virt, s_Map__str__bool* locals, s_Map__str__bool* addr, s_Map__str__bool* dead, int32_t removed, const char *tx_loc) {
+  s_Opt *tx_o = (s_Opt *)tx_new_obj(sizeof(s_Opt), tx_drop_s_Opt, tx_loc);
+  tx_o->prog = prog;
+  tx_o->sums = sums;
+  tx_o->fnames = fnames;
+  tx_o->virt = virt;
+  tx_o->locals = locals;
+  tx_o->addr = addr;
+  tx_o->dead = dead;
+  tx_o->removed = removed;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Opt(void *p) {
+  s_Opt *o = (s_Opt *)p;
+  tx_release_(o->prog);
+  tx_release_(o->sums);
+  tx_release_(o->fnames);
+  tx_release_(o->virt);
+  tx_release_(o->locals);
+  tx_release_(o->addr);
+  tx_release_(o->dead);
+}
 TX_UNUSED static inline void tx_drop_s_Opts(void *p);
-TX_UNUSED static inline s_Opts *tx_new_s_Opts(tx_str cc, bool sanitize, bool keep_c, bool no_line, bool werror, bool lib, bool interp, bool jit, bool stats, bool time, tx_str runner, bool debug_info, tx_str opt, tx_str output, s_arr_tx_str* inc_dirs, s_arr_tx_str* lib_dirs, s_arr_tx_str* libs, s_arr_tx_str* defines, s_arr_tx_str* tags, s_arr_tx_str* rest, const char *tx_loc) {
+TX_UNUSED static inline s_Opts *tx_new_s_Opts(tx_str cc, bool sanitize, bool keep_c, bool no_line, bool werror, bool lib, bool interp, bool jit, bool stats, bool time, bool optimize, tx_str runner, bool debug_info, tx_str opt, tx_str output, s_arr_tx_str* inc_dirs, s_arr_tx_str* lib_dirs, s_arr_tx_str* libs, s_arr_tx_str* defines, s_arr_tx_str* tags, s_arr_tx_str* rest, const char *tx_loc) {
   s_Opts *tx_o = (s_Opts *)tx_new_obj(sizeof(s_Opts), tx_drop_s_Opts, tx_loc);
   tx_o->cc = cc;
   tx_o->sanitize = sanitize;
@@ -3531,6 +3710,7 @@ TX_UNUSED static inline s_Opts *tx_new_s_Opts(tx_str cc, bool sanitize, bool kee
   tx_o->jit = jit;
   tx_o->stats = stats;
   tx_o->time = time;
+  tx_o->optimize = optimize;
   tx_o->runner = runner;
   tx_o->debug_info = debug_info;
   tx_o->opt = opt;
@@ -5533,6 +5713,76 @@ TX_UNUSED static inline s_Decl *tx_arr_at_s_Decl(s_arr_s_Decl *a, int64_t i, con
   tx_arr_check(i, a->len, loc);
   return &a->data[i];
 }
+struct s_arr_s_EffP { tx_obj tx_hdr; size_t len, cap; s_Eff* *data; };
+TX_UNUSED static inline void tx_drop_arr_s_EffP(void *p) {
+  s_arr_s_EffP *a = (s_arr_s_EffP *)p;
+  for (size_t i = 0; i < a->len; i++) tx_release_(a->data[i]);
+  free(a->data);
+}
+TX_UNUSED static inline s_arr_s_EffP *tx_arr_new_s_EffP(size_t cap, const char *loc) {
+  s_arr_s_EffP *a = (s_arr_s_EffP *)tx_new_obj(sizeof(s_arr_s_EffP), tx_drop_arr_s_EffP, loc);
+  if (cap) { if (cap > SIZE_MAX / sizeof(s_Eff*)) tx_panic("array too large", loc);
+    a->data = (s_Eff* *)malloc(cap * sizeof(s_Eff*)); if (!a->data) tx_panic("out of memory", loc); a->cap = cap; }
+  return a;
+}
+TX_UNUSED static inline s_arr_s_EffP *tx_arr_lit_s_EffP(size_t n, s_Eff* *src, const char *loc) {
+  s_arr_s_EffP *a = tx_arr_new_s_EffP(n, loc);
+  memcpy(a->data, src, n * sizeof(s_Eff*));
+  a->len = n;
+  return a;
+}
+TX_UNUSED static inline void tx_arr_push_s_EffP(s_arr_s_EffP *a, s_Eff* v, const char *loc) {
+  if (a->len == a->cap) {
+    size_t nc = tx_arr_grow(a->cap, sizeof(s_Eff*), loc);
+    s_Eff* *nd = (s_Eff* *)realloc(a->data, nc * sizeof(s_Eff*));
+    if (!nd) tx_panic("out of memory", loc);
+    a->data = nd; a->cap = nc;
+  }
+  a->data[a->len++] = v;
+}
+TX_UNUSED static inline s_Eff* tx_arr_pop_s_EffP(s_arr_s_EffP *a, const char *loc) {
+  if (!a->len) tx_panic("pop from an empty array", loc);
+  return a->data[--a->len];
+}
+TX_UNUSED static inline s_Eff* *tx_arr_at_s_EffP(s_arr_s_EffP *a, int64_t i, const char *loc) {
+  tx_arr_check(i, a->len, loc);
+  return &a->data[i];
+}
+struct s_arr_s_ImplsP { tx_obj tx_hdr; size_t len, cap; s_Impls* *data; };
+TX_UNUSED static inline void tx_drop_arr_s_ImplsP(void *p) {
+  s_arr_s_ImplsP *a = (s_arr_s_ImplsP *)p;
+  for (size_t i = 0; i < a->len; i++) tx_release_(a->data[i]);
+  free(a->data);
+}
+TX_UNUSED static inline s_arr_s_ImplsP *tx_arr_new_s_ImplsP(size_t cap, const char *loc) {
+  s_arr_s_ImplsP *a = (s_arr_s_ImplsP *)tx_new_obj(sizeof(s_arr_s_ImplsP), tx_drop_arr_s_ImplsP, loc);
+  if (cap) { if (cap > SIZE_MAX / sizeof(s_Impls*)) tx_panic("array too large", loc);
+    a->data = (s_Impls* *)malloc(cap * sizeof(s_Impls*)); if (!a->data) tx_panic("out of memory", loc); a->cap = cap; }
+  return a;
+}
+TX_UNUSED static inline s_arr_s_ImplsP *tx_arr_lit_s_ImplsP(size_t n, s_Impls* *src, const char *loc) {
+  s_arr_s_ImplsP *a = tx_arr_new_s_ImplsP(n, loc);
+  memcpy(a->data, src, n * sizeof(s_Impls*));
+  a->len = n;
+  return a;
+}
+TX_UNUSED static inline void tx_arr_push_s_ImplsP(s_arr_s_ImplsP *a, s_Impls* v, const char *loc) {
+  if (a->len == a->cap) {
+    size_t nc = tx_arr_grow(a->cap, sizeof(s_Impls*), loc);
+    s_Impls* *nd = (s_Impls* *)realloc(a->data, nc * sizeof(s_Impls*));
+    if (!nd) tx_panic("out of memory", loc);
+    a->data = nd; a->cap = nc;
+  }
+  a->data[a->len++] = v;
+}
+TX_UNUSED static inline s_Impls* tx_arr_pop_s_ImplsP(s_arr_s_ImplsP *a, const char *loc) {
+  if (!a->len) tx_panic("pop from an empty array", loc);
+  return a->data[--a->len];
+}
+TX_UNUSED static inline s_Impls* *tx_arr_at_s_ImplsP(s_arr_s_ImplsP *a, int64_t i, const char *loc) {
+  tx_arr_check(i, a->len, loc);
+  return &a->data[i];
+}
 struct s_arr_s_LayoutP { tx_obj tx_hdr; size_t len, cap; s_Layout* *data; };
 TX_UNUSED static inline void tx_drop_arr_s_LayoutP(void *p) {
   s_arr_s_LayoutP *a = (s_arr_s_LayoutP *)p;
@@ -6005,6 +6255,22 @@ s_arr_s_OpFnP* u_Map__str__array_of_OpFn___at(s_Map__str__array_of_OpFn_* self, 
 s_Option__array_of_OpFn_ u_Map__str__array_of_OpFn___get(s_Map__str__array_of_OpFn_* self, tx_str k);
 bool u_Map__str__array_of_OpFn___has(s_Map__str__array_of_OpFn_* self, tx_str k);
 bool u_Map__str__array_of_OpFn___remove(s_Map__str__array_of_OpFn_* self, tx_str k);
+int32_t u_Map__str__Eff__find(s_Map__str__Eff* self, tx_str k);
+void u_Map__str__Eff__place(s_Map__str__Eff* self, int32_t e, tx_str k);
+void u_Map__str__Eff__grow(s_Map__str__Eff* self);
+void u_Map__str__Eff__set(s_Map__str__Eff* self, tx_str k, s_Eff* v);
+s_Eff* u_Map__str__Eff__at(s_Map__str__Eff* self, tx_str k);
+s_Option__Eff u_Map__str__Eff__get(s_Map__str__Eff* self, tx_str k);
+bool u_Map__str__Eff__has(s_Map__str__Eff* self, tx_str k);
+bool u_Map__str__Eff__remove(s_Map__str__Eff* self, tx_str k);
+int32_t u_Map__str__Impls__find(s_Map__str__Impls* self, tx_str k);
+void u_Map__str__Impls__place(s_Map__str__Impls* self, int32_t e, tx_str k);
+void u_Map__str__Impls__grow(s_Map__str__Impls* self);
+void u_Map__str__Impls__set(s_Map__str__Impls* self, tx_str k, s_Impls* v);
+s_Impls* u_Map__str__Impls__at(s_Map__str__Impls* self, tx_str k);
+s_Option__Impls u_Map__str__Impls__get(s_Map__str__Impls* self, tx_str k);
+bool u_Map__str__Impls__has(s_Map__str__Impls* self, tx_str k);
+bool u_Map__str__Impls__remove(s_Map__str__Impls* self, tx_str k);
 int32_t u_Map__str__Layout__find(s_Map__str__Layout* self, tx_str k);
 void u_Map__str__Layout__place(s_Map__str__Layout* self, int32_t e, tx_str k);
 void u_Map__str__Layout__grow(s_Map__str__Layout* self);
@@ -6800,6 +7066,25 @@ bool u_opens_block(tx_str src);
 bool u_incomplete(tx_str src);
 s_arr_s_ReplVar* u_sorted_vars(s_arr_s_ReplVar* vs);
 void u_repl_main(void);
+void u_Eff__add(s_Eff* self, tx_str k);
+bool u_Eff__hits(s_Eff* self, tx_str k);
+bool u_Eff__merge(s_Eff* self, s_Eff* o);
+s_Impls* u_Opt__impls(s_Opt* self, tx_str cls, tx_str m);
+tx_str u_Opt__slot(s_Opt* self, tx_str name);
+void u_Opt__expr(s_Opt* self, s_IExpr* e, s_Eff* w);
+void u_Opt__target(s_Opt* self, s_IExpr* t, s_Eff* w);
+void u_Opt__stmt(s_Opt* self, s_IStmt* s, s_Eff* w);
+void u_Opt__close(s_Opt* self, s_Eff* w);
+void u_Opt__scan_expr(s_Opt* self, s_IExpr* e);
+void u_Opt__scan(s_Opt* self, s_arr_s_IStmtP* ss);
+void u_Opt__setup(s_Opt* self, s_IFunc* f);
+void u_Opt__summarize(s_Opt* self);
+bool u_Opt__stable(s_Opt* self, s_IExpr* e, s_Eff* w);
+bool u_Opt__is_release_of(s_Opt* self, s_IStmt* s, tx_str name);
+void u_Opt__try_retain(s_Opt* self, s_arr_s_IStmtP* ss, int32_t i);
+void u_Opt__block(s_Opt* self, s_arr_s_IStmtP* ss);
+s_arr_s_IStmtP* u_Opt__strip(s_Opt* self, s_arr_s_IStmtP* ss);
+int32_t u_optimize(s_IProgram* prog);
 void u_eprint(tx_str s);
 void u_die(tx_str msg);
 void u_texelc__fail_at(s_SourceMap* sm, s_TexelError e);
@@ -9851,6 +10136,450 @@ bool u_Map__str__array_of_OpFn___remove(s_Map__str__array_of_OpFn_* self, tx_str
   return (e >= INT32_C(0));
 }
 
+int32_t u_Map__str__Eff__find(s_Map__str__Eff* self, tx_str k) {
+  uint64_t n = ((uint64_t)(self->slots)->len);
+  int32_t found = INT32_C(-1);
+  if (n > UINT64_C(0)) {
+    uint64_t mask = ((uint64_t)(n - UINT64_C(1)));
+    uint64_t i = ((uint64_t)(tx_hash_str(k) & mask));
+    bool done = false;
+    while (!done) {
+      s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->slots));
+      int32_t s = (*tx_arr_at_int32_t(tx_t1, ((int64_t)i), "std/prelude.texel:170"));
+      if (s == INT32_C(0)) {
+        done = true;
+      } else {
+        int32_t e = tx_sub_i32(s, INT32_C(1), "std/prelude.texel:174");
+        s_arr_bool* tx_t2 = ((s_arr_bool*)tx_retain_(self->alive));
+        bool tx_t3 = (*tx_arr_at_bool(tx_t2, ((int64_t)e), "std/prelude.texel:175"));
+        bool tx_t6 = tx_t3;
+        if (tx_t6) {
+          s_arr_tx_str* tx_t4 = ((s_arr_tx_str*)tx_retain_(self->keys));
+          bool tx_t5 = tx_str_eq((*tx_arr_at_tx_str(tx_t4, ((int64_t)e), "std/prelude.texel:175")), k);
+          tx_t6 = tx_t5;
+          tx_release_(tx_t4);
+        }
+        bool tx_t7 = tx_t6;
+        if (tx_t7) {
+          found = e;
+          done = true;
+        } else {
+          i = ((uint64_t)(((uint64_t)(i + UINT64_C(1))) & mask));
+        }
+        tx_release_(tx_t2);
+      }
+      tx_release_(tx_t1);
+    }
+  }
+  return found;
+}
+
+void u_Map__str__Eff__place(s_Map__str__Eff* self, int32_t e, tx_str k) {
+  uint64_t mask = ((uint64_t)(((uint64_t)(self->slots)->len) - UINT64_C(1)));
+  uint64_t i = ((uint64_t)(tx_hash_str(k) & mask));
+  while (true) {
+    s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->slots));
+    bool tx_t2 = ((*tx_arr_at_int32_t(tx_t1, ((int64_t)i), "std/prelude.texel:185")) != INT32_C(0));
+    tx_release_(tx_t1);
+    if (!tx_t2) {
+      break;
+    }
+    i = ((uint64_t)(((uint64_t)(i + UINT64_C(1))) & mask));
+  }
+  s_arr_int32_t* tx_t3 = ((s_arr_int32_t*)tx_retain_(self->slots));
+  (*tx_arr_at_int32_t(tx_t3, ((int64_t)i), "std/prelude.texel:187")) = tx_add_i32(e, INT32_C(1), "std/prelude.texel:187");
+  tx_release_(tx_t3);
+}
+
+void u_Map__str__Eff__grow(s_Map__str__Eff* self) {
+  s_arr_tx_str* nk = tx_arr_new_tx_str(0, "std/prelude.texel:190");
+  s_arr_s_EffP* nv = tx_arr_new_s_EffP(0, "std/prelude.texel:191");
+  s_arr_tx_str* tx_t1 = ((s_arr_tx_str*)tx_retain_(self->keys));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    size_t i = tx_t3;
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "std/prelude.texel:192")));
+    s_arr_bool* tx_t4 = ((s_arr_bool*)tx_retain_(self->alive));
+    bool tx_t5 = (*tx_arr_at_bool(tx_t4, ((int64_t)i), "std/prelude.texel:193"));
+    if (tx_t5) {
+      tx_arr_push_tx_str(nk, tx_retain_str(k), "std/prelude.texel:194");
+      s_arr_s_EffP* tx_t6 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+      tx_arr_push_s_EffP(nv, ((s_Eff*)tx_retain_((*tx_arr_at_s_EffP(tx_t6, ((int64_t)i), "std/prelude.texel:195")))), "std/prelude.texel:195");
+      tx_release_(tx_t6);
+    }
+    tx_release_(tx_t4);
+    tx_release_str(k);
+  }
+  tx_release_(tx_t1);
+  int32_t size = INT32_C(8);
+  while (size < tx_mul_i32(tx_add_i32(((int32_t)(nk)->len), INT32_C(1), "std/prelude.texel:197"), INT32_C(4), "std/prelude.texel:197")) {
+    size = tx_mul_i32(size, INT32_C(2), "std/prelude.texel:198");
+  }
+  s_arr_int32_t* slots = tx_arr_new_int32_t(0, "std/prelude.texel:199");
+  s_arr_bool* na = tx_arr_new_bool(0, "std/prelude.texel:200");
+  {
+    const int32_t tx_lo = INT32_C(0);
+    const int32_t tx_hi = size;
+    for (int32_t i = tx_lo; i < tx_hi; i++) {
+      tx_arr_push_int32_t(slots, INT32_C(0), "std/prelude.texel:202");
+    }
+  }
+  s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(nk));
+  size_t tx_t8 = ((size_t)UINT64_C(0));
+  while (tx_t8 < (tx_t7)->len) {
+    size_t tx_t9 = tx_t8;
+    tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t7, ((int64_t)tx_t9), "std/prelude.texel:203")));
+    tx_arr_push_bool(na, true, "std/prelude.texel:204");
+    tx_release_str(k);
+  }
+  tx_release_(tx_t7);
+  s_arr_tx_str* tx_t10 = ((s_arr_tx_str*)tx_retain_(nk));
+  s_arr_tx_str* tx_t11 = self->keys;
+  self->keys = tx_t10;
+  tx_release_(tx_t11);
+  s_arr_s_EffP* tx_t12 = ((s_arr_s_EffP*)tx_retain_(nv));
+  s_arr_s_EffP* tx_t13 = self->vals;
+  self->vals = tx_t12;
+  tx_release_(tx_t13);
+  s_arr_bool* tx_t14 = ((s_arr_bool*)tx_retain_(na));
+  s_arr_bool* tx_t15 = self->alive;
+  self->alive = tx_t14;
+  tx_release_(tx_t15);
+  s_arr_int32_t* tx_t16 = ((s_arr_int32_t*)tx_retain_(slots));
+  s_arr_int32_t* tx_t17 = self->slots;
+  self->slots = tx_t16;
+  tx_release_(tx_t17);
+  s_arr_tx_str* tx_t18 = ((s_arr_tx_str*)tx_retain_(self->keys));
+  size_t tx_t19 = ((size_t)UINT64_C(0));
+  while (tx_t19 < (tx_t18)->len) {
+    size_t tx_t20 = tx_t19;
+    tx_t19 = ((size_t)(tx_t19 + ((size_t)UINT64_C(1))));
+    size_t i = tx_t20;
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t18, ((int64_t)tx_t20), "std/prelude.texel:209")));
+    u_Map__str__Eff__place(((s_Map__str__Eff *)self), ((int32_t)i), k);
+    tx_release_str(k);
+  }
+  tx_release_(tx_t18);
+  tx_release_(na);
+  tx_release_(slots);
+  tx_release_(nv);
+  tx_release_(nk);
+}
+
+void u_Map__str__Eff__set(s_Map__str__Eff* self, tx_str k, s_Eff* v) {
+  int32_t e = u_Map__str__Eff__find(((s_Map__str__Eff *)self), k);
+  if (e >= INT32_C(0)) {
+    s_arr_s_EffP* tx_t1 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+    s_Eff** tx_t2 = (&(*tx_arr_at_s_EffP(tx_t1, ((int64_t)e), "std/prelude.texel:215")));
+    s_Eff* tx_t3 = ((s_Eff*)tx_retain_(v));
+    s_Eff* tx_t4 = (*tx_t2);
+    (*tx_t2) = tx_t3;
+    tx_release_(tx_t4);
+    tx_release_(tx_t1);
+  } else {
+    int32_t tx_t6 = tx_mul_i32(tx_add_i32(((int32_t)(self->keys)->len), INT32_C(1), "std/prelude.texel:217"), INT32_C(2), "std/prelude.texel:217");
+    int32_t tx_t5 = ((int32_t)(self->slots)->len);
+    if (tx_t6 > tx_t5) {
+      u_Map__str__Eff__grow(((s_Map__str__Eff *)self));
+    }
+    tx_str tx_t8 = tx_retain_str(k);
+    s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(self->keys));
+    tx_arr_push_tx_str(tx_t7, tx_t8, "std/prelude.texel:219");
+    s_Eff* tx_t10 = ((s_Eff*)tx_retain_(v));
+    s_arr_s_EffP* tx_t9 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+    tx_arr_push_s_EffP(tx_t9, tx_t10, "std/prelude.texel:220");
+    s_arr_bool* tx_t11 = ((s_arr_bool*)tx_retain_(self->alive));
+    tx_arr_push_bool(tx_t11, true, "std/prelude.texel:221");
+    self->count = tx_add_i32(self->count, INT32_C(1), "std/prelude.texel:222");
+    self->changes = tx_add_i32(self->changes, INT32_C(1), "std/prelude.texel:223");
+    u_Map__str__Eff__place(((s_Map__str__Eff *)self), tx_sub_i32(((int32_t)(self->keys)->len), INT32_C(1), "std/prelude.texel:224"), k);
+    tx_release_(tx_t11);
+    tx_release_(tx_t9);
+    tx_release_(tx_t7);
+  }
+}
+
+s_Eff* u_Map__str__Eff__at(s_Map__str__Eff* self, tx_str k) {
+  int32_t e = u_Map__str__Eff__find(((s_Map__str__Eff *)self), k);
+  if (e < INT32_C(0)) {
+    tx_panic("key not found in map", "std/prelude.texel:229");
+  }
+  s_arr_s_EffP* tx_t1 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+  s_Eff* tx_t2 = ((s_Eff*)tx_retain_((*tx_arr_at_s_EffP(tx_t1, ((int64_t)e), "std/prelude.texel:230"))));
+  tx_release_(tx_t1);
+  return tx_t2;
+}
+
+s_Option__Eff u_Map__str__Eff__get(s_Map__str__Eff* self, tx_str k) {
+  int32_t e = u_Map__str__Eff__find(((s_Map__str__Eff *)self), k);
+  if (e < INT32_C(0)) {
+    return ((s_Option__Eff){ .tag = s_Option__Eff_none });
+  }
+  s_arr_s_EffP* tx_t1 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+  s_Option__Eff tx_t2 = ((s_Option__Eff){ .tag = s_Option__Eff_some, .u.v_some = { ((s_Eff*)tx_retain_((*tx_arr_at_s_EffP(tx_t1, ((int64_t)e), "std/prelude.texel:236")))) } });
+  tx_release_(tx_t1);
+  return tx_t2;
+}
+
+bool u_Map__str__Eff__has(s_Map__str__Eff* self, tx_str k) {
+  return (u_Map__str__Eff__find(((s_Map__str__Eff *)self), k) >= INT32_C(0));
+}
+
+bool u_Map__str__Eff__remove(s_Map__str__Eff* self, tx_str k) {
+  int32_t e = u_Map__str__Eff__find(((s_Map__str__Eff *)self), k);
+  if (e >= INT32_C(0)) {
+    s_arr_bool* tx_t1 = ((s_arr_bool*)tx_retain_(self->alive));
+    (*tx_arr_at_bool(tx_t1, ((int64_t)e), "std/prelude.texel:245")) = false;
+    self->count = tx_sub_i32(self->count, INT32_C(1), "std/prelude.texel:246");
+    self->changes = tx_add_i32(self->changes, INT32_C(1), "std/prelude.texel:247");
+    tx_str* z = ((tx_str*)tx_alloc(((size_t)UINT64_C(1)), sizeof(tx_str), "std/prelude.texel:249"));
+    s_arr_tx_str* tx_t2 = ((s_arr_tx_str*)tx_retain_(self->keys));
+    tx_str* tx_t3 = (&(*tx_arr_at_tx_str(tx_t2, ((int64_t)e), "std/prelude.texel:250")));
+    tx_str tx_t4 = tx_retain_str(z[INT32_C(0)]);
+    tx_str tx_t5 = (*tx_t3);
+    (*tx_t3) = tx_t4;
+    tx_release_str(tx_t5);
+    free(z);
+    s_Eff** zv = ((s_Eff**)tx_alloc(((size_t)UINT64_C(1)), sizeof(s_Eff*), "std/prelude.texel:252"));
+    s_arr_s_EffP* tx_t6 = ((s_arr_s_EffP*)tx_retain_(self->vals));
+    s_Eff** tx_t7 = (&(*tx_arr_at_s_EffP(tx_t6, ((int64_t)e), "std/prelude.texel:253")));
+    s_Eff* tx_t8 = ((s_Eff*)tx_retain_(zv[INT32_C(0)]));
+    s_Eff* tx_t9 = (*tx_t7);
+    (*tx_t7) = tx_t8;
+    tx_release_(tx_t9);
+    free(zv);
+    tx_release_(tx_t6);
+    tx_release_(tx_t2);
+    tx_release_(tx_t1);
+  }
+  return (e >= INT32_C(0));
+}
+
+int32_t u_Map__str__Impls__find(s_Map__str__Impls* self, tx_str k) {
+  uint64_t n = ((uint64_t)(self->slots)->len);
+  int32_t found = INT32_C(-1);
+  if (n > UINT64_C(0)) {
+    uint64_t mask = ((uint64_t)(n - UINT64_C(1)));
+    uint64_t i = ((uint64_t)(tx_hash_str(k) & mask));
+    bool done = false;
+    while (!done) {
+      s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->slots));
+      int32_t s = (*tx_arr_at_int32_t(tx_t1, ((int64_t)i), "std/prelude.texel:170"));
+      if (s == INT32_C(0)) {
+        done = true;
+      } else {
+        int32_t e = tx_sub_i32(s, INT32_C(1), "std/prelude.texel:174");
+        s_arr_bool* tx_t2 = ((s_arr_bool*)tx_retain_(self->alive));
+        bool tx_t3 = (*tx_arr_at_bool(tx_t2, ((int64_t)e), "std/prelude.texel:175"));
+        bool tx_t6 = tx_t3;
+        if (tx_t6) {
+          s_arr_tx_str* tx_t4 = ((s_arr_tx_str*)tx_retain_(self->keys));
+          bool tx_t5 = tx_str_eq((*tx_arr_at_tx_str(tx_t4, ((int64_t)e), "std/prelude.texel:175")), k);
+          tx_t6 = tx_t5;
+          tx_release_(tx_t4);
+        }
+        bool tx_t7 = tx_t6;
+        if (tx_t7) {
+          found = e;
+          done = true;
+        } else {
+          i = ((uint64_t)(((uint64_t)(i + UINT64_C(1))) & mask));
+        }
+        tx_release_(tx_t2);
+      }
+      tx_release_(tx_t1);
+    }
+  }
+  return found;
+}
+
+void u_Map__str__Impls__place(s_Map__str__Impls* self, int32_t e, tx_str k) {
+  uint64_t mask = ((uint64_t)(((uint64_t)(self->slots)->len) - UINT64_C(1)));
+  uint64_t i = ((uint64_t)(tx_hash_str(k) & mask));
+  while (true) {
+    s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->slots));
+    bool tx_t2 = ((*tx_arr_at_int32_t(tx_t1, ((int64_t)i), "std/prelude.texel:185")) != INT32_C(0));
+    tx_release_(tx_t1);
+    if (!tx_t2) {
+      break;
+    }
+    i = ((uint64_t)(((uint64_t)(i + UINT64_C(1))) & mask));
+  }
+  s_arr_int32_t* tx_t3 = ((s_arr_int32_t*)tx_retain_(self->slots));
+  (*tx_arr_at_int32_t(tx_t3, ((int64_t)i), "std/prelude.texel:187")) = tx_add_i32(e, INT32_C(1), "std/prelude.texel:187");
+  tx_release_(tx_t3);
+}
+
+void u_Map__str__Impls__grow(s_Map__str__Impls* self) {
+  s_arr_tx_str* nk = tx_arr_new_tx_str(0, "std/prelude.texel:190");
+  s_arr_s_ImplsP* nv = tx_arr_new_s_ImplsP(0, "std/prelude.texel:191");
+  s_arr_tx_str* tx_t1 = ((s_arr_tx_str*)tx_retain_(self->keys));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    size_t i = tx_t3;
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "std/prelude.texel:192")));
+    s_arr_bool* tx_t4 = ((s_arr_bool*)tx_retain_(self->alive));
+    bool tx_t5 = (*tx_arr_at_bool(tx_t4, ((int64_t)i), "std/prelude.texel:193"));
+    if (tx_t5) {
+      tx_arr_push_tx_str(nk, tx_retain_str(k), "std/prelude.texel:194");
+      s_arr_s_ImplsP* tx_t6 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+      tx_arr_push_s_ImplsP(nv, ((s_Impls*)tx_retain_((*tx_arr_at_s_ImplsP(tx_t6, ((int64_t)i), "std/prelude.texel:195")))), "std/prelude.texel:195");
+      tx_release_(tx_t6);
+    }
+    tx_release_(tx_t4);
+    tx_release_str(k);
+  }
+  tx_release_(tx_t1);
+  int32_t size = INT32_C(8);
+  while (size < tx_mul_i32(tx_add_i32(((int32_t)(nk)->len), INT32_C(1), "std/prelude.texel:197"), INT32_C(4), "std/prelude.texel:197")) {
+    size = tx_mul_i32(size, INT32_C(2), "std/prelude.texel:198");
+  }
+  s_arr_int32_t* slots = tx_arr_new_int32_t(0, "std/prelude.texel:199");
+  s_arr_bool* na = tx_arr_new_bool(0, "std/prelude.texel:200");
+  {
+    const int32_t tx_lo = INT32_C(0);
+    const int32_t tx_hi = size;
+    for (int32_t i = tx_lo; i < tx_hi; i++) {
+      tx_arr_push_int32_t(slots, INT32_C(0), "std/prelude.texel:202");
+    }
+  }
+  s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(nk));
+  size_t tx_t8 = ((size_t)UINT64_C(0));
+  while (tx_t8 < (tx_t7)->len) {
+    size_t tx_t9 = tx_t8;
+    tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t7, ((int64_t)tx_t9), "std/prelude.texel:203")));
+    tx_arr_push_bool(na, true, "std/prelude.texel:204");
+    tx_release_str(k);
+  }
+  tx_release_(tx_t7);
+  s_arr_tx_str* tx_t10 = ((s_arr_tx_str*)tx_retain_(nk));
+  s_arr_tx_str* tx_t11 = self->keys;
+  self->keys = tx_t10;
+  tx_release_(tx_t11);
+  s_arr_s_ImplsP* tx_t12 = ((s_arr_s_ImplsP*)tx_retain_(nv));
+  s_arr_s_ImplsP* tx_t13 = self->vals;
+  self->vals = tx_t12;
+  tx_release_(tx_t13);
+  s_arr_bool* tx_t14 = ((s_arr_bool*)tx_retain_(na));
+  s_arr_bool* tx_t15 = self->alive;
+  self->alive = tx_t14;
+  tx_release_(tx_t15);
+  s_arr_int32_t* tx_t16 = ((s_arr_int32_t*)tx_retain_(slots));
+  s_arr_int32_t* tx_t17 = self->slots;
+  self->slots = tx_t16;
+  tx_release_(tx_t17);
+  s_arr_tx_str* tx_t18 = ((s_arr_tx_str*)tx_retain_(self->keys));
+  size_t tx_t19 = ((size_t)UINT64_C(0));
+  while (tx_t19 < (tx_t18)->len) {
+    size_t tx_t20 = tx_t19;
+    tx_t19 = ((size_t)(tx_t19 + ((size_t)UINT64_C(1))));
+    size_t i = tx_t20;
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t18, ((int64_t)tx_t20), "std/prelude.texel:209")));
+    u_Map__str__Impls__place(((s_Map__str__Impls *)self), ((int32_t)i), k);
+    tx_release_str(k);
+  }
+  tx_release_(tx_t18);
+  tx_release_(na);
+  tx_release_(slots);
+  tx_release_(nv);
+  tx_release_(nk);
+}
+
+void u_Map__str__Impls__set(s_Map__str__Impls* self, tx_str k, s_Impls* v) {
+  int32_t e = u_Map__str__Impls__find(((s_Map__str__Impls *)self), k);
+  if (e >= INT32_C(0)) {
+    s_arr_s_ImplsP* tx_t1 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+    s_Impls** tx_t2 = (&(*tx_arr_at_s_ImplsP(tx_t1, ((int64_t)e), "std/prelude.texel:215")));
+    s_Impls* tx_t3 = ((s_Impls*)tx_retain_(v));
+    s_Impls* tx_t4 = (*tx_t2);
+    (*tx_t2) = tx_t3;
+    tx_release_(tx_t4);
+    tx_release_(tx_t1);
+  } else {
+    int32_t tx_t6 = tx_mul_i32(tx_add_i32(((int32_t)(self->keys)->len), INT32_C(1), "std/prelude.texel:217"), INT32_C(2), "std/prelude.texel:217");
+    int32_t tx_t5 = ((int32_t)(self->slots)->len);
+    if (tx_t6 > tx_t5) {
+      u_Map__str__Impls__grow(((s_Map__str__Impls *)self));
+    }
+    tx_str tx_t8 = tx_retain_str(k);
+    s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(self->keys));
+    tx_arr_push_tx_str(tx_t7, tx_t8, "std/prelude.texel:219");
+    s_Impls* tx_t10 = ((s_Impls*)tx_retain_(v));
+    s_arr_s_ImplsP* tx_t9 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+    tx_arr_push_s_ImplsP(tx_t9, tx_t10, "std/prelude.texel:220");
+    s_arr_bool* tx_t11 = ((s_arr_bool*)tx_retain_(self->alive));
+    tx_arr_push_bool(tx_t11, true, "std/prelude.texel:221");
+    self->count = tx_add_i32(self->count, INT32_C(1), "std/prelude.texel:222");
+    self->changes = tx_add_i32(self->changes, INT32_C(1), "std/prelude.texel:223");
+    u_Map__str__Impls__place(((s_Map__str__Impls *)self), tx_sub_i32(((int32_t)(self->keys)->len), INT32_C(1), "std/prelude.texel:224"), k);
+    tx_release_(tx_t11);
+    tx_release_(tx_t9);
+    tx_release_(tx_t7);
+  }
+}
+
+s_Impls* u_Map__str__Impls__at(s_Map__str__Impls* self, tx_str k) {
+  int32_t e = u_Map__str__Impls__find(((s_Map__str__Impls *)self), k);
+  if (e < INT32_C(0)) {
+    tx_panic("key not found in map", "std/prelude.texel:229");
+  }
+  s_arr_s_ImplsP* tx_t1 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+  s_Impls* tx_t2 = ((s_Impls*)tx_retain_((*tx_arr_at_s_ImplsP(tx_t1, ((int64_t)e), "std/prelude.texel:230"))));
+  tx_release_(tx_t1);
+  return tx_t2;
+}
+
+s_Option__Impls u_Map__str__Impls__get(s_Map__str__Impls* self, tx_str k) {
+  int32_t e = u_Map__str__Impls__find(((s_Map__str__Impls *)self), k);
+  if (e < INT32_C(0)) {
+    return ((s_Option__Impls){ .tag = s_Option__Impls_none });
+  }
+  s_arr_s_ImplsP* tx_t1 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+  s_Option__Impls tx_t2 = ((s_Option__Impls){ .tag = s_Option__Impls_some, .u.v_some = { ((s_Impls*)tx_retain_((*tx_arr_at_s_ImplsP(tx_t1, ((int64_t)e), "std/prelude.texel:236")))) } });
+  tx_release_(tx_t1);
+  return tx_t2;
+}
+
+bool u_Map__str__Impls__has(s_Map__str__Impls* self, tx_str k) {
+  return (u_Map__str__Impls__find(((s_Map__str__Impls *)self), k) >= INT32_C(0));
+}
+
+bool u_Map__str__Impls__remove(s_Map__str__Impls* self, tx_str k) {
+  int32_t e = u_Map__str__Impls__find(((s_Map__str__Impls *)self), k);
+  if (e >= INT32_C(0)) {
+    s_arr_bool* tx_t1 = ((s_arr_bool*)tx_retain_(self->alive));
+    (*tx_arr_at_bool(tx_t1, ((int64_t)e), "std/prelude.texel:245")) = false;
+    self->count = tx_sub_i32(self->count, INT32_C(1), "std/prelude.texel:246");
+    self->changes = tx_add_i32(self->changes, INT32_C(1), "std/prelude.texel:247");
+    tx_str* z = ((tx_str*)tx_alloc(((size_t)UINT64_C(1)), sizeof(tx_str), "std/prelude.texel:249"));
+    s_arr_tx_str* tx_t2 = ((s_arr_tx_str*)tx_retain_(self->keys));
+    tx_str* tx_t3 = (&(*tx_arr_at_tx_str(tx_t2, ((int64_t)e), "std/prelude.texel:250")));
+    tx_str tx_t4 = tx_retain_str(z[INT32_C(0)]);
+    tx_str tx_t5 = (*tx_t3);
+    (*tx_t3) = tx_t4;
+    tx_release_str(tx_t5);
+    free(z);
+    s_Impls** zv = ((s_Impls**)tx_alloc(((size_t)UINT64_C(1)), sizeof(s_Impls*), "std/prelude.texel:252"));
+    s_arr_s_ImplsP* tx_t6 = ((s_arr_s_ImplsP*)tx_retain_(self->vals));
+    s_Impls** tx_t7 = (&(*tx_arr_at_s_ImplsP(tx_t6, ((int64_t)e), "std/prelude.texel:253")));
+    s_Impls* tx_t8 = ((s_Impls*)tx_retain_(zv[INT32_C(0)]));
+    s_Impls* tx_t9 = (*tx_t7);
+    (*tx_t7) = tx_t8;
+    tx_release_(tx_t9);
+    free(zv);
+    tx_release_(tx_t6);
+    tx_release_(tx_t2);
+    tx_release_(tx_t1);
+  }
+  return (e >= INT32_C(0));
+}
+
 int32_t u_Map__str__Layout__find(s_Map__str__Layout* self, tx_str k) {
   uint64_t n = ((uint64_t)(self->slots)->len);
   int32_t found = INT32_C(-1);
@@ -11387,7 +12116,7 @@ void u___init_globals(void) {
   tx_str tx_t110 = macro_failed;
   macro_failed = tx_t109;
   tx_release_str(tx_t110);
-  s_Opts* tx_t111 = tx_new_s_Opts(tx_retain_str(TX_STR("cc")), false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:37"), tx_arr_new_tx_str(0, "texelc.texel:38"), tx_arr_new_tx_str(0, "texelc.texel:39"), tx_arr_new_tx_str(0, "texelc.texel:40"), tx_arr_new_tx_str(0, "texelc.texel:41"), tx_arr_new_tx_str(0, "texelc.texel:42"), "texelc.texel:51");
+  s_Opts* tx_t111 = tx_new_s_Opts(tx_retain_str(TX_STR("cc")), false, false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:39"), tx_arr_new_tx_str(0, "texelc.texel:40"), tx_arr_new_tx_str(0, "texelc.texel:41"), tx_arr_new_tx_str(0, "texelc.texel:42"), tx_arr_new_tx_str(0, "texelc.texel:43"), tx_arr_new_tx_str(0, "texelc.texel:44"), "texelc.texel:53");
   s_Opts* tx_t112 = g_opts;
   g_opts = tx_t111;
   tx_release_(tx_t112);
@@ -11406,7 +12135,7 @@ void u___init_globals(void) {
   s_Node* tx_t121 = fe_tree;
   fe_tree = tx_t120;
   tx_release_(tx_t121);
-  s_SourceMap* tx_t122 = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:56"), "texelc.texel:152");
+  s_SourceMap* tx_t122 = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:56"), "texelc.texel:156");
   s_SourceMap* tx_t123 = fe_sm;
   fe_sm = tx_t122;
   tx_release_(tx_t123);
@@ -71184,14 +71913,922 @@ void u_repl_main(void) {
   tx_release_(r);
 }
 
+void u_Eff__add(s_Eff* self, tx_str k) {
+  s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(self->keys));
+  u_Map__str__bool__set(((s_Map__str__bool *)tx_t1), k, true);
+  tx_release_(tx_t1);
+}
+
+bool u_Eff__hits(s_Eff* self, tx_str k) {
+  bool tx_t3 = self->top;
+  if (!tx_t3) {
+    s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(self->keys));
+    bool tx_t2 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t1), k);
+    tx_t3 = tx_t2;
+    tx_release_(tx_t1);
+  }
+  return tx_t3;
+}
+
+bool u_Eff__merge(s_Eff* self, s_Eff* o) {
+  bool grew = false;
+  if (o->top && (!self->top)) {
+    self->top = true;
+    grew = true;
+  }
+  s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(o->keys));
+  int32_t ver__map2 = tx_t1->changes;
+  s_arr_tx_str* tx_t3 = ((s_arr_tx_str*)tx_retain_(tx_t1->keys));
+  size_t tx_t4 = ((size_t)UINT64_C(0));
+  while (tx_t4 < (tx_t3)->len) {
+    size_t tx_t5 = tx_t4;
+    tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
+    size_t i__map = tx_t5;
+    tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t5), "opt.texel:36")));
+    if (tx_t1->changes != ver__map2) {
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "opt.texel:36");
+    }
+    s_arr_bool* tx_t6 = ((s_arr_bool*)tx_retain_(tx_t1->alive));
+    bool tx_t7 = (*tx_arr_at_bool(tx_t6, ((int64_t)i__map), "opt.texel:36"));
+    if (tx_t7) {
+      s_arr_bool* tx_t8 = ((s_arr_bool*)tx_retain_(tx_t1->vals));
+      bool v = (*tx_arr_at_bool(tx_t8, ((int64_t)i__map), "opt.texel:36"));
+      s_Map__str__bool* tx_t9 = ((s_Map__str__bool*)tx_retain_(self->keys));
+      bool tx_t10 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t9), k);
+      bool tx_t11 = (!tx_t10);
+      if (tx_t11) {
+        s_Map__str__bool* tx_t12 = ((s_Map__str__bool*)tx_retain_(self->keys));
+        u_Map__str__bool__set(((s_Map__str__bool *)tx_t12), k, true);
+        grew = true;
+        tx_release_(tx_t12);
+      }
+      tx_release_(tx_t9);
+      tx_release_(tx_t8);
+    }
+    tx_release_(tx_t6);
+    tx_release_str(k);
+  }
+  tx_release_(tx_t3);
+  tx_release_(tx_t1);
+  return grew;
+}
+
+s_Impls* u_Opt__impls(s_Opt* self, tx_str cls, tx_str m) {
+  tx_str tx_t1 = tx_str_cat(cls, TX_STR("."), "opt.texel:57");
+  tx_str key = tx_str_cat(tx_t1, m, "opt.texel:57");
+  s_Map__str__Impls* tx_t2 = ((s_Map__str__Impls*)tx_retain_(self->virt));
+  bool tx_t3 = u_Map__str__Impls__has(((s_Map__str__Impls *)tx_t2), key);
+  if (tx_t3) {
+    s_Map__str__Impls* tx_t4 = ((s_Map__str__Impls*)tx_retain_(self->virt));
+    s_Impls* tx_t5 = u_Map__str__Impls__at(((s_Map__str__Impls *)tx_t4), key);
+    tx_release_(tx_t4);
+    tx_release_(tx_t2);
+    tx_release_str(key);
+    tx_release_str(tx_t1);
+    return tx_t5;
+  }
+  s_Impls* out = tx_new_s_Impls(tx_arr_new_tx_str(0, "opt.texel:43"), "opt.texel:60");
+  s_Ty* want = tx_new_s_Ty(s_TyKind_Class, INT32_C(0), false, false, tx_retain_str(cls), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:181"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:183"), tx_arr_new_s_Field(0, "ir.texel:184"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:194"), tx_arr_new_s_TyP(0, "ir.texel:195"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:198"), "opt.texel:61");
+  s_arr_s_TyP* tx_t6 = ((s_arr_s_TyP*)tx_retain_(self->prog->structs));
+  size_t tx_t7 = ((size_t)UINT64_C(0));
+  while (tx_t7 < (tx_t6)->len) {
+    size_t tx_t8 = tx_t7;
+    tx_t7 = ((size_t)(tx_t7 + ((size_t)UINT64_C(1))));
+    s_Ty* t = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t6, ((int64_t)tx_t8), "opt.texel:62"))));
+    if ((t->kind == s_TyKind_Class) && u_is_subclass(t, want)) {
+      s_Ty* cur = u_plain_class(t);
+      while (cur != ((s_Ty*)NULL)) {
+        s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "opt.texel:66"))));
+        tx_str tx_t9 = tx_str_cat(c->sname, TX_STR("__"), "opt.texel:67");
+        tx_str cand = tx_str_cat(tx_t9, m, "opt.texel:67");
+        s_Map__str__bool* tx_t10 = ((s_Map__str__bool*)tx_retain_(self->fnames));
+        bool tx_t11 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t10), cand);
+        if (tx_t11) {
+          tx_str tx_t13 = tx_retain_str(cand);
+          s_arr_tx_str* tx_t12 = ((s_arr_tx_str*)tx_retain_(out->names));
+          tx_arr_push_tx_str(tx_t12, tx_t13, "opt.texel:69");
+          tx_release_(tx_t12);
+          tx_release_(tx_t10);
+          tx_release_str(cand);
+          tx_release_str(tx_t9);
+          tx_release_(c);
+          break;
+        }
+        s_Ty* tx_t14 = ((s_Ty*)tx_retain_(c->super));
+        s_Ty* tx_t15 = cur;
+        cur = tx_t14;
+        tx_release_(tx_t15);
+        tx_release_(tx_t10);
+        tx_release_str(cand);
+        tx_release_str(tx_t9);
+        tx_release_(c);
+      }
+      tx_release_(cur);
+    }
+    tx_release_(t);
+  }
+  tx_release_(tx_t6);
+  s_Map__str__Impls* tx_t16 = ((s_Map__str__Impls*)tx_retain_(self->virt));
+  u_Map__str__Impls__set(((s_Map__str__Impls *)tx_t16), key, out);
+  s_Impls* tx_t17 = out;
+  tx_release_(tx_t16);
+  tx_release_(want);
+  tx_release_(tx_t2);
+  tx_release_str(key);
+  tx_release_str(tx_t1);
+  return tx_t17;
+}
+
+tx_str u_Opt__slot(s_Opt* self, tx_str name) {
+  s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(self->locals));
+  bool tx_t2 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t1), name);
+  if (tx_t2) {
+    tx_str tx_t3 = tx_str_cat(TX_STR("%"), name, "opt.texel:77");
+    tx_release_(tx_t1);
+    return tx_t3;
+  }
+  tx_str tx_t4 = tx_str_cat(TX_STR("$"), name, "opt.texel:78");
+  tx_release_(tx_t1);
+  return tx_t4;
+}
+
+void u_Opt__expr(s_Opt* self, s_IExpr* e, s_Eff* w) {
+  if (e == ((s_IExpr*)NULL)) {
+    return;
+  }
+  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(e, "opt.texel:85"))));
+  int32_t k = x->kind;
+  if (k == s_ExprKind_Call) {
+    tx_str tx_t1 = tx_retain_str(x->vcls);
+    bool tx_t2 = (u_length(tx_t1) > INT32_C(0));
+    if (tx_t2) {
+      tx_str tx_t3 = tx_retain_str(x->vcls);
+      tx_str tx_t4 = tx_retain_str(x->vname);
+      s_Impls* im = u_Opt__impls(((s_Opt *)self), tx_t3, tx_t4);
+      if ((im->names)->len == ((size_t)UINT64_C(0))) {
+        w->top = true;
+      }
+      s_arr_tx_str* tx_t5 = ((s_arr_tx_str*)tx_retain_(im->names));
+      size_t tx_t6 = ((size_t)UINT64_C(0));
+      while (tx_t6 < (tx_t5)->len) {
+        size_t tx_t7 = tx_t6;
+        tx_t6 = ((size_t)(tx_t6 + ((size_t)UINT64_C(1))));
+        tx_str n = tx_retain_str((*tx_arr_at_tx_str(tx_t5, ((int64_t)tx_t7), "opt.texel:92")));
+        s_Map__str__bool* tx_t8 = ((s_Map__str__bool*)tx_retain_(w->calls));
+        u_Map__str__bool__set(((s_Map__str__bool *)tx_t8), n, true);
+        tx_release_(tx_t8);
+        tx_release_str(n);
+      }
+      tx_release_(tx_t5);
+      tx_release_(im);
+      tx_release_str(tx_t4);
+      tx_release_str(tx_t3);
+    } else {
+      s_Map__str__bool* tx_t9 = ((s_Map__str__bool*)tx_retain_(w->calls));
+      tx_str tx_t10 = tx_retain_str(x->sval);
+      u_Map__str__bool__set(((s_Map__str__bool *)tx_t9), tx_t10, true);
+      tx_release_str(tx_t10);
+      tx_release_(tx_t9);
+    }
+    tx_release_str(tx_t1);
+  } else if (((k == s_ExprKind_CallClosure) || (k == s_ExprKind_CallPtr)) || (k == s_ExprKind_CCall)) {
+    w->top = true;
+  } else if (k == s_ExprKind_Builtin) {
+    int32_t b = x->builtin;
+    if (b == s_Builtin_ArrPop) {
+      tx_str tx_t11 = tx_retain_str(TX_STR("[]"));
+      u_Eff__add(((s_Eff *)w), tx_t11);
+      tx_release_str(tx_t11);
+    } else if (((b == s_Builtin_RtCall) || (b == s_Builtin_RawThreadStart)) || (b == s_Builtin_RawThreadJoin)) {
+      w->top = true;
+    }
+  } else if (k == s_ExprKind_Take) {
+    s_arr_s_IExprP* tx_t12 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+    s_IExpr* tx_t13 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t12, ((int64_t)INT32_C(0)), "opt.texel:105"))));
+    u_Opt__target(((s_Opt *)self), tx_t13, w);
+    tx_release_(tx_t13);
+    tx_release_(tx_t12);
+  }
+  s_arr_s_IExprP* tx_t14 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+  size_t tx_t15 = ((size_t)UINT64_C(0));
+  while (tx_t15 < (tx_t14)->len) {
+    size_t tx_t16 = tx_t15;
+    tx_t15 = ((size_t)(tx_t15 + ((size_t)UINT64_C(1))));
+    s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t14, ((int64_t)tx_t16), "opt.texel:106"))));
+    u_Opt__expr(((s_Opt *)self), a, w);
+    tx_release_(a);
+  }
+  tx_release_(tx_t14);
+  tx_release_(x);
+}
+
+void u_Opt__target(s_Opt* self, s_IExpr* t, s_Eff* w) {
+  if (t == ((s_IExpr*)NULL)) {
+    return;
+  }
+  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(t, "opt.texel:113"))));
+  int32_t k = x->kind;
+  if (k == s_ExprKind_Var) {
+    tx_str tx_t1 = tx_retain_str(x->sval);
+    tx_str tx_t2 = u_Opt__slot(((s_Opt *)self), tx_t1);
+    u_Eff__add(((s_Eff *)w), tx_t2);
+    tx_release_str(tx_t2);
+    tx_release_str(tx_t1);
+  } else if (k == s_ExprKind_Field) {
+    tx_str tx_t3 = tx_retain_str(x->sval);
+    u_Eff__add(((s_Eff *)w), tx_t3);
+    tx_release_str(tx_t3);
+  } else if ((k == s_ExprKind_ArrAt) || (k == s_ExprKind_Index)) {
+    tx_str tx_t4 = tx_retain_str(TX_STR("[]"));
+    u_Eff__add(((s_Eff *)w), tx_t4);
+    tx_release_str(tx_t4);
+  } else if (k == s_ExprKind_VarField) {
+    tx_str tx_t5 = tx_retain_str(TX_STR("VF"));
+    u_Eff__add(((s_Eff *)w), tx_t5);
+    tx_release_str(tx_t5);
+  } else if (k == s_ExprKind_Deref) {
+    s_Ty* ty = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "opt.texel:124"))));
+    if ((u_needs_rc(ty) || (ty->kind == s_TyKind_Struct)) || (ty->kind == s_TyKind_Enum)) {
+      w->top = true;
+    }
+    tx_release_(ty);
+  } else {
+    w->top = true;
+  }
+  tx_release_(x);
+}
+
+void u_Opt__stmt(s_Opt* self, s_IStmt* s, s_Eff* w) {
+  int32_t k = s->kind;
+  if (k == s_StmtKind_Assign) {
+    s_IExpr* tx_t1 = ((s_IExpr*)tx_retain_(s->b));
+    u_Opt__expr(((s_Opt *)self), tx_t1, w);
+    s_IExpr* tx_t2 = ((s_IExpr*)tx_retain_(s->a));
+    u_Opt__expr(((s_Opt *)self), tx_t2, w);
+    s_IExpr* tx_t3 = ((s_IExpr*)tx_retain_(s->a));
+    u_Opt__target(((s_Opt *)self), tx_t3, w);
+    tx_release_(tx_t3);
+    tx_release_(tx_t2);
+    tx_release_(tx_t1);
+  } else if (k == s_StmtKind_Release) {
+    s_IExpr* tx_t4 = ((s_IExpr*)tx_retain_(s->a));
+    u_Opt__target(((s_Opt *)self), tx_t4, w);
+    tx_release_(tx_t4);
+  } else {
+    s_IExpr* tx_t5 = ((s_IExpr*)tx_retain_(s->a));
+    u_Opt__expr(((s_Opt *)self), tx_t5, w);
+    s_IExpr* tx_t6 = ((s_IExpr*)tx_retain_(s->b));
+    u_Opt__expr(((s_Opt *)self), tx_t6, w);
+    s_arr_s_IStmtP* tx_t7 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
+    size_t tx_t8 = ((size_t)UINT64_C(0));
+    while (tx_t8 < (tx_t7)->len) {
+      size_t tx_t9 = tx_t8;
+      tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
+      s_IStmt* c = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t7, ((int64_t)tx_t9), "opt.texel:141"))));
+      u_Opt__stmt(((s_Opt *)self), c, w);
+      tx_release_(c);
+    }
+    tx_release_(tx_t7);
+    s_arr_s_IStmtP* tx_t10 = ((s_arr_s_IStmtP*)tx_retain_(s->els));
+    size_t tx_t11 = ((size_t)UINT64_C(0));
+    while (tx_t11 < (tx_t10)->len) {
+      size_t tx_t12 = tx_t11;
+      tx_t11 = ((size_t)(tx_t11 + ((size_t)UINT64_C(1))));
+      s_IStmt* c = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t10, ((int64_t)tx_t12), "opt.texel:143"))));
+      u_Opt__stmt(((s_Opt *)self), c, w);
+      tx_release_(c);
+    }
+    tx_release_(tx_t10);
+    tx_release_(tx_t6);
+    tx_release_(tx_t5);
+  }
+}
+
+void u_Opt__close(s_Opt* self, s_Eff* w) {
+  s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(w->calls));
+  int32_t ver__map2 = tx_t1->changes;
+  s_arr_tx_str* tx_t3 = ((s_arr_tx_str*)tx_retain_(tx_t1->keys));
+  size_t tx_t4 = ((size_t)UINT64_C(0));
+  while (tx_t4 < (tx_t3)->len) {
+    size_t tx_t5 = tx_t4;
+    tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
+    size_t i__map = tx_t5;
+    tx_str c = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t5), "opt.texel:148")));
+    if (tx_t1->changes != ver__map2) {
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "opt.texel:148");
+    }
+    s_arr_bool* tx_t6 = ((s_arr_bool*)tx_retain_(tx_t1->alive));
+    bool tx_t7 = (*tx_arr_at_bool(tx_t6, ((int64_t)i__map), "opt.texel:148"));
+    if (tx_t7) {
+      s_arr_bool* tx_t8 = ((s_arr_bool*)tx_retain_(tx_t1->vals));
+      bool v = (*tx_arr_at_bool(tx_t8, ((int64_t)i__map), "opt.texel:148"));
+      s_Map__str__Eff* tx_t9 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+      bool tx_t10 = u_Map__str__Eff__has(((s_Map__str__Eff *)tx_t9), c);
+      if (tx_t10) {
+        s_Map__str__Eff* tx_t11 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+        s_Eff* tx_t12 = u_Map__str__Eff__at(((s_Map__str__Eff *)tx_t11), c);
+        u_Eff__merge(((s_Eff *)w), tx_t12);
+        tx_release_(tx_t12);
+        tx_release_(tx_t11);
+      } else {
+        w->top = true;
+      }
+      tx_release_(tx_t9);
+      tx_release_(tx_t8);
+    }
+    tx_release_(tx_t6);
+    tx_release_str(c);
+  }
+  tx_release_(tx_t3);
+  tx_release_(tx_t1);
+}
+
+void u_Opt__scan_expr(s_Opt* self, s_IExpr* e) {
+  if (e == ((s_IExpr*)NULL)) {
+    return;
+  }
+  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(e, "opt.texel:159"))));
+  if (x->kind == s_ExprKind_Addr) {
+    s_arr_s_IExprP* tx_t1 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+    s_IExpr* r = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)INT32_C(0)), "opt.texel:161"))));
+    while ((r != ((s_IExpr*)NULL)) && (((((s_IExpr*)tx_nn(r, "opt.texel:162"))->kind == s_ExprKind_Field) || (((s_IExpr*)tx_nn(r, "opt.texel:162"))->kind == s_ExprKind_ArrAt)) || (((s_IExpr*)tx_nn(r, "opt.texel:162"))->kind == s_ExprKind_Index))) {
+      s_arr_s_IExprP* tx_t2 = ((s_arr_s_IExprP*)tx_retain_(((s_IExpr*)tx_nn(r, "opt.texel:163"))->args));
+      s_IExpr* tx_t3 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t2, ((int64_t)INT32_C(0)), "opt.texel:163"))));
+      s_IExpr* tx_t4 = r;
+      r = tx_t3;
+      tx_release_(tx_t4);
+      tx_release_(tx_t2);
+    }
+    if ((r != ((s_IExpr*)NULL)) && (((s_IExpr*)tx_nn(r, "opt.texel:164"))->kind == s_ExprKind_Var)) {
+      s_Map__str__bool* tx_t5 = ((s_Map__str__bool*)tx_retain_(self->addr));
+      tx_str tx_t6 = tx_retain_str(((s_IExpr*)tx_nn(r, "opt.texel:165"))->sval);
+      u_Map__str__bool__set(((s_Map__str__bool *)tx_t5), tx_t6, true);
+      tx_release_str(tx_t6);
+      tx_release_(tx_t5);
+    }
+    tx_release_(r);
+    tx_release_(tx_t1);
+  }
+  s_arr_s_IExprP* tx_t7 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+  size_t tx_t8 = ((size_t)UINT64_C(0));
+  while (tx_t8 < (tx_t7)->len) {
+    size_t tx_t9 = tx_t8;
+    tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
+    s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t7, ((int64_t)tx_t9), "opt.texel:166"))));
+    u_Opt__scan_expr(((s_Opt *)self), a);
+    tx_release_(a);
+  }
+  tx_release_(tx_t7);
+  tx_release_(x);
+}
+
+void u_Opt__scan(s_Opt* self, s_arr_s_IStmtP* ss) {
+  s_arr_s_IStmtP* tx_t1 = ((s_arr_s_IStmtP*)tx_retain_(ss));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t1, ((int64_t)tx_t3), "opt.texel:170"))));
+    if ((s->kind == s_StmtKind_Var) || (s->kind == s_StmtKind_ForRange)) {
+      s_Map__str__bool* tx_t4 = ((s_Map__str__bool*)tx_retain_(self->locals));
+      tx_str tx_t5 = tx_retain_str(s->name);
+      u_Map__str__bool__set(((s_Map__str__bool *)tx_t4), tx_t5, true);
+      tx_release_str(tx_t5);
+      tx_release_(tx_t4);
+    }
+    s_IExpr* tx_t6 = ((s_IExpr*)tx_retain_(s->a));
+    u_Opt__scan_expr(((s_Opt *)self), tx_t6);
+    s_IExpr* tx_t7 = ((s_IExpr*)tx_retain_(s->b));
+    u_Opt__scan_expr(((s_Opt *)self), tx_t7);
+    s_arr_s_IStmtP* tx_t8 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
+    u_Opt__scan(((s_Opt *)self), tx_t8);
+    s_arr_s_IStmtP* tx_t9 = ((s_arr_s_IStmtP*)tx_retain_(s->els));
+    u_Opt__scan(((s_Opt *)self), tx_t9);
+    tx_release_(tx_t9);
+    tx_release_(tx_t8);
+    tx_release_(tx_t7);
+    tx_release_(tx_t6);
+    tx_release_(s);
+  }
+  tx_release_(tx_t1);
+}
+
+void u_Opt__setup(s_Opt* self, s_IFunc* f) {
+  s_Map__str__bool* tx_t1 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:179");
+  s_Map__str__bool* tx_t2 = self->locals;
+  self->locals = tx_t1;
+  tx_release_(tx_t2);
+  s_Map__str__bool* tx_t3 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:180");
+  s_Map__str__bool* tx_t4 = self->addr;
+  self->addr = tx_t3;
+  tx_release_(tx_t4);
+  s_arr_s_Param* tx_t5 = ((s_arr_s_Param*)tx_retain_(f->params));
+  size_t tx_t6 = ((size_t)UINT64_C(0));
+  while (tx_t6 < (tx_t5)->len) {
+    size_t tx_t7 = tx_t6;
+    tx_t6 = ((size_t)(tx_t6 + ((size_t)UINT64_C(1))));
+    s_Param p = tx_retain_s_Param((*tx_arr_at_s_Param(tx_t5, ((int64_t)tx_t7), "opt.texel:181")));
+    s_Map__str__bool* tx_t8 = ((s_Map__str__bool*)tx_retain_(self->locals));
+    tx_str tx_t9 = tx_retain_str(p.name);
+    u_Map__str__bool__set(((s_Map__str__bool *)tx_t8), tx_t9, true);
+    tx_release_str(tx_t9);
+    tx_release_(tx_t8);
+    tx_release_s_Param(p);
+  }
+  tx_release_(tx_t5);
+  s_arr_s_IStmtP* tx_t10 = ((s_arr_s_IStmtP*)tx_retain_(f->body));
+  u_Opt__scan(((s_Opt *)self), tx_t10);
+  tx_release_(tx_t10);
+}
+
+void u_Opt__summarize(s_Opt* self) {
+  s_arr_s_IFuncP* tx_t1 = ((s_arr_s_IFuncP*)tx_retain_(self->prog->funcs));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t1, ((int64_t)tx_t3), "opt.texel:186"))));
+    s_Map__str__bool* tx_t4 = ((s_Map__str__bool*)tx_retain_(self->fnames));
+    tx_str tx_t5 = tx_retain_str(f->name);
+    u_Map__str__bool__set(((s_Map__str__bool *)tx_t4), tx_t5, true);
+    tx_release_str(tx_t5);
+    tx_release_(tx_t4);
+    tx_release_(f);
+  }
+  tx_release_(tx_t1);
+  s_arr_s_IFuncP* tx_t6 = ((s_arr_s_IFuncP*)tx_retain_(self->prog->funcs));
+  size_t tx_t7 = ((size_t)UINT64_C(0));
+  while (tx_t7 < (tx_t6)->len) {
+    size_t tx_t8 = tx_t7;
+    tx_t7 = ((size_t)(tx_t7 + ((size_t)UINT64_C(1))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t6, ((int64_t)tx_t8), "opt.texel:188"))));
+    u_Opt__setup(((s_Opt *)self), f);
+    s_Map__str__bool* tx_t10 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:22");
+    s_Map__str__bool* tx_t9 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:23");
+    s_Eff* w = tx_new_s_Eff(false, tx_t10, tx_t9, "opt.texel:190");
+    s_arr_s_IStmtP* tx_t11 = ((s_arr_s_IStmtP*)tx_retain_(f->body));
+    size_t tx_t12 = ((size_t)UINT64_C(0));
+    while (tx_t12 < (tx_t11)->len) {
+      size_t tx_t13 = tx_t12;
+      tx_t12 = ((size_t)(tx_t12 + ((size_t)UINT64_C(1))));
+      s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t11, ((int64_t)tx_t13), "opt.texel:191"))));
+      u_Opt__stmt(((s_Opt *)self), s, w);
+      tx_release_(s);
+    }
+    tx_release_(tx_t11);
+    s_Map__str__bool* tx_t15 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:22");
+    s_Map__str__bool* tx_t14 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:23");
+    s_Eff* own = tx_new_s_Eff(false, tx_t15, tx_t14, "opt.texel:194");
+    own->top = w->top;
+    s_Map__str__bool* tx_t16 = ((s_Map__str__bool*)tx_retain_(w->calls));
+    s_Map__str__bool* tx_t17 = own->calls;
+    own->calls = tx_t16;
+    tx_release_(tx_t17);
+    s_Map__str__bool* tx_t18 = ((s_Map__str__bool*)tx_retain_(w->keys));
+    int32_t ver__map19 = tx_t18->changes;
+    s_arr_tx_str* tx_t20 = ((s_arr_tx_str*)tx_retain_(tx_t18->keys));
+    size_t tx_t21 = ((size_t)UINT64_C(0));
+    while (tx_t21 < (tx_t20)->len) {
+      size_t tx_t22 = tx_t21;
+      tx_t21 = ((size_t)(tx_t21 + ((size_t)UINT64_C(1))));
+      size_t i__map = tx_t22;
+      tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t20, ((int64_t)tx_t22), "opt.texel:197")));
+      if (tx_t18->changes != ver__map19) {
+        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "opt.texel:197");
+      }
+      s_arr_bool* tx_t23 = ((s_arr_bool*)tx_retain_(tx_t18->alive));
+      bool tx_t24 = (*tx_arr_at_bool(tx_t23, ((int64_t)i__map), "opt.texel:197"));
+      if (tx_t24) {
+        s_arr_bool* tx_t25 = ((s_arr_bool*)tx_retain_(tx_t18->vals));
+        bool v = (*tx_arr_at_bool(tx_t25, ((int64_t)i__map), "opt.texel:197"));
+        tx_str tx_t26 = tx_retain_str(TX_STR("%"));
+        bool tx_t27 = u_starts_with(k, tx_t26);
+        bool tx_t28 = (!tx_t27);
+        if (tx_t28) {
+          u_Eff__add(((s_Eff *)own), k);
+        }
+        tx_release_str(tx_t26);
+        tx_release_(tx_t25);
+      }
+      tx_release_(tx_t23);
+      tx_release_str(k);
+    }
+    tx_release_(tx_t20);
+    tx_release_(tx_t18);
+    s_Map__str__Eff* tx_t29 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+    tx_str tx_t30 = tx_retain_str(f->name);
+    u_Map__str__Eff__set(((s_Map__str__Eff *)tx_t29), tx_t30, own);
+    tx_release_str(tx_t30);
+    tx_release_(tx_t29);
+    tx_release_(own);
+    tx_release_(w);
+    tx_release_(f);
+  }
+  tx_release_(tx_t6);
+  bool changed = true;
+  while (changed) {
+    changed = false;
+    s_arr_s_IFuncP* tx_t31 = ((s_arr_s_IFuncP*)tx_retain_(self->prog->funcs));
+    size_t tx_t32 = ((size_t)UINT64_C(0));
+    while (tx_t32 < (tx_t31)->len) {
+      size_t tx_t33 = tx_t32;
+      tx_t32 = ((size_t)(tx_t32 + ((size_t)UINT64_C(1))));
+      s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t31, ((int64_t)tx_t33), "opt.texel:204"))));
+      s_Map__str__Eff* tx_t34 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+      tx_str tx_t35 = tx_retain_str(f->name);
+      s_Eff* w = u_Map__str__Eff__at(((s_Map__str__Eff *)tx_t34), tx_t35);
+      s_Map__str__bool* tx_t36 = ((s_Map__str__bool*)tx_retain_(w->calls));
+      int32_t ver__map37 = tx_t36->changes;
+      s_arr_tx_str* tx_t38 = ((s_arr_tx_str*)tx_retain_(tx_t36->keys));
+      size_t tx_t39 = ((size_t)UINT64_C(0));
+      while (tx_t39 < (tx_t38)->len) {
+        size_t tx_t40 = tx_t39;
+        tx_t39 = ((size_t)(tx_t39 + ((size_t)UINT64_C(1))));
+        size_t i__map = tx_t40;
+        tx_str c = tx_retain_str((*tx_arr_at_tx_str(tx_t38, ((int64_t)tx_t40), "opt.texel:206")));
+        if (tx_t36->changes != ver__map37) {
+          tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "opt.texel:206");
+        }
+        s_arr_bool* tx_t41 = ((s_arr_bool*)tx_retain_(tx_t36->alive));
+        bool tx_t42 = (*tx_arr_at_bool(tx_t41, ((int64_t)i__map), "opt.texel:206"));
+        if (tx_t42) {
+          s_arr_bool* tx_t43 = ((s_arr_bool*)tx_retain_(tx_t36->vals));
+          bool v = (*tx_arr_at_bool(tx_t43, ((int64_t)i__map), "opt.texel:206"));
+          s_Map__str__Eff* tx_t44 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+          bool tx_t45 = u_Map__str__Eff__has(((s_Map__str__Eff *)tx_t44), c);
+          if (tx_t45) {
+            s_Map__str__Eff* tx_t46 = ((s_Map__str__Eff*)tx_retain_(self->sums));
+            s_Eff* tx_t47 = u_Map__str__Eff__at(((s_Map__str__Eff *)tx_t46), c);
+            bool tx_t48 = u_Eff__merge(((s_Eff *)w), tx_t47);
+            if (tx_t48) {
+              changed = true;
+            }
+            tx_release_(tx_t47);
+            tx_release_(tx_t46);
+          } else if (!w->top) {
+            w->top = true;
+            changed = true;
+          }
+          tx_release_(tx_t44);
+          tx_release_(tx_t43);
+        }
+        tx_release_(tx_t41);
+        tx_release_str(c);
+      }
+      tx_release_(tx_t38);
+      tx_release_(tx_t36);
+      tx_release_(w);
+      tx_release_str(tx_t35);
+      tx_release_(tx_t34);
+      tx_release_(f);
+    }
+    tx_release_(tx_t31);
+  }
+}
+
+bool u_Opt__stable(s_Opt* self, s_IExpr* e, s_Eff* w) {
+  if (e == ((s_IExpr*)NULL)) {
+    return false;
+  }
+  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(e, "opt.texel:218"))));
+  int32_t k = x->kind;
+  if (k == s_ExprKind_Str) {
+    tx_release_(x);
+    return true;
+  }
+  if (k == s_ExprKind_Var) {
+    s_Map__str__bool* tx_t1 = ((s_Map__str__bool*)tx_retain_(self->locals));
+    tx_str tx_t2 = tx_retain_str(x->sval);
+    bool tx_t3 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t1), tx_t2);
+    if (tx_t3) {
+      s_Map__str__bool* tx_t4 = ((s_Map__str__bool*)tx_retain_(w->keys));
+      tx_str tx_t5 = tx_str_cat(TX_STR("%"), x->sval, "opt.texel:224");
+      bool tx_t6 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t4), tx_t5);
+      bool tx_t7 = (!tx_t6);
+      bool tx_t12 = tx_t7;
+      if (tx_t12) {
+        s_Map__str__bool* tx_t8 = ((s_Map__str__bool*)tx_retain_(self->addr));
+        tx_str tx_t9 = tx_retain_str(x->sval);
+        bool tx_t10 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t8), tx_t9);
+        bool tx_t11 = (!tx_t10);
+        tx_t12 = tx_t11;
+        tx_release_str(tx_t9);
+        tx_release_(tx_t8);
+      }
+      bool tx_t13 = tx_t12;
+      tx_release_str(tx_t5);
+      tx_release_(tx_t4);
+      tx_release_str(tx_t2);
+      tx_release_(tx_t1);
+      tx_release_(x);
+      return tx_t13;
+    }
+    tx_str tx_t14 = tx_str_cat(TX_STR("$"), x->sval, "opt.texel:225");
+    bool tx_t15 = u_Eff__hits(((s_Eff *)w), tx_t14);
+    bool tx_t16 = (!tx_t15);
+    tx_release_str(tx_t14);
+    tx_release_str(tx_t2);
+    tx_release_(tx_t1);
+    tx_release_(x);
+    return tx_t16;
+  }
+  if (k == s_ExprKind_Field) {
+    tx_str tx_t17 = tx_retain_str(x->sval);
+    bool tx_t18 = u_Eff__hits(((s_Eff *)w), tx_t17);
+    bool tx_t19 = (!tx_t18);
+    bool tx_t23 = tx_t19;
+    if (tx_t23) {
+      s_arr_s_IExprP* tx_t20 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+      s_IExpr* tx_t21 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t20, ((int64_t)INT32_C(0)), "opt.texel:227"))));
+      bool tx_t22 = u_Opt__stable(((s_Opt *)self), tx_t21, w);
+      tx_t23 = tx_t22;
+      tx_release_(tx_t21);
+      tx_release_(tx_t20);
+    }
+    bool tx_t24 = tx_t23;
+    tx_release_str(tx_t17);
+    tx_release_(x);
+    return tx_t24;
+  }
+  if (k == s_ExprKind_ArrAt) {
+    tx_str tx_t25 = tx_retain_str(TX_STR("[]"));
+    bool tx_t26 = u_Eff__hits(((s_Eff *)w), tx_t25);
+    bool tx_t27 = (!tx_t26);
+    bool tx_t31 = tx_t27;
+    if (tx_t31) {
+      s_arr_s_IExprP* tx_t28 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+      s_IExpr* tx_t29 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t28, ((int64_t)INT32_C(0)), "opt.texel:229"))));
+      bool tx_t30 = u_Opt__stable(((s_Opt *)self), tx_t29, w);
+      tx_t31 = tx_t30;
+      tx_release_(tx_t29);
+      tx_release_(tx_t28);
+    }
+    bool tx_t32 = tx_t31;
+    tx_release_str(tx_t25);
+    tx_release_(x);
+    return tx_t32;
+  }
+  if (k == s_ExprKind_VarField) {
+    tx_str tx_t33 = tx_retain_str(TX_STR("VF"));
+    bool tx_t34 = u_Eff__hits(((s_Eff *)w), tx_t33);
+    bool tx_t35 = (!tx_t34);
+    bool tx_t39 = tx_t35;
+    if (tx_t39) {
+      s_arr_s_IExprP* tx_t36 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+      s_IExpr* tx_t37 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t36, ((int64_t)INT32_C(0)), "opt.texel:231"))));
+      bool tx_t38 = u_Opt__stable(((s_Opt *)self), tx_t37, w);
+      tx_t39 = tx_t38;
+      tx_release_(tx_t37);
+      tx_release_(tx_t36);
+    }
+    bool tx_t40 = tx_t39;
+    tx_release_str(tx_t33);
+    tx_release_(x);
+    return tx_t40;
+  }
+  if (k == s_ExprKind_Deref) {
+    s_arr_s_IExprP* tx_t41 = ((s_arr_s_IExprP*)tx_retain_(x->args));
+    s_IExpr* tx_t42 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t41, ((int64_t)INT32_C(0)), "opt.texel:233"))));
+    bool tx_t43 = u_Opt__stable(((s_Opt *)self), tx_t42, w);
+    tx_release_(tx_t42);
+    tx_release_(tx_t41);
+    tx_release_(x);
+    return tx_t43;
+  }
+  tx_release_(x);
+  return false;
+}
+
+bool u_Opt__is_release_of(s_Opt* self, s_IStmt* s, tx_str name) {
+  if ((s->kind != s_StmtKind_Release) || (s->a == ((s_IExpr*)NULL))) {
+    return false;
+  }
+  s_IExpr* a = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(s->a, "opt.texel:239"))));
+  bool tx_t1 = ((a->kind == s_ExprKind_Var) && tx_str_eq(a->sval, name));
+  tx_release_(a);
+  return tx_t1;
+}
+
+void u_Opt__try_retain(s_Opt* self, s_arr_s_IStmtP* ss, int32_t i) {
+  s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(ss, ((int64_t)i), "opt.texel:244"))));
+  s_arr_s_IExprP* tx_t1 = ((s_arr_s_IExprP*)tx_retain_(((s_IExpr*)tx_nn(s->a, "opt.texel:245"))->args));
+  s_IExpr* inner = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)INT32_C(0)), "opt.texel:245"))));
+  if (inner == ((s_IExpr*)NULL)) {
+    tx_release_(inner);
+    tx_release_(tx_t1);
+    tx_release_(s);
+    return;
+  }
+  if (((s_IExpr*)tx_nn(inner, "opt.texel:248"))->kind == s_ExprKind_Str) {
+    s_IExpr* tx_t2 = ((s_IExpr*)tx_retain_(inner));
+    s_IExpr* tx_t3 = s->a;
+    s->a = tx_t2;
+    tx_release_(tx_t3);
+    s_Map__str__bool* tx_t4 = ((s_Map__str__bool*)tx_retain_(self->dead));
+    tx_str tx_t5 = tx_retain_str(s->name);
+    u_Map__str__bool__set(((s_Map__str__bool *)tx_t4), tx_t5, true);
+    self->removed = tx_add_i32(self->removed, INT32_C(1), "opt.texel:251");
+    tx_release_str(tx_t5);
+    tx_release_(tx_t4);
+    tx_release_(inner);
+    tx_release_(tx_t1);
+    tx_release_(s);
+    return;
+  }
+  int32_t n = ((int32_t)(ss)->len);
+  int32_t j = tx_add_i32(i, INT32_C(1), "opt.texel:254");
+  while (true) {
+    bool tx_t10 = (j < n);
+    if (tx_t10) {
+      s_IStmt* tx_t6 = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(ss, ((int64_t)j), "opt.texel:255"))));
+      tx_str tx_t7 = tx_retain_str(s->name);
+      bool tx_t8 = u_Opt__is_release_of(((s_Opt *)self), tx_t6, tx_t7);
+      bool tx_t9 = (!tx_t8);
+      tx_t10 = tx_t9;
+      tx_release_str(tx_t7);
+      tx_release_(tx_t6);
+    }
+    if (!tx_t10) {
+      break;
+    }
+    j = tx_add_i32(j, INT32_C(1), "opt.texel:256");
+  }
+  if (j >= n) {
+    tx_release_(inner);
+    tx_release_(tx_t1);
+    tx_release_(s);
+    return;
+  }
+  s_Map__str__bool* tx_t12 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:22");
+  s_Map__str__bool* tx_t11 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:23");
+  s_Eff* w = tx_new_s_Eff(false, tx_t12, tx_t11, "opt.texel:259");
+  {
+    const int32_t tx_lo = tx_add_i32(i, INT32_C(1), "opt.texel:260");
+    const int32_t tx_hi = j;
+    for (int32_t m = tx_lo; m < tx_hi; m++) {
+      s_IStmt* tx_t13 = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(ss, ((int64_t)m), "opt.texel:261"))));
+      u_Opt__stmt(((s_Opt *)self), tx_t13, w);
+      tx_release_(tx_t13);
+    }
+  }
+  u_Opt__close(((s_Opt *)self), w);
+  if (u_Opt__stable(((s_Opt *)self), inner, w)) {
+    s_IExpr* tx_t14 = ((s_IExpr*)tx_retain_(inner));
+    s_IExpr* tx_t15 = s->a;
+    s->a = tx_t14;
+    tx_release_(tx_t15);
+    s_Map__str__bool* tx_t16 = ((s_Map__str__bool*)tx_retain_(self->dead));
+    tx_str tx_t17 = tx_retain_str(s->name);
+    u_Map__str__bool__set(((s_Map__str__bool *)tx_t16), tx_t17, true);
+    self->removed = tx_add_i32(self->removed, INT32_C(1), "opt.texel:266");
+    tx_release_str(tx_t17);
+    tx_release_(tx_t16);
+  }
+  tx_release_(w);
+  tx_release_(inner);
+  tx_release_(tx_t1);
+  tx_release_(s);
+}
+
+void u_Opt__block(s_Opt* self, s_arr_s_IStmtP* ss) {
+  s_arr_s_IStmtP* tx_t1 = ((s_arr_s_IStmtP*)tx_retain_(ss));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t1, ((int64_t)tx_t3), "opt.texel:269"))));
+    s_arr_s_IStmtP* tx_t4 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
+    u_Opt__block(((s_Opt *)self), tx_t4);
+    s_arr_s_IStmtP* tx_t5 = ((s_arr_s_IStmtP*)tx_retain_(s->els));
+    u_Opt__block(((s_Opt *)self), tx_t5);
+    tx_release_(tx_t5);
+    tx_release_(tx_t4);
+    tx_release_(s);
+  }
+  tx_release_(tx_t1);
+  {
+    const size_t tx_lo = ((size_t)UINT64_C(0));
+    const size_t tx_hi = (ss)->len;
+    for (size_t i = tx_lo; i < tx_hi; i++) {
+      s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(ss, ((int64_t)i), "opt.texel:273"))));
+      bool tx_t9 = (s->kind == s_StmtKind_Var);
+      if (tx_t9) {
+        tx_str tx_t6 = tx_retain_str(s->name);
+        tx_str tx_t7 = tx_retain_str(TX_STR("tx_t"));
+        bool tx_t8 = u_starts_with(tx_t6, tx_t7);
+        tx_t9 = tx_t8;
+        tx_release_str(tx_t7);
+        tx_release_str(tx_t6);
+      }
+      if ((tx_t9 && (s->a != ((s_IExpr*)NULL))) && (((s_IExpr*)tx_nn(s->a, "opt.texel:275"))->kind == s_ExprKind_Retain)) {
+        u_Opt__try_retain(((s_Opt *)self), ss, ((int32_t)i));
+      }
+      tx_release_(s);
+    }
+  }
+}
+
+s_arr_s_IStmtP* u_Opt__strip(s_Opt* self, s_arr_s_IStmtP* ss) {
+  s_arr_s_IStmtP* out = tx_arr_new_s_IStmtP(0, "opt.texel:279");
+  s_arr_s_IStmtP* tx_t1 = ((s_arr_s_IStmtP*)tx_retain_(ss));
+  size_t tx_t2 = ((size_t)UINT64_C(0));
+  while (tx_t2 < (tx_t1)->len) {
+    size_t tx_t3 = tx_t2;
+    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
+    s_IStmt* s = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t1, ((int64_t)tx_t3), "opt.texel:280"))));
+    bool tx_t7 = (((s->kind == s_StmtKind_Release) && (s->a != ((s_IExpr*)NULL))) && (((s_IExpr*)tx_nn(s->a, "opt.texel:281"))->kind == s_ExprKind_Var));
+    if (tx_t7) {
+      s_Map__str__bool* tx_t4 = ((s_Map__str__bool*)tx_retain_(self->dead));
+      tx_str tx_t5 = tx_retain_str(((s_IExpr*)tx_nn(s->a, "opt.texel:281"))->sval);
+      bool tx_t6 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t4), tx_t5);
+      tx_t7 = tx_t6;
+      tx_release_str(tx_t5);
+      tx_release_(tx_t4);
+    }
+    if (tx_t7) {
+      tx_release_(s);
+      continue;
+    }
+    s_arr_s_IStmtP* tx_t8 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
+    s_arr_s_IStmtP* tx_t9 = u_Opt__strip(((s_Opt *)self), tx_t8);
+    s_arr_s_IStmtP* tx_t10 = s->body;
+    s->body = tx_t9;
+    tx_release_(tx_t10);
+    s_arr_s_IStmtP* tx_t11 = ((s_arr_s_IStmtP*)tx_retain_(s->els));
+    s_arr_s_IStmtP* tx_t12 = u_Opt__strip(((s_Opt *)self), tx_t11);
+    s_arr_s_IStmtP* tx_t13 = s->els;
+    s->els = tx_t12;
+    tx_release_(tx_t13);
+    tx_arr_push_s_IStmtP(out, ((s_IStmt*)tx_retain_(s)), "opt.texel:285");
+    tx_release_(tx_t11);
+    tx_release_(tx_t8);
+    tx_release_(s);
+  }
+  tx_release_(tx_t1);
+  return out;
+}
+
+int32_t u_optimize(s_IProgram* prog) {
+  s_IProgram* tx_t7 = ((s_IProgram*)tx_retain_(prog));
+  s_Map__str__Eff* tx_t6 = tx_new_s_Map__str__Eff(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_s_EffP(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:47");
+  s_Map__str__bool* tx_t5 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:48");
+  s_Map__str__Impls* tx_t4 = tx_new_s_Map__str__Impls(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_s_ImplsP(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:49");
+  s_Map__str__bool* tx_t3 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:50");
+  s_Map__str__bool* tx_t2 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:51");
+  s_Map__str__bool* tx_t1 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:52");
+  s_Opt* o = tx_new_s_Opt(tx_t7, tx_t6, tx_t5, tx_t4, tx_t3, tx_t2, tx_t1, INT32_C(0), "opt.texel:290");
+  u_Opt__summarize(((s_Opt *)o));
+  s_arr_s_IFuncP* tx_t8 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
+  size_t tx_t9 = ((size_t)UINT64_C(0));
+  while (tx_t9 < (tx_t8)->len) {
+    size_t tx_t10 = tx_t9;
+    tx_t9 = ((size_t)(tx_t9 + ((size_t)UINT64_C(1))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t8, ((int64_t)tx_t10), "opt.texel:292"))));
+    bool tx_t14 = f->abstract;
+    if (!tx_t14) {
+      tx_str tx_t11 = tx_retain_str(f->name);
+      tx_str tx_t12 = tx_retain_str(TX_STR("__resume"));
+      bool tx_t13 = u_ends_with(tx_t11, tx_t12);
+      tx_t14 = tx_t13;
+      tx_release_str(tx_t12);
+      tx_release_str(tx_t11);
+    }
+    if (tx_t14) {
+      tx_release_(f);
+      continue;
+    }
+    u_Opt__setup(((s_Opt *)o), f);
+    s_Map__str__bool* tx_t15 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:155"), tx_arr_new_bool(0, "std/prelude.texel:156"), tx_arr_new_bool(0, "std/prelude.texel:157"), tx_arr_new_int32_t(0, "std/prelude.texel:158"), INT32_C(0), INT32_C(0), "opt.texel:297");
+    s_Map__str__bool* tx_t16 = o->dead;
+    o->dead = tx_t15;
+    tx_release_(tx_t16);
+    s_arr_s_IStmtP* tx_t17 = ((s_arr_s_IStmtP*)tx_retain_(f->body));
+    u_Opt__block(((s_Opt *)o), tx_t17);
+    if (o->dead->count > INT32_C(0)) {
+      s_arr_s_IStmtP* tx_t18 = ((s_arr_s_IStmtP*)tx_retain_(f->body));
+      s_arr_s_IStmtP* tx_t19 = u_Opt__strip(((s_Opt *)o), tx_t18);
+      s_arr_s_IStmtP* tx_t20 = f->body;
+      f->body = tx_t19;
+      tx_release_(tx_t20);
+      tx_release_(tx_t18);
+    }
+    tx_release_(tx_t17);
+    tx_release_(f);
+  }
+  tx_release_(tx_t8);
+  int32_t tx_t21 = o->removed;
+  tx_release_(o);
+  return tx_t21;
+}
+
 void u_eprint(tx_str s) {
-  tx_str tx_t1 = tx_str_cat(s, TX_STR("\n"), "texelc.texel:45");
+  tx_str tx_t1 = tx_str_cat(s, TX_STR("\n"), "texelc.texel:47");
   u_eprint_raw(tx_t1);
   tx_release_str(tx_t1);
 }
 
 void u_die(tx_str msg) {
-  tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("texelc: ")), tx_write_str(msg), tx_sink_pop("texelc.texel:48"));
+  tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("texelc: ")), tx_write_str(msg), tx_sink_pop("texelc.texel:50"));
   u_eprint(tx_t1);
   u_exit(INT32_C(2));
   tx_release_str(tx_t1);
@@ -71201,7 +72838,7 @@ void u_texelc__fail_at(s_SourceMap* sm, s_TexelError e) {
   tx_str tx_t1 = u_SourceMap__render_error(((s_SourceMap *)sm), e);
   u_eprint(tx_t1);
   if (u_length(driver_what) > INT32_C(0)) {
-    tx_str tx_t2 = (tx_sink_push(), tx_write_str(TX_STR("texelc: this is in the compile-time program for ")), tx_write_str(driver_what), tx_write_str(TX_STR("; its source is ")), tx_write_str(driver_path), tx_sink_pop("texelc.texel:58"));
+    tx_str tx_t2 = (tx_sink_push(), tx_write_str(TX_STR("texelc: this is in the compile-time program for ")), tx_write_str(driver_what), tx_write_str(TX_STR("; its source is ")), tx_write_str(driver_path), tx_sink_pop("texelc.texel:60"));
     u_eprint(tx_t2);
     tx_release_str(tx_t2);
   }
@@ -71213,8 +72850,8 @@ tx_str u_quote_shell(tx_str s) {
   tx_str tx_t1 = tx_retain_str(TX_STR("'"));
   tx_str tx_t2 = tx_retain_str(TX_STR("'\\''"));
   tx_str tx_t3 = u_replace(s, tx_t1, tx_t2);
-  tx_str tx_t4 = tx_str_cat(TX_STR("'"), tx_t3, "texelc.texel:61");
-  tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("'"), "texelc.texel:61");
+  tx_str tx_t4 = tx_str_cat(TX_STR("'"), tx_t3, "texelc.texel:63");
+  tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("'"), "texelc.texel:63");
   tx_release_str(tx_t4);
   tx_release_str(tx_t3);
   tx_release_str(tx_t2);
@@ -71227,7 +72864,7 @@ tx_str u_quote_shell(tx_str s) {
 }
 
 s_Opts* u_parse_opts(int32_t first) {
-  s_Opts* o = tx_new_s_Opts(tx_retain_str(TX_STR("cc")), false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:37"), tx_arr_new_tx_str(0, "texelc.texel:38"), tx_arr_new_tx_str(0, "texelc.texel:39"), tx_arr_new_tx_str(0, "texelc.texel:40"), tx_arr_new_tx_str(0, "texelc.texel:41"), tx_arr_new_tx_str(0, "texelc.texel:42"), "texelc.texel:64");
+  s_Opts* o = tx_new_s_Opts(tx_retain_str(TX_STR("cc")), false, false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:39"), tx_arr_new_tx_str(0, "texelc.texel:40"), tx_arr_new_tx_str(0, "texelc.texel:41"), tx_arr_new_tx_str(0, "texelc.texel:42"), tx_arr_new_tx_str(0, "texelc.texel:43"), tx_arr_new_tx_str(0, "texelc.texel:44"), "texelc.texel:66");
   tx_str tx_t1 = tx_retain_str(TX_STR("CC"));
   s_Option__str tx_t2 = u_getenv(tx_t1);
   tx_str tx_t3 = tx_retain_str((((tx_t2).tag == INT32_C(0)) ? (tx_t2).u.v_some.value : TX_STR("cc")));
@@ -71236,15 +72873,15 @@ s_Opts* u_parse_opts(int32_t first) {
   tx_release_str(tx_t4);
   int32_t i = first;
   while (i < ((int32_t)tx_argc)) {
-    tx_str a = tx_retain_str(tx_arg(i, "texelc.texel:68"));
+    tx_str a = tx_retain_str(tx_arg(i, "texelc.texel:70"));
     if ((((((((tx_str_eq(a, TX_STR("--cc")) || tx_str_eq(a, TX_STR("-O"))) || tx_str_eq(a, TX_STR("-D"))) || tx_str_eq(a, TX_STR("-I"))) || tx_str_eq(a, TX_STR("-l"))) || tx_str_eq(a, TX_STR("-o"))) || tx_str_eq(a, TX_STR("-L"))) || tx_str_eq(a, TX_STR("--tag"))) || tx_str_eq(a, TX_STR("--runner"))) {
-      i = tx_add_i32(i, INT32_C(1), "texelc.texel:70");
+      i = tx_add_i32(i, INT32_C(1), "texelc.texel:72");
       if (i >= ((int32_t)tx_argc)) {
-        tx_str tx_t5 = (tx_sink_push(), tx_write_str(TX_STR("option ")), tx_write_str(a), tx_write_str(TX_STR(" needs a value")), tx_sink_pop("texelc.texel:72"));
+        tx_str tx_t5 = (tx_sink_push(), tx_write_str(TX_STR("option ")), tx_write_str(a), tx_write_str(TX_STR(" needs a value")), tx_sink_pop("texelc.texel:74"));
         u_die(tx_t5);
         tx_release_str(tx_t5);
       }
-      tx_str v = tx_retain_str(tx_arg(i, "texelc.texel:73"));
+      tx_str v = tx_retain_str(tx_arg(i, "texelc.texel:75"));
       if (tx_str_eq(a, TX_STR("--cc"))) {
         tx_str tx_t6 = tx_retain_str(v);
         tx_str tx_t7 = o->cc;
@@ -71263,27 +72900,27 @@ s_Opts* u_parse_opts(int32_t first) {
       } else if (tx_str_eq(a, TX_STR("-D"))) {
         tx_str tx_t13 = tx_retain_str(v);
         s_arr_tx_str* tx_t12 = ((s_arr_tx_str*)tx_retain_(o->defines));
-        tx_arr_push_tx_str(tx_t12, tx_t13, "texelc.texel:81");
+        tx_arr_push_tx_str(tx_t12, tx_t13, "texelc.texel:83");
         tx_release_(tx_t12);
       } else if (tx_str_eq(a, TX_STR("--tag"))) {
         tx_str tx_t15 = tx_retain_str(v);
         s_arr_tx_str* tx_t14 = ((s_arr_tx_str*)tx_retain_(o->tags));
-        tx_arr_push_tx_str(tx_t14, tx_t15, "texelc.texel:83");
+        tx_arr_push_tx_str(tx_t14, tx_t15, "texelc.texel:85");
         tx_release_(tx_t14);
       } else if (tx_str_eq(a, TX_STR("-I"))) {
         tx_str tx_t17 = tx_retain_str(v);
         s_arr_tx_str* tx_t16 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-        tx_arr_push_tx_str(tx_t16, tx_t17, "texelc.texel:85");
+        tx_arr_push_tx_str(tx_t16, tx_t17, "texelc.texel:87");
         tx_release_(tx_t16);
       } else if (tx_str_eq(a, TX_STR("-L"))) {
         tx_str tx_t19 = tx_retain_str(v);
         s_arr_tx_str* tx_t18 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-        tx_arr_push_tx_str(tx_t18, tx_t19, "texelc.texel:87");
+        tx_arr_push_tx_str(tx_t18, tx_t19, "texelc.texel:89");
         tx_release_(tx_t18);
       } else if (tx_str_eq(a, TX_STR("-l"))) {
         tx_str tx_t21 = tx_retain_str(v);
         s_arr_tx_str* tx_t20 = ((s_arr_tx_str*)tx_retain_(o->libs));
-        tx_arr_push_tx_str(tx_t20, tx_t21, "texelc.texel:89");
+        tx_arr_push_tx_str(tx_t20, tx_t21, "texelc.texel:91");
         tx_release_(tx_t20);
       } else {
         tx_str tx_t22 = tx_retain_str(v);
@@ -71308,34 +72945,36 @@ s_Opts* u_parse_opts(int32_t first) {
       o->stats = true;
       tx_str tx_t25 = tx_retain_str(TX_STR("TX_STATS"));
       s_arr_tx_str* tx_t24 = ((s_arr_tx_str*)tx_retain_(o->defines));
-      tx_arr_push_tx_str(tx_t24, tx_t25, "texelc.texel:106");
+      tx_arr_push_tx_str(tx_t24, tx_t25, "texelc.texel:108");
       tx_release_(tx_t24);
+    } else if (tx_str_eq(a, TX_STR("--opt"))) {
+      o->optimize = true;
     } else if (tx_str_eq(a, TX_STR("--keep-c"))) {
       o->keep_c = true;
     } else if (tx_str_eq(a, TX_STR("--no-line"))) {
       o->no_line = true;
-    } else if (((u_length(a) > INT32_C(2)) && (tx_str_at(a, ((int64_t)INT32_C(0)), "texelc.texel:111") == UINT8_C(45))) && ((((tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:111") == UINT8_C(108)) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:111") == UINT8_C(73))) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:111") == UINT8_C(76))) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:111") == UINT8_C(68)))) {
+    } else if (((u_length(a) > INT32_C(2)) && (tx_str_at(a, ((int64_t)INT32_C(0)), "texelc.texel:115") == UINT8_C(45))) && ((((tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:115") == UINT8_C(108)) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:115") == UINT8_C(73))) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:115") == UINT8_C(76))) || (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:115") == UINT8_C(68)))) {
       tx_str tx_t26 = u_tail(a, INT32_C(2));
       tx_str v = tx_retain_str(tx_t26);
-      if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:113") == UINT8_C(108)) {
+      if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:117") == UINT8_C(108)) {
         tx_str tx_t28 = tx_retain_str(v);
         s_arr_tx_str* tx_t27 = ((s_arr_tx_str*)tx_retain_(o->libs));
-        tx_arr_push_tx_str(tx_t27, tx_t28, "texelc.texel:114");
+        tx_arr_push_tx_str(tx_t27, tx_t28, "texelc.texel:118");
         tx_release_(tx_t27);
-      } else if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:115") == UINT8_C(73)) {
+      } else if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:119") == UINT8_C(73)) {
         tx_str tx_t30 = tx_retain_str(v);
         s_arr_tx_str* tx_t29 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-        tx_arr_push_tx_str(tx_t29, tx_t30, "texelc.texel:116");
+        tx_arr_push_tx_str(tx_t29, tx_t30, "texelc.texel:120");
         tx_release_(tx_t29);
-      } else if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:117") == UINT8_C(76)) {
+      } else if (tx_str_at(a, ((int64_t)INT32_C(1)), "texelc.texel:121") == UINT8_C(76)) {
         tx_str tx_t32 = tx_retain_str(v);
         s_arr_tx_str* tx_t31 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-        tx_arr_push_tx_str(tx_t31, tx_t32, "texelc.texel:118");
+        tx_arr_push_tx_str(tx_t31, tx_t32, "texelc.texel:122");
         tx_release_(tx_t31);
       } else {
         tx_str tx_t34 = tx_retain_str(v);
         s_arr_tx_str* tx_t33 = ((s_arr_tx_str*)tx_retain_(o->defines));
-        tx_arr_push_tx_str(tx_t33, tx_t34, "texelc.texel:120");
+        tx_arr_push_tx_str(tx_t33, tx_t34, "texelc.texel:124");
         tx_release_(tx_t33);
       }
       tx_release_str(v);
@@ -71343,10 +72982,10 @@ s_Opts* u_parse_opts(int32_t first) {
     } else {
       tx_str tx_t36 = tx_retain_str(a);
       s_arr_tx_str* tx_t35 = ((s_arr_tx_str*)tx_retain_(o->rest));
-      tx_arr_push_tx_str(tx_t35, tx_t36, "texelc.texel:122");
+      tx_arr_push_tx_str(tx_t35, tx_t36, "texelc.texel:126");
       tx_release_(tx_t35);
     }
-    i = tx_add_i32(i, INT32_C(1), "texelc.texel:123");
+    i = tx_add_i32(i, INT32_C(1), "texelc.texel:127");
     tx_release_str(a);
   }
   s_Opts* tx_t37 = o;
@@ -71356,14 +72995,14 @@ s_Opts* u_parse_opts(int32_t first) {
 }
 
 s_arr_tx_str* u_clang_flags(s_Opts* o) {
-  s_arr_tx_str* out = tx_arr_new_tx_str(0, "texelc.texel:129");
+  s_arr_tx_str* out = tx_arr_new_tx_str(0, "texelc.texel:133");
   s_arr_tx_str* tx_t1 = ((s_arr_tx_str*)tx_retain_(o->defines));
   size_t tx_t2 = ((size_t)UINT64_C(0));
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "texelc.texel:130")));
-    tx_arr_push_tx_str(out, tx_str_cat(TX_STR("-D"), d, "texelc.texel:131"), "texelc.texel:131");
+    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "texelc.texel:134")));
+    tx_arr_push_tx_str(out, tx_str_cat(TX_STR("-D"), d, "texelc.texel:135"), "texelc.texel:135");
     tx_release_str(d);
   }
   tx_release_(tx_t1);
@@ -71376,17 +73015,17 @@ s_arr_tx_str* u_clang_flags(s_Opts* o) {
     tx_str tx_t9 = tx_retain_str(tx_t8);
     tx_str tx_t10 = tx_retain_str(TX_STR("-"));
     s_arr_tx_str* tx_t11 = u_split(tx_t9, tx_t10);
-    tx_str arch = tx_retain_str((*tx_arr_at_tx_str(tx_t11, ((int64_t)INT32_C(0)), "texelc.texel:133")));
-    tx_arr_push_tx_str(out, (tx_sink_push(), tx_write_str(TX_STR("--target=")), tx_write_str(arch), tx_write_str(TX_STR("-w64-mingw32")), tx_sink_pop("texelc.texel:134")), "texelc.texel:134");
+    tx_str arch = tx_retain_str((*tx_arr_at_tx_str(tx_t11, ((int64_t)INT32_C(0)), "texelc.texel:137")));
+    tx_arr_push_tx_str(out, (tx_sink_push(), tx_write_str(TX_STR("--target=")), tx_write_str(arch), tx_write_str(TX_STR("-w64-mingw32")), tx_sink_pop("texelc.texel:138")), "texelc.texel:138");
     tx_str tx_t12 = tx_retain_str(o->cc);
     tx_str tx_t13 = u_quote_shell(tx_t12);
-    tx_str tx_t14 = tx_str_cat(TX_STR("{ "), tx_t13, "texelc.texel:135");
-    tx_str tx_t15 = tx_str_cat(tx_t14, TX_STR(" -E -Wp,-v -x c /dev/null 2>&1; }"), "texelc.texel:135");
+    tx_str tx_t14 = tx_str_cat(TX_STR("{ "), tx_t13, "texelc.texel:139");
+    tx_str tx_t15 = tx_str_cat(tx_t14, TX_STR(" -E -Wp,-v -x c /dev/null 2>&1; }"), "texelc.texel:139");
     s_Result__str__str tx_t16 = u_capture(tx_t15);
     if ((tx_t16).tag == INT32_C(1)) {
       tx_str e = tx_retain_str((tx_t16).u.v_err.error);
       tx_release_str(e);
-      tx_arr_push_tx_str(out, tx_retain_str(TX_STR("-U__texelc_none")), "texelc.texel:137");
+      tx_arr_push_tx_str(out, tx_retain_str(TX_STR("-U__texelc_none")), "texelc.texel:141");
     } else {
       tx_str txt = tx_retain_str((tx_t16).u.v_ok.value);
       bool in_list = false;
@@ -71397,7 +73036,7 @@ s_arr_tx_str* u_clang_flags(s_Opts* o) {
       while (tx_t20 < (tx_t19)->len) {
         size_t tx_t21 = tx_t20;
         tx_t20 = ((size_t)(tx_t20 + ((size_t)UINT64_C(1))));
-        tx_str line = tx_retain_str((*tx_arr_at_tx_str(tx_t19, ((int64_t)tx_t21), "texelc.texel:140")));
+        tx_str line = tx_retain_str((*tx_arr_at_tx_str(tx_t19, ((int64_t)tx_t21), "texelc.texel:144")));
         tx_str tx_t22 = tx_retain_str(TX_STR("#include <...>"));
         bool tx_t23 = u_starts_with(line, tx_t22);
         if (tx_t23) {
@@ -71416,9 +73055,9 @@ s_arr_tx_str* u_clang_flags(s_Opts* o) {
               tx_release_str(tx_t26);
             }
             if (tx_t28) {
-              tx_arr_push_tx_str(out, tx_retain_str(TX_STR("-isystem")), "texelc.texel:146");
+              tx_arr_push_tx_str(out, tx_retain_str(TX_STR("-isystem")), "texelc.texel:150");
               tx_str tx_t29 = u_trim(line);
-              tx_arr_push_tx_str(out, tx_retain_str(tx_t29), "texelc.texel:147");
+              tx_arr_push_tx_str(out, tx_retain_str(tx_t29), "texelc.texel:151");
               tx_release_str(tx_t29);
             }
           }
@@ -71454,7 +73093,7 @@ void u_phase(tx_str name) {
   if (g_opts->time) {
     int64_t now = u_now_ns();
     if (phase_mark > INT64_C(0)) {
-      tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("texelc time: ")), tx_write_str(name), tx_write_str(TX_STR(" ")), tx_write_f64((((double)tx_sub_i64(now, phase_mark, "texelc.texel:162")) / 1000000.0), 1), tx_write_str(TX_STR(" ms")), tx_sink_pop("texelc.texel:162"));
+      tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("texelc time: ")), tx_write_str(name), tx_write_str(TX_STR(" ")), tx_write_f64((((double)tx_sub_i64(now, phase_mark, "texelc.texel:166")) / 1000000.0), 1), tx_write_str(TX_STR(" ms")), tx_sink_pop("texelc.texel:166"));
       u_eprint(tx_t1);
       tx_release_str(tx_t1);
     }
@@ -71465,11 +73104,11 @@ void u_phase(tx_str name) {
 s_IProgram* u_front_end(tx_str path, s_Opts* o) {
   bool src_ok = u_file_exists(path);
   if (!src_ok) {
-    tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("cannot read ")), tx_write_str(path), tx_sink_pop("texelc.texel:168"));
+    tx_str tx_t1 = (tx_sink_push(), tx_write_str(TX_STR("cannot read ")), tx_write_str(path), tx_sink_pop("texelc.texel:172"));
     u_die(tx_t1);
     tx_release_str(tx_t1);
   }
-  s_SourceMap* sm = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:56"), "texelc.texel:169");
+  s_SourceMap* sm = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:56"), "texelc.texel:173");
   s_SourceMap* tx_t2 = ((s_SourceMap*)tx_retain_(sm));
   s_SourceMap* tx_t3 = fe_sm;
   fe_sm = tx_t2;
@@ -71486,7 +73125,7 @@ s_IProgram* u_front_end(tx_str path, s_Opts* o) {
     tx_str tx_t7 = tx_retain_str(TX_STR("read, lex, parse, imports:"));
     u_phase(tx_t7);
     s_Node* tree = ((s_Node*)tx_retain_(loaded));
-    tx_clo* tx_t8 = tx_mk_env_14("texelc.texel:177");
+    tx_clo* tx_t8 = tx_mk_env_14("texelc.texel:181");
     s_Result__Node__TexelError tx_t9 = u_expand_macros(sm, loaded, tx_t8);
     if ((tx_t9).tag == INT32_C(1)) {
       s_TexelError e = tx_retain_s_TexelError((tx_t9).u.v_err.error);
@@ -71513,15 +73152,15 @@ s_IProgram* u_front_end(tx_str path, s_Opts* o) {
       dir = tx_t15;
       tx_release_str(tx_t16);
     }
-    s_arr_tx_str* dirs = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(dir) }, "texelc.texel:187");
-    s_arr_tx_str* all_dirs = tx_arr_new_tx_str(0, "texelc.texel:188");
+    s_arr_tx_str* dirs = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(dir) }, "texelc.texel:191");
+    s_arr_tx_str* all_dirs = tx_arr_new_tx_str(0, "texelc.texel:192");
     s_arr_tx_str* tx_t17 = ((s_arr_tx_str*)tx_retain_(dirs));
     size_t tx_t18 = ((size_t)UINT64_C(0));
     while (tx_t18 < (tx_t17)->len) {
       size_t tx_t19 = tx_t18;
       tx_t18 = ((size_t)(tx_t18 + ((size_t)UINT64_C(1))));
-      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t17, ((int64_t)tx_t19), "texelc.texel:189")));
-      tx_arr_push_tx_str(all_dirs, tx_retain_str(d), "texelc.texel:190");
+      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t17, ((int64_t)tx_t19), "texelc.texel:193")));
+      tx_arr_push_tx_str(all_dirs, tx_retain_str(d), "texelc.texel:194");
       tx_release_str(d);
     }
     tx_release_(tx_t17);
@@ -71530,8 +73169,8 @@ s_IProgram* u_front_end(tx_str path, s_Opts* o) {
     while (tx_t21 < (tx_t20)->len) {
       size_t tx_t22 = tx_t21;
       tx_t21 = ((size_t)(tx_t21 + ((size_t)UINT64_C(1))));
-      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t20, ((int64_t)tx_t22), "texelc.texel:191")));
-      tx_arr_push_tx_str(all_dirs, tx_retain_str(d), "texelc.texel:192");
+      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t20, ((int64_t)tx_t22), "texelc.texel:195")));
+      tx_arr_push_tx_str(all_dirs, tx_retain_str(d), "texelc.texel:196");
       tx_release_str(d);
     }
     tx_release_(tx_t20);
@@ -71581,7 +73220,7 @@ s_IProgram* u_front_end(tx_str path, s_Opts* o) {
   }
   tx_str tx_t28 = tx_retain_str(TX_STR("unreachable"));
   u_die(tx_t28);
-  s_IProgram* tx_t29 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:270"), tx_arr_new_s_TyP(0, "ir.texel:271"), tx_arr_new_s_Include(0, "ir.texel:272"), tx_arr_new_s_IFuncP(0, "ir.texel:273"), tx_arr_new_s_IClosureP(0, "ir.texel:274"), tx_arr_new_s_Global(0, "ir.texel:275"), "texelc.texel:200");
+  s_IProgram* tx_t29 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:270"), tx_arr_new_s_TyP(0, "ir.texel:271"), tx_arr_new_s_Include(0, "ir.texel:272"), tx_arr_new_s_IFuncP(0, "ir.texel:273"), tx_arr_new_s_IClosureP(0, "ir.texel:274"), tx_arr_new_s_Global(0, "ir.texel:275"), "texelc.texel:204");
   tx_release_str(tx_t28);
   tx_release_s_Result__Node__TexelError(tx_t6);
   tx_release_(tx_t5);
@@ -71596,7 +73235,7 @@ tx_str u_run_driver(tx_str driver, tx_str what) {
   s_Result__str__str tx_t2 = u_capture(tx_t1);
   if ((tx_t2).tag == INT32_C(1)) {
     tx_str e = tx_retain_str((tx_t2).u.v_err.error);
-    tx_str tx_t3 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:207"));
+    tx_str tx_t3 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:211"));
     u_die(tx_t3);
     tx_release_str(tx_t3);
     tx_release_str(e);
@@ -71610,11 +73249,11 @@ tx_str u_run_driver(tx_str driver, tx_str what) {
     tx_release_str(tx_t4);
     tx_release_str(d);
   }
-  tx_str path = tx_str_cat(dir, TX_STR("/macro_driver.texel"), "texelc.texel:210");
+  tx_str path = tx_str_cat(dir, TX_STR("/macro_driver.texel"), "texelc.texel:214");
   tx_release_s_Result__bool__str(u_write_file(path, driver));
   tx_str tx_t7 = tx_retain_str(TX_STR("CC"));
   s_Option__str tx_t8 = u_getenv(tx_t7);
-  s_Opts* o2 = tx_new_s_Opts(tx_retain_str((((tx_t8).tag == INT32_C(0)) ? (tx_t8).u.v_some.value : TX_STR("cc"))), false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("0")), tx_retain_str(TX_STR("")), ((s_arr_tx_str*)tx_retain_(g_opts->inc_dirs)), ((s_arr_tx_str*)tx_retain_(g_opts->lib_dirs)), ((s_arr_tx_str*)tx_retain_(g_opts->libs)), ((s_arr_tx_str*)tx_retain_(g_opts->defines)), tx_arr_new_tx_str(0, "texelc.texel:41"), tx_arr_new_tx_str(0, "texelc.texel:42"), "texelc.texel:213");
+  s_Opts* o2 = tx_new_s_Opts(tx_retain_str((((tx_t8).tag == INT32_C(0)) ? (tx_t8).u.v_some.value : TX_STR("cc"))), false, false, false, false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("0")), tx_retain_str(TX_STR("")), ((s_arr_tx_str*)tx_retain_(g_opts->inc_dirs)), ((s_arr_tx_str*)tx_retain_(g_opts->lib_dirs)), ((s_arr_tx_str*)tx_retain_(g_opts->libs)), ((s_arr_tx_str*)tx_retain_(g_opts->defines)), tx_arr_new_tx_str(0, "texelc.texel:43"), tx_arr_new_tx_str(0, "texelc.texel:44"), "texelc.texel:217");
   tx_str tx_t9 = tx_retain_str(what);
   tx_str tx_t10 = driver_what;
   driver_what = tx_t9;
@@ -71628,30 +73267,30 @@ tx_str u_run_driver(tx_str driver, tx_str what) {
   tx_str tx_t14 = driver_what;
   driver_what = tx_t13;
   tx_release_str(tx_t14);
-  tx_str exe = tx_str_cat(dir, TX_STR("/driver"), "texelc.texel:218");
+  tx_str exe = tx_str_cat(dir, TX_STR("/driver"), "texelc.texel:222");
   tx_str tx_t15 = u_emit_c(prog, false, false, false);
   tx_str tx_t16 = tx_retain_str(TX_STR("macro_driver"));
   bool tx_t17 = u_compile_c(tx_t15, tx_t16, o2, exe);
   bool tx_t18 = (!tx_t17);
   if (tx_t18) {
-    tx_str tx_t19 = (tx_sink_push(), tx_write_str(TX_STR("the C compiler rejected the compile-time program for ")), tx_write_str(what), tx_sink_pop("texelc.texel:220"));
+    tx_str tx_t19 = (tx_sink_push(), tx_write_str(TX_STR("the C compiler rejected the compile-time program for ")), tx_write_str(what), tx_sink_pop("texelc.texel:224"));
     u_die(tx_t19);
     tx_release_str(tx_t19);
   }
-  tx_str out_file = tx_str_cat(dir, TX_STR("/out.txt"), "texelc.texel:221");
-  tx_str err_file = tx_str_cat(dir, TX_STR("/err.txt"), "texelc.texel:222");
+  tx_str out_file = tx_str_cat(dir, TX_STR("/out.txt"), "texelc.texel:225");
+  tx_str err_file = tx_str_cat(dir, TX_STR("/err.txt"), "texelc.texel:226");
   tx_str tx_t20 = u_quote_shell(exe);
-  tx_str tx_t21 = tx_str_cat(tx_t20, TX_STR(" > "), "texelc.texel:223");
+  tx_str tx_t21 = tx_str_cat(tx_t20, TX_STR(" > "), "texelc.texel:227");
   tx_str tx_t22 = u_quote_shell(out_file);
-  tx_str tx_t23 = tx_str_cat(tx_t21, tx_t22, "texelc.texel:223");
-  tx_str tx_t24 = tx_str_cat(tx_t23, TX_STR(" 2> "), "texelc.texel:223");
+  tx_str tx_t23 = tx_str_cat(tx_t21, tx_t22, "texelc.texel:227");
+  tx_str tx_t24 = tx_str_cat(tx_t23, TX_STR(" 2> "), "texelc.texel:227");
   tx_str tx_t25 = u_quote_shell(err_file);
-  tx_str tx_t26 = tx_str_cat(tx_t24, tx_t25, "texelc.texel:223");
+  tx_str tx_t26 = tx_str_cat(tx_t24, tx_t25, "texelc.texel:227");
   int32_t code = u_run(tx_t26);
   s_Result__str__str tx_t27 = u_read_file(err_file);
   tx_str err_text = tx_retain_str((((tx_t27).tag == INT32_C(0)) ? (tx_t27).u.v_ok.value : TX_STR("")));
   if (code != INT32_C(0)) {
-    tx_str tx_t28 = (tx_sink_push(), tx_write_str(TX_STR("texelc: ")), tx_write_str(what), tx_write_str(TX_STR(" failed while expanding:")), tx_sink_pop("texelc.texel:226"));
+    tx_str tx_t28 = (tx_sink_push(), tx_write_str(TX_STR("texelc: ")), tx_write_str(what), tx_write_str(TX_STR(" failed while expanding:")), tx_sink_pop("texelc.texel:230"));
     u_eprint(tx_t28);
     u_eprint_raw(err_text);
     u_exit(INT32_C(1));
@@ -71663,7 +73302,7 @@ tx_str u_run_driver(tx_str driver, tx_str what) {
   s_Result__str__str tx_t29 = u_read_file(out_file);
   tx_str out = tx_retain_str((((tx_t29).tag == INT32_C(0)) ? (tx_t29).u.v_ok.value : TX_STR("")));
   tx_str tx_t30 = u_quote_shell(dir);
-  tx_str tx_t31 = tx_str_cat(TX_STR("rm -rf "), tx_t30, "texelc.texel:232");
+  tx_str tx_t31 = tx_str_cat(TX_STR("rm -rf "), tx_t30, "texelc.texel:236");
   u_run(tx_t31);
   tx_str tx_t32 = out;
   tx_release_str(tx_t31);
@@ -71699,17 +73338,17 @@ tx_str u_runtime_header(void) {
   s_Option__str tx_t2 = u_getenv(tx_t1);
   tx_str home = tx_retain_str((((tx_t2).tag == INT32_C(0)) ? (tx_t2).u.v_some.value : TX_STR("")));
   if (u_length(home) == INT32_C(0)) {
-    tx_str tx_t3 = tx_retain_str(TX_STR("/* texel runtime, version 0. Plain ISO C11. GNU/Clang built-ins are used only when\n * present (define TX_PORTABLE to force the portable code). The semantics here are the\n * ones written down in compiler/ir.nim; a texel program that would hit C's undefined\n * behavior stops with \"texel: <what> at <file>:<line>\" and exit status 101 instead. */\n#ifndef TEXEL_RT_H\n#define TEXEL_RT_H\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdarg.h>\n\n/* Threads. A program that starts threads is built with -DTX_THREADS (the compiler adds it for `spawn_thread`). The runtime's own state\n * (the string-building stack, the deferred-free queue, the \"panicking\" flag) is then per thread, and the leak counter is atomic.\n * Without it nothing is thread-local, so ordinary programs pay nothing: thread-local storage on mingw drags a DLL into every program,\n * and TinyCC (--jit) cannot run it at all. Reference counts stay non-atomic: no counted object is ever shared between threads. */\n#ifdef TX_THREADS\n#  ifdef __TINYC__\n#    error \"texel: threads need a C compiler with thread-local storage; TinyCC (--jit) has none\"\n#  endif\n#  include <stdatomic.h>\n#  define TX_TLS _Thread_local\ntypedef _Atomic long tx_counter;\n#else\n#  define TX_TLS\ntypedef long tx_counter;\n#endif\n\n/* A string: bytes + length, and the counted buffer that owns them (NULL for a literal). */\nstruct tx_obj;\ntypedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;\n#define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })\nstatic inline void tx_no_copy(void) { fputs(\"texel: internal error: an own value was copied\\n\", stderr); abort(); }\nstatic int tx_argc;\nstatic char **tx_argv;\n\nstatic TX_TLS int tx_panicking = 0;\nstatic inline _Noreturn void tx_panic(const char *what, const char *loc) {\n  tx_panicking = 1;\n  fflush(stdout);\n  fprintf(stderr, \"texel: %s at %s\\n\", what, loc);\n  exit(101);\n}\nstatic inline _Noreturn void tx_panic_str(tx_str what, const char *loc) {\n  tx_panicking = 1;\n  fflush(stdout);\n  fprintf(stderr, \"texel: %.*s at %s\\n\", (int)what.n, what.p, loc);\n  exit(101);\n}\n\n/* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.\n * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */\n#ifdef TX_STATS\nenum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_N };\nstatic long tx_st[TXS_N];\n#define TX_STAT(i) (tx_st[i]++)\n#define TX_STAT_ADD(i, n) (tx_st[i] += (long)(n))\nstatic void tx_stats_report(void) {\n  fflush(stdout);\n  fprintf(stderr, \"texel stats:\\n\");\n  fprintf(stderr, \"  objects made      %12ld   (strings %ld, %ld bytes)\\n\", tx_st[TXS_OBJ], tx_st[TXS_STR], tx_st[TXS_BYTES]);\n  fprintf(stderr, \"  retains           %12ld\\n  releases          %12ld\\n  objects freed     %12ld\\n\", tx_st[TXS_RETAIN], tx_st[TXS_RELEASE], tx_st[TXS_FREE]);\n  fprintf(stderr, \"  alloc() calls     %12ld\\n  array growths     %12ld\\n\", tx_st[TXS_ALLOC], tx_st[TXS_GROW]);\n  fprintf(stderr, \"  checked arithmetic %11ld   (+ - * with an overflow check)\\n  bounds checks     %12ld   (array and string indexing)\\n\", tx_st[TXS_ARITH], tx_st[TXS_BOUNDS]);\n}\n__attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_report); }\n#else\n#define TX_STAT(i) ((void)0)\n#define TX_STAT_ADD(i, n) ((void)0)\n#endif\n\n/* alloc(T, n): zeroed memory; calloc itself rejects n * size overflow. alloc(T, 0) is a valid pointer. */\n#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"  /* a constant too-large count is a texel abort, not a C error */\n#endif\nstatic inline void *tx_alloc(size_t n, size_t size, const char *loc) {\n  void *p = calloc(n \? n : 1, size \? size : 1);\n  TX_STAT(TXS_ALLOC);\n  if (!p) tx_panic(\"out of memory\", loc);\n  return p;\n}\n#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic pop\n#endif\n\n/* ---- signed integers narrower than 64 bits: compute in int64_t and range-check ---- */\n#define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \\\n  static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a + (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }                                                                      \\\n  static inline T tx_sub_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a - (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }                                                                      \\\n  static inline T tx_mul_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a * (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }\n\n/* ---- operations shared by every signed width ---- */\n#define TX_SIGNED_COMMON(N, T, MIN, MAX, BITS)                                          \\\n  static inline T tx_div_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    if (a == (MIN) && b == -1) tx_panic(\"integer overflow\", loc);                       \\\n    return (T)(a / b); }                                                                \\\n  static inline T tx_mod_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    if (a == (MIN) && b == -1) tx_panic(\"integer overflow\", loc);                       \\\n    return (T)(a % b); }                                                                \\\n  static inline T tx_neg_##N(T a, const char *loc) {                                    \\\n    if (a == (MIN)) tx_panic(\"integer overflow\", loc);                                  \\\n    return (T)(-a); }                                                                   \\\n  static inline T tx_shl_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    if (a < 0) tx_panic(\"left shift of a negative value\", loc);                         \\\n    if (a > (T)((MAX) >> n)) tx_panic(\"integer overflow\", loc);                         \\\n    return (T)(a << n); }                                                               \\\n  static inline T tx_shr_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a >> n); }\n\nTX_SIGNED_NARROW(i8, int8_t, INT8_MIN, INT8_MAX, 8)\nTX_SIGNED_COMMON(i8, int8_t, INT8_MIN, INT8_MAX, 8)\nTX_SIGNED_NARROW(i16, int16_t, INT16_MIN, INT16_MAX, 16)\nTX_SIGNED_COMMON(i16, int16_t, INT16_MIN, INT16_MAX, 16)\nTX_SIGNED_NARROW(i32, int32_t, INT32_MIN, INT32_MAX, 32)\nTX_SIGNED_COMMON(i32, int32_t, INT32_MIN, INT32_MAX, 32)\nTX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)\n\n/* ---- int64_t add/sub/mul: built-ins when available, portable checks otherwise ---- */\n/* Functions a library exports to other languages (see `texel build --lib`). */\n#if defined(_WIN32)\n#define TX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define TX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define TX_EXPORT\n#endif\n\n/* Generated helpers a program may not use; only a warning-silencer, never behaviour. */\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)\n#define TX_UNUSED __attribute__((unused))\n#else\n#define TX_UNUSED\n#endif\n\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)\nstatic inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (__builtin_add_overflow(a, b, &r)) tx_panic(\"integer overflow\", loc); return r; }\nstatic inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (__builtin_sub_overflow(a, b, &r)) tx_panic(\"integer overflow\", loc); return r; }\nstatic inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (__builtin_mul_overflow(a, b, &r)) tx_panic(\"integer overflow\", loc); return r; }\n#else\nstatic inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) tx_panic(\"integer overflow\", loc);\n  return a + b; }\nstatic inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) tx_panic(\"integer overflow\", loc);\n  return a - b; }\nstatic inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if (a > 0) { if (b > 0 \? a > INT64_MAX / b : b < INT64_MIN / a) tx_panic(\"integer overflow\", loc); }\n  else { if (b > 0 \? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a)) tx_panic(\"integer overflow\", loc); }\n  return a * b; }\n#endif\n\n/* ---- unsigned integers: + - * wrap in plain C; the rest need checks ---- */\n#define TX_UNSIGNED(N, T, BITS)                                                         \\\n  static inline T tx_div_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    return (T)(a / b); }                                                                \\\n  static inline T tx_mod_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    return (T)(a % b); }                                                                \\\n  static inline T tx_shl_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a << n); }                                                               \\\n  static inline T tx_shr_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a >> n); }\n\nTX_UNSIGNED(u8, uint8_t, 8)\nTX_UNSIGNED(u16, uint16_t, 16)\nTX_UNSIGNED(u32, uint32_t, 32)\nTX_UNSIGNED(u64, uint64_t, 64)\n\n/* ---- saturating + - * (`+|` `-|` `*|`): the result stops at the type's minimum or maximum ---- */\n#define TX_SAT_SIGNED(N, T, MIN, MAX)                                                   \\\n  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a + (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a - (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a * (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; }\n#define TX_SAT_UNSIGNED(N, T, MAX)                                                      \\\n  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { uint64_t r = (uint64_t)a + (uint64_t)b; return (r < (uint64_t)a || r > (MAX)) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { return a < b \? (T)0 : (T)(a - b); } \\\n  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { return (a != 0 && (uint64_t)b > (uint64_t)(MAX) / (uint64_t)a) \? (T)(MAX) : (T)((uint64_t)a * (uint64_t)b); }\n#define TX_UNUSED_LOC const char *loc_unused\nTX_SAT_SIGNED(i8, int8_t, INT8_MIN, INT8_MAX)\nTX_SAT_SIGNED(i16, int16_t, INT16_MIN, INT16_MAX)\nTX_SAT_SIGNED(i32, int32_t, INT32_MIN, INT32_MAX)\nTX_SAT_UNSIGNED(u8, uint8_t, UINT8_MAX)\nTX_SAT_UNSIGNED(u16, uint16_t, UINT16_MAX)\nTX_SAT_UNSIGNED(u32, uint32_t, UINT32_MAX)\nTX_SAT_UNSIGNED(u64, uint64_t, UINT64_MAX)\nstatic inline int64_t tx_sadd_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;\n  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;\n  return a + b; }\nstatic inline int64_t tx_ssub_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  if (b < 0 && a > INT64_MAX + b) return INT64_MAX;\n  if (b > 0 && a < INT64_MIN + b) return INT64_MIN;\n  return a - b; }\nstatic inline int64_t tx_smul_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  int ov;\n  if (a > 0) ov = b > 0 \? a > INT64_MAX / b : b < INT64_MIN / a;\n  else ov = b > 0 \? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a);\n  if (ov) return ((a < 0) != (b < 0)) \? INT64_MIN : INT64_MAX;\n  return a * b; }\n\n/* ---- float -> integer: abort on NaN or when the truncated value does not fit ---- */\n#define TX_F2I_SMALL(N, T, MIN, MAX)                                                    \\\n  static inline T tx_f2i_##N(double x, const char *loc) {                               \\\n    if (!(x > (double)(MIN) - 1.0 && x < (double)(MAX) + 1.0)) tx_panic(\"float does not fit the integer type\", loc); \\\n    return (T)x; }\nTX_F2I_SMALL(i8, int8_t, INT8_MIN, INT8_MAX)\nTX_F2I_SMALL(i16, int16_t, INT16_MIN, INT16_MAX)\nTX_F2I_SMALL(i32, int32_t, INT32_MIN, INT32_MAX)\nTX_F2I_SMALL(u8, uint8_t, 0, UINT8_MAX)\nTX_F2I_SMALL(u16, uint16_t, 0, UINT16_MAX)\nTX_F2I_SMALL(u32, uint32_t, 0, UINT32_MAX)\nstatic inline int64_t tx_f2i_i64(double x, const char *loc) {\n  if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) tx_panic(\"float does not fit the integer type\", loc);\n  return (int64_t)x; }\nstatic inline uint64_t tx_f2i_u64(double x, const char *loc) {\n  if (!(x > -1.0 && x < 18446744073709551616.0)) tx_panic(\"float does not fit the integer type\", loc);\n  return (uint64_t)x; }\n\n/* ---- output ---- */\n/* Output goes to stdout, or into the innermost string being built by an interpolation. */\ntypedef struct { char *p; size_t n, cap; } tx_buf;\nstatic TX_TLS tx_buf *tx_sinks = NULL;\nstatic TX_TLS size_t tx_nsinks = 0, tx_capsinks = 0;\nstatic inline void tx_put(const char *p, size_t n) {\n  if (!tx_nsinks) { fwrite(p, 1, n, stdout); return; }\n  tx_buf *b = &tx_sinks[tx_nsinks - 1];\n  if (b->n + n + 1 > b->cap) {\n    size_t cap = b->cap \? b->cap : 32;\n    while (b->n + n + 1 > cap) cap *= 2;\n    char *np = (char *)realloc(b->p, cap);\n    if (!np) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    b->p = np; b->cap = cap;\n  }\n  if (n) memcpy(b->p + b->n, p, n);\n  b->n += n;\n}\nstatic inline void tx_write_str(tx_str s) { tx_put(s.p, s.n); }\nstatic inline void tx_write_fmt(const char *f, ...) {\n  char tmp[400];\n  va_list ap; va_start(ap, f);\n  int n = vsnprintf(tmp, sizeof tmp, f, ap);\n  va_end(ap);\n  if (n >= (int)sizeof tmp) {                    /* a very long float: format again at full size */\n    char *big = (char *)malloc((size_t)n + 1);\n    if (!big) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    va_start(ap, f); vsnprintf(big, (size_t)n + 1, f, ap); va_end(ap);\n    tx_put(big, (size_t)n); free(big);\n  } else if (n > 0) tx_put(tmp, (size_t)n);\n}\nstatic inline void tx_write_i64(int64_t v) { tx_write_fmt(\"%lld\", (long long)v); }\nstatic inline void tx_write_u64(uint64_t v) { tx_write_fmt(\"%llu\", (unsigned long long)v); }\nstatic inline void tx_write_f64(double v, int digits) {\n  if (digits >= 0) tx_write_fmt(\"%.*f\", digits, v); else tx_write_fmt(\"%g\", v); }\nstatic inline void tx_write_bool(bool b) { if (b) tx_put(\"true\", 4); else tx_put(\"false\", 5); }\nstatic inline void tx_newline(void) { tx_put(\"\\n\", 1); }\n\n/* texel treats C's int and short as int32_t and int16_t (c.int is int32_t): fail here, not as a wrong call, where they are not */\n_Static_assert(sizeof(int) == 4 && sizeof(short) == 2, \"texel: int must be 32 bits and short 16 bits on this target\");\n\n/* ---- counted objects (classes). Naive, non-atomic reference counting.\n * An object starts with count 1 (owned by whoever received it). At 0, tx_release_ calls its drop\n * function, which releases the references the object itself holds; the memory is freed once no\n * weak reference can look at it either. `weak` counts the weak references (tx_weak_retain), plus\n * one while the drop runs, so an object holding a weak reference to itself is safe.\n * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */\ntypedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } tx_obj;\n\nstatic tx_counter tx_live = 0;           /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */\nstatic TX_TLS void **tx_pending = NULL;\nstatic TX_TLS size_t tx_npending = 0, tx_cappending = 0;\nstatic TX_TLS int tx_in_drop = 0;\n\n/* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it\n * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */\n#ifdef TX_THREADS\nstatic void tx_thread_free(void) {\n  free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;\n  free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;\n}\nstatic TX_TLS int tx_thread_registered;\n#  ifdef _WIN32\n#    ifndef WIN32_LEAN_AND_MEAN\n#      define WIN32_LEAN_AND_MEAN\n#    endif\n#    ifndef NOMINMAX\n#      define NOMINMAX\n#    endif\n#    include <windows.h>\nstatic DWORD tx_fls = FLS_OUT_OF_INDEXES;\nstatic INIT_ONCE tx_fls_once = INIT_ONCE_STATIC_INIT;\nstatic VOID NTAPI tx_fls_callback(PVOID p) { (void)p; tx_thread_free(); }\nstatic BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }\nstatic inline void tx_thread_register(void) {\n  if (tx_thread_registered) return;\n  InitOnceExecuteOnce(&tx_fls_once, tx_fls_init, NULL, NULL);\n  FlsSetValue(tx_fls, (PVOID)1);\n  tx_thread_registered = 1;\n}\n#  else\n#    include <pthread.h>\nstatic pthread_key_t tx_tkey;\nstatic pthread_once_t tx_tonce = PTHREAD_ONCE_INIT;\nstatic void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }\nstatic void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }\nstatic inline void tx_thread_register(void) {\n  if (tx_thread_registered) return;\n  pthread_once(&tx_tonce, tx_tkey_init);\n  pthread_setspecific(tx_tkey, (void *)1);\n  tx_thread_registered = 1;\n}\n#  endif\n#else\nstatic inline void tx_thread_register(void) {}\n#endif\n\n/* Starting and joining a thread (texel's raw_thread_start / raw_thread_join; std/thread builds spawn_thread on them). The new thread runs\n * fn(arg) and nothing is shared with the starter except what arg points to, which the starter must not touch until the join. */\n#ifdef TX_THREADS\ntypedef struct { void (*fn)(void *); void *arg;\n#  ifdef _WIN32\n  HANDLE h;\n#  else\n  pthread_t id;\n#  endif\n} tx_thr;\n#  ifdef _WIN32\nstatic DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return 0; }\n#  else\nstatic void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return NULL; }\n#  endif\nstatic inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {\n  tx_thr *t = (tx_thr *)malloc(sizeof *t);\n  if (!t) tx_panic(\"out of memory\", loc);\n  t->fn = fn; t->arg = arg;\n#  ifdef _WIN32\n  t->h = CreateThread(NULL, 0, tx_thr_main, t, 0, NULL);\n  if (!t->h) tx_panic(\"cannot start a thread\", loc);\n#  else\n  if (pthread_create(&t->id, NULL, tx_thr_main, t) != 0) tx_panic(\"cannot start a thread\", loc);\n#  endif\n  return t;\n}\nstatic inline void tx_thread_join(void *h) {\n  tx_thr *t = (tx_thr *)h;\n#  ifdef _WIN32\n  WaitForSingleObject(t->h, INFINITE); CloseHandle(t->h);\n#  else\n  pthread_join(t->id, NULL);\n#  endif\n  free(t);\n}\n#endif\n\n/* A mailbox: a queue of messages between threads (std/thread's Mailbox[T], reached through texel's rt_call). A message is a pointer to a\n * texel object that the sender made and no longer touches; the receiver takes it after the lock, so the non-atomic counts inside it\n * are never used by two threads at once. The mailbox itself is shared and counted with an atomic; `drop` releases messages that are\n * still queued when the last handle goes. */\n#ifdef TX_THREADS\ntypedef struct {\n#  ifdef _WIN32\n  CRITICAL_SECTION m; CONDITION_VARIABLE c;\n#  else\n  pthread_mutex_t m; pthread_cond_t c;\n#  endif\n  void **q; size_t head, len, cap;\n  int closed;\n  void (*drop)(void *);\n  tx_counter refs;\n} tx_mbox;\n#  ifdef _WIN32\n#    define TX_MB_LOCK(b) EnterCriticalSection(&(b)->m)\n#    define TX_MB_UNLOCK(b) LeaveCriticalSection(&(b)->m)\n#    define TX_MB_WAIT(b) SleepConditionVariableCS(&(b)->c, &(b)->m, INFINITE)\n#    define TX_MB_SIGNAL(b) WakeConditionVariable(&(b)->c)\n#    define TX_MB_BROADCAST(b) WakeAllConditionVariable(&(b)->c)\n#  else\n#    define TX_MB_LOCK(b) pthread_mutex_lock(&(b)->m)\n#    define TX_MB_UNLOCK(b) pthread_mutex_unlock(&(b)->m)\n#    define TX_MB_WAIT(b) pthread_cond_wait(&(b)->c, &(b)->m)\n#    define TX_MB_SIGNAL(b) pthread_cond_signal(&(b)->c)\n#    define TX_MB_BROADCAST(b) pthread_cond_broadcast(&(b)->c)\n#  endif\nstatic inline void *tx_mbox_new(void) {\n  tx_mbox *b = (tx_mbox *)calloc(1, sizeof *b);\n  if (!b) tx_panic(\"out of memory\", \"mailbox\");\n#  ifdef _WIN32\n  InitializeCriticalSection(&b->m); InitializeConditionVariable(&b->c);\n#  else\n  pthread_mutex_init(&b->m, NULL); pthread_cond_init(&b->c, NULL);\n#  endif\n  atomic_init(&b->refs, 1);\n  return b;\n}\nstatic inline void tx_mbox_set_drop(void *h, void (*drop)(void *)) {\n  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->drop = drop; TX_MB_UNLOCK(b);\n}\nstatic inline void tx_mbox_retain(void *h) { atomic_fetch_add(&((tx_mbox *)h)->refs, 1); }\nstatic inline void tx_mbox_release(void *h) {\n  tx_mbox *b = (tx_mbox *)h;\n  if (atomic_fetch_sub(&b->refs, 1) != 1) return;\n  while (b->len) { void *m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; if (b->drop) b->drop(m); }\n  free(b->q);\n#  ifdef _WIN32\n  DeleteCriticalSection(&b->m);\n#  else\n  pthread_mutex_destroy(&b->m); pthread_cond_destroy(&b->c);\n#  endif\n  free(b);\n}\n/* 1: queued. 0: the mailbox is closed, and the caller still owns the message. */\nstatic inline int tx_mbox_send(void *h, void *msg) {\n  tx_mbox *b = (tx_mbox *)h;\n  TX_MB_LOCK(b);\n  if (b->closed) { TX_MB_UNLOCK(b); return 0; }\n  if (b->len == b->cap) {\n    size_t nc = b->cap \? b->cap * 2 : 16;\n    void **nq = (void **)malloc(nc * sizeof(void *));\n    if (!nq) { TX_MB_UNLOCK(b); tx_panic(\"out of memory\", \"mailbox\"); }\n    for (size_t i = 0; i < b->len; i++) nq[i] = b->q[(b->head + i) % b->cap];\n    free(b->q); b->q = nq; b->head = 0; b->cap = nc;\n  }\n  b->q[(b->head + b->len) % b->cap] = msg; b->len++;\n  TX_MB_SIGNAL(b);\n  TX_MB_UNLOCK(b);\n  return 1;\n}\n/* The oldest message, or NULL when there is none: waits for one first when `block`, unless the mailbox is closed. */\nstatic inline void *tx_mbox_recv(void *h, int block) {\n  tx_mbox *b = (tx_mbox *)h;\n  void *m = NULL;\n  TX_MB_LOCK(b);\n  while (block && !b->len && !b->closed) TX_MB_WAIT(b);\n  if (b->len) { m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; }\n  TX_MB_UNLOCK(b);\n  return m;\n}\n/* True once the mailbox is closed and everything queued has been taken: no message can ever come. */\nstatic inline int tx_mbox_done(void *h) {\n  tx_mbox *b = (tx_mbox *)h;\n  TX_MB_LOCK(b);\n  int d = b->closed && !b->len;\n  TX_MB_UNLOCK(b);\n  return d;\n}\nstatic inline void tx_mbox_close(void *h) {\n  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->closed = 1; TX_MB_BROADCAST(b); TX_MB_UNLOCK(b);\n}\n#endif\n\nstatic inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {\n  tx_obj *o = (tx_obj *)calloc(1, size);\n  if (!o) tx_panic(\"out of memory\", loc);\n  o->rc = 1;\n  o->drop = drop;\n  tx_live++;\n  TX_STAT(TXS_OBJ);\n  TX_STAT_ADD(TXS_BYTES, size);\n  return o;\n}\nstatic inline void tx_free_mem(tx_obj *o) { tx_live--; TX_STAT(TXS_FREE); free(o); }\nstatic inline void tx_run_drop(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  o->weak++;\n  o->drop(o);\n  if (--o->weak == 0) tx_free_mem(o);\n}\nstatic inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }\nstatic inline void tx_release_(void *p) {\n  if (!p) return;\n  TX_STAT(TXS_RELEASE);\n  if (--((tx_obj *)p)->rc != 0) return;\n  if (tx_in_drop) {\n    if (tx_npending == tx_cappending) {\n      tx_thread_register();\n      tx_cappending = tx_cappending \? tx_cappending * 2 : 64;\n      tx_pending = (void **)realloc(tx_pending, tx_cappending * sizeof(void *));\n      if (!tx_pending) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    }\n    tx_pending[tx_npending++] = p;\n    return;\n  }\n  tx_in_drop = 1;\n  tx_run_drop(p);\n  while (tx_npending) tx_run_drop(tx_pending[--tx_npending]);\n  tx_in_drop = 0;\n}\nstatic inline void *tx_weak_retain(void *p) { if (p) ((tx_obj *)p)->weak++; return p; }\nstatic inline void tx_weak_release(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  if (o && --o->weak == 0 && o->rc == 0) tx_free_mem(o);\n}\n/* a new strong reference, or NULL when the object has been destroyed */\nstatic inline void *tx_weak_get(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  if (!o || o->rc == 0) return NULL;\n  o->rc++;\n  return o;\n}\n/* ---- hashing (std Map): splitmix64 finalizer for integers, FNV-1a for strings */\nstatic inline uint64_t tx_hash_u64(uint64_t x) {\n  x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;\n  x ^= x >> 27; x *= 0x94d049bb133111ebULL;\n  return x ^ (x >> 31);\n}\nstatic inline uint64_t tx_hash_str(tx_str s) {\n  uint64_t h = 1469598103934665603ULL;\n  for (size_t i = 0; i < s.n; i++) { h ^= (unsigned char)s.p[i]; h *= 1099511628211ULL; }\n  return h;\n}\n/* ---- arrays: the backend generates one struct and a few functions per element type\n * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */\nstatic inline void tx_arr_check(int64_t i, size_t len, const char *loc) {\n  TX_STAT(TXS_BOUNDS);\n  if (i < 0 || (uint64_t)i >= len) tx_panic(\"index out of bounds\", loc);\n}\nstatic inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {\n  size_t ncap = cap \? cap * 2 : 4;\n  TX_STAT(TXS_GROW);\n  if (ncap < cap || ncap > SIZE_MAX / elem) tx_panic(\"array too large\", loc);\n  return ncap;\n}\n\n/* ---- closures: a counted object whose second member is the function to call.\n * Each lambda gets its own environment struct (generated) that starts with this. */\ntypedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;\n\n/* ---- strings: counted buffers behind a tx_str ---- */\nstatic void tx_drop_plain(void *p) { (void)p; }\nstatic inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }\nstatic inline void tx_release_str(tx_str s) { tx_release_(s.own); }\nstatic inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {\n  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);\n  TX_STAT(TXS_STR);\n  char *d = (char *)(o + 1);\n  if (n) memcpy(d, p, n);\n  d[n] = 0;\n  return (tx_str){ d, n, o };\n}\n/* A code point as UTF-8 in `o` (at most 4 bytes); one that is not a character (a surrogate, past U+10FFFF) becomes U+FFFD. */\nstatic inline size_t tx_utf8_enc(uint32_t c, unsigned char *o) {\n  if (c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)) c = 0xFFFDu;\n  if (c < 0x80u) { o[0] = (unsigned char)c; return 1; }\n  if (c < 0x800u) { o[0] = (unsigned char)(0xC0u | (c >> 6)); o[1] = (unsigned char)(0x80u | (c & 0x3Fu)); return 2; }\n  if (c < 0x10000u) {\n    o[0] = (unsigned char)(0xE0u | (c >> 12)); o[1] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[2] = (unsigned char)(0x80u | (c & 0x3Fu));\n    return 3;\n  }\n  o[0] = (unsigned char)(0xF0u | (c >> 18)); o[1] = (unsigned char)(0x80u | ((c >> 12) & 0x3Fu));\n  o[2] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[3] = (unsigned char)(0x80u | (c & 0x3Fu));\n  return 4;\n}\n/* `char` (bits 8) is one byte, written as it is; `rune` (bits 32) is written as UTF-8. */\nstatic inline void tx_write_char(uint32_t c, int bits) {\n  unsigned char b[4];\n  size_t n = bits == 8 \? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);\n  tx_put((const char *)b, n);\n}\nstatic inline tx_str tx_char_str(uint32_t c, int bits, const char *loc) {\n  unsigned char b[4];\n  size_t n = bits == 8 \? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);\n  return tx_str_new((const char *)b, n, loc);\n}\nstatic inline void tx_sink_push(void) {\n  if (tx_nsinks == tx_capsinks) {\n    tx_thread_register();\n    tx_capsinks = tx_capsinks \? tx_capsinks * 2 : 8;\n    tx_sinks = (tx_buf *)realloc(tx_sinks, tx_capsinks * sizeof(tx_buf));\n    if (!tx_sinks) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n  }\n  tx_sinks[tx_nsinks++] = (tx_buf){ NULL, 0, 0 };\n}\nstatic inline tx_str tx_sink_pop(const char *loc) {\n  tx_buf b = tx_sinks[--tx_nsinks];\n  tx_str s = tx_str_new(b.p, b.n, loc);\n  free(b.p);\n  return s;\n}\nstatic inline bool tx_str_eq(tx_str a, tx_str b) { return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, a.n) == 0); }\nstatic inline tx_str tx_arg(int32_t i, const char *loc) {\n  if (i < 0 || i >= tx_argc) tx_panic(\"argument number out of range\", loc);\n  return (tx_str){ tx_argv[i], strlen(tx_argv[i]), NULL };\n}\nstatic inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {\n  TX_STAT(TXS_BOUNDS);\n  if (i < 0 || (uint64_t)i >= s.n) tx_panic(\"index out of bounds\", loc);\n  return (uint8_t)s.p[i];\n}\nstatic inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {\n  if (a.n > SIZE_MAX - b.n - 1) tx_panic(\"string too long\", loc);\n  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + a.n + b.n + 1, tx_drop_plain, loc);\n  TX_STAT(TXS_STR);\n  char *d = (char *)(o + 1);\n  if (a.n) memcpy(d, a.p, a.n);\n  if (b.n) memcpy(d + a.n, b.p, b.n);\n  d[a.n + b.n] = 0;\n  return (tx_str){ d, a.n + b.n, o };\n}\nstatic inline int32_t tx_str_cmp(tx_str a, tx_str b) {\n  size_t n = a.n < b.n \? a.n : b.n;\n  int c = n \? memcmp(a.p, b.p, n) : 0;\n  if (c) return c < 0 \? -1 : 1;\n  return a.n < b.n \? -1 : a.n > b.n;\n}\nstatic inline tx_str tx_str_slice(tx_str s, int64_t lo, int64_t hi, const char *loc) {\n  if (lo < 0 || hi < lo || (uint64_t)hi > s.n) tx_panic(\"string slice out of bounds\", loc);\n  return tx_str_new(s.p + lo, (size_t)(hi - lo), loc);\n}\nstatic inline void *tx_nn(void *p, const char *loc) {\n  if (!p) tx_panic(\"null reference\", loc);\n  return p;\n}\n#ifdef TX_LEAKCHECK\nstatic void tx_leakcheck(void) {\n  if (tx_live != 0 && !tx_panicking) {\n    fflush(stdout);\n    fprintf(stderr, \"texel: leak: %ld object(s) never released\\n\", (long)tx_live);\n    _Exit(102);\n  }\n}\n#endif\n\n#endif\n"));
+    tx_str tx_t3 = tx_retain_str(TX_STR("/* texel runtime, version 0. Plain ISO C11. GNU/Clang built-ins are used only when\n * present (define TX_PORTABLE to force the portable code). The semantics here are the\n * ones written down in compiler/ir.nim; a texel program that would hit C's undefined\n * behavior stops with \"texel: <what> at <file>:<line>\" and exit status 101 instead. */\n#ifndef TEXEL_RT_H\n#define TEXEL_RT_H\n\n#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stdarg.h>\n\n/* Threads. A program that starts threads is built with -DTX_THREADS (the compiler adds it for `spawn_thread`). The runtime's own state\n * (the string-building stack, the deferred-free queue, the \"panicking\" flag) is then per thread, and the leak counter is atomic.\n * Without it nothing is thread-local, so ordinary programs pay nothing: thread-local storage on mingw drags a DLL into every program,\n * and TinyCC (--jit) cannot run it at all. Reference counts stay non-atomic: no counted object is ever shared between threads. */\n#ifdef TX_THREADS\n#  ifdef __TINYC__\n#    error \"texel: threads need a C compiler with thread-local storage; TinyCC (--jit) has none\"\n#  endif\n#  include <stdatomic.h>\n#  define TX_TLS _Thread_local\ntypedef _Atomic long tx_counter;\n#else\n#  define TX_TLS\ntypedef long tx_counter;\n#endif\n\n/* Branch hints: a check that fails is rare, and what it calls never returns, so keep it out of the way of the code that runs. */\n#if defined(__GNUC__) || defined(__clang__)\n#  define TX_UNLIKELY(x) __builtin_expect(!!(x), 0)\n#  define TX_COLD __attribute__((cold, noinline, unused))\n#  define TX_NOINLINE __attribute__((noinline))\n#else\n#  define TX_UNLIKELY(x) (x)\n#  define TX_COLD\n#  define TX_NOINLINE\n#endif\n\n/* A string: bytes + length, and the counted buffer that owns them (NULL for a literal). */\nstruct tx_obj;\ntypedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;\n#define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })\nstatic inline void tx_no_copy(void) { fputs(\"texel: internal error: an own value was copied\\n\", stderr); abort(); }\nstatic int tx_argc;\nstatic char **tx_argv;\n\nstatic TX_TLS int tx_panicking = 0;\nstatic TX_COLD _Noreturn void tx_panic(const char *what, const char *loc) {\n  tx_panicking = 1;\n  fflush(stdout);\n  fprintf(stderr, \"texel: %s at %s\\n\", what, loc);\n  exit(101);\n}\nstatic TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {\n  tx_panicking = 1;\n  fflush(stdout);\n  fprintf(stderr, \"texel: %.*s at %s\\n\", (int)what.n, what.p, loc);\n  exit(101);\n}\n\n/* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.\n * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */\n#ifdef TX_STATS\nenum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_N };\nstatic long tx_st[TXS_N];\n#define TX_STAT(i) (tx_st[i]++)\n#define TX_STAT_ADD(i, n) (tx_st[i] += (long)(n))\nstatic void tx_stats_report(void) {\n  fflush(stdout);\n  fprintf(stderr, \"texel stats:\\n\");\n  fprintf(stderr, \"  objects made      %12ld   (strings %ld, %ld bytes)\\n\", tx_st[TXS_OBJ], tx_st[TXS_STR], tx_st[TXS_BYTES]);\n  fprintf(stderr, \"  retains           %12ld\\n  releases          %12ld\\n  objects freed     %12ld\\n\", tx_st[TXS_RETAIN], tx_st[TXS_RELEASE], tx_st[TXS_FREE]);\n  fprintf(stderr, \"  alloc() calls     %12ld\\n  array growths     %12ld\\n\", tx_st[TXS_ALLOC], tx_st[TXS_GROW]);\n  fprintf(stderr, \"  checked arithmetic %11ld   (+ - * with an overflow check)\\n  bounds checks     %12ld   (array and string indexing)\\n\", tx_st[TXS_ARITH], tx_st[TXS_BOUNDS]);\n}\n__attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_report); }\n#else\n#define TX_STAT(i) ((void)0)\n#define TX_STAT_ADD(i, n) ((void)0)\n#endif\n\n/* alloc(T, n): zeroed memory; calloc itself rejects n * size overflow. alloc(T, 0) is a valid pointer. */\n#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored \"-Walloc-size-larger-than=\"  /* a constant too-large count is a texel abort, not a C error */\n#endif\nstatic inline void *tx_alloc(size_t n, size_t size, const char *loc) {\n  void *p = calloc(n \? n : 1, size \? size : 1);\n  TX_STAT(TXS_ALLOC);\n  if (!p) tx_panic(\"out of memory\", loc);\n  return p;\n}\n#if defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic pop\n#endif\n\n/* ---- signed integers narrower than 64 bits ---- */\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE) && !defined(__TINYC__)\n/* the compiler's overflow built-ins: one add and one jump on overflow */\n#define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \\\n  static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \\\n    T r; if (TX_UNLIKELY(__builtin_add_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; } \\\n  static inline T tx_sub_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \\\n    T r; if (TX_UNLIKELY(__builtin_sub_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; } \\\n  static inline T tx_mul_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);           \\\n    T r; if (TX_UNLIKELY(__builtin_mul_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; }\n#else\n/* compute in int64_t and range-check */\n#define TX_SIGNED_NARROW(N, T, MIN, MAX, BITS)                                          \\\n  static inline T tx_add_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a + (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }                                                                      \\\n  static inline T tx_sub_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a - (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }                                                                      \\\n  static inline T tx_mul_##N(T a, T b, const char *loc) { TX_STAT(TXS_ARITH);                               \\\n    int64_t r = (int64_t)a * (int64_t)b;                                                \\\n    if (r < (MIN) || r > (MAX)) tx_panic(\"integer overflow\", loc);                      \\\n    return (T)r; }\n#endif\n\n/* ---- operations shared by every signed width ---- */\n#define TX_SIGNED_COMMON(N, T, MIN, MAX, BITS)                                          \\\n  static inline T tx_div_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    if (a == (MIN) && b == -1) tx_panic(\"integer overflow\", loc);                       \\\n    return (T)(a / b); }                                                                \\\n  static inline T tx_mod_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    if (a == (MIN) && b == -1) tx_panic(\"integer overflow\", loc);                       \\\n    return (T)(a % b); }                                                                \\\n  static inline T tx_neg_##N(T a, const char *loc) {                                    \\\n    if (a == (MIN)) tx_panic(\"integer overflow\", loc);                                  \\\n    return (T)(-a); }                                                                   \\\n  static inline T tx_shl_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    if (a < 0) tx_panic(\"left shift of a negative value\", loc);                         \\\n    if (a > (T)((MAX) >> n)) tx_panic(\"integer overflow\", loc);                         \\\n    return (T)(a << n); }                                                               \\\n  static inline T tx_shr_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a >> n); }\n\nTX_SIGNED_NARROW(i8, int8_t, INT8_MIN, INT8_MAX, 8)\nTX_SIGNED_COMMON(i8, int8_t, INT8_MIN, INT8_MAX, 8)\nTX_SIGNED_NARROW(i16, int16_t, INT16_MIN, INT16_MAX, 16)\nTX_SIGNED_COMMON(i16, int16_t, INT16_MIN, INT16_MAX, 16)\nTX_SIGNED_NARROW(i32, int32_t, INT32_MIN, INT32_MAX, 32)\nTX_SIGNED_COMMON(i32, int32_t, INT32_MIN, INT32_MAX, 32)\nTX_SIGNED_COMMON(i64, int64_t, INT64_MIN, INT64_MAX, 64)\n\n/* ---- int64_t add/sub/mul: built-ins when available, portable checks otherwise ---- */\n/* Functions a library exports to other languages (see `texel build --lib`). */\n#if defined(_WIN32)\n#define TX_EXPORT __declspec(dllexport)\n#elif defined(__GNUC__) || defined(__clang__)\n#define TX_EXPORT __attribute__((visibility(\"default\")))\n#else\n#define TX_EXPORT\n#endif\n\n/* Generated helpers a program may not use; only a warning-silencer, never behaviour. */\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)\n#define TX_UNUSED __attribute__((unused))\n#else\n#define TX_UNUSED\n#endif\n\n#if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE)\nstatic inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (TX_UNLIKELY(__builtin_add_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; }\nstatic inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (TX_UNLIKELY(__builtin_sub_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; }\nstatic inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  int64_t r; if (TX_UNLIKELY(__builtin_mul_overflow(a, b, &r))) tx_panic(\"integer overflow\", loc); return r; }\n#else\nstatic inline int64_t tx_add_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) tx_panic(\"integer overflow\", loc);\n  return a + b; }\nstatic inline int64_t tx_sub_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) tx_panic(\"integer overflow\", loc);\n  return a - b; }\nstatic inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STAT(TXS_ARITH);\n  if (a > 0) { if (b > 0 \? a > INT64_MAX / b : b < INT64_MIN / a) tx_panic(\"integer overflow\", loc); }\n  else { if (b > 0 \? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a)) tx_panic(\"integer overflow\", loc); }\n  return a * b; }\n#endif\n\n/* ---- unsigned integers: + - * wrap in plain C; the rest need checks ---- */\n#define TX_UNSIGNED(N, T, BITS)                                                         \\\n  static inline T tx_div_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    return (T)(a / b); }                                                                \\\n  static inline T tx_mod_##N(T a, T b, const char *loc) {                               \\\n    if (b == 0) tx_panic(\"division by zero\", loc);                                      \\\n    return (T)(a % b); }                                                                \\\n  static inline T tx_shl_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a << n); }                                                               \\\n  static inline T tx_shr_##N(T a, int64_t n, const char *loc) {                         \\\n    if (n < 0 || n >= (BITS)) tx_panic(\"shift count out of range\", loc);                \\\n    return (T)(a >> n); }\n\nTX_UNSIGNED(u8, uint8_t, 8)\nTX_UNSIGNED(u16, uint16_t, 16)\nTX_UNSIGNED(u32, uint32_t, 32)\nTX_UNSIGNED(u64, uint64_t, 64)\n\n/* ---- saturating + - * (`+|` `-|` `*|`): the result stops at the type's minimum or maximum ---- */\n#define TX_SAT_SIGNED(N, T, MIN, MAX)                                                   \\\n  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a + (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a - (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { int64_t r = (int64_t)a * (int64_t)b; return r < (MIN) \? (T)(MIN) : r > (MAX) \? (T)(MAX) : (T)r; }\n#define TX_SAT_UNSIGNED(N, T, MAX)                                                      \\\n  static inline T tx_sadd_##N(T a, T b, TX_UNUSED_LOC) { uint64_t r = (uint64_t)a + (uint64_t)b; return (r < (uint64_t)a || r > (MAX)) \? (T)(MAX) : (T)r; } \\\n  static inline T tx_ssub_##N(T a, T b, TX_UNUSED_LOC) { return a < b \? (T)0 : (T)(a - b); } \\\n  static inline T tx_smul_##N(T a, T b, TX_UNUSED_LOC) { return (a != 0 && (uint64_t)b > (uint64_t)(MAX) / (uint64_t)a) \? (T)(MAX) : (T)((uint64_t)a * (uint64_t)b); }\n#define TX_UNUSED_LOC const char *loc_unused\nTX_SAT_SIGNED(i8, int8_t, INT8_MIN, INT8_MAX)\nTX_SAT_SIGNED(i16, int16_t, INT16_MIN, INT16_MAX)\nTX_SAT_SIGNED(i32, int32_t, INT32_MIN, INT32_MAX)\nTX_SAT_UNSIGNED(u8, uint8_t, UINT8_MAX)\nTX_SAT_UNSIGNED(u16, uint16_t, UINT16_MAX)\nTX_SAT_UNSIGNED(u32, uint32_t, UINT32_MAX)\nTX_SAT_UNSIGNED(u64, uint64_t, UINT64_MAX)\nstatic inline int64_t tx_sadd_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  if (b > 0 && a > INT64_MAX - b) return INT64_MAX;\n  if (b < 0 && a < INT64_MIN - b) return INT64_MIN;\n  return a + b; }\nstatic inline int64_t tx_ssub_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  if (b < 0 && a > INT64_MAX + b) return INT64_MAX;\n  if (b > 0 && a < INT64_MIN + b) return INT64_MIN;\n  return a - b; }\nstatic inline int64_t tx_smul_i64(int64_t a, int64_t b, TX_UNUSED_LOC) {\n  int ov;\n  if (a > 0) ov = b > 0 \? a > INT64_MAX / b : b < INT64_MIN / a;\n  else ov = b > 0 \? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a);\n  if (ov) return ((a < 0) != (b < 0)) \? INT64_MIN : INT64_MAX;\n  return a * b; }\n\n/* ---- float -> integer: abort on NaN or when the truncated value does not fit ---- */\n#define TX_F2I_SMALL(N, T, MIN, MAX)                                                    \\\n  static inline T tx_f2i_##N(double x, const char *loc) {                               \\\n    if (!(x > (double)(MIN) - 1.0 && x < (double)(MAX) + 1.0)) tx_panic(\"float does not fit the integer type\", loc); \\\n    return (T)x; }\nTX_F2I_SMALL(i8, int8_t, INT8_MIN, INT8_MAX)\nTX_F2I_SMALL(i16, int16_t, INT16_MIN, INT16_MAX)\nTX_F2I_SMALL(i32, int32_t, INT32_MIN, INT32_MAX)\nTX_F2I_SMALL(u8, uint8_t, 0, UINT8_MAX)\nTX_F2I_SMALL(u16, uint16_t, 0, UINT16_MAX)\nTX_F2I_SMALL(u32, uint32_t, 0, UINT32_MAX)\nstatic inline int64_t tx_f2i_i64(double x, const char *loc) {\n  if (!(x >= -9223372036854775808.0 && x < 9223372036854775808.0)) tx_panic(\"float does not fit the integer type\", loc);\n  return (int64_t)x; }\nstatic inline uint64_t tx_f2i_u64(double x, const char *loc) {\n  if (!(x > -1.0 && x < 18446744073709551616.0)) tx_panic(\"float does not fit the integer type\", loc);\n  return (uint64_t)x; }\n\n/* ---- output ---- */\n/* Output goes to stdout, or into the innermost string being built by an interpolation. */\ntypedef struct { char *p; size_t n, cap; } tx_buf;\nstatic TX_TLS tx_buf *tx_sinks = NULL;\nstatic TX_TLS size_t tx_nsinks = 0, tx_capsinks = 0;\nstatic inline void tx_put(const char *p, size_t n) {\n  if (!tx_nsinks) { fwrite(p, 1, n, stdout); return; }\n  tx_buf *b = &tx_sinks[tx_nsinks - 1];\n  if (b->n + n + 1 > b->cap) {\n    size_t cap = b->cap \? b->cap : 32;\n    while (b->n + n + 1 > cap) cap *= 2;\n    char *np = (char *)realloc(b->p, cap);\n    if (!np) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    b->p = np; b->cap = cap;\n  }\n  if (n) memcpy(b->p + b->n, p, n);\n  b->n += n;\n}\nstatic inline void tx_write_str(tx_str s) { tx_put(s.p, s.n); }\nstatic inline void tx_write_fmt(const char *f, ...) {\n  char tmp[400];\n  va_list ap; va_start(ap, f);\n  int n = vsnprintf(tmp, sizeof tmp, f, ap);\n  va_end(ap);\n  if (n >= (int)sizeof tmp) {                    /* a very long float: format again at full size */\n    char *big = (char *)malloc((size_t)n + 1);\n    if (!big) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    va_start(ap, f); vsnprintf(big, (size_t)n + 1, f, ap); va_end(ap);\n    tx_put(big, (size_t)n); free(big);\n  } else if (n > 0) tx_put(tmp, (size_t)n);\n}\nstatic inline void tx_write_i64(int64_t v) { tx_write_fmt(\"%lld\", (long long)v); }\nstatic inline void tx_write_u64(uint64_t v) { tx_write_fmt(\"%llu\", (unsigned long long)v); }\nstatic inline void tx_write_f64(double v, int digits) {\n  if (digits >= 0) tx_write_fmt(\"%.*f\", digits, v); else tx_write_fmt(\"%g\", v); }\nstatic inline void tx_write_bool(bool b) { if (b) tx_put(\"true\", 4); else tx_put(\"false\", 5); }\nstatic inline void tx_newline(void) { tx_put(\"\\n\", 1); }\n\n/* texel treats C's int and short as int32_t and int16_t (c.int is int32_t): fail here, not as a wrong call, where they are not */\n_Static_assert(sizeof(int) == 4 && sizeof(short) == 2, \"texel: int must be 32 bits and short 16 bits on this target\");\n\n/* ---- counted objects (classes). Naive, non-atomic reference counting.\n * An object starts with count 1 (owned by whoever received it). At 0, tx_release_ calls its drop\n * function, which releases the references the object itself holds; the memory is freed once no\n * weak reference can look at it either. `weak` counts the weak references (tx_weak_retain), plus\n * one while the drop runs, so an object holding a weak reference to itself is safe.\n * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */\ntypedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } tx_obj;\n\nstatic tx_counter tx_live = 0;           /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */\nstatic TX_TLS void **tx_pending = NULL;\nstatic TX_TLS size_t tx_npending = 0, tx_cappending = 0;\nstatic TX_TLS int tx_in_drop = 0;\n\n/* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it\n * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */\n#ifdef TX_THREADS\nstatic void tx_thread_free(void) {\n  free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;\n  free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;\n}\nstatic TX_TLS int tx_thread_registered;\n#  ifdef _WIN32\n#    ifndef WIN32_LEAN_AND_MEAN\n#      define WIN32_LEAN_AND_MEAN\n#    endif\n#    ifndef NOMINMAX\n#      define NOMINMAX\n#    endif\n#    include <windows.h>\nstatic DWORD tx_fls = FLS_OUT_OF_INDEXES;\nstatic INIT_ONCE tx_fls_once = INIT_ONCE_STATIC_INIT;\nstatic VOID NTAPI tx_fls_callback(PVOID p) { (void)p; tx_thread_free(); }\nstatic BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }\nstatic inline void tx_thread_register(void) {\n  if (tx_thread_registered) return;\n  InitOnceExecuteOnce(&tx_fls_once, tx_fls_init, NULL, NULL);\n  FlsSetValue(tx_fls, (PVOID)1);\n  tx_thread_registered = 1;\n}\n#  else\n#    include <pthread.h>\nstatic pthread_key_t tx_tkey;\nstatic pthread_once_t tx_tonce = PTHREAD_ONCE_INIT;\nstatic void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }\nstatic void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }\nstatic inline void tx_thread_register(void) {\n  if (tx_thread_registered) return;\n  pthread_once(&tx_tonce, tx_tkey_init);\n  pthread_setspecific(tx_tkey, (void *)1);\n  tx_thread_registered = 1;\n}\n#  endif\n#else\nstatic inline void tx_thread_register(void) {}\n#endif\n\n/* Starting and joining a thread (texel's raw_thread_start / raw_thread_join; std/thread builds spawn_thread on them). The new thread runs\n * fn(arg) and nothing is shared with the starter except what arg points to, which the starter must not touch until the join. */\n#ifdef TX_THREADS\ntypedef struct { void (*fn)(void *); void *arg;\n#  ifdef _WIN32\n  HANDLE h;\n#  else\n  pthread_t id;\n#  endif\n} tx_thr;\n#  ifdef _WIN32\nstatic DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return 0; }\n#  else\nstatic void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return NULL; }\n#  endif\nstatic inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {\n  tx_thr *t = (tx_thr *)malloc(sizeof *t);\n  if (!t) tx_panic(\"out of memory\", loc);\n  t->fn = fn; t->arg = arg;\n#  ifdef _WIN32\n  t->h = CreateThread(NULL, 0, tx_thr_main, t, 0, NULL);\n  if (!t->h) tx_panic(\"cannot start a thread\", loc);\n#  else\n  if (pthread_create(&t->id, NULL, tx_thr_main, t) != 0) tx_panic(\"cannot start a thread\", loc);\n#  endif\n  return t;\n}\nstatic inline void tx_thread_join(void *h) {\n  tx_thr *t = (tx_thr *)h;\n#  ifdef _WIN32\n  WaitForSingleObject(t->h, INFINITE); CloseHandle(t->h);\n#  else\n  pthread_join(t->id, NULL);\n#  endif\n  free(t);\n}\n#endif\n\n/* A mailbox: a queue of messages between threads (std/thread's Mailbox[T], reached through texel's rt_call). A message is a pointer to a\n * texel object that the sender made and no longer touches; the receiver takes it after the lock, so the non-atomic counts inside it\n * are never used by two threads at once. The mailbox itself is shared and counted with an atomic; `drop` releases messages that are\n * still queued when the last handle goes. */\n#ifdef TX_THREADS\ntypedef struct {\n#  ifdef _WIN32\n  CRITICAL_SECTION m; CONDITION_VARIABLE c;\n#  else\n  pthread_mutex_t m; pthread_cond_t c;\n#  endif\n  void **q; size_t head, len, cap;\n  int closed;\n  void (*drop)(void *);\n  tx_counter refs;\n} tx_mbox;\n#  ifdef _WIN32\n#    define TX_MB_LOCK(b) EnterCriticalSection(&(b)->m)\n#    define TX_MB_UNLOCK(b) LeaveCriticalSection(&(b)->m)\n#    define TX_MB_WAIT(b) SleepConditionVariableCS(&(b)->c, &(b)->m, INFINITE)\n#    define TX_MB_SIGNAL(b) WakeConditionVariable(&(b)->c)\n#    define TX_MB_BROADCAST(b) WakeAllConditionVariable(&(b)->c)\n#  else\n#    define TX_MB_LOCK(b) pthread_mutex_lock(&(b)->m)\n#    define TX_MB_UNLOCK(b) pthread_mutex_unlock(&(b)->m)\n#    define TX_MB_WAIT(b) pthread_cond_wait(&(b)->c, &(b)->m)\n#    define TX_MB_SIGNAL(b) pthread_cond_signal(&(b)->c)\n#    define TX_MB_BROADCAST(b) pthread_cond_broadcast(&(b)->c)\n#  endif\nstatic inline void *tx_mbox_new(void) {\n  tx_mbox *b = (tx_mbox *)calloc(1, sizeof *b);\n  if (!b) tx_panic(\"out of memory\", \"mailbox\");\n#  ifdef _WIN32\n  InitializeCriticalSection(&b->m); InitializeConditionVariable(&b->c);\n#  else\n  pthread_mutex_init(&b->m, NULL); pthread_cond_init(&b->c, NULL);\n#  endif\n  atomic_init(&b->refs, 1);\n  return b;\n}\nstatic inline void tx_mbox_set_drop(void *h, void (*drop)(void *)) {\n  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->drop = drop; TX_MB_UNLOCK(b);\n}\nstatic inline void tx_mbox_retain(void *h) { atomic_fetch_add(&((tx_mbox *)h)->refs, 1); }\nstatic inline void tx_mbox_release(void *h) {\n  tx_mbox *b = (tx_mbox *)h;\n  if (atomic_fetch_sub(&b->refs, 1) != 1) return;\n  while (b->len) { void *m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; if (b->drop) b->drop(m); }\n  free(b->q);\n#  ifdef _WIN32\n  DeleteCriticalSection(&b->m);\n#  else\n  pthread_mutex_destroy(&b->m); pthread_cond_destroy(&b->c);\n#  endif\n  free(b);\n}\n/* 1: queued. 0: the mailbox is closed, and the caller still owns the message. */\nstatic inline int tx_mbox_send(void *h, void *msg) {\n  tx_mbox *b = (tx_mbox *)h;\n  TX_MB_LOCK(b);\n  if (b->closed) { TX_MB_UNLOCK(b); return 0; }\n  if (b->len == b->cap) {\n    size_t nc = b->cap \? b->cap * 2 : 16;\n    void **nq = (void **)malloc(nc * sizeof(void *));\n    if (!nq) { TX_MB_UNLOCK(b); tx_panic(\"out of memory\", \"mailbox\"); }\n    for (size_t i = 0; i < b->len; i++) nq[i] = b->q[(b->head + i) % b->cap];\n    free(b->q); b->q = nq; b->head = 0; b->cap = nc;\n  }\n  b->q[(b->head + b->len) % b->cap] = msg; b->len++;\n  TX_MB_SIGNAL(b);\n  TX_MB_UNLOCK(b);\n  return 1;\n}\n/* The oldest message, or NULL when there is none: waits for one first when `block`, unless the mailbox is closed. */\nstatic inline void *tx_mbox_recv(void *h, int block) {\n  tx_mbox *b = (tx_mbox *)h;\n  void *m = NULL;\n  TX_MB_LOCK(b);\n  while (block && !b->len && !b->closed) TX_MB_WAIT(b);\n  if (b->len) { m = b->q[b->head]; b->head = (b->head + 1) % b->cap; b->len--; }\n  TX_MB_UNLOCK(b);\n  return m;\n}\n/* True once the mailbox is closed and everything queued has been taken: no message can ever come. */\nstatic inline int tx_mbox_done(void *h) {\n  tx_mbox *b = (tx_mbox *)h;\n  TX_MB_LOCK(b);\n  int d = b->closed && !b->len;\n  TX_MB_UNLOCK(b);\n  return d;\n}\nstatic inline void tx_mbox_close(void *h) {\n  tx_mbox *b = (tx_mbox *)h; TX_MB_LOCK(b); b->closed = 1; TX_MB_BROADCAST(b); TX_MB_UNLOCK(b);\n}\n#endif\n\nstatic inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {\n  tx_obj *o = (tx_obj *)malloc(size);          /* malloc and clear: calloc is slower for small objects */\n  if (TX_UNLIKELY(!o)) tx_panic(\"out of memory\", loc);\n  memset(o, 0, size);\n  o->rc = 1;\n  o->drop = drop;\n  tx_live++;\n  TX_STAT(TXS_OBJ);\n  TX_STAT_ADD(TXS_BYTES, size);\n  return o;\n}\nstatic inline void tx_free_mem(tx_obj *o) { tx_live--; TX_STAT(TXS_FREE); free(o); }\nstatic inline void tx_run_drop(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  o->weak++;\n  o->drop(o);\n  if (--o->weak == 0) tx_free_mem(o);\n}\nstatic inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }\n/* the count reached zero: run the destructor (and, one level at a time, the destructors of what it held) */\nstatic TX_NOINLINE void tx_release_slow(void *p) {\n  if (tx_in_drop) {\n    if (tx_npending == tx_cappending) {\n      tx_thread_register();\n      tx_cappending = tx_cappending \? tx_cappending * 2 : 64;\n      tx_pending = (void **)realloc(tx_pending, tx_cappending * sizeof(void *));\n      if (!tx_pending) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n    }\n    tx_pending[tx_npending++] = p;\n    return;\n  }\n  tx_in_drop = 1;\n  tx_run_drop(p);\n  while (tx_npending) tx_run_drop(tx_pending[--tx_npending]);\n  tx_in_drop = 0;\n}\nstatic inline void tx_release_(void *p) {\n  if (!p) return;\n  TX_STAT(TXS_RELEASE);\n  if (TX_UNLIKELY(--((tx_obj *)p)->rc == 0)) tx_release_slow(p);\n}\nstatic inline void *tx_weak_retain(void *p) { if (p) ((tx_obj *)p)->weak++; return p; }\nstatic inline void tx_weak_release(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  if (o && --o->weak == 0 && o->rc == 0) tx_free_mem(o);\n}\n/* a new strong reference, or NULL when the object has been destroyed */\nstatic inline void *tx_weak_get(void *p) {\n  tx_obj *o = (tx_obj *)p;\n  if (!o || o->rc == 0) return NULL;\n  o->rc++;\n  return o;\n}\n/* ---- hashing (std Map): splitmix64 finalizer for integers, FNV-1a for strings */\nstatic inline uint64_t tx_hash_u64(uint64_t x) {\n  x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;\n  x ^= x >> 27; x *= 0x94d049bb133111ebULL;\n  return x ^ (x >> 31);\n}\nstatic inline uint64_t tx_hash_str(tx_str s) {\n  uint64_t h = 1469598103934665603ULL;\n  for (size_t i = 0; i < s.n; i++) { h ^= (unsigned char)s.p[i]; h *= 1099511628211ULL; }\n  return h;\n}\n/* ---- arrays: the backend generates one struct and a few functions per element type\n * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */\nstatic inline void tx_arr_check(int64_t i, size_t len, const char *loc) {\n  TX_STAT(TXS_BOUNDS);\n  if (TX_UNLIKELY(i < 0 || (uint64_t)i >= len)) tx_panic(\"index out of bounds\", loc);\n}\nstatic inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {\n  size_t ncap = cap \? cap * 2 : 4;\n  TX_STAT(TXS_GROW);\n  if (ncap < cap || ncap > SIZE_MAX / elem) tx_panic(\"array too large\", loc);\n  return ncap;\n}\n\n/* ---- closures: a counted object whose second member is the function to call.\n * Each lambda gets its own environment struct (generated) that starts with this. */\ntypedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;\n\n/* ---- strings: counted buffers behind a tx_str ---- */\nstatic void tx_drop_plain(void *p) { (void)p; }\nstatic inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }\nstatic inline void tx_release_str(tx_str s) { tx_release_(s.own); }\nstatic inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {\n  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);\n  TX_STAT(TXS_STR);\n  char *d = (char *)(o + 1);\n  if (n) memcpy(d, p, n);\n  d[n] = 0;\n  return (tx_str){ d, n, o };\n}\n/* A code point as UTF-8 in `o` (at most 4 bytes); one that is not a character (a surrogate, past U+10FFFF) becomes U+FFFD. */\nstatic inline size_t tx_utf8_enc(uint32_t c, unsigned char *o) {\n  if (c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)) c = 0xFFFDu;\n  if (c < 0x80u) { o[0] = (unsigned char)c; return 1; }\n  if (c < 0x800u) { o[0] = (unsigned char)(0xC0u | (c >> 6)); o[1] = (unsigned char)(0x80u | (c & 0x3Fu)); return 2; }\n  if (c < 0x10000u) {\n    o[0] = (unsigned char)(0xE0u | (c >> 12)); o[1] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[2] = (unsigned char)(0x80u | (c & 0x3Fu));\n    return 3;\n  }\n  o[0] = (unsigned char)(0xF0u | (c >> 18)); o[1] = (unsigned char)(0x80u | ((c >> 12) & 0x3Fu));\n  o[2] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[3] = (unsigned char)(0x80u | (c & 0x3Fu));\n  return 4;\n}\n/* `char` (bits 8) is one byte, written as it is; `rune` (bits 32) is written as UTF-8. */\nstatic inline void tx_write_char(uint32_t c, int bits) {\n  unsigned char b[4];\n  size_t n = bits == 8 \? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);\n  tx_put((const char *)b, n);\n}\nstatic inline tx_str tx_char_str(uint32_t c, int bits, const char *loc) {\n  unsigned char b[4];\n  size_t n = bits == 8 \? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);\n  return tx_str_new((const char *)b, n, loc);\n}\nstatic inline void tx_sink_push(void) {\n  if (tx_nsinks == tx_capsinks) {\n    tx_thread_register();\n    tx_capsinks = tx_capsinks \? tx_capsinks * 2 : 8;\n    tx_sinks = (tx_buf *)realloc(tx_sinks, tx_capsinks * sizeof(tx_buf));\n    if (!tx_sinks) { fputs(\"texel: out of memory\\n\", stderr); exit(101); }\n  }\n  tx_sinks[tx_nsinks++] = (tx_buf){ NULL, 0, 0 };\n}\nstatic inline tx_str tx_sink_pop(const char *loc) {\n  tx_buf b = tx_sinks[--tx_nsinks];\n  tx_str s = tx_str_new(b.p, b.n, loc);\n  free(b.p);\n  return s;\n}\nstatic inline bool tx_str_eq(tx_str a, tx_str b) { return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, a.n) == 0); }\nstatic inline tx_str tx_arg(int32_t i, const char *loc) {\n  if (i < 0 || i >= tx_argc) tx_panic(\"argument number out of range\", loc);\n  return (tx_str){ tx_argv[i], strlen(tx_argv[i]), NULL };\n}\nstatic inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {\n  TX_STAT(TXS_BOUNDS);\n  if (TX_UNLIKELY(i < 0 || (uint64_t)i >= s.n)) tx_panic(\"index out of bounds\", loc);\n  return (uint8_t)s.p[i];\n}\nstatic inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {\n  if (a.n > SIZE_MAX - b.n - 1) tx_panic(\"string too long\", loc);\n  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + a.n + b.n + 1, tx_drop_plain, loc);\n  TX_STAT(TXS_STR);\n  char *d = (char *)(o + 1);\n  if (a.n) memcpy(d, a.p, a.n);\n  if (b.n) memcpy(d + a.n, b.p, b.n);\n  d[a.n + b.n] = 0;\n  return (tx_str){ d, a.n + b.n, o };\n}\nstatic inline int32_t tx_str_cmp(tx_str a, tx_str b) {\n  size_t n = a.n < b.n \? a.n : b.n;\n  int c = n \? memcmp(a.p, b.p, n) : 0;\n  if (c) return c < 0 \? -1 : 1;\n  return a.n < b.n \? -1 : a.n > b.n;\n}\nstatic inline tx_str tx_str_slice(tx_str s, int64_t lo, int64_t hi, const char *loc) {\n  if (lo < 0 || hi < lo || (uint64_t)hi > s.n) tx_panic(\"string slice out of bounds\", loc);\n  return tx_str_new(s.p + lo, (size_t)(hi - lo), loc);\n}\nstatic inline void *tx_nn(void *p, const char *loc) {\n  if (!p) tx_panic(\"null reference\", loc);\n  return p;\n}\n#ifdef TX_LEAKCHECK\nstatic void tx_leakcheck(void) {\n  if (tx_live != 0 && !tx_panicking) {\n    fflush(stdout);\n    fprintf(stderr, \"texel: leak: %ld object(s) never released\\n\", (long)tx_live);\n    _Exit(102);\n  }\n}\n#endif\n\n#endif\n"));
     tx_release_str(home);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t3;
   }
-  tx_str tx_t4 = (tx_sink_push(), tx_write_str(home), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:240"));
+  tx_str tx_t4 = (tx_sink_push(), tx_write_str(home), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:244"));
   s_Result__str__str tx_t5 = u_read_file(tx_t4);
   if ((tx_t5).tag == INT32_C(1)) {
     tx_str e = tx_retain_str((tx_t5).u.v_err.error);
-    tx_str tx_t6 = (tx_sink_push(), tx_write_str(TX_STR("cannot read the runtime header: ")), tx_write_str(e), tx_sink_pop("texelc.texel:242"));
+    tx_str tx_t6 = (tx_sink_push(), tx_write_str(TX_STR("cannot read the runtime header: ")), tx_write_str(e), tx_sink_pop("texelc.texel:246"));
     u_die(tx_t6);
     tx_release_str(tx_t6);
     tx_release_str(e);
@@ -71738,7 +73377,7 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   tx_str dir = tx_retain_str(TX_STR(""));
   if ((made).tag == INT32_C(1)) {
     tx_str e = tx_retain_str((made).u.v_err.error);
-    tx_str tx_t2 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:253"));
+    tx_str tx_t2 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:257"));
     u_die(tx_t2);
     tx_release_str(tx_t2);
     tx_release_str(e);
@@ -71752,25 +73391,25 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
     tx_release_str(tx_t3);
     tx_release_str(d);
   }
-  tx_str tx_t6 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:256"));
+  tx_str tx_t6 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:260"));
   tx_str tx_t7 = u_runtime_header();
   tx_release_s_Result__bool__str(u_write_file(tx_t6, tx_t7));
-  tx_str cfile = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/")), tx_write_str(stem), tx_write_str(TX_STR(".c")), tx_sink_pop("texelc.texel:257"));
+  tx_str cfile = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/")), tx_write_str(stem), tx_write_str(TX_STR(".c")), tx_sink_pop("texelc.texel:261"));
   tx_release_s_Result__bool__str(u_write_file(cfile, csrc));
   tx_str tx_t8 = tx_retain_str(o->cc);
   tx_str tx_t9 = u_quote_shell(tx_t8);
-  tx_str tx_t10 = (tx_sink_push(), tx_write_str(TX_STR(" -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O")), tx_write_str(o->opt), tx_write_str(TX_STR(" -I ")), tx_sink_pop("texelc.texel:259"));
-  tx_str tx_t11 = tx_str_cat(tx_t9, tx_t10, "texelc.texel:259");
+  tx_str tx_t10 = (tx_sink_push(), tx_write_str(TX_STR(" -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O")), tx_write_str(o->opt), tx_write_str(TX_STR(" -I ")), tx_sink_pop("texelc.texel:263"));
+  tx_str tx_t11 = tx_str_cat(tx_t9, tx_t10, "texelc.texel:263");
   tx_str tx_t12 = u_quote_shell(dir);
-  tx_str tx_t13 = tx_str_cat(tx_t11, tx_t12, "texelc.texel:259");
-  tx_str tx_t14 = tx_str_cat(tx_t13, TX_STR(" "), "texelc.texel:259");
+  tx_str tx_t13 = tx_str_cat(tx_t11, tx_t12, "texelc.texel:263");
+  tx_str tx_t14 = tx_str_cat(tx_t13, TX_STR(" "), "texelc.texel:263");
   tx_str tx_t15 = u_quote_shell(cfile);
-  tx_str tx_t16 = tx_str_cat(tx_t14, tx_t15, "texelc.texel:259");
-  tx_str tx_t17 = tx_str_cat(tx_t16, TX_STR(" -o "), "texelc.texel:259");
+  tx_str tx_t16 = tx_str_cat(tx_t14, tx_t15, "texelc.texel:263");
+  tx_str tx_t17 = tx_str_cat(tx_t16, TX_STR(" -o "), "texelc.texel:263");
   tx_str tx_t18 = u_quote_shell(exe);
-  tx_str cmd = tx_str_cat(tx_t17, tx_t18, "texelc.texel:259");
+  tx_str cmd = tx_str_cat(tx_t17, tx_t18, "texelc.texel:263");
   if (o->sanitize) {
-    tx_str tx_t19 = tx_str_cat(cmd, TX_STR(" -fsanitize=undefined,address -fno-sanitize-recover=undefined"), "texelc.texel:261");
+    tx_str tx_t19 = tx_str_cat(cmd, TX_STR(" -fsanitize=undefined,address -fno-sanitize-recover=undefined"), "texelc.texel:265");
     tx_str tx_t20 = cmd;
     cmd = tx_t19;
     tx_release_str(tx_t20);
@@ -71799,25 +73438,25 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   }
   bool tx_t33 = tx_t32;
   if (tx_t33) {
-    tx_str tx_t34 = tx_str_cat(cmd, TX_STR(" -pthread"), "texelc.texel:263");
+    tx_str tx_t34 = tx_str_cat(cmd, TX_STR(" -pthread"), "texelc.texel:267");
     tx_str tx_t35 = cmd;
     cmd = tx_t34;
     tx_release_str(tx_t35);
   }
   if (o->debug_info) {
-    tx_str tx_t36 = tx_str_cat(cmd, TX_STR(" -g -fno-omit-frame-pointer"), "texelc.texel:265");
+    tx_str tx_t36 = tx_str_cat(cmd, TX_STR(" -g -fno-omit-frame-pointer"), "texelc.texel:269");
     tx_str tx_t37 = cmd;
     cmd = tx_t36;
     tx_release_str(tx_t37);
   }
   if (o->lib) {
-    tx_str tx_t38 = tx_str_cat(cmd, TX_STR(" -shared -fPIC -fvisibility=hidden"), "texelc.texel:267");
+    tx_str tx_t38 = tx_str_cat(cmd, TX_STR(" -shared -fPIC -fvisibility=hidden"), "texelc.texel:271");
     tx_str tx_t39 = cmd;
     cmd = tx_t38;
     tx_release_str(tx_t39);
   }
   if (o->werror) {
-    tx_str tx_t40 = tx_str_cat(cmd, TX_STR(" -Werror"), "texelc.texel:269");
+    tx_str tx_t40 = tx_str_cat(cmd, TX_STR(" -Werror"), "texelc.texel:273");
     tx_str tx_t41 = cmd;
     cmd = tx_t40;
     tx_release_str(tx_t41);
@@ -71827,10 +73466,10 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   while (tx_t43 < (tx_t42)->len) {
     size_t tx_t44 = tx_t43;
     tx_t43 = ((size_t)(tx_t43 + ((size_t)UINT64_C(1))));
-    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t42, ((int64_t)tx_t44), "texelc.texel:270")));
+    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t42, ((int64_t)tx_t44), "texelc.texel:274")));
     tx_str tx_t45 = u_quote_shell(d);
-    tx_str tx_t46 = tx_str_cat(TX_STR(" -I "), tx_t45, "texelc.texel:271");
-    tx_str tx_t47 = tx_str_cat(cmd, tx_t46, "texelc.texel:271");
+    tx_str tx_t46 = tx_str_cat(TX_STR(" -I "), tx_t45, "texelc.texel:275");
+    tx_str tx_t47 = tx_str_cat(cmd, tx_t46, "texelc.texel:275");
     tx_str tx_t48 = cmd;
     cmd = tx_t47;
     tx_release_str(tx_t48);
@@ -71844,10 +73483,10 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   while (tx_t50 < (tx_t49)->len) {
     size_t tx_t51 = tx_t50;
     tx_t50 = ((size_t)(tx_t50 + ((size_t)UINT64_C(1))));
-    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t49, ((int64_t)tx_t51), "texelc.texel:272")));
+    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t49, ((int64_t)tx_t51), "texelc.texel:276")));
     tx_str tx_t52 = u_quote_shell(d);
-    tx_str tx_t53 = tx_str_cat(TX_STR(" -L"), tx_t52, "texelc.texel:273");
-    tx_str tx_t54 = tx_str_cat(cmd, tx_t53, "texelc.texel:273");
+    tx_str tx_t53 = tx_str_cat(TX_STR(" -L"), tx_t52, "texelc.texel:277");
+    tx_str tx_t54 = tx_str_cat(cmd, tx_t53, "texelc.texel:277");
     tx_str tx_t55 = cmd;
     cmd = tx_t54;
     tx_release_str(tx_t55);
@@ -71861,10 +73500,10 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   while (tx_t57 < (tx_t56)->len) {
     size_t tx_t58 = tx_t57;
     tx_t57 = ((size_t)(tx_t57 + ((size_t)UINT64_C(1))));
-    tx_str l = tx_retain_str((*tx_arr_at_tx_str(tx_t56, ((int64_t)tx_t58), "texelc.texel:274")));
+    tx_str l = tx_retain_str((*tx_arr_at_tx_str(tx_t56, ((int64_t)tx_t58), "texelc.texel:278")));
     tx_str tx_t59 = u_quote_shell(l);
-    tx_str tx_t60 = tx_str_cat(TX_STR(" -l"), tx_t59, "texelc.texel:275");
-    tx_str tx_t61 = tx_str_cat(cmd, tx_t60, "texelc.texel:275");
+    tx_str tx_t60 = tx_str_cat(TX_STR(" -l"), tx_t59, "texelc.texel:279");
+    tx_str tx_t61 = tx_str_cat(cmd, tx_t60, "texelc.texel:279");
     tx_str tx_t62 = cmd;
     cmd = tx_t61;
     tx_release_str(tx_t62);
@@ -71889,7 +73528,7 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   }
   bool tx_t72 = tx_t71;
   if (tx_t72) {
-    tx_str tx_t73 = tx_str_cat(cmd, TX_STR(" -lm"), "texelc.texel:277");
+    tx_str tx_t73 = tx_str_cat(cmd, TX_STR(" -lm"), "texelc.texel:281");
     tx_str tx_t74 = cmd;
     cmd = tx_t73;
     tx_release_str(tx_t74);
@@ -71899,10 +73538,10 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
   while (tx_t76 < (tx_t75)->len) {
     size_t tx_t77 = tx_t76;
     tx_t76 = ((size_t)(tx_t76 + ((size_t)UINT64_C(1))));
-    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t75, ((int64_t)tx_t77), "texelc.texel:278")));
+    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t75, ((int64_t)tx_t77), "texelc.texel:282")));
     tx_str tx_t78 = u_quote_shell(d);
-    tx_str tx_t79 = tx_str_cat(TX_STR(" -D"), tx_t78, "texelc.texel:279");
-    tx_str tx_t80 = tx_str_cat(cmd, tx_t79, "texelc.texel:279");
+    tx_str tx_t79 = tx_str_cat(TX_STR(" -D"), tx_t78, "texelc.texel:283");
+    tx_str tx_t80 = tx_str_cat(cmd, tx_t79, "texelc.texel:283");
     tx_str tx_t81 = cmd;
     cmd = tx_t80;
     tx_release_str(tx_t81);
@@ -71918,7 +73557,7 @@ bool u_compile_c(tx_str csrc, tx_str stem, s_Opts* o, tx_str exe) {
     tx_newline();
   } else {
     tx_str tx_t82 = u_quote_shell(dir);
-    tx_str tx_t83 = tx_str_cat(TX_STR("rm -rf "), tx_t82, "texelc.texel:284");
+    tx_str tx_t83 = tx_str_cat(TX_STR("rm -rf "), tx_t82, "texelc.texel:288");
     u_run(tx_t83);
     tx_release_str(tx_t83);
     tx_release_str(tx_t82);
@@ -71958,44 +73597,44 @@ tx_str u_nim_escape(tx_str s) {
   tx_str out = tx_retain_str(TX_STR("\""));
   int32_t i = INT32_C(0);
   while (i < u_length(s)) {
-    uint8_t ch = tx_str_at(s, ((int64_t)i), "texelc.texel:294");
+    uint8_t ch = tx_str_at(s, ((int64_t)i), "texelc.texel:298");
     if (ch == UINT8_C(10)) {
-      tx_str tx_t1 = tx_str_cat(out, TX_STR("\\n"), "texelc.texel:296");
+      tx_str tx_t1 = tx_str_cat(out, TX_STR("\\n"), "texelc.texel:300");
       tx_str tx_t2 = out;
       out = tx_t1;
       tx_release_str(tx_t2);
     } else if (ch == UINT8_C(13)) {
-      tx_str tx_t3 = tx_str_cat(out, TX_STR("\\r"), "texelc.texel:298");
+      tx_str tx_t3 = tx_str_cat(out, TX_STR("\\r"), "texelc.texel:302");
       tx_str tx_t4 = out;
       out = tx_t3;
       tx_release_str(tx_t4);
     } else if (ch == UINT8_C(9)) {
-      tx_str tx_t5 = tx_str_cat(out, TX_STR("\\t"), "texelc.texel:300");
+      tx_str tx_t5 = tx_str_cat(out, TX_STR("\\t"), "texelc.texel:304");
       tx_str tx_t6 = out;
       out = tx_t5;
       tx_release_str(tx_t6);
     } else if (ch == UINT8_C(34)) {
-      tx_str tx_t7 = tx_str_cat(out, TX_STR("\\\""), "texelc.texel:302");
+      tx_str tx_t7 = tx_str_cat(out, TX_STR("\\\""), "texelc.texel:306");
       tx_str tx_t8 = out;
       out = tx_t7;
       tx_release_str(tx_t8);
     } else if (ch == UINT8_C(92)) {
-      tx_str tx_t9 = tx_str_cat(out, TX_STR("\\\\"), "texelc.texel:304");
+      tx_str tx_t9 = tx_str_cat(out, TX_STR("\\\\"), "texelc.texel:308");
       tx_str tx_t10 = out;
       out = tx_t9;
       tx_release_str(tx_t10);
     } else if (ch == UINT8_C(39)) {
-      tx_str tx_t11 = tx_str_cat(out, TX_STR("\\'"), "texelc.texel:306");
+      tx_str tx_t11 = tx_str_cat(out, TX_STR("\\'"), "texelc.texel:310");
       tx_str tx_t12 = out;
       out = tx_t11;
       tx_release_str(tx_t12);
     } else if ((ch < UINT8_C(32)) || (ch > UINT8_C(126))) {
       tx_str tx_t13 = tx_retain_str(TX_STR("0123456789ABCDEF"));
-      tx_str tx_t14 = u_slice(tx_t13, ((int32_t)tx_shr_u8(ch, (int64_t)(UINT8_C(4)), "texelc.texel:308")), tx_add_i32(((int32_t)tx_shr_u8(ch, (int64_t)(UINT8_C(4)), "texelc.texel:308")), INT32_C(1), "texelc.texel:308"));
+      tx_str tx_t14 = u_slice(tx_t13, ((int32_t)tx_shr_u8(ch, (int64_t)(UINT8_C(4)), "texelc.texel:312")), tx_add_i32(((int32_t)tx_shr_u8(ch, (int64_t)(UINT8_C(4)), "texelc.texel:312")), INT32_C(1), "texelc.texel:312"));
       tx_str tx_t15 = tx_retain_str(TX_STR("0123456789ABCDEF"));
-      tx_str tx_t16 = u_slice(tx_t15, ((int32_t)((uint8_t)(ch & UINT8_C(15)))), tx_add_i32(((int32_t)((uint8_t)(ch & UINT8_C(15)))), INT32_C(1), "texelc.texel:308"));
-      tx_str tx_t17 = (tx_sink_push(), tx_write_str(TX_STR("\\x")), tx_write_str(tx_t14), tx_write_str(tx_t16), tx_sink_pop("texelc.texel:308"));
-      tx_str tx_t18 = tx_str_cat(out, tx_t17, "texelc.texel:308");
+      tx_str tx_t16 = u_slice(tx_t15, ((int32_t)((uint8_t)(ch & UINT8_C(15)))), tx_add_i32(((int32_t)((uint8_t)(ch & UINT8_C(15)))), INT32_C(1), "texelc.texel:312"));
+      tx_str tx_t17 = (tx_sink_push(), tx_write_str(TX_STR("\\x")), tx_write_str(tx_t14), tx_write_str(tx_t16), tx_sink_pop("texelc.texel:312"));
+      tx_str tx_t18 = tx_str_cat(out, tx_t17, "texelc.texel:312");
       tx_str tx_t19 = out;
       out = tx_t18;
       tx_release_str(tx_t19);
@@ -72005,34 +73644,34 @@ tx_str u_nim_escape(tx_str s) {
       tx_release_str(tx_t14);
       tx_release_str(tx_t13);
     } else {
-      tx_str tx_t20 = u_slice(s, i, tx_add_i32(i, INT32_C(1), "texelc.texel:310"));
-      tx_str tx_t21 = tx_str_cat(out, tx_t20, "texelc.texel:310");
+      tx_str tx_t20 = u_slice(s, i, tx_add_i32(i, INT32_C(1), "texelc.texel:314"));
+      tx_str tx_t21 = tx_str_cat(out, tx_t20, "texelc.texel:314");
       tx_str tx_t22 = out;
       out = tx_t21;
       tx_release_str(tx_t22);
       tx_release_str(tx_t20);
     }
-    i = tx_add_i32(i, INT32_C(1), "texelc.texel:311");
+    i = tx_add_i32(i, INT32_C(1), "texelc.texel:315");
   }
-  tx_str tx_t23 = tx_str_cat(out, TX_STR("\""), "texelc.texel:312");
+  tx_str tx_t23 = tx_str_cat(out, TX_STR("\""), "texelc.texel:316");
   tx_release_str(out);
   return tx_t23;
 }
 
 int32_t u_same_main(tx_str path) {
-  tx_str me = tx_retain_str(tx_arg(INT32_C(0), "texelc.texel:323"));
-  s_arr_tx_str* modes = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("compiled")), tx_retain_str(TX_STR("interpreted")) }, "texelc.texel:324");
-  s_arr_tx_str* flags = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("-O 0")), tx_retain_str(TX_STR("--interp")) }, "texelc.texel:325");
+  tx_str me = tx_retain_str(tx_arg(INT32_C(0), "texelc.texel:327"));
+  s_arr_tx_str* modes = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("compiled")), tx_retain_str(TX_STR("interpreted")) }, "texelc.texel:328");
+  s_arr_tx_str* flags = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("-O 0")), tx_retain_str(TX_STR("--interp")) }, "texelc.texel:329");
   if (u_jit_available()) {
-    tx_arr_push_tx_str(modes, tx_retain_str(TX_STR("jitted")), "texelc.texel:327");
-    tx_arr_push_tx_str(flags, tx_retain_str(TX_STR("--jit")), "texelc.texel:328");
+    tx_arr_push_tx_str(modes, tx_retain_str(TX_STR("jitted")), "texelc.texel:331");
+    tx_arr_push_tx_str(flags, tx_retain_str(TX_STR("--jit")), "texelc.texel:332");
   }
   tx_str dir = tx_retain_str(TX_STR(""));
   tx_str tx_t1 = tx_retain_str(TX_STR("mktemp -d"));
   s_Result__str__str tx_t2 = u_capture(tx_t1);
   if ((tx_t2).tag == INT32_C(1)) {
     tx_str e = tx_retain_str((tx_t2).u.v_err.error);
-    tx_str tx_t3 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:332"));
+    tx_str tx_t3 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:336"));
     u_die(tx_t3);
     tx_release_str(tx_t3);
     tx_release_str(e);
@@ -72046,33 +73685,33 @@ int32_t u_same_main(tx_str path) {
     tx_release_str(tx_t4);
     tx_release_str(d);
   }
-  s_arr_s_SameRun* runs = tx_arr_new_s_SameRun(0, "texelc.texel:335");
+  s_arr_s_SameRun* runs = tx_arr_new_s_SameRun(0, "texelc.texel:339");
   int32_t k = INT32_C(0);
   s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(modes));
   size_t tx_t8 = ((size_t)UINT64_C(0));
   while (tx_t8 < (tx_t7)->len) {
     size_t tx_t9 = tx_t8;
     tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
-    tx_str name = tx_retain_str((*tx_arr_at_tx_str(tx_t7, ((int64_t)tx_t9), "texelc.texel:337")));
+    tx_str name = tx_retain_str((*tx_arr_at_tx_str(tx_t7, ((int64_t)tx_t9), "texelc.texel:341")));
     tx_str tx_t10 = u_quote_shell(me);
-    tx_str tx_t11 = tx_str_cat(tx_t10, TX_STR(" run "), "texelc.texel:338");
-    tx_str tx_t12 = tx_str_cat(tx_t11, (*tx_arr_at_tx_str(flags, ((int64_t)k), "texelc.texel:338")), "texelc.texel:338");
-    tx_str tx_t13 = tx_str_cat(tx_t12, TX_STR(" "), "texelc.texel:338");
+    tx_str tx_t11 = tx_str_cat(tx_t10, TX_STR(" run "), "texelc.texel:342");
+    tx_str tx_t12 = tx_str_cat(tx_t11, (*tx_arr_at_tx_str(flags, ((int64_t)k), "texelc.texel:342")), "texelc.texel:342");
+    tx_str tx_t13 = tx_str_cat(tx_t12, TX_STR(" "), "texelc.texel:342");
     tx_str tx_t14 = u_quote_shell(path);
-    tx_str tx_t15 = tx_str_cat(tx_t13, tx_t14, "texelc.texel:338");
-    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" > "), "texelc.texel:338");
-    tx_str tx_t17 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/out")), tx_sink_pop("texelc.texel:338"));
+    tx_str tx_t15 = tx_str_cat(tx_t13, tx_t14, "texelc.texel:342");
+    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" > "), "texelc.texel:342");
+    tx_str tx_t17 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/out")), tx_sink_pop("texelc.texel:342"));
     tx_str tx_t18 = u_quote_shell(tx_t17);
-    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "texelc.texel:338");
-    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR(" 2> "), "texelc.texel:338");
-    tx_str tx_t21 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/err")), tx_sink_pop("texelc.texel:338"));
+    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "texelc.texel:342");
+    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR(" 2> "), "texelc.texel:342");
+    tx_str tx_t21 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/err")), tx_sink_pop("texelc.texel:342"));
     tx_str tx_t22 = u_quote_shell(tx_t21);
-    tx_str tx_t23 = tx_str_cat(tx_t20, tx_t22, "texelc.texel:338");
+    tx_str tx_t23 = tx_str_cat(tx_t20, tx_t22, "texelc.texel:342");
     int32_t code = u_run(tx_t23);
-    tx_str tx_t24 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/out")), tx_sink_pop("texelc.texel:339"));
+    tx_str tx_t24 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/out")), tx_sink_pop("texelc.texel:343"));
     s_Result__str__str tx_t25 = u_read_file(tx_t24);
     tx_str so = tx_retain_str((((tx_t25).tag == INT32_C(0)) ? (tx_t25).u.v_ok.value : TX_STR("")));
-    tx_str tx_t26 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/err")), tx_sink_pop("texelc.texel:340"));
+    tx_str tx_t26 = (tx_sink_push(), tx_write_str(dir), tx_write_str(TX_STR("/err")), tx_sink_pop("texelc.texel:344"));
     s_Result__str__str tx_t27 = u_read_file(tx_t26);
     tx_str tx_t28 = tx_retain_str((((tx_t27).tag == INT32_C(0)) ? (tx_t27).u.v_ok.value : TX_STR("")));
     tx_str tx_t29 = u_trim(tx_t28);
@@ -72080,8 +73719,8 @@ int32_t u_same_main(tx_str path) {
     tx_str tx_t31 = tx_retain_str(TX_STR("\n"));
     s_arr_tx_str* tx_t32 = u_split(tx_t30, tx_t31);
     s_arr_tx_str* es = ((s_arr_tx_str*)tx_retain_(tx_t32));
-    tx_arr_push_s_SameRun(runs, ((s_SameRun){ .mode = tx_retain_str(name), .out = tx_retain_str(so), .last_err = tx_retain_str((*tx_arr_at_tx_str(es, ((int64_t)tx_sub_i32(((int32_t)(es)->len), INT32_C(1), "texelc.texel:341")), "texelc.texel:341"))), .code = code }), "texelc.texel:341");
-    k = tx_add_i32(k, INT32_C(1), "texelc.texel:342");
+    tx_arr_push_s_SameRun(runs, ((s_SameRun){ .mode = tx_retain_str(name), .out = tx_retain_str(so), .last_err = tx_retain_str((*tx_arr_at_tx_str(es, ((int64_t)tx_sub_i32(((int32_t)(es)->len), INT32_C(1), "texelc.texel:345")), "texelc.texel:345"))), .code = code }), "texelc.texel:345");
+    k = tx_add_i32(k, INT32_C(1), "texelc.texel:346");
     tx_release_(es);
     tx_release_(tx_t32);
     tx_release_str(tx_t31);
@@ -72111,15 +73750,15 @@ int32_t u_same_main(tx_str path) {
   }
   tx_release_(tx_t7);
   tx_str tx_t33 = u_quote_shell(dir);
-  tx_str tx_t34 = tx_str_cat(TX_STR("rm -rf "), tx_t33, "texelc.texel:343");
+  tx_str tx_t34 = tx_str_cat(TX_STR("rm -rf "), tx_t33, "texelc.texel:347");
   u_run(tx_t34);
   bool differ = false;
   {
     const int32_t tx_lo = INT32_C(1);
     const int32_t tx_hi = ((int32_t)(runs)->len);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      s_SameRun r = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(runs, ((int64_t)i), "texelc.texel:346")));
-      s_SameRun r0 = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(runs, ((int64_t)INT32_C(0)), "texelc.texel:347")));
+      s_SameRun r = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(runs, ((int64_t)i), "texelc.texel:350")));
+      s_SameRun r0 = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(runs, ((int64_t)INT32_C(0)), "texelc.texel:351")));
       if (((!tx_str_eq(r.out, r0.out)) || (r.code != r0.code)) || (!tx_str_eq(r.last_err, r0.last_err))) {
         if (!differ) {
           tx_write_str(TX_STR("DIFFERENT: "));
@@ -72143,11 +73782,11 @@ int32_t u_same_main(tx_str path) {
             const int32_t tx_lo = INT32_C(0);
             const int32_t tx_hi = ((int32_t)n);
             for (int32_t j = tx_lo; j < tx_hi; j++) {
-              tx_str x = tx_retain_str(((j < ((int32_t)(a)->len)) ? (*tx_arr_at_tx_str(a, ((int64_t)j), "texelc.texel:357")) : TX_STR("<end>")));
-              tx_str y = tx_retain_str(((j < ((int32_t)(b)->len)) ? (*tx_arr_at_tx_str(b, ((int64_t)j), "texelc.texel:358")) : TX_STR("<end>")));
+              tx_str x = tx_retain_str(((j < ((int32_t)(a)->len)) ? (*tx_arr_at_tx_str(a, ((int64_t)j), "texelc.texel:361")) : TX_STR("<end>")));
+              tx_str y = tx_retain_str(((j < ((int32_t)(b)->len)) ? (*tx_arr_at_tx_str(b, ((int64_t)j), "texelc.texel:362")) : TX_STR("<end>")));
               if (!tx_str_eq(x, y)) {
                 tx_write_str(TX_STR("  stdout line "));
-                tx_write_i64(((int64_t)tx_add_i32(j, INT32_C(1), "texelc.texel:360")));
+                tx_write_i64(((int64_t)tx_add_i32(j, INT32_C(1), "texelc.texel:364")));
                 tx_write_str(TX_STR(": "));
                 tx_write_str(r0.mode);
                 tx_write_str(TX_STR(" "));
@@ -72225,14 +73864,14 @@ int32_t u_same_main(tx_str path) {
     tx_release_str(me);
     return INT32_C(1);
   }
-  s_arr_tx_str* names = tx_arr_new_tx_str(0, "texelc.texel:368");
+  s_arr_tx_str* names = tx_arr_new_tx_str(0, "texelc.texel:372");
   s_arr_s_SameRun* tx_t49 = ((s_arr_s_SameRun*)tx_retain_(runs));
   size_t tx_t50 = ((size_t)UINT64_C(0));
   while (tx_t50 < (tx_t49)->len) {
     size_t tx_t51 = tx_t50;
     tx_t50 = ((size_t)(tx_t50 + ((size_t)UINT64_C(1))));
-    s_SameRun r = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(tx_t49, ((int64_t)tx_t51), "texelc.texel:369")));
-    tx_arr_push_tx_str(names, tx_retain_str(r.mode), "texelc.texel:370");
+    s_SameRun r = tx_retain_s_SameRun((*tx_arr_at_s_SameRun(tx_t49, ((int64_t)tx_t51), "texelc.texel:373")));
+    tx_arr_push_tx_str(names, tx_retain_str(r.mode), "texelc.texel:374");
     tx_release_s_SameRun(r);
   }
   tx_release_(tx_t49);
@@ -72260,16 +73899,16 @@ int32_t u_same_main(tx_str path) {
 }
 
 void u_tx_user_main(void) {
-  if ((((int32_t)tx_argc) >= INT32_C(2)) && tx_str_eq(tx_arg(INT32_C(1), "texelc.texel:375"), TX_STR("repl"))) {
+  if ((((int32_t)tx_argc) >= INT32_C(2)) && tx_str_eq(tx_arg(INT32_C(1), "texelc.texel:379"), TX_STR("repl"))) {
     u_repl_main();
     return;
   }
   if (((int32_t)tx_argc) < INT32_C(3)) {
-    tx_str tx_t1 = tx_retain_str(TX_STR("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line"));
+    tx_str tx_t1 = tx_retain_str(TX_STR("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line"));
     u_die(tx_t1);
     tx_release_str(tx_t1);
   }
-  tx_str cmd = tx_retain_str(tx_arg(INT32_C(1), "texelc.texel:380"));
+  tx_str cmd = tx_retain_str(tx_arg(INT32_C(1), "texelc.texel:384"));
   if (tx_str_eq(cmd, TX_STR("repl"))) {
     u_repl_main();
     tx_release_str(cmd);
@@ -72294,7 +73933,7 @@ void u_tx_user_main(void) {
     tx_release_str(tx_t7);
   }
   s_arr_tx_str* tx_t8 = ((s_arr_tx_str*)tx_retain_(o->rest));
-  tx_str path = tx_retain_str((*tx_arr_at_tx_str(tx_t8, ((int64_t)INT32_C(0)), "texelc.texel:392")));
+  tx_str path = tx_retain_str((*tx_arr_at_tx_str(tx_t8, ((int64_t)INT32_C(0)), "texelc.texel:396")));
   if (tx_str_eq(cmd, TX_STR("same"))) {
     u_exit(u_same_main(path));
   }
@@ -72302,7 +73941,7 @@ void u_tx_user_main(void) {
   tx_str tx_t9 = tx_retain_str(TX_STR(".texel"));
   bool tx_t10 = u_ends_with(stem, tx_t9);
   if (tx_t10) {
-    tx_str tx_t11 = u_slice(stem, INT32_C(0), tx_sub_i32(u_length(stem), INT32_C(6), "texelc.texel:397"));
+    tx_str tx_t11 = u_slice(stem, INT32_C(0), tx_sub_i32(u_length(stem), INT32_C(6), "texelc.texel:401"));
     tx_str tx_t12 = tx_retain_str(tx_t11);
     tx_str tx_t13 = stem;
     stem = tx_t12;
@@ -72310,11 +73949,17 @@ void u_tx_user_main(void) {
     tx_release_str(tx_t11);
   }
   s_IProgram* prog = u_front_end(path, o);
-  if (tx_str_eq(cmd, TX_STR("ir"))) {
-    tx_str tx_t14 = u_ir__dump(prog);
-    tx_write_str(tx_t14);
-    tx_newline();
+  if ((o->optimize && (!tx_str_eq(cmd, TX_STR("dbg")))) && (!tx_str_eq(cmd, TX_STR("layout-check")))) {
+    int32_t gone = u_optimize(prog);
+    tx_str tx_t14 = (tx_sink_push(), tx_write_str(TX_STR("optimize (")), tx_write_i64(((int64_t)gone)), tx_write_str(TX_STR(" retains gone):")), tx_sink_pop("texelc.texel:405"));
+    u_phase(tx_t14);
     tx_release_str(tx_t14);
+  }
+  if (tx_str_eq(cmd, TX_STR("ir"))) {
+    tx_str tx_t15 = u_ir__dump(prog);
+    tx_write_str(tx_t15);
+    tx_newline();
+    tx_release_str(tx_t15);
     tx_release_(prog);
     tx_release_str(tx_t9);
     tx_release_str(stem);
@@ -72326,148 +73971,148 @@ void u_tx_user_main(void) {
     return;
   }
   bool has_main = false;
-  s_arr_s_IFuncP* tx_t15 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
-  size_t tx_t16 = ((size_t)UINT64_C(0));
-  while (tx_t16 < (tx_t15)->len) {
-    size_t tx_t17 = tx_t16;
-    tx_t16 = ((size_t)(tx_t16 + ((size_t)UINT64_C(1))));
-    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t15, ((int64_t)tx_t17), "texelc.texel:403"))));
+  s_arr_s_IFuncP* tx_t16 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
+  size_t tx_t17 = ((size_t)UINT64_C(0));
+  while (tx_t17 < (tx_t16)->len) {
+    size_t tx_t18 = tx_t17;
+    tx_t17 = ((size_t)(tx_t17 + ((size_t)UINT64_C(1))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t16, ((int64_t)tx_t18), "texelc.texel:410"))));
     if (tx_str_eq(f->name, TX_STR("main"))) {
       has_main = true;
     }
     tx_release_(f);
   }
-  tx_release_(tx_t15);
+  tx_release_(tx_t16);
   int32_t exports = INT32_C(0);
-  s_arr_s_IFuncP* tx_t18 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
-  size_t tx_t19 = ((size_t)UINT64_C(0));
-  while (tx_t19 < (tx_t18)->len) {
-    size_t tx_t20 = tx_t19;
-    tx_t19 = ((size_t)(tx_t19 + ((size_t)UINT64_C(1))));
-    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t18, ((int64_t)tx_t20), "texelc.texel:407"))));
-    tx_str tx_t21 = tx_retain_str(f->cname);
-    bool tx_t22 = (u_length(tx_t21) > INT32_C(0));
-    if (tx_t22) {
-      exports = tx_add_i32(exports, INT32_C(1), "texelc.texel:409");
+  s_arr_s_IFuncP* tx_t19 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
+  size_t tx_t20 = ((size_t)UINT64_C(0));
+  while (tx_t20 < (tx_t19)->len) {
+    size_t tx_t21 = tx_t20;
+    tx_t20 = ((size_t)(tx_t20 + ((size_t)UINT64_C(1))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t19, ((int64_t)tx_t21), "texelc.texel:414"))));
+    tx_str tx_t22 = tx_retain_str(f->cname);
+    bool tx_t23 = (u_length(tx_t22) > INT32_C(0));
+    if (tx_t23) {
+      exports = tx_add_i32(exports, INT32_C(1), "texelc.texel:416");
     }
-    tx_release_str(tx_t21);
+    tx_release_str(tx_t22);
     tx_release_(f);
   }
-  tx_release_(tx_t18);
+  tx_release_(tx_t19);
   if (o->lib && (!tx_str_eq(cmd, TX_STR("emit-c")))) {
     if (tx_str_eq(cmd, TX_STR("run"))) {
-      tx_str tx_t23 = tx_retain_str(TX_STR("error: --lib builds a library; use `build --lib`"));
-      u_die(tx_t23);
-      tx_release_str(tx_t23);
-    }
-    if (exports == INT32_C(0)) {
-      tx_str tx_t24 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(path), tx_write_str(TX_STR(" exports nothing: mark functions or classes with `@export`")), tx_sink_pop("texelc.texel:414"));
+      tx_str tx_t24 = tx_retain_str(TX_STR("error: --lib builds a library; use `build --lib`"));
       u_die(tx_t24);
       tx_release_str(tx_t24);
     }
+    if (exports == INT32_C(0)) {
+      tx_str tx_t25 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(path), tx_write_str(TX_STR(" exports nothing: mark functions or classes with `@export`")), tx_sink_pop("texelc.texel:421"));
+      u_die(tx_t25);
+      tx_release_str(tx_t25);
+    }
   }
   if (tx_str_eq(cmd, TX_STR("dbg"))) {
-    s_arr_tx_str* tx_t25 = ((s_arr_tx_str*)tx_retain_(o->libs));
-    s_arr_tx_str* tx_t26 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-    u_load_libs(tx_t25, tx_t26);
-    s_arr_tx_str* ddirs = tx_arr_lit_tx_str(1, (tx_str[]){ u_dir_name(path) }, "texelc.texel:418");
-    s_arr_s_Include* tx_t27 = ((s_arr_s_Include*)tx_retain_(prog->includes));
-    s_arr_tx_str* tx_t28 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-    s_arr_tx_str* tx_t29 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-    s_arr_tx_str* tx_t30 = ((s_arr_tx_str*)tx_retain_(o->libs));
-    s_arr_tx_str* tx_t31 = ((s_arr_tx_str*)tx_retain_(o->defines));
-    tx_str derr = u_load_c_sources(tx_t27, ddirs, tx_t28, tx_t29, tx_t30, tx_t31);
+    s_arr_tx_str* tx_t26 = ((s_arr_tx_str*)tx_retain_(o->libs));
+    s_arr_tx_str* tx_t27 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
+    u_load_libs(tx_t26, tx_t27);
+    s_arr_tx_str* ddirs = tx_arr_lit_tx_str(1, (tx_str[]){ u_dir_name(path) }, "texelc.texel:425");
+    s_arr_s_Include* tx_t28 = ((s_arr_s_Include*)tx_retain_(prog->includes));
+    s_arr_tx_str* tx_t29 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
+    s_arr_tx_str* tx_t30 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
+    s_arr_tx_str* tx_t31 = ((s_arr_tx_str*)tx_retain_(o->libs));
+    s_arr_tx_str* tx_t32 = ((s_arr_tx_str*)tx_retain_(o->defines));
+    tx_str derr = u_load_c_sources(tx_t28, ddirs, tx_t29, tx_t30, tx_t31, tx_t32);
     if (u_length(derr) > INT32_C(0)) {
-      tx_str tx_t32 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(derr), tx_sink_pop("texelc.texel:421"));
-      u_die(tx_t32);
-      tx_release_str(tx_t32);
+      tx_str tx_t33 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(derr), tx_sink_pop("texelc.texel:428"));
+      u_die(tx_t33);
+      tx_release_str(tx_t33);
     }
-    s_arr_tx_str* dargs = tx_arr_new_tx_str(0, "texelc.texel:422");
+    s_arr_tx_str* dargs = tx_arr_new_tx_str(0, "texelc.texel:429");
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t33 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_arr_push_tx_str(dargs, tx_retain_str((*tx_arr_at_tx_str(tx_t33, ((int64_t)i), "texelc.texel:424"))), "texelc.texel:424");
-        tx_release_(tx_t33);
+        s_arr_tx_str* tx_t34 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_arr_push_tx_str(dargs, tx_retain_str((*tx_arr_at_tx_str(tx_t34, ((int64_t)i), "texelc.texel:431"))), "texelc.texel:431");
+        tx_release_(tx_t34);
       }
     }
     u_exit(u_debug_main(fe_tree, prog, fe_sm, path, dargs));
     tx_release_(dargs);
     tx_release_str(derr);
+    tx_release_(tx_t32);
     tx_release_(tx_t31);
     tx_release_(tx_t30);
     tx_release_(tx_t29);
     tx_release_(tx_t28);
-    tx_release_(tx_t27);
     tx_release_(ddirs);
+    tx_release_(tx_t27);
     tx_release_(tx_t26);
-    tx_release_(tx_t25);
   }
   if (o->interp) {
     if (!tx_str_eq(cmd, TX_STR("run"))) {
-      tx_str tx_t34 = tx_retain_str(TX_STR("error: --interp is for `run`"));
-      u_die(tx_t34);
-      tx_release_str(tx_t34);
+      tx_str tx_t35 = tx_retain_str(TX_STR("error: --interp is for `run`"));
+      u_die(tx_t35);
+      tx_release_str(tx_t35);
     }
-    s_arr_tx_str* tx_t35 = ((s_arr_tx_str*)tx_retain_(o->libs));
-    s_arr_tx_str* tx_t36 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-    u_load_libs(tx_t35, tx_t36);
-    s_arr_tx_str* cdirs = tx_arr_lit_tx_str(1, (tx_str[]){ u_dir_name(path) }, "texelc.texel:430");
-    s_arr_s_Include* tx_t37 = ((s_arr_s_Include*)tx_retain_(prog->includes));
-    s_arr_tx_str* tx_t38 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-    s_arr_tx_str* tx_t39 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-    s_arr_tx_str* tx_t40 = ((s_arr_tx_str*)tx_retain_(o->libs));
-    s_arr_tx_str* tx_t41 = ((s_arr_tx_str*)tx_retain_(o->defines));
-    tx_str cerr = u_load_c_sources(tx_t37, cdirs, tx_t38, tx_t39, tx_t40, tx_t41);
+    s_arr_tx_str* tx_t36 = ((s_arr_tx_str*)tx_retain_(o->libs));
+    s_arr_tx_str* tx_t37 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
+    u_load_libs(tx_t36, tx_t37);
+    s_arr_tx_str* cdirs = tx_arr_lit_tx_str(1, (tx_str[]){ u_dir_name(path) }, "texelc.texel:437");
+    s_arr_s_Include* tx_t38 = ((s_arr_s_Include*)tx_retain_(prog->includes));
+    s_arr_tx_str* tx_t39 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
+    s_arr_tx_str* tx_t40 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
+    s_arr_tx_str* tx_t41 = ((s_arr_tx_str*)tx_retain_(o->libs));
+    s_arr_tx_str* tx_t42 = ((s_arr_tx_str*)tx_retain_(o->defines));
+    tx_str cerr = u_load_c_sources(tx_t38, cdirs, tx_t39, tx_t40, tx_t41, tx_t42);
     if (u_length(cerr) > INT32_C(0)) {
-      tx_str tx_t42 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(cerr), tx_sink_pop("texelc.texel:433"));
-      u_die(tx_t42);
-      tx_release_str(tx_t42);
+      tx_str tx_t43 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(cerr), tx_sink_pop("texelc.texel:440"));
+      u_die(tx_t43);
+      tx_release_str(tx_t43);
     }
-    s_arr_tx_str* prog_args = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(path) }, "texelc.texel:434");
+    s_arr_tx_str* prog_args = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(path) }, "texelc.texel:441");
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t43 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_arr_push_tx_str(prog_args, tx_retain_str((*tx_arr_at_tx_str(tx_t43, ((int64_t)i), "texelc.texel:436"))), "texelc.texel:436");
-        tx_release_(tx_t43);
+        s_arr_tx_str* tx_t44 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_arr_push_tx_str(prog_args, tx_retain_str((*tx_arr_at_tx_str(tx_t44, ((int64_t)i), "texelc.texel:443"))), "texelc.texel:443");
+        tx_release_(tx_t44);
       }
     }
     if (o->stats) {
       u_prof_enable();
     }
     bool leak = false;
-    s_arr_tx_str* tx_t44 = ((s_arr_tx_str*)tx_retain_(o->defines));
-    size_t tx_t45 = ((size_t)UINT64_C(0));
-    while (tx_t45 < (tx_t44)->len) {
-      size_t tx_t46 = tx_t45;
-      tx_t45 = ((size_t)(tx_t45 + ((size_t)UINT64_C(1))));
-      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t44, ((int64_t)tx_t46), "texelc.texel:440")));
+    s_arr_tx_str* tx_t45 = ((s_arr_tx_str*)tx_retain_(o->defines));
+    size_t tx_t46 = ((size_t)UINT64_C(0));
+    while (tx_t46 < (tx_t45)->len) {
+      size_t tx_t47 = tx_t46;
+      tx_t46 = ((size_t)(tx_t46 + ((size_t)UINT64_C(1))));
+      tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t45, ((int64_t)tx_t47), "texelc.texel:447")));
       if (tx_str_eq(d, TX_STR("TX_LEAKCHECK"))) {
         leak = true;
       }
       tx_release_str(d);
     }
-    tx_release_(tx_t44);
+    tx_release_(tx_t45);
     u_exit(u_run_main(prog, prog_args, leak, ((s_Debugger*)NULL)));
     tx_release_(prog_args);
     tx_release_str(cerr);
+    tx_release_(tx_t42);
     tx_release_(tx_t41);
     tx_release_(tx_t40);
     tx_release_(tx_t39);
     tx_release_(tx_t38);
-    tx_release_(tx_t37);
     tx_release_(cdirs);
+    tx_release_(tx_t37);
     tx_release_(tx_t36);
-    tx_release_(tx_t35);
   }
   if (tx_str_eq(cmd, TX_STR("layout-check"))) {
-    tx_str tx_t47 = u_emit_c(prog, false, false, true);
-    tx_write_str(tx_t47);
+    tx_str tx_t48 = u_emit_c(prog, false, false, true);
+    tx_write_str(tx_t48);
     tx_newline();
-    tx_release_str(tx_t47);
+    tx_release_str(tx_t48);
     tx_release_(prog);
     tx_release_str(tx_t9);
     tx_release_str(stem);
@@ -72479,21 +74124,21 @@ void u_tx_user_main(void) {
     return;
   }
   tx_str csrc = u_emit_c(prog, (!o->no_line), o->lib, false);
-  tx_str tx_t48 = tx_retain_str(TX_STR("emit C:                   "));
-  u_phase(tx_t48);
+  tx_str tx_t49 = tx_retain_str(TX_STR("emit C:                   "));
+  u_phase(tx_t49);
   if (tx_str_eq(cmd, TX_STR("emit-c"))) {
-    tx_str tx_t49 = tx_retain_str(o->output);
-    bool tx_t50 = (u_length(tx_t49) > INT32_C(0));
-    if (tx_t50) {
-      tx_str tx_t51 = tx_retain_str(o->output);
-      tx_release_s_Result__bool__str(u_write_file(tx_t51, csrc));
-      tx_release_str(tx_t51);
+    tx_str tx_t50 = tx_retain_str(o->output);
+    bool tx_t51 = (u_length(tx_t50) > INT32_C(0));
+    if (tx_t51) {
+      tx_str tx_t52 = tx_retain_str(o->output);
+      tx_release_s_Result__bool__str(u_write_file(tx_t52, csrc));
+      tx_release_str(tx_t52);
     } else {
       tx_write_str(csrc);
       tx_newline();
     }
+    tx_release_str(tx_t50);
     tx_release_str(tx_t49);
-    tx_release_str(tx_t48);
     tx_release_str(csrc);
     tx_release_(prog);
     tx_release_str(tx_t9);
@@ -72506,252 +74151,253 @@ void u_tx_user_main(void) {
     return;
   }
   if ((((!tx_str_eq(cmd, TX_STR("build"))) && (!tx_str_eq(cmd, TX_STR("run")))) && (!tx_str_eq(cmd, TX_STR("debug")))) && (!tx_str_eq(cmd, TX_STR("prof")))) {
-    tx_str tx_t52 = (tx_sink_push(), tx_write_str(TX_STR("unknown command: ")), tx_write_str(cmd), tx_sink_pop("texelc.texel:456"));
-    u_die(tx_t52);
-    tx_release_str(tx_t52);
-  }
-  if ((!has_main) && (!o->lib)) {
-    tx_str tx_t53 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(path), tx_write_str(TX_STR(" has no `main` function, so it cannot be run or built as a program")), tx_sink_pop("texelc.texel:458"));
+    tx_str tx_t53 = (tx_sink_push(), tx_write_str(TX_STR("unknown command: ")), tx_write_str(cmd), tx_sink_pop("texelc.texel:463"));
     u_die(tx_t53);
     tx_release_str(tx_t53);
   }
-  tx_str tx_t54 = tx_retain_str(o->cc);
-  tx_str tx_t55 = tx_retain_str(TX_STR("mingw"));
-  bool tx_t56 = u_contains(tx_t54, tx_t55);
-  bool tx_t60 = tx_t56;
-  if (!tx_t60) {
-    tx_str tx_t57 = tx_retain_str(o->cc);
-    tx_str tx_t58 = tx_retain_str(TX_STR(".exe"));
-    bool tx_t59 = u_ends_with(tx_t57, tx_t58);
-    tx_t60 = tx_t59;
-    tx_release_str(tx_t58);
-    tx_release_str(tx_t57);
+  if ((!has_main) && (!o->lib)) {
+    tx_str tx_t54 = (tx_sink_push(), tx_write_str(TX_STR("error: ")), tx_write_str(path), tx_write_str(TX_STR(" has no `main` function, so it cannot be run or built as a program")), tx_sink_pop("texelc.texel:465"));
+    u_die(tx_t54);
+    tx_release_str(tx_t54);
   }
-  bool tx_t61 = tx_t60;
-  tx_str win_exe = tx_retain_str((tx_t61 ? TX_STR(".exe") : TX_STR("")));
+  tx_str tx_t55 = tx_retain_str(o->cc);
+  tx_str tx_t56 = tx_retain_str(TX_STR("mingw"));
+  bool tx_t57 = u_contains(tx_t55, tx_t56);
+  bool tx_t61 = tx_t57;
+  if (!tx_t61) {
+    tx_str tx_t58 = tx_retain_str(o->cc);
+    tx_str tx_t59 = tx_retain_str(TX_STR(".exe"));
+    bool tx_t60 = u_ends_with(tx_t58, tx_t59);
+    tx_t61 = tx_t60;
+    tx_release_str(tx_t59);
+    tx_release_str(tx_t58);
+  }
+  bool tx_t62 = tx_t61;
+  tx_str win_exe = tx_retain_str((tx_t62 ? TX_STR(".exe") : TX_STR("")));
   tx_str ext = tx_retain_str(TX_STR(".so"));
   tx_str hos = u_host_cstr(tx_host_os());
   if (tx_str_eq(hos, TX_STR("macos"))) {
-    tx_str tx_t62 = tx_retain_str(TX_STR(".dylib"));
-    tx_str tx_t63 = ext;
-    ext = tx_t62;
-    tx_release_str(tx_t63);
+    tx_str tx_t63 = tx_retain_str(TX_STR(".dylib"));
+    tx_str tx_t64 = ext;
+    ext = tx_t63;
+    tx_release_str(tx_t64);
   } else if (tx_str_eq(hos, TX_STR("windows"))) {
-    tx_str tx_t64 = tx_retain_str(TX_STR(".dll"));
-    tx_str tx_t65 = ext;
-    ext = tx_t64;
-    tx_release_str(tx_t65);
+    tx_str tx_t65 = tx_retain_str(TX_STR(".dll"));
+    tx_str tx_t66 = ext;
+    ext = tx_t65;
+    tx_release_str(tx_t66);
   }
   tx_release_str(hos);
   tx_str run_dir = tx_retain_str(TX_STR(""));
-  tx_str tx_t66 = tx_retain_str(o->output);
-  bool tx_t67 = (u_length(tx_t66) > INT32_C(0));
-  tx_str exe = tx_retain_str((tx_t67 ? o->output : stem));
-  bool tx_t70 = o->lib;
-  if (tx_t70) {
-    tx_str tx_t68 = tx_retain_str(o->output);
-    bool tx_t69 = (u_length(tx_t68) == INT32_C(0));
-    tx_t70 = tx_t69;
-    tx_release_str(tx_t68);
+  tx_str tx_t67 = tx_retain_str(o->output);
+  bool tx_t68 = (u_length(tx_t67) > INT32_C(0));
+  tx_str exe = tx_retain_str((tx_t68 ? o->output : stem));
+  bool tx_t71 = o->lib;
+  if (tx_t71) {
+    tx_str tx_t69 = tx_retain_str(o->output);
+    bool tx_t70 = (u_length(tx_t69) == INT32_C(0));
+    tx_t71 = tx_t70;
+    tx_release_str(tx_t69);
   }
-  if (tx_t70) {
-    tx_str tx_t71 = (tx_sink_push(), tx_write_str(TX_STR("lib")), tx_write_str(stem), tx_write_str(ext), tx_sink_pop("texelc.texel:470"));
-    tx_str tx_t72 = exe;
-    exe = tx_t71;
-    tx_release_str(tx_t72);
+  if (tx_t71) {
+    tx_str tx_t72 = (tx_sink_push(), tx_write_str(TX_STR("lib")), tx_write_str(stem), tx_write_str(ext), tx_sink_pop("texelc.texel:477"));
+    tx_str tx_t73 = exe;
+    exe = tx_t72;
+    tx_release_str(tx_t73);
   }
   if ((tx_str_eq(cmd, TX_STR("run")) || tx_str_eq(cmd, TX_STR("debug"))) || tx_str_eq(cmd, TX_STR("prof"))) {
-    tx_str tx_t73 = tx_retain_str(TX_STR("mktemp -d"));
-    s_Result__str__str tx_t74 = u_capture(tx_t73);
-    if ((tx_t74).tag == INT32_C(1)) {
-      tx_str e = tx_retain_str((tx_t74).u.v_err.error);
-      tx_str tx_t75 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:474"));
-      u_die(tx_t75);
-      tx_release_str(tx_t75);
+    tx_str tx_t74 = tx_retain_str(TX_STR("mktemp -d"));
+    s_Result__str__str tx_t75 = u_capture(tx_t74);
+    if ((tx_t75).tag == INT32_C(1)) {
+      tx_str e = tx_retain_str((tx_t75).u.v_err.error);
+      tx_str tx_t76 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:481"));
+      u_die(tx_t76);
+      tx_release_str(tx_t76);
       tx_release_str(e);
     } else {
-      tx_str d = tx_retain_str((tx_t74).u.v_ok.value);
-      tx_str tx_t76 = u_trim(d);
-      tx_str tx_t77 = tx_retain_str(tx_t76);
-      tx_str tx_t78 = run_dir;
-      run_dir = tx_t77;
-      tx_release_str(tx_t78);
-      tx_release_str(tx_t76);
+      tx_str d = tx_retain_str((tx_t75).u.v_ok.value);
+      tx_str tx_t77 = u_trim(d);
+      tx_str tx_t78 = tx_retain_str(tx_t77);
+      tx_str tx_t79 = run_dir;
+      run_dir = tx_t78;
+      tx_release_str(tx_t79);
+      tx_release_str(tx_t77);
       tx_release_str(d);
     }
-    tx_str tx_t79 = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/")), tx_write_str((tx_str_eq(cmd, TX_STR("prof")) ? stem : TX_STR("run"))), tx_write_str(win_exe), tx_sink_pop("texelc.texel:477"));
-    tx_str tx_t80 = exe;
-    exe = tx_t79;
-    tx_release_str(tx_t80);
-    tx_release_s_Result__str__str(tx_t74);
-    tx_release_str(tx_t73);
+    tx_str tx_t80 = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/")), tx_write_str((tx_str_eq(cmd, TX_STR("prof")) ? stem : TX_STR("run"))), tx_write_str(win_exe), tx_sink_pop("texelc.texel:484"));
+    tx_str tx_t81 = exe;
+    exe = tx_t80;
+    tx_release_str(tx_t81);
+    tx_release_s_Result__str__str(tx_t75);
+    tx_release_str(tx_t74);
   }
   if (tx_str_eq(cmd, TX_STR("debug"))) {
     o->debug_info = true;
-    tx_str tx_t81 = tx_retain_str(TX_STR("0"));
-    tx_str tx_t82 = o->opt;
-    o->opt = tx_t81;
-    tx_release_str(tx_t82);
+    tx_str tx_t82 = tx_retain_str(TX_STR("0"));
+    tx_str tx_t83 = o->opt;
+    o->opt = tx_t82;
+    tx_release_str(tx_t83);
   }
   if (tx_str_eq(cmd, TX_STR("prof"))) {
     o->debug_info = true;
-    tx_str tx_t83 = tx_retain_str(TX_STR("2"));
-    tx_str tx_t84 = o->opt;
-    o->opt = tx_t83;
-    tx_release_str(tx_t84);
+    tx_str tx_t84 = tx_retain_str(TX_STR("2"));
+    tx_str tx_t85 = o->opt;
+    o->opt = tx_t84;
+    tx_release_str(tx_t85);
   }
-  tx_str tx_t86 = u_dir_name(path);
-  s_arr_tx_str* tx_t85 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-  tx_arr_push_tx_str(tx_t85, tx_t86, "texelc.texel:484");
+  tx_str tx_t87 = u_dir_name(path);
+  s_arr_tx_str* tx_t86 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
+  tx_arr_push_tx_str(tx_t86, tx_t87, "texelc.texel:491");
   if (o->jit) {
     if (!tx_str_eq(cmd, TX_STR("run"))) {
-      tx_str tx_t87 = tx_retain_str(TX_STR("error: --jit is for `run`"));
-      u_die(tx_t87);
-      tx_release_str(tx_t87);
-    }
-    if (o->lib) {
-      tx_str tx_t88 = tx_retain_str(TX_STR("error: --jit runs a program; it cannot build a library"));
+      tx_str tx_t88 = tx_retain_str(TX_STR("error: --jit is for `run`"));
       u_die(tx_t88);
       tx_release_str(tx_t88);
     }
-    if (!u_jit_available()) {
-      tx_str tx_t89 = tx_retain_str(TX_STR("error: no libtcc found (build it with tools/build-libtcc.sh, or set TEXEL_LIBTCC); `texelc run` without --jit uses the C compiler"));
+    if (o->lib) {
+      tx_str tx_t89 = tx_retain_str(TX_STR("error: --jit runs a program; it cannot build a library"));
       u_die(tx_t89);
       tx_release_str(tx_t89);
     }
+    if (!u_jit_available()) {
+      tx_str tx_t90 = tx_retain_str(TX_STR("error: no libtcc found (build it with tools/build-libtcc.sh, or set TEXEL_LIBTCC); `texelc run` without --jit uses the C compiler"));
+      u_die(tx_t90);
+      tx_release_str(tx_t90);
+    }
     tx_str jdir = tx_retain_str(TX_STR(""));
-    tx_str tx_t90 = tx_retain_str(TX_STR("mktemp -d"));
-    s_Result__str__str tx_t91 = u_capture(tx_t90);
-    if ((tx_t91).tag == INT32_C(1)) {
-      tx_str e = tx_retain_str((tx_t91).u.v_err.error);
-      tx_str tx_t92 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:495"));
-      u_die(tx_t92);
-      tx_release_str(tx_t92);
+    tx_str tx_t91 = tx_retain_str(TX_STR("mktemp -d"));
+    s_Result__str__str tx_t92 = u_capture(tx_t91);
+    if ((tx_t92).tag == INT32_C(1)) {
+      tx_str e = tx_retain_str((tx_t92).u.v_err.error);
+      tx_str tx_t93 = (tx_sink_push(), tx_write_str(TX_STR("cannot make a temp directory: ")), tx_write_str(e), tx_sink_pop("texelc.texel:502"));
+      u_die(tx_t93);
+      tx_release_str(tx_t93);
       tx_release_str(e);
     } else {
-      tx_str d = tx_retain_str((tx_t91).u.v_ok.value);
-      tx_str tx_t93 = u_trim(d);
-      tx_str tx_t94 = tx_retain_str(tx_t93);
-      tx_str tx_t95 = jdir;
-      jdir = tx_t94;
-      tx_release_str(tx_t95);
-      tx_release_str(tx_t93);
+      tx_str d = tx_retain_str((tx_t92).u.v_ok.value);
+      tx_str tx_t94 = u_trim(d);
+      tx_str tx_t95 = tx_retain_str(tx_t94);
+      tx_str tx_t96 = jdir;
+      jdir = tx_t95;
+      tx_release_str(tx_t96);
+      tx_release_str(tx_t94);
       tx_release_str(d);
     }
-    tx_str tx_t96 = (tx_sink_push(), tx_write_str(jdir), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:498"));
-    tx_str tx_t97 = u_runtime_header();
-    tx_release_s_Result__bool__str(u_write_file(tx_t96, tx_t97));
-    s_arr_tx_str* jargs = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(path) }, "texelc.texel:499");
+    tx_str tx_t97 = (tx_sink_push(), tx_write_str(jdir), tx_write_str(TX_STR("/rt.h")), tx_sink_pop("texelc.texel:505"));
+    tx_str tx_t98 = u_runtime_header();
+    tx_release_s_Result__bool__str(u_write_file(tx_t97, tx_t98));
+    s_arr_tx_str* jargs = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(path) }, "texelc.texel:506");
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t98 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_arr_push_tx_str(jargs, tx_retain_str((*tx_arr_at_tx_str(tx_t98, ((int64_t)i), "texelc.texel:501"))), "texelc.texel:501");
-        tx_release_(tx_t98);
+        s_arr_tx_str* tx_t99 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_arr_push_tx_str(jargs, tx_retain_str((*tx_arr_at_tx_str(tx_t99, ((int64_t)i), "texelc.texel:508"))), "texelc.texel:508");
+        tx_release_(tx_t99);
       }
     }
-    s_arr_tx_str* tx_t99 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
-    s_arr_tx_str* tx_t100 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
-    s_arr_tx_str* tx_t101 = ((s_arr_tx_str*)tx_retain_(o->libs));
-    s_arr_tx_str* tx_t102 = ((s_arr_tx_str*)tx_retain_(o->defines));
-    int32_t jcode = u_jit_run(csrc, jdir, tx_t99, tx_t100, tx_t101, tx_t102, jargs);
-    tx_str tx_t103 = u_quote_shell(jdir);
-    tx_str tx_t104 = tx_str_cat(TX_STR("rm -rf "), tx_t103, "texelc.texel:503");
-    u_run(tx_t104);
+    s_arr_tx_str* tx_t100 = ((s_arr_tx_str*)tx_retain_(o->inc_dirs));
+    s_arr_tx_str* tx_t101 = ((s_arr_tx_str*)tx_retain_(o->lib_dirs));
+    s_arr_tx_str* tx_t102 = ((s_arr_tx_str*)tx_retain_(o->libs));
+    s_arr_tx_str* tx_t103 = ((s_arr_tx_str*)tx_retain_(o->defines));
+    int32_t jcode = u_jit_run(csrc, jdir, tx_t100, tx_t101, tx_t102, tx_t103, jargs);
+    tx_str tx_t104 = u_quote_shell(jdir);
+    tx_str tx_t105 = tx_str_cat(TX_STR("rm -rf "), tx_t104, "texelc.texel:510");
+    u_run(tx_t105);
     u_exit(jcode);
+    tx_release_str(tx_t105);
     tx_release_str(tx_t104);
-    tx_release_str(tx_t103);
+    tx_release_(tx_t103);
     tx_release_(tx_t102);
     tx_release_(tx_t101);
     tx_release_(tx_t100);
-    tx_release_(tx_t99);
     tx_release_(jargs);
+    tx_release_str(tx_t98);
     tx_release_str(tx_t97);
-    tx_release_str(tx_t96);
-    tx_release_s_Result__str__str(tx_t91);
-    tx_release_str(tx_t90);
+    tx_release_s_Result__str__str(tx_t92);
+    tx_release_str(tx_t91);
     tx_release_str(jdir);
   }
   if (!u_compile_c(csrc, stem, o, exe)) {
     u_exit(INT32_C(3));
   }
-  tx_str tx_t105 = tx_retain_str(TX_STR("C compiler (and link):    "));
-  u_phase(tx_t105);
+  tx_str tx_t106 = tx_retain_str(TX_STR("C compiler (and link):    "));
+  u_phase(tx_t106);
   if (o->lib) {
-    tx_str tx_t106 = u_dir_name(exe);
-    tx_str tx_t107 = tx_str_cat(tx_t106, TX_STR("/"), "texelc.texel:509");
-    tx_str tx_t108 = tx_str_cat(tx_t107, stem, "texelc.texel:509");
-    tx_str header = tx_str_cat(tx_t108, TX_STR(".h"), "texelc.texel:509");
-    tx_str tx_t109 = u_emit_header(prog, stem);
-    tx_release_s_Result__bool__str(u_write_file(header, tx_t109));
-    tx_str tx_t110 = (tx_sink_push(), tx_write_str(TX_STR("texelc: wrote ")), tx_write_str(exe), tx_write_str(TX_STR(" and ")), tx_write_str(header), tx_sink_pop("texelc.texel:511"));
-    u_eprint(tx_t110);
+    tx_str tx_t107 = u_dir_name(exe);
+    tx_str tx_t108 = tx_str_cat(tx_t107, TX_STR("/"), "texelc.texel:516");
+    tx_str tx_t109 = tx_str_cat(tx_t108, stem, "texelc.texel:516");
+    tx_str header = tx_str_cat(tx_t109, TX_STR(".h"), "texelc.texel:516");
+    tx_str tx_t110 = u_emit_header(prog, stem);
+    tx_release_s_Result__bool__str(u_write_file(header, tx_t110));
+    tx_str tx_t111 = (tx_sink_push(), tx_write_str(TX_STR("texelc: wrote ")), tx_write_str(exe), tx_write_str(TX_STR(" and ")), tx_write_str(header), tx_sink_pop("texelc.texel:518"));
+    u_eprint(tx_t111);
+    tx_release_str(tx_t111);
     tx_release_str(tx_t110);
-    tx_release_str(tx_t109);
     tx_release_str(header);
+    tx_release_str(tx_t109);
     tx_release_str(tx_t108);
     tx_release_str(tx_t107);
-    tx_release_str(tx_t106);
   }
   if (tx_str_eq(cmd, TX_STR("debug"))) {
-    tx_str tx_t111 = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/texel-gdb.py")), tx_sink_pop("texelc.texel:515"));
-    tx_str tx_t112 = tx_retain_str(TX_STR("# gdb pretty-printers for what `texel emit-c` generates: str, array and counted class references.\n# `texel debug FILE` loads this by itself; to use it elsewhere:  (gdb) source /path/to/texel-gdb.py\nimport gdb\nimport gdb.printing\n\n\nclass StrPrinter:\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        n = int(self.v['n'])\n        if n == 0:\n            return '\"\"'\n        return self.v['p'].string('utf-8', 'replace', min(n, 200)) + ('...' if n > 200 else '')\n\n    def display_hint(self):\n        return 'string'\n\n\nclass ArrayPrinter:\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        return 'array[%d]' % int(self.v['len'])\n\n    def children(self):\n        n = int(self.v['len'])\n        data = self.v['data']\n        for i in range(min(n, 100)):\n            yield '[%d]' % i, data[i]\n\n    def display_hint(self):\n        return 'array'\n\n\nclass ArrayPtrPrinter:\n    \"\"\"An `array[T]` value is a pointer to its counted struct.\"\"\"\n\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        if int(self.v) == 0:\n            return 'NULL'\n        return ArrayPrinter(self.v.dereference()).to_string()\n\n    def children(self):\n        if int(self.v) == 0:\n            return iter(())\n        return ArrayPrinter(self.v.dereference()).children()\n\n    def display_hint(self):\n        return 'array'\n\n\ndef lookup(v):\n    t = v.type.strip_typedefs()\n    if t.code == gdb.TYPE_CODE_STRUCT:\n        name = t.tag or ''\n        if name == 'tx_str' or str(v.type) == 'tx_str':\n            return StrPrinter(v)\n        if name.startswith('s_arr_'):\n            return ArrayPrinter(v)\n    if t.code == gdb.TYPE_CODE_PTR:\n        target = t.target().strip_typedefs()\n        if target.code == gdb.TYPE_CODE_STRUCT and (target.tag or '').startswith('s_arr_'):\n            return ArrayPtrPrinter(v)\n    return None\n\n\ngdb.pretty_printers.append(lookup)\n"));
-    tx_release_s_Result__bool__str(u_write_file(tx_t111, tx_t112));
-    tx_str tx_t113 = (tx_sink_push(), tx_write_str(TX_STR("source ")), tx_write_str(run_dir), tx_write_str(TX_STR("/texel-gdb.py")), tx_sink_pop("texelc.texel:516"));
-    tx_str tx_t114 = u_quote_shell(tx_t113);
-    tx_str tx_t115 = tx_str_cat(TX_STR("gdb -q -ex "), tx_t114, "texelc.texel:516");
-    tx_str tx_t116 = tx_str_cat(tx_t115, TX_STR(" -ex "), "texelc.texel:516");
-    tx_str tx_t117 = u_dir_name(path);
-    tx_str tx_t118 = tx_retain_str(tx_t117);
-    bool tx_t119 = (u_length(tx_t118) > INT32_C(0));
-    tx_str tx_t120; memset(&tx_t120, 0, sizeof tx_t120);
-    if (tx_t119) {
-      tx_t120 = u_dir_name(path);
+    tx_str tx_t112 = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/texel-gdb.py")), tx_sink_pop("texelc.texel:522"));
+    tx_str tx_t113 = tx_retain_str(TX_STR("# gdb pretty-printers for what `texel emit-c` generates: str, array and counted class references.\n# `texel debug FILE` loads this by itself; to use it elsewhere:  (gdb) source /path/to/texel-gdb.py\nimport gdb\nimport gdb.printing\n\n\nclass StrPrinter:\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        n = int(self.v['n'])\n        if n == 0:\n            return '\"\"'\n        return self.v['p'].string('utf-8', 'replace', min(n, 200)) + ('...' if n > 200 else '')\n\n    def display_hint(self):\n        return 'string'\n\n\nclass ArrayPrinter:\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        return 'array[%d]' % int(self.v['len'])\n\n    def children(self):\n        n = int(self.v['len'])\n        data = self.v['data']\n        for i in range(min(n, 100)):\n            yield '[%d]' % i, data[i]\n\n    def display_hint(self):\n        return 'array'\n\n\nclass ArrayPtrPrinter:\n    \"\"\"An `array[T]` value is a pointer to its counted struct.\"\"\"\n\n    def __init__(self, v):\n        self.v = v\n\n    def to_string(self):\n        if int(self.v) == 0:\n            return 'NULL'\n        return ArrayPrinter(self.v.dereference()).to_string()\n\n    def children(self):\n        if int(self.v) == 0:\n            return iter(())\n        return ArrayPrinter(self.v.dereference()).children()\n\n    def display_hint(self):\n        return 'array'\n\n\ndef lookup(v):\n    t = v.type.strip_typedefs()\n    if t.code == gdb.TYPE_CODE_STRUCT:\n        name = t.tag or ''\n        if name == 'tx_str' or str(v.type) == 'tx_str':\n            return StrPrinter(v)\n        if name.startswith('s_arr_'):\n            return ArrayPrinter(v)\n    if t.code == gdb.TYPE_CODE_PTR:\n        target = t.target().strip_typedefs()\n        if target.code == gdb.TYPE_CODE_STRUCT and (target.tag or '').startswith('s_arr_'):\n            return ArrayPtrPrinter(v)\n    return None\n\n\ngdb.pretty_printers.append(lookup)\n"));
+    tx_release_s_Result__bool__str(u_write_file(tx_t112, tx_t113));
+    tx_str tx_t114 = (tx_sink_push(), tx_write_str(TX_STR("source ")), tx_write_str(run_dir), tx_write_str(TX_STR("/texel-gdb.py")), tx_sink_pop("texelc.texel:523"));
+    tx_str tx_t115 = u_quote_shell(tx_t114);
+    tx_str tx_t116 = tx_str_cat(TX_STR("gdb -q -ex "), tx_t115, "texelc.texel:523");
+    tx_str tx_t117 = tx_str_cat(tx_t116, TX_STR(" -ex "), "texelc.texel:523");
+    tx_str tx_t118 = u_dir_name(path);
+    tx_str tx_t119 = tx_retain_str(tx_t118);
+    bool tx_t120 = (u_length(tx_t119) > INT32_C(0));
+    tx_str tx_t121; memset(&tx_t121, 0, sizeof tx_t121);
+    if (tx_t120) {
+      tx_t121 = u_dir_name(path);
     } else {
-      tx_t120 = tx_retain_str(TX_STR("."));
+      tx_t121 = tx_retain_str(TX_STR("."));
     }
-    tx_str tx_t121 = tx_t120;
-    tx_str tx_t122 = tx_str_cat(TX_STR("directory "), tx_t121, "texelc.texel:516");
-    tx_str tx_t123 = u_quote_shell(tx_t122);
-    tx_str gcmd = tx_str_cat(tx_t116, tx_t123, "texelc.texel:516");
-    tx_str tx_t124 = u_quote_shell(exe);
-    tx_str tx_t125 = tx_str_cat(TX_STR(" -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args "), tx_t124, "texelc.texel:517");
-    tx_str tx_t126 = tx_str_cat(gcmd, tx_t125, "texelc.texel:517");
-    tx_str tx_t127 = gcmd;
-    gcmd = tx_t126;
-    tx_release_str(tx_t127);
+    tx_str tx_t122 = tx_t121;
+    tx_str tx_t123 = tx_str_cat(TX_STR("directory "), tx_t122, "texelc.texel:523");
+    tx_str tx_t124 = u_quote_shell(tx_t123);
+    tx_str gcmd = tx_str_cat(tx_t117, tx_t124, "texelc.texel:523");
+    tx_str tx_t125 = u_quote_shell(exe);
+    tx_str tx_t126 = tx_str_cat(TX_STR(" -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args "), tx_t125, "texelc.texel:524");
+    tx_str tx_t127 = tx_str_cat(gcmd, tx_t126, "texelc.texel:524");
+    tx_str tx_t128 = gcmd;
+    gcmd = tx_t127;
+    tx_release_str(tx_t128);
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t128 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_str tx_t129 = tx_retain_str((*tx_arr_at_tx_str(tx_t128, ((int64_t)i), "texelc.texel:519")));
-        tx_str tx_t130 = u_quote_shell(tx_t129);
-        tx_str tx_t131 = tx_str_cat(TX_STR(" "), tx_t130, "texelc.texel:519");
-        tx_str tx_t132 = tx_str_cat(gcmd, tx_t131, "texelc.texel:519");
-        tx_str tx_t133 = gcmd;
-        gcmd = tx_t132;
-        tx_release_str(tx_t133);
+        s_arr_tx_str* tx_t129 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_str tx_t130 = tx_retain_str((*tx_arr_at_tx_str(tx_t129, ((int64_t)i), "texelc.texel:526")));
+        tx_str tx_t131 = u_quote_shell(tx_t130);
+        tx_str tx_t132 = tx_str_cat(TX_STR(" "), tx_t131, "texelc.texel:526");
+        tx_str tx_t133 = tx_str_cat(gcmd, tx_t132, "texelc.texel:526");
+        tx_str tx_t134 = gcmd;
+        gcmd = tx_t133;
+        tx_release_str(tx_t134);
+        tx_release_str(tx_t132);
         tx_release_str(tx_t131);
         tx_release_str(tx_t130);
-        tx_release_str(tx_t129);
-        tx_release_(tx_t128);
+        tx_release_(tx_t129);
       }
     }
     int32_t gcode = u_run(gcmd);
-    tx_str tx_t134 = u_quote_shell(run_dir);
-    tx_str tx_t135 = tx_str_cat(TX_STR("rm -rf "), tx_t134, "texelc.texel:521");
-    u_run(tx_t135);
+    tx_str tx_t135 = u_quote_shell(run_dir);
+    tx_str tx_t136 = tx_str_cat(TX_STR("rm -rf "), tx_t135, "texelc.texel:528");
+    u_run(tx_t136);
     u_exit(gcode);
+    tx_release_str(tx_t136);
     tx_release_str(tx_t135);
-    tx_release_str(tx_t134);
+    tx_release_str(tx_t126);
     tx_release_str(tx_t125);
-    tx_release_str(tx_t124);
     tx_release_str(gcmd);
+    tx_release_str(tx_t124);
     tx_release_str(tx_t123);
     tx_release_str(tx_t122);
-    tx_release_str(tx_t121);
+    tx_release_str(tx_t119);
     tx_release_str(tx_t118);
     tx_release_str(tx_t117);
     tx_release_str(tx_t116);
@@ -72759,44 +74405,43 @@ void u_tx_user_main(void) {
     tx_release_str(tx_t114);
     tx_release_str(tx_t113);
     tx_release_str(tx_t112);
-    tx_release_str(tx_t111);
   }
   if (tx_str_eq(cmd, TX_STR("prof"))) {
-    tx_str tx_t136 = tx_retain_str(TX_STR("command -v perf > /dev/null 2>&1"));
-    bool tx_t137 = (u_run(tx_t136) != INT32_C(0));
-    if (tx_t137) {
-      tx_str tx_t138 = tx_retain_str(TX_STR("error: `texelc prof` needs perf (the Linux profiler: install the `perf` package). Without it, `texelc run --stats` counts what the program does, and valgrind --tool=callgrind works on a `texelc build -O 2` binary"));
-      u_die(tx_t138);
-      tx_release_str(tx_t138);
+    tx_str tx_t137 = tx_retain_str(TX_STR("command -v perf > /dev/null 2>&1"));
+    bool tx_t138 = (u_run(tx_t137) != INT32_C(0));
+    if (tx_t138) {
+      tx_str tx_t139 = tx_retain_str(TX_STR("error: `texelc prof` needs perf (the Linux profiler: install the `perf` package). Without it, `texelc run --stats` counts what the program does, and valgrind --tool=callgrind works on a `texelc build -O 2` binary"));
+      u_die(tx_t139);
+      tx_release_str(tx_t139);
     }
-    tx_str data = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/perf.data")), tx_sink_pop("texelc.texel:530"));
-    tx_str tx_t139 = u_quote_shell(data);
-    tx_str tx_t140 = tx_str_cat(TX_STR("perf record -q -F 4999 -e cpu-clock:u -o "), tx_t139, "texelc.texel:531");
-    tx_str tx_t141 = tx_str_cat(tx_t140, TX_STR(" "), "texelc.texel:531");
-    tx_str tx_t142 = u_quote_shell(exe);
-    tx_str pcmd = tx_str_cat(tx_t141, tx_t142, "texelc.texel:531");
+    tx_str data = (tx_sink_push(), tx_write_str(run_dir), tx_write_str(TX_STR("/perf.data")), tx_sink_pop("texelc.texel:537"));
+    tx_str tx_t140 = u_quote_shell(data);
+    tx_str tx_t141 = tx_str_cat(TX_STR("perf record -q -F 4999 -e cpu-clock:u -o "), tx_t140, "texelc.texel:538");
+    tx_str tx_t142 = tx_str_cat(tx_t141, TX_STR(" "), "texelc.texel:538");
+    tx_str tx_t143 = u_quote_shell(exe);
+    tx_str pcmd = tx_str_cat(tx_t142, tx_t143, "texelc.texel:538");
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t143 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_str tx_t144 = tx_retain_str((*tx_arr_at_tx_str(tx_t143, ((int64_t)i), "texelc.texel:533")));
-        tx_str tx_t145 = u_quote_shell(tx_t144);
-        tx_str tx_t146 = tx_str_cat(TX_STR(" "), tx_t145, "texelc.texel:533");
-        tx_str tx_t147 = tx_str_cat(pcmd, tx_t146, "texelc.texel:533");
-        tx_str tx_t148 = pcmd;
-        pcmd = tx_t147;
-        tx_release_str(tx_t148);
+        s_arr_tx_str* tx_t144 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_str tx_t145 = tx_retain_str((*tx_arr_at_tx_str(tx_t144, ((int64_t)i), "texelc.texel:540")));
+        tx_str tx_t146 = u_quote_shell(tx_t145);
+        tx_str tx_t147 = tx_str_cat(TX_STR(" "), tx_t146, "texelc.texel:540");
+        tx_str tx_t148 = tx_str_cat(pcmd, tx_t147, "texelc.texel:540");
+        tx_str tx_t149 = pcmd;
+        pcmd = tx_t148;
+        tx_release_str(tx_t149);
+        tx_release_str(tx_t147);
         tx_release_str(tx_t146);
         tx_release_str(tx_t145);
-        tx_release_str(tx_t144);
-        tx_release_(tx_t143);
+        tx_release_(tx_t144);
       }
     }
     int32_t pcode = u_run(pcmd);
-    tx_str tx_t149 = u_quote_shell(data);
-    tx_str tx_t150 = tx_str_cat(TX_STR("perf report -i "), tx_t149, "texelc.texel:535");
-    tx_str rep = tx_str_cat(tx_t150, TX_STR(" --stdio --no-children "), "texelc.texel:535");
+    tx_str tx_t150 = u_quote_shell(data);
+    tx_str tx_t151 = tx_str_cat(TX_STR("perf report -i "), tx_t150, "texelc.texel:542");
+    tx_str rep = tx_str_cat(tx_t151, TX_STR(" --stdio --no-children "), "texelc.texel:542");
     tx_str tidy = tx_retain_str(TX_STR(" 2>/dev/null | grep -v '^#' | grep -v '^$'"));
     tx_write_str(TX_STR(""));
     tx_newline();
@@ -72804,20 +74449,20 @@ void u_tx_user_main(void) {
     tx_newline();
     tx_write_str(TX_STR("by library:"));
     tx_newline();
-    tx_str tx_t151 = tx_str_cat(rep, TX_STR("--sort dso --percent-limit 1"), "texelc.texel:540");
-    tx_str tx_t152 = tx_str_cat(tx_t151, tidy, "texelc.texel:540");
-    u_run(tx_t152);
+    tx_str tx_t152 = tx_str_cat(rep, TX_STR("--sort dso --percent-limit 1"), "texelc.texel:547");
+    tx_str tx_t153 = tx_str_cat(tx_t152, tidy, "texelc.texel:547");
+    u_run(tx_t153);
     tx_write_str(TX_STR("by function:"));
     tx_newline();
-    tx_str tx_t153 = tx_str_cat(rep, TX_STR("--sort symbol --percent-limit 0.5"), "texelc.texel:542");
-    tx_str tx_t154 = tx_str_cat(tx_t153, tidy, "texelc.texel:542");
-    tx_str tx_t155 = tx_str_cat(tx_t154, TX_STR(" | sed -E 's/\\bu_([A-Za-z0-9_]+)__([A-Za-z0-9_]+)/\\1.\\2/; s/\\bu_([A-Za-z0-9_]+)/\\1/'"), "texelc.texel:542");
-    u_run(tx_t155);
+    tx_str tx_t154 = tx_str_cat(rep, TX_STR("--sort symbol --percent-limit 0.5"), "texelc.texel:549");
+    tx_str tx_t155 = tx_str_cat(tx_t154, tidy, "texelc.texel:549");
+    tx_str tx_t156 = tx_str_cat(tx_t155, TX_STR(" | sed -E 's/\\bu_([A-Za-z0-9_]+)__([A-Za-z0-9_]+)/\\1.\\2/; s/\\bu_([A-Za-z0-9_]+)/\\1/'"), "texelc.texel:549");
+    u_run(tx_t156);
     tx_write_str(TX_STR("by source line:"));
     tx_newline();
-    tx_str tx_t156 = tx_str_cat(rep, TX_STR("--sort srcline --percent-limit 1.5"), "texelc.texel:544");
-    tx_str tx_t157 = tx_str_cat(tx_t156, tidy, "texelc.texel:544");
-    u_run(tx_t157);
+    tx_str tx_t157 = tx_str_cat(rep, TX_STR("--sort srcline --percent-limit 1.5"), "texelc.texel:551");
+    tx_str tx_t158 = tx_str_cat(tx_t157, tidy, "texelc.texel:551");
+    u_run(tx_t158);
     if (o->keep_c) {
       tx_write_str(TX_STR(""));
       tx_newline();
@@ -72826,41 +74471,41 @@ void u_tx_user_main(void) {
       tx_write_str(TX_STR(": perf.data and the program (perf annotate -i perf.data shows the instructions)"));
       tx_newline();
     } else {
-      tx_str tx_t158 = u_quote_shell(run_dir);
-      tx_str tx_t159 = tx_str_cat(TX_STR("rm -rf "), tx_t158, "texelc.texel:549");
-      u_run(tx_t159);
+      tx_str tx_t159 = u_quote_shell(run_dir);
+      tx_str tx_t160 = tx_str_cat(TX_STR("rm -rf "), tx_t159, "texelc.texel:556");
+      u_run(tx_t160);
+      tx_release_str(tx_t160);
       tx_release_str(tx_t159);
-      tx_release_str(tx_t158);
     }
     u_exit(pcode);
+    tx_release_str(tx_t158);
     tx_release_str(tx_t157);
     tx_release_str(tx_t156);
     tx_release_str(tx_t155);
     tx_release_str(tx_t154);
     tx_release_str(tx_t153);
     tx_release_str(tx_t152);
-    tx_release_str(tx_t151);
     tx_release_str(tidy);
     tx_release_str(rep);
+    tx_release_str(tx_t151);
     tx_release_str(tx_t150);
-    tx_release_str(tx_t149);
     tx_release_str(pcmd);
+    tx_release_str(tx_t143);
     tx_release_str(tx_t142);
     tx_release_str(tx_t141);
     tx_release_str(tx_t140);
-    tx_release_str(tx_t139);
     tx_release_str(data);
-    tx_release_str(tx_t136);
-    tx_release_str(tx_t105);
-    tx_release_(tx_t85);
+    tx_release_str(tx_t137);
+    tx_release_str(tx_t106);
+    tx_release_(tx_t86);
     tx_release_str(exe);
-    tx_release_str(tx_t66);
+    tx_release_str(tx_t67);
     tx_release_str(run_dir);
     tx_release_str(ext);
     tx_release_str(win_exe);
+    tx_release_str(tx_t56);
     tx_release_str(tx_t55);
-    tx_release_str(tx_t54);
-    tx_release_str(tx_t48);
+    tx_release_str(tx_t49);
     tx_release_str(csrc);
     tx_release_(prog);
     tx_release_str(tx_t9);
@@ -72875,89 +74520,89 @@ void u_tx_user_main(void) {
   if (tx_str_eq(cmd, TX_STR("run"))) {
     tx_str run_cmd = tx_retain_str(TX_STR(""));
     if (o->sanitize) {
-      tx_str tx_t160 = tx_retain_str(TX_STR("ASAN_OPTIONS"));
-      s_Option__str tx_t161 = u_getenv(tx_t160);
-      tx_str mine = tx_retain_str((((tx_t161).tag == INT32_C(0)) ? (tx_t161).u.v_some.value : TX_STR("")));
-      tx_str tx_t162; memset(&tx_t162, 0, sizeof tx_t162);
+      tx_str tx_t161 = tx_retain_str(TX_STR("ASAN_OPTIONS"));
+      s_Option__str tx_t162 = u_getenv(tx_t161);
+      tx_str mine = tx_retain_str((((tx_t162).tag == INT32_C(0)) ? (tx_t162).u.v_some.value : TX_STR("")));
+      tx_str tx_t163; memset(&tx_t163, 0, sizeof tx_t163);
       if (u_length(mine) > INT32_C(0)) {
-        tx_t162 = tx_str_cat(mine, TX_STR(":"), "texelc.texel:557");
+        tx_t163 = tx_str_cat(mine, TX_STR(":"), "texelc.texel:564");
       } else {
-        tx_t162 = tx_retain_str(TX_STR(""));
+        tx_t163 = tx_retain_str(TX_STR(""));
       }
-      tx_str tx_t163 = tx_t162;
-      tx_str tx_t164 = tx_str_cat(tx_t163, TX_STR("allocator_may_return_null=1"), "texelc.texel:557");
-      tx_str tx_t165 = u_quote_shell(tx_t164);
-      tx_str tx_t166 = tx_str_cat(TX_STR("ASAN_OPTIONS="), tx_t165, "texelc.texel:557");
-      tx_str tx_t167 = tx_str_cat(tx_t166, TX_STR(" "), "texelc.texel:557");
-      tx_str tx_t168 = run_cmd;
-      run_cmd = tx_t167;
-      tx_release_str(tx_t168);
+      tx_str tx_t164 = tx_t163;
+      tx_str tx_t165 = tx_str_cat(tx_t164, TX_STR("allocator_may_return_null=1"), "texelc.texel:564");
+      tx_str tx_t166 = u_quote_shell(tx_t165);
+      tx_str tx_t167 = tx_str_cat(TX_STR("ASAN_OPTIONS="), tx_t166, "texelc.texel:564");
+      tx_str tx_t168 = tx_str_cat(tx_t167, TX_STR(" "), "texelc.texel:564");
+      tx_str tx_t169 = run_cmd;
+      run_cmd = tx_t168;
+      tx_release_str(tx_t169);
+      tx_release_str(tx_t167);
       tx_release_str(tx_t166);
       tx_release_str(tx_t165);
       tx_release_str(tx_t164);
-      tx_release_str(tx_t163);
       tx_release_str(mine);
-      tx_release_s_Option__str(tx_t161);
-      tx_release_str(tx_t160);
+      tx_release_s_Option__str(tx_t162);
+      tx_release_str(tx_t161);
     }
-    tx_str tx_t169 = tx_retain_str(o->runner);
-    bool tx_t170 = (u_length(tx_t169) > INT32_C(0));
-    if (tx_t170) {
-      tx_str tx_t171 = tx_retain_str(o->runner);
-      tx_str tx_t172 = u_quote_shell(tx_t171);
-      tx_str tx_t173 = tx_str_cat(tx_t172, TX_STR(" "), "texelc.texel:559");
-      tx_str tx_t174 = tx_str_cat(run_cmd, tx_t173, "texelc.texel:559");
-      tx_str tx_t175 = run_cmd;
-      run_cmd = tx_t174;
-      tx_release_str(tx_t175);
+    tx_str tx_t170 = tx_retain_str(o->runner);
+    bool tx_t171 = (u_length(tx_t170) > INT32_C(0));
+    if (tx_t171) {
+      tx_str tx_t172 = tx_retain_str(o->runner);
+      tx_str tx_t173 = u_quote_shell(tx_t172);
+      tx_str tx_t174 = tx_str_cat(tx_t173, TX_STR(" "), "texelc.texel:566");
+      tx_str tx_t175 = tx_str_cat(run_cmd, tx_t174, "texelc.texel:566");
+      tx_str tx_t176 = run_cmd;
+      run_cmd = tx_t175;
+      tx_release_str(tx_t176);
+      tx_release_str(tx_t174);
       tx_release_str(tx_t173);
       tx_release_str(tx_t172);
-      tx_release_str(tx_t171);
     }
-    tx_str tx_t176 = u_quote_shell(exe);
-    tx_str tx_t177 = tx_str_cat(run_cmd, tx_t176, "texelc.texel:560");
-    tx_str tx_t178 = run_cmd;
-    run_cmd = tx_t177;
-    tx_release_str(tx_t178);
+    tx_str tx_t177 = u_quote_shell(exe);
+    tx_str tx_t178 = tx_str_cat(run_cmd, tx_t177, "texelc.texel:567");
+    tx_str tx_t179 = run_cmd;
+    run_cmd = tx_t178;
+    tx_release_str(tx_t179);
     {
       const int32_t tx_lo = INT32_C(1);
       const int32_t tx_hi = ((int32_t)(o->rest)->len);
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        s_arr_tx_str* tx_t179 = ((s_arr_tx_str*)tx_retain_(o->rest));
-        tx_str tx_t180 = tx_retain_str((*tx_arr_at_tx_str(tx_t179, ((int64_t)i), "texelc.texel:562")));
-        tx_str tx_t181 = u_quote_shell(tx_t180);
-        tx_str tx_t182 = tx_str_cat(TX_STR(" "), tx_t181, "texelc.texel:562");
-        tx_str tx_t183 = tx_str_cat(run_cmd, tx_t182, "texelc.texel:562");
-        tx_str tx_t184 = run_cmd;
-        run_cmd = tx_t183;
-        tx_release_str(tx_t184);
+        s_arr_tx_str* tx_t180 = ((s_arr_tx_str*)tx_retain_(o->rest));
+        tx_str tx_t181 = tx_retain_str((*tx_arr_at_tx_str(tx_t180, ((int64_t)i), "texelc.texel:569")));
+        tx_str tx_t182 = u_quote_shell(tx_t181);
+        tx_str tx_t183 = tx_str_cat(TX_STR(" "), tx_t182, "texelc.texel:569");
+        tx_str tx_t184 = tx_str_cat(run_cmd, tx_t183, "texelc.texel:569");
+        tx_str tx_t185 = run_cmd;
+        run_cmd = tx_t184;
+        tx_release_str(tx_t185);
+        tx_release_str(tx_t183);
         tx_release_str(tx_t182);
         tx_release_str(tx_t181);
-        tx_release_str(tx_t180);
-        tx_release_(tx_t179);
+        tx_release_(tx_t180);
       }
     }
     int32_t code = u_run(run_cmd);
-    tx_str tx_t185 = u_quote_shell(run_dir);
-    tx_str tx_t186 = tx_str_cat(TX_STR("rm -rf "), tx_t185, "texelc.texel:564");
-    u_run(tx_t186);
+    tx_str tx_t186 = u_quote_shell(run_dir);
+    tx_str tx_t187 = tx_str_cat(TX_STR("rm -rf "), tx_t186, "texelc.texel:571");
+    u_run(tx_t187);
     u_exit(code);
+    tx_release_str(tx_t187);
     tx_release_str(tx_t186);
-    tx_release_str(tx_t185);
-    tx_release_str(tx_t176);
-    tx_release_str(tx_t169);
+    tx_release_str(tx_t177);
+    tx_release_str(tx_t170);
     tx_release_str(run_cmd);
   }
-  tx_release_str(tx_t105);
-  tx_release_(tx_t85);
+  tx_release_str(tx_t106);
+  tx_release_(tx_t86);
   tx_release_str(exe);
-  tx_release_str(tx_t66);
+  tx_release_str(tx_t67);
   tx_release_str(run_dir);
   tx_release_str(ext);
   tx_release_str(win_exe);
+  tx_release_str(tx_t56);
   tx_release_str(tx_t55);
-  tx_release_str(tx_t54);
-  tx_release_str(tx_t48);
+  tx_release_str(tx_t49);
   tx_release_str(csrc);
   tx_release_(prog);
   tx_release_str(tx_t9);
