@@ -26,6 +26,9 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
     build/texelc dbg FILE                                  # the debugger on the interpreter; `texelc debug FILE` starts gdb
     build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
     build/texelc emit-c FILE                               # read the C it generates
+    build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
+    build/texelc build --target wasm FILE -o app.html      # or app.js (+ app.wasm) for node and browsers
+    build/texelc run --target windows FILE                 # mingw-w64 builds it, wine runs it (cross-checking Windows without Windows)
 
 `run` compiles the C at `-O1` (quick to start); `build` uses `-O2` (the binary you keep) unless you pass `-O N`.
 

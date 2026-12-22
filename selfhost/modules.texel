@@ -13,7 +13,7 @@ fn std_names(): array[str]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
-          "x86_64", "x86", "aarch64", "arm", "riscv64", "bits32", "bits64", "interp", "compiled", "threads"]
+          "x86_64", "x86", "aarch64", "arm", "riscv64", "wasm32", "bits32", "bits64", "interp", "compiled", "threads"]
 
 # attributes that are not tags
 fn real_attrs(): array[str]
@@ -38,7 +38,7 @@ fn host_tags(interp: bool): array[str]
     arch = "x86_64"
   else if host_cc.contains("emcc")
     os = "wasm"
-    arch = "wasm"
+    arch = "wasm32"
   else if host_cc.contains("android")
     os = "android"
   if os == ""

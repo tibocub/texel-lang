@@ -21,6 +21,10 @@ var configs: seq[Config] = @[
 let mingw = "x86_64-w64-mingw32-gcc"
 # opt in with TEXEL_WINDOWS=1: about 4 minutes, mostly wine starting for every program
 let windows = getEnv("TEXEL_WINDOWS") == "1" and findExe(mingw).len > 0 and findExe("wine").len > 0
+# WebAssembly: emscripten's emcc, run by node (emcc is slow to start, so this is opt-in too: TEXEL_WASM=1, with emcc on the PATH or EMSDK set)
+let emcc = if findExe("emcc").len > 0: "emcc" elif getEnv("EMSDK").len > 0: getEnv("EMSDK") / "upstream/emscripten/emcc" else: ""
+let wasm = getEnv("TEXEL_WASM") == "1" and emcc.len > 0 and findExe("node").len > 0
+let wasmFlags = @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "--runner", "node"]
 let winFlags = @["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"]
 if windows:
   configs.add ("mingw -O1 under wine +leakcheck", mingw, winFlags)
@@ -38,6 +42,8 @@ if fileExists(texelc):
   configs.add ("texelc: gcc -O0 +ubsan/asan +leakcheck +opt", "texelc:gcc", @["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK", "--opt"])
   if windows:
     configs.add ("texelc: mingw -O1 under wine +leakcheck", "texelc:" & mingw, winFlags)
+  if wasm:
+    configs.add ("texelc: emcc wasm32 -O1 under node +leakcheck", "texelc:" & emcc, wasmFlags)
 # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
 let jitThere = execCmdEx(quoteShell(texel) & " jit-available").exitCode == 0
 if jitThere:
@@ -105,13 +111,13 @@ for path in files:
     continue
   for cfg in configs:
     if interpOnly and cfg.cc notin ["interp", "tinterp"]: continue
-    if needsThreads and (cfg.cc in ["interp", "tinterp", "jit", "tjit"] or cfg.cc.contains("mingw")): continue
+    if needsThreads and (cfg.cc in ["interp", "tinterp", "jit", "tjit"] or cfg.cc.contains("mingw") or cfg.cc.contains("emcc")): continue
     if texelcOnly and not (cfg.cc in ["tinterp", "tjit"] or cfg.cc.startsWith("texelc:")): continue
     # a C source file imported into the interpreter is compiled with TinyCC
     if cfg.cc == "interp" and not jitThere and readFile(path).contains(".c\" as"): continue
     if cfg.cc == "tinterp" and not jitThere and readFile(path).contains(".c\" as"): continue   # C sources need libtcc under --interp
     # sqlite is not installed for mingw; every other header comes from mingw's own directories
-    if cfg.cc.contains("mingw") and readFile(path).contains("sqlite3.h"): continue
+    if (cfg.cc.contains("mingw") or cfg.cc.contains("emcc")) and readFile(path).contains("sqlite3.h"): continue
     # what the interpreter cannot do yet (see docs/ARCHITECTURE.md): call C, reinterpret memory
     let src = readFile(path)
     inc checks

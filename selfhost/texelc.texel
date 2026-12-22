@@ -65,13 +65,31 @@ fn fail_at(sm: SourceMap, e: TexelError)
 
 fn quote_shell(s: str): str = "'" + s.replace("'", "'\\''") + "'"
 
+# `--target wasm` and `--target windows`: the cross compiler and the program that runs what it makes (an explicit --cc or --runner after it wins)
+fn apply_target(o: Opts, name: str)
+  if name == "windows"
+    o.cc = "x86_64-w64-mingw32-gcc"
+    o.runner = "wine"
+  else if name == "wasm"
+    if run("command -v emcc > /dev/null 2>&1") == 0
+      o.cc = "emcc"
+    else
+      let sdk = getenv("EMSDK") ?? ""
+      if sdk.length() > 0 && file_exists("#{sdk}/upstream/emscripten/emcc")
+        o.cc = "#{sdk}/upstream/emscripten/emcc"
+      else
+        die("error: --target wasm needs emscripten (emcc): install it and run `source emsdk_env.sh`, or set EMSDK")
+    o.runner = "node"
+  else
+    die("unknown target `#{name}` (wasm, windows)")
+
 fn parse_opts(first: int): Opts
   let o = Opts.new()
   o.cc = getenv("CC") ?? "cc"
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--runner"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--runner" || a == "--target"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
@@ -80,6 +98,8 @@ fn parse_opts(first: int): Opts
         o.cc = v
       else if a == "--runner"
         o.runner = v
+      else if a == "--target"
+        apply_target(o, v)
       else if a == "-O"
         o.opt = v
         o.opt_set = true
@@ -139,9 +159,11 @@ fn clang_flags(o: Opts): array[str]
   var out: array[str] = []
   for d in o.defines
     out.push("-D" + d)
-  if o.cc.contains("mingw")
-    let arch = base_name(o.cc).split("-")[0]
-    out.push("--target=#{arch}-w64-mingw32")
+  if o.cc.contains("mingw") || o.cc.contains("emcc")
+    if o.cc.contains("emcc")
+      out.push("--target=wasm32-unknown-emscripten")
+    else
+      out.push("--target=#{base_name(o.cc).split("-")[0]}-w64-mingw32")
     match capture("{ " + quote_shell(o.cc) + " -E -Wp,-v -x c /dev/null 2>&1; }")      # the search list goes to stderr
       | err(e) =>
         out.push("-U__texelc_none")

@@ -323,6 +323,16 @@ a closure through it; there is no helper for that yet.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (files, processes, environment, paths) are written in
   texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 
+## Targets
+
+- **Native** (Linux tested, macOS and BSD by the C compiler alone, untested): `texelc run|build FILE`, any C11 compiler (`--cc`, or `$CC`).
+- **WebAssembly:** `--target wasm` uses `emcc` (on the PATH, or under `$EMSDK`) and runs the result with `node`; `-o app.html` or `-o app.js` picks
+  what emscripten writes. The program is the same C, with the `wasm` and `wasm32` tags set (32-bit `size_t`, no `threads`, no `posix`). The whole test
+  corpus passes this way (`TEXEL_WASM=1 ./build/programs --only=emcc FILES`): 161 programs on wasm32 under node, apart from the ones that need real
+  threads or sqlite. Not in wasm: the interpreter, the REPL and the JIT (they need libffi, libclang and TinyCC); `import c` of a header reads the
+  headers of emscripten's sysroot, so a C library has to be built for wasm as well.
+- **Windows:** `--target windows` (mingw-w64, run under wine in the tests). Native Windows and the other platforms are untested.
+
 ## Memory tools
 
 - `@nogc fn f(...)`: the compiler rejects the function if it copies, creates or drops counted references (or calls
