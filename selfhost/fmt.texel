@@ -1,0 +1,41 @@
+# `texelc fmt`: the whitespace rules of the style, applied without touching what the program says.
+#   - no trailing spaces or tabs, Windows line ends become Unix ones, the file ends with exactly one newline
+#   - no blank line at the start, and never more than two in a row
+# It does not move, wrap or respace code (that would need the comments carried along with the tree, which the printer does not do), and it keeps
+# every comment where it is. As a safeguard it lexes the text before and after and refuses to change the file if the two token streams differ at
+# all (in text, kind or column), so a formatting run can never alter a program, even one whose strings span lines.
+import std/str
+import lexer
+
+# the formatted text, or the reason it cannot be formatted (the file does not lex, or the change would alter its tokens)
+fn format_source(text: str): Result[str, str]
+  var lines = text.replace("\r\n", "\n").split("\n")
+  var out: array[str] = []
+  var blank = 0
+  for raw in lines
+    let line = raw.trim_end()
+    if line.length() == 0
+      blank += 1
+      continue
+    if out.len > 0 && blank > 0
+      var k = 0
+      while k < blank && k < 2
+        out.push("")
+        k += 1
+    blank = 0
+    out.push(line)
+  let result = out.len == 0 ? "" : out.join("\n") + "\n"
+  match lex(text)
+    | err(e) =>
+      return err("the file does not lex: #{e.msg}")
+    | ok(a) =>
+      match lex(result)
+        | err(e) =>
+          return err("formatting would break the file: #{e.msg}")
+        | ok(b) =>
+          if a.len != b.len
+            return err("formatting would change the token count")
+          for i in 0..(a.len as int)
+            if a[i].kind != b[i].kind || a[i].text != b[i].text || a[i].col != b[i].col
+              return err("formatting would change a token near byte #{a[i].lo}")
+  return ok(result)

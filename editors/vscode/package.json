@@ -1,0 +1,13 @@
+{
+  "name": "texel",
+  "displayName": "texel",
+  "description": "Syntax highlighting for the texel language",
+  "version": "0.1.0",
+  "publisher": "texel",
+  "engines": { "vscode": "^1.60.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [{ "id": "texel", "aliases": ["texel"], "extensions": [".texel"], "configuration": "./language-configuration.json" }],
+    "grammars": [{ "language": "texel", "scopeName": "source.texel", "path": "./syntaxes/texel.tmLanguage.json" }]
+  }
+}

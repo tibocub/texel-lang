@@ -63,4 +63,19 @@ else echo "tools: prof skipped (perf cannot record here)"; fi
 printf 'fn main()\n  let a = 1\n  let b: str = a\n' > "$T/e.texel"
 $TEXELC build "$T/e.texel" -o "$T/e" > "$T/out" 2>&1
 if grep -q 'e.texel:3:' "$T/out"; then ok "error positions"; else bad "error positions"; fi
+# `check`: one-line errors for editors, silent success
+$TEXELC check "$T/e.texel" > "$T/out" 2>&1; rc=$?
+if [ $rc = 1 ] && [ "$(wc -l < "$T/out")" = 1 ] && grep -Eq "e.texel:3:[0-9]+: error: " "$T/out"; then ok "check (file:line:col: error:)"; else bad "check error format: $(cat "$T/out")"; fi
+printf 'fn main()\n  print("x")\n' > "$T/g.texel"
+if $TEXELC check "$T/g.texel" > "$T/out" 2>&1 && [ ! -s "$T/out" ]; then ok "check (silent on success)"; else bad "check on a good file"; fi
+# `fmt`: trailing spaces, blank runs, CRLF and the final newline; --check does not write; the result is a fixpoint; comments and code stay where they are
+printf 'fn main()  \r\n\n\n\n\n  # keep  me\n  print("a  b")   \n\n\n' > "$T/m.texel"
+cp "$T/m.texel" "$T/m0.texel"
+if $TEXELC fmt --check "$T/m.texel" > /dev/null 2>&1; then bad "fmt --check said a messy file is clean"; elif cmp -s "$T/m.texel" "$T/m0.texel"; then ok "fmt --check (exit 1, writes nothing)"; else bad "fmt --check wrote"; fi
+$TEXELC fmt "$T/m.texel" > /dev/null 2>&1
+printf 'fn main()\n\n\n  # keep  me\n  print("a  b")\n' > "$T/m1.texel"
+if cmp -s "$T/m.texel" "$T/m1.texel"; then ok "fmt (whitespace only, a string keeps its spaces)"; else bad "fmt result: $(cat -A "$T/m.texel")"; fi
+if $TEXELC fmt --check "$T/m.texel" > /dev/null 2>&1; then ok "fmt (idempotent)"; else bad "fmt not idempotent"; fi
+# the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
+if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
 exit $fail

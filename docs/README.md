@@ -26,11 +26,24 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
     build/texelc dbg FILE                                  # the debugger on the interpreter; `texelc debug FILE` starts gdb
     build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
     build/texelc emit-c FILE                               # read the C it generates
+    build/texelc check FILE                                # errors only, one line each (file:line:col: error: ...), silent when fine
+    build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
     build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
     build/texelc build --target wasm FILE -o app.html      # or app.js (+ app.wasm) for node and browsers
     build/texelc run --target windows FILE                 # mingw-w64 builds it, wine runs it (cross-checking Windows without Windows)
 
 `run` compiles the C at `-O1` (quick to start); `build` uses `-O2` (the binary you keep) unless you pass `-O N`.
+
+## Editors
+
+`editors/vscode` is a VS Code extension (syntax highlighting, comment toggling, indentation rules): copy it to `~/.vscode/extensions/texel` or run
+`code --extensionDevelopmentPath editors/vscode`. `editors/vim` has the Vim and Neovim syntax and file-type detection: copy its folders into `~/.vim`
+(or `~/.config/nvim`). For error markers, point the editor's build or lint command at `texelc check FILE`: its output is the `file:line:col: error:` form
+that editors and `make` already parse.
+
+`texelc fmt` only normalizes whitespace (trailing spaces, line ends, blank-line runs, the final newline) and checks that the token stream is
+unchanged, so it never alters a program. It does not respace or wrap code: moving code around while keeping comments attached needs comments in the
+syntax tree, which the printer does not have yet.
 
 ## Documents
 

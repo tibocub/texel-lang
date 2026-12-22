@@ -5,7 +5,7 @@ class H
   p: own[P]
   n: int = 0
 fn eat(p: own[P]): int = 1
-fn f(h: own[H]) 
+fn f(h: own[H])
   print("x")
 fn main()
   print("x")

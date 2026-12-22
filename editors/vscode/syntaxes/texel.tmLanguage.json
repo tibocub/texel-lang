@@ -1,0 +1,48 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "texel",
+  "scopeName": "source.texel",
+  "patterns": [
+    { "include": "#block-comment" },
+    { "include": "#comment" },
+    { "include": "#attribute" },
+    { "include": "#string" },
+    { "include": "#char" },
+    { "include": "#number" },
+    { "include": "#declaration" },
+    { "include": "#keyword" },
+    { "include": "#type" },
+    { "include": "#call" },
+    { "include": "#operator" }
+  ],
+  "repository": {
+    "block-comment": { "name": "comment.block.texel", "begin": "#\\[", "end": "\\]#", "patterns": [{ "include": "#block-comment" }] },
+    "comment": { "name": "comment.line.number-sign.texel", "match": "#.*$" },
+    "attribute": { "name": "entity.other.attribute-name.texel", "match": "@[A-Za-z_][A-Za-z0-9_]*" },
+    "string": {
+      "name": "string.quoted.double.texel",
+      "begin": "c?\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.texel", "match": "\\\\(x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|.)" },
+        { "name": "meta.interpolation.texel", "begin": "#\\{", "end": "\\}", "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.texel" } }, "endCaptures": { "0": { "name": "punctuation.section.embedded.end.texel" } }, "patterns": [{ "include": "$self" }] }
+      ]
+    },
+    "char": { "name": "string.quoted.single.texel", "match": "U?'(\\\\.|[^'\\\\])'" },
+    "number": { "name": "constant.numeric.texel", "match": "\\b(0[xX][0-9A-Fa-f_]+|0[bB][01_]+|[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?)(u|u?(8|16|32|64)|i(8|16|32|64)|f(32|64))?\\b" },
+    "declaration": {
+      "match": "\\b(fn|struct|class|interface|enum|macro|const)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": { "1": { "name": "keyword.declaration.texel" }, "2": { "name": "entity.name.function.texel" } }
+    },
+    "keyword": {
+      "patterns": [
+        { "name": "keyword.control.texel", "match": "\\b(if|else|while|for|in|match|return|break|continue|defer|yield|await|do)\\b" },
+        { "name": "keyword.other.texel", "match": "\\b(let|var|unsafe|comp|quote|import|as|is|async|gen)\\b" },
+        { "name": "constant.language.texel", "match": "\\b(true|false|NULL|none)\\b" }
+      ]
+    },
+    "type": { "name": "support.type.texel", "match": "\\b(int|int8_t|int16_t|int32_t|int64_t|uint8_t|uint16_t|uint32_t|uint64_t|size_t|bool|double|float|void|str|char|rune|array|weak|own|ref|Option|Result|Map|Set|fnptr)\\b|\\b[A-Z][A-Za-z0-9_]*\\b" },
+    "call": { "name": "entity.name.function.call.texel", "match": "\\b[a-z_][A-Za-z0-9_]*(?=\\()" },
+    "operator": { "name": "keyword.operator.texel", "match": "\\?\\?|\\?:|\\|>|\\.\\.\\.?|=>|[+\\-*]%|[+\\-*]\\||<<|>>|<=|>=|==|!=|&&|\\|\\||[-+*/%&|^~!<>=?:]" }
+  }
+}

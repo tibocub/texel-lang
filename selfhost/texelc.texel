@@ -15,6 +15,7 @@ import check
 import backend_c
 import macros
 import errout
+import fmt
 import vm
 import repl
 import tcc
@@ -27,6 +28,7 @@ class Opts
   keep_c: bool = false
   no_line: bool = false
   werror: bool = false
+  check_only: bool = false      # fmt: change nothing, say which files would change
   lib: bool = false
   interp: bool = false
   jit: bool = false
@@ -57,8 +59,10 @@ var g_opts: Opts = Opts.new()                  # the options of this run, for th
 var driver_what: str = ""                      # while a compile-time (macro) program is being checked: what it is for
 var driver_path: str = ""
 
+var g_short_errors: bool = false              # `texelc check`: one line per error, `file:line:col: error: message`
+
 fn fail_at(sm: SourceMap, e: TexelError)
-  eprint(sm.render_error(e))
+  eprint(g_short_errors ? sm.render_short(e) : sm.render_error(e))
   if driver_what.length() > 0
     eprint("texelc: this is in the compile-time program for #{driver_what}; its source is #{driver_path}")
   exit(1)
@@ -119,6 +123,8 @@ fn parse_opts(first: int): Opts
       o.sanitize = true
     else if a == "--werror"
       o.werror = true
+    else if a == "--check"
+      o.check_only = true
     else if a == "--lib"
       o.lib = true
     else if a == "--interp"
@@ -411,12 +417,37 @@ fn same_main(path: str): int
   print("same: #{path} (#{names.join(", ")})")
   return 0
 
+# `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout
+fn fmt_main(path: str, o: Opts): int
+  var status = 0
+  for f in o.rest
+    match read_file(f)
+      | err(e) =>
+        eprint("texelc: cannot read #{f}: #{e}")
+        status = 1
+      | ok(text) =>
+        match format_source(text)
+          | err(e) =>
+            eprint("texelc: #{f}: #{e}")
+            status = 1
+          | ok(out) =>
+            if out != text
+              if o.check_only
+                print("would reformat #{f}")
+                status = 1
+              else if o.output == "-"
+                print(out.trim_end())
+              else
+                write_file(f, out)
+                print("reformatted #{f}")
+  return status
+
 fn main()
   if arg_count() >= 2 && arg(1) == "repl"       # arg_count counts the program name
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc run|build|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|fmt|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -432,6 +463,10 @@ fn main()
   let path = o.rest[0]
   if cmd == "same"
     exit(same_main(path))
+  if cmd == "fmt"
+    exit(fmt_main(path, o))
+  if cmd == "check"
+    g_short_errors = true
   var stem = base_name(path)
   if stem.ends_with(".texel")
     stem = stem.slice(0, stem.length() - 6)
@@ -443,6 +478,8 @@ fn main()
     phase("optimize (#{gone} retains gone):")
     if o.verify
       check_ir(prog, "after the optimizer")
+  if cmd == "check"
+    return
   if cmd == "ir"
     print(ir.dump(prog))
     return

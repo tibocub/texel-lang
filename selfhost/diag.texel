@@ -89,6 +89,14 @@ class SourceMap
         hi = mid
     return (f.name, lo + 1)
 
+  # `file:line:col: error: message`, one line, the form editors and `make` parse
+  fn render_short(self, e: TexelError): str
+    if self.files.len == 0
+      return "error: #{e.msg}"
+    let f = self.files[self.file_at(e.lo)]
+    let (line, col) = line_col(f.src, e.lo - f.base)
+    return "#{f.shown}:#{line}:#{col}: error: #{e.msg}" + (e.hint.length() > 0 ? " (#{e.hint})" : "")
+
   fn render_error(self, e: TexelError): str
     if self.files.len == 0
       return "error: #{e.msg}"             # raised before any file was read (the std library was not found, say)
