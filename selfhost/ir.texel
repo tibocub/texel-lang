@@ -95,8 +95,10 @@ enum Builtin
   RawThreadJoin
   Zeroed
   RtCall
+  WriteChar
+  CharStr
 
-var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall"]
+var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall", "bWriteChar", "bCharStr"]
 fn builtin_name(k: Builtin): str = builtin_names[k as int]
 
 enum ExprKind
@@ -183,6 +185,7 @@ class Ty
   elem: Ty? = NULL       # Ptr, Array, Weak, Own: the element (void for `void*`)
   origin: Ty? = NULL     # Ptr to void: the element type of the typed pointer it was converted from; ignored by `==`
   cname: str = ""        # Int: C's spelling for a `c.*` type; Struct: the spelling of an imported C type; Fn: exact C spelling
+  chr: str = ""          # Int: "char" (an unsigned byte that prints as a character) or "rune" (a 32-bit code point); in C they are uint8_t and uint32_t
   opaque: bool = false   # Struct from C whose fields texel does not know
   nullable: bool = false # Class: may be NULL (`T?`)
   base: Ty? = NULL       # Class, nullable form: the plain class, which owns the field list
@@ -312,7 +315,7 @@ fn ty_eq(a: Ty, b: Ty): bool
     if a.params.len != b.params.len || a.variadic != b.variadic || !ty_eq_n(a.ret, b.ret)
       return false
     return tys_equal(a.params, b.params)
-  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.cname == b.cname
+  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.cname == b.cname && a.chr == b.chr
 
 # how error messages spell a type
 fn ty_name(t: Ty): str
@@ -353,6 +356,8 @@ fn ty_name(t: Ty): str
       ps.push("...")
     return "fnptr(" + ps.join(", ") + "): " + ty_name(t.ret as Ty)
   # Int
+  if t.chr.length() > 0
+    return t.chr
   if t.cname.length() > 0
     var n = t.cname
     if t.cname == "signed char"
@@ -375,6 +380,21 @@ fn ty_name(t: Ty): str
   return (t.signed ? "int" : "uint") + "#{t.bits}_t"
 
 fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)
+
+# A code point as UTF-8 text (one that is not a character, a surrogate or past U+10FFFF, becomes U+FFFD): the interpreter's `rune as str`.
+fn utf8_str(c0: uint32_t): str
+  var c = c0
+  if c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)
+    c = 0xFFFDu
+  if c < 0x80u
+    return char_str(c as uint8_t)
+  if c < 0x800u
+    return char_str((0xC0u | (c >> 6)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
+  if c < 0x10000u
+    return char_str((0xE0u | (c >> 12)) as uint8_t) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
+  return char_str((0xF0u | (c >> 18)) as uint8_t) + char_str((0x80u | ((c >> 12) & 0x3Fu)) as uint8_t) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
+fn char_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 8, signed: false, chr: "char")
+fn rune_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 32, signed: false, chr: "rune")
 fn is_int(t: Ty): bool = t.kind == TyKind.Int
 fn is_ptr(t: Ty): bool = t.kind == TyKind.Ptr
 fn is_float(t: Ty): bool = t.kind == TyKind.Float
@@ -531,7 +551,7 @@ fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
     # a copy of the void pointer type that remembers what it pointed to
     t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, sname: ty.sname, shown: ty.shown,
                variants: ty.variants, gname: ty.gname, targs: ty.targs, fields: ty.fields, elem: ty.elem,
-               cname: ty.cname, opaque: ty.opaque, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
+               cname: ty.cname, chr: ty.chr, opaque: ty.opaque, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
                ifaces: ty.ifaces, params: ty.params, ret: ty.ret, variadic: ty.variadic, pspell: ty.pspell)
     t.origin = elem_of(aty).kind == TyKind.Void ? aty.origin : aty.elem
   return IExpr.new(kind: ExprKind.Cast, ty: t, args: [a], loc: loc)

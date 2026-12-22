@@ -244,7 +244,10 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
     var bits = 0
     unsafe
       bits = (cl.tx_clang_Type_getSizeOf(t) as int) * 8
-    return ok(Ty.new(kind: TyKind.Int, bits: bits, signed: c_int_signed(k), cname: c_int_name(k)))
+    # C's short, unsigned short, int and unsigned int are the same type as int16_t, uint16_t, int32_t and uint32_t on every target we build
+    # for (rt.h asserts it), so they are those types; the others (char, long, long long, ...) differ per target and stay distinct
+    let same = k == 16 || k == 8 || k == 17 || k == 9
+    return ok(Ty.new(kind: TyKind.Int, bits: bits, signed: c_int_signed(k), cname: same ? "" : c_int_name(k)))
   if k == 21
     return ok(t_f32())
   if k == 22
@@ -615,13 +618,13 @@ fn c_type_named(target: Target, name: str): Ty?
   if name == "uchar"
     return Ty.new(kind: TyKind.Int, bits: 8, signed: false, cname: "unsigned char")
   if name == "short"
-    return Ty.new(kind: TyKind.Int, bits: 16, signed: true, cname: "short")
+    return Ty.new(kind: TyKind.Int, bits: 16, signed: true)
   if name == "ushort"
-    return Ty.new(kind: TyKind.Int, bits: 16, signed: false, cname: "unsigned short")
+    return Ty.new(kind: TyKind.Int, bits: 16, signed: false)
   if name == "int"
-    return Ty.new(kind: TyKind.Int, bits: 32, signed: true, cname: "int")
+    return Ty.new(kind: TyKind.Int, bits: 32, signed: true)
   if name == "uint"
-    return Ty.new(kind: TyKind.Int, bits: 32, signed: false, cname: "unsigned int")
+    return Ty.new(kind: TyKind.Int, bits: 32, signed: false)
   if name == "long"
     return Ty.new(kind: TyKind.Int, bits: long_bits, signed: true, cname: "long")
   if name == "ulong"

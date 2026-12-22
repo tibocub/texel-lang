@@ -70,8 +70,9 @@ discussion of December 2026; change them freely, but change them here.
   (`x & 1 == 0`, `a << b + c`, `a && b || c`: roughly gcc's `-Wparentheses` set) is an
   error until parenthesized. So a program that compiles means what the same text means in C.
 - **Text (proposal):** `str` is UTF-8 bytes with a length, like C's `char*`; its length
-  is the byte count (as `strlen`), and iteration by `rune` is explicit. `'a'` is a `uint8_t`;
-  `U'é'` is C11's spelling for a code point (`rune`, 32-bit). `c"..."` is a C string.
+  is the byte count (as `strlen`), and iteration by `rune` is explicit. `'a'` is a `char` (an unsigned byte) and
+  `U'é'` is C11's spelling for a code point, a `rune` (32-bit); both print as the character, convert with `as`, and a literal takes the
+  integer type its context wants (`s[i] == 'a'` with a `uint8_t`). `c"..."` is a C string.
 - **Failure and conditional operators:** postfix `?` propagates an error (C's
   `if (rc != 0) return rc;`). `a ? b : c` is C's ternary (it replaces an inline
   `if..then..else`). `a ?: b` is GNU's elvis, defined here: `a` if it is true, else `b`,
@@ -101,7 +102,17 @@ discussion of December 2026; change them freely, but change them here.
   short aliases (`u8`, `i32`) may live in the stdlib as plain `type` aliases, never in
   the core. `int` is exactly `int32_t` (C's `int` on every mainstream target), lengths
   are `size_t`, as in C. `long`, `char`, `wchar_t` (platform-dependent) exist only as
-  `c.long`, `c.char`, ...
+  `c.long`, `c.char`, ... **Why (decided, December 2026, after surveying how Lua, LuaJIT, Revo, Nim, Rust, Zig, Go,
+  Swift, .NET, Java, Julia, Odin and Python handle it):** the layout and the generated code match C exactly, but C's *rules* are
+  not copied. `int64_t` is `long` on Linux and `long long` on Windows and macOS, `long` is 32 or 64 bits, `char` is signed or
+  unsigned: if texel took C's typedef rules, the same code would type-check on one target and not on another, and overflow checks
+  would fire at different values. So there are three rings: everyday types (fixed size, same everywhere, one C type each), raw
+  control (pointers, `unsafe`, `+%`), and C's platform-dependent types as separate types, mostly inferred and converted with an
+  explicit `as`. `char` is *always unsigned* (C's `char` is `c.char`), `rune` is a 32-bit code point; both print as characters.
+  Languages that alias their C types to fixed-width ones (Rust, Swift, Nim, Julia, Odin) have the target-dependent type error;
+  languages with separate types (Zig, Go, Haskell, .NET) pay a cast at the boundary. Texel takes the second for the types that
+  differ and the first for the ones that do not (see the next bullet's `c.int`). Not done: `s[i]` and `for ch in text` still give
+  `uint8_t` (the Nim bootstrap compiler and the sources it compiles use that); `char` there needs the Nim compiler retired.
 - **Block syntax:** indentation stays for now. `end` has real but not decisive benefits
   (multi-clause macros, trivial printer, REPL, closures in parentheses), and the choice
   is surface-only: the AST is identical, so a script can convert the examples. Parser
@@ -111,7 +122,7 @@ discussion of December 2026; change them freely, but change them here.
 - **C-style literals:** `NULL` (not `nil`); `0x1F` hex; leading `0` octal (`0644`;
   `08` and `09` are errors, as in C); `0b101` binary; suffixes `u`
   (unsigned), `ll` (`int64_t`), `ull`, `f` (`float`) as in C, no `l`/`ul` (platform-
-  dependent), other widths with `as`; `'a'` characters (a `uint8_t`, ASCII byte);
+  dependent), other widths with `as`; `'a'` characters (a `char`, an unsigned byte, ASCII);
   C escapes in strings and chars (`\n`, `\x41`, `\0`).
   A literal's type never depends on its magnitude (unlike C's `2147483648`).
 - **One binary does everything** (as Revo does): compile, run, repl, fmt, lsp, test, doc.
@@ -409,8 +420,10 @@ rule for user-defined continuations (`catch`, ...); open.
   - Declarations are indexed by name and converted only when used, so a header may contain
     things texel cannot express. Functions, variables, typedefs, struct/union/enum tags, enum
     constants and object-like macros that are integer or float constants are supported.
-  - C's own types are the `c.*` namespace (`c.int`, `c.uint`, `c.long`, `c.char`, `c.void`, ...),
-    never equal to `int32_t` and friends. stdint names and `size_t` map to texel's types; other
+  - C's own types are the `c.*` namespace (`c.long`, `c.ulong`, `c.longlong`, `c.ulonglong`, `c.char`, `c.schar`, `c.uchar`, `c.wchar_t`,
+    `c.void`, ...). Those that differ between targets are never equal to `int32_t` and friends. `c.int`, `c.uint`, `c.short` and
+    `c.ushort` are the same types as `int32_t`, `uint32_t`, `int16_t` and `uint16_t` (every target we build for; `rt.h` has a
+    `_Static_assert`). stdint names and `size_t` map to texel's types; other
     typedefs are looked through; `const` is dropped (the generated call casts back to C's exact
     spelling where C needs it: `const char **`, callbacks taking `const void *`); enums are their
     integer type.
@@ -910,6 +923,17 @@ Measured here (x86-64 Linux, TinyCC built standalone from cjit's vendored copy, 
 
 71 test programs built with TinyCC gave the same output as the interpreter (the one that differed was the interpreter
 timing out). Not tested: other CPUs, Windows/macOS, the in-process `libtcc` calls (`tcc_add_symbol`, `tcc_relocate`).
+
+**Measured again, December 2026** (the interpreter is now the one written in texel; `fib(32)`, one run each, this machine):
+Lua 5.4 0.38 s, LuaJIT 0.23 s, **texel `--jit` 0.09 s** (compile and run), texel compiled to C 0.25 s with the gcc compile, **texel
+`--interp` 10.5 s** (28x slower than Lua). Start-up: interpreter 0 s, JIT 0.03 s, gcc 0.16 s. A sieve of 2,000,000 and `fib(32)` together:
+0.20 s jitted, 17 s interpreted. The interpreter is the slow tier, and it is not slow because of the types: values are untagged
+fixed-width machine words in C's layout in every tier (what LuaJIT gets from its C types, texel's static types give everywhere), so
+there is no boxing or dispatch on type to remove. It is slow because it is a tree walker over the IR, not tuned yet. Two ways to
+make interactive work on big projects fast, and they are not exclusive: (1) make the JIT the working tier for loaded project code
+(TinyCC compiles in milliseconds, runs at C -O0 speed, and a function recompiled in memory replaces the old one, which is how Lisp and
+Smalltalk systems are edited live), keeping the interpreter for stepping, `eval`, and where TinyCC cannot run (wasm, iOS, embedded);
+(2) replace the tree walker with the register bytecode planned above. Mixing tiers works because they share one memory layout.
 
 **Where a JIT shines**
 - *Macros and the REPL:* compiling a macro driver or a REPL input takes ~10 ms in-process and needs no installed C

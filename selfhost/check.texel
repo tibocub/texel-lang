@@ -740,6 +740,13 @@ class Checker
       return ok(t_void())
     if t == "str"
       return ok(t_str())
+    if t == "char"
+      return ok(char_ty())
+    if t == "rune"
+      return ok(rune_ty())
+    if t == "long" || t == "ulong" || t == "short" || t == "ushort" || t == "uint" || t == "unsigned" || t == "uchar" || t == "schar" || t == "longlong" || t == "ulonglong" || t == "wchar_t"
+      return err(bad(n, "texel has no C-style `#{t}`: its integers have fixed sizes",
+                     "write int8_t ... int64_t / uint8_t ... uint64_t, or `c.#{t == "unsigned" ? "uint" : t}` for exactly C's own type"))
     return err(unsupported(n, "the type `#{t}`"))
 
   fn int_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
@@ -880,7 +887,7 @@ class Checker
 
   fn lit_like(self, n: Node): bool
     let k = lit_kind(n)
-    if k == LitKind.Int || k == LitKind.Float
+    if k == LitKind.Int || k == LitKind.Float || n.kind == NodeKind.Char
       return true
     if n.kind == NodeKind.Field && self.is_ns(n.kids[0])
       match member(self.imports.at(n.kids[0].text), n.text)
@@ -1533,15 +1540,24 @@ class Checker
     let mc = MatchCtx.new(n: n, hint: hint, sc: sc, st: st, shapes: shapes, arms: arms, catch_all: catch_all, loc: l)
     return self.match_build(mc, 0)
 
-  fn char_literal(self, n: Node, l: Loc): Result[IExpr, TexelError]
+  # `'a'` is a `char` (an unsigned byte) and `U'é'` a `rune` (a 32-bit code point); like a number, a character literal takes the integer
+  # type its context wants (`let b: uint8_t = 'a'`, `s[i] == 'a'`) when the value fits.
+  fn char_literal(self, n: Node, l: Loc, hint: Ty?): Result[IExpr, TexelError]
+    var code = 0 as int64_t
+    var ty = char_ty()
     if n.has(FL_WIDE)
       let r = decode_rune(n.text)
       if r.len != n.text.length() || r.len == 0
         return err(bad(n, "a character literal holds exactly one character"))
-      return ok(int_lit(int_ty(32, false), r.code, l))
-    if n.text.length() != 1 || n.text[0] > 127
-      return err(bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character"))
-    return ok(int_lit(int_ty(8, false), n.text[0] as int64_t, l))
+      code = r.code
+      ty = rune_ty()
+    else
+      if n.text.length() != 1 || n.text[0] > 127
+        return err(bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character"))
+      code = n.text[0] as int64_t
+    if hint != NULL && is_int(hint as Ty) && (!n.has(FL_WIDE) || (hint as Ty).bits >= 32) && fits(code as uint64_t, false, hint as Ty)
+      ty = hint as Ty
+    return ok(int_lit(ty, code, l))
 
   # `"a #{x} b"` as a value: the pieces are written into a new string
   fn interp_expr(self, n: Node, l: Loc): Result[IExpr, TexelError]
@@ -1750,6 +1766,10 @@ class Checker
         return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}", "they share no class or interface"))
       let held = self.hold_for_cast(e)
       return ok(IExpr.new(kind: ExprKind.Downcast, ty: target, ty_arg: plain_class(target), args: [held], loc: self.loc_of(n)))
+    # `c as str` for a char or a rune: the text of that one character (a char is a byte as it is; a rune is written as UTF-8)
+    if target.kind == TyKind.Str && et.kind == TyKind.Int && et.chr.length() > 0
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.CharStr, ty: t_str(), args: [cast_to(int_ty(32, false), e, self.loc_of(n))],
+                          loc: self.loc_of(n), owned: true, ival: et.bits as int64_t))
     # a class reference through a `void*` (a thread's argument, a C callback's user data), like Rust's Box::into_raw and from_raw:
     # `obj as c.void*` gives one reference to the pointer, and `p as Class` takes that reference back. The pointer is not counted.
     if et.kind == TyKind.Class && !et.nullable && target.kind == TyKind.Ptr && elem_of(target).kind == TyKind.Void
@@ -1844,10 +1864,16 @@ class Checker
   fn ternary(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let cnd = self.cond(n.kids[0])?
     let m0 = self.move_snap()
+    if hint == NULL && n.kids[1].kind == NodeKind.Char && !self.lit_like(n.kids[2])
+      # `c ? ' ' : text[i]`: a character literal first takes the type of the other branch (it holds no moves, so the order is free)
+      let e0 = self.value_of(n.kids[2], hint)?
+      let t0 = self.value_of(n.kids[1], e0.val.ty)?
+      self.set_moves(cat_moves(m0, self.move_snap()))
+      return self.finish_select(n, cnd, t0, e0)
     let t = self.value_of(n.kids[1], hint)?
     let m1 = self.move_snap()
     self.set_moves(m0)
-    let e = self.value_of(n.kids[2], hint)?
+    let e = self.value_of(n.kids[2], hint == NULL && n.kids[2].kind == NodeKind.Char ? t.val.ty : hint)?
     self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(n, cnd, t, e)
 
@@ -1863,7 +1889,7 @@ class Checker
       self.emit(stmt(StmtKind.If, cnd.loc, a: cnd, body: cat(cat(t.stmts, extra), release_stmts(t.items, cnd.loc, ""))))
       return ok(void_expr())
     self.set_moves(m0)
-    let e = self.value_of(n.kids[2], hint)?
+    let e = self.value_of(n.kids[2], hint == NULL && n.kids[2].kind == NodeKind.Char ? t.val.ty : hint)?
     self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(n, cnd, t, e)
 
@@ -1916,6 +1942,8 @@ class Checker
       return ok(builtin_call(Builtin.WriteStr, [e], l))
     if t.kind == TyKind.Bool
       return ok(builtin_call(Builtin.WriteBool, [e], l))
+    if t.kind == TyKind.Int && t.chr.length() > 0
+      return ok(builtin_call(Builtin.WriteChar, [cast_to(int_ty(32, false), e, l)], l, t.bits as int64_t))
     if t.kind == TyKind.Int
       if t.signed
         return ok(builtin_call(Builtin.WriteInt, [t.bits == 64 ? e : cast_to(int_ty(64, true), e, l)], l))
@@ -3049,7 +3077,7 @@ class Checker
     if k == NodeKind.Array
       return self.array_literal(n, hint, l)
     if k == NodeKind.Char
-      return self.char_literal(n, l)
+      return self.char_literal(n, l, hint)
     if k == NodeKind.Interp
       return self.interp_expr(n, l)
     if k == NodeKind.CStr
@@ -4495,7 +4523,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
   return c
 
 fn type_names(): array[str]
-  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array"]
+  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array", "char", "rune"]
 fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 

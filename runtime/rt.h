@@ -255,6 +255,9 @@ static inline void tx_write_f64(double v, int digits) {
 static inline void tx_write_bool(bool b) { if (b) tx_put("true", 4); else tx_put("false", 5); }
 static inline void tx_newline(void) { tx_put("\n", 1); }
 
+/* texel treats C's int and short as int32_t and int16_t (c.int is int32_t): fail here, not as a wrong call, where they are not */
+_Static_assert(sizeof(int) == 4 && sizeof(short) == 2, "texel: int must be 32 bits and short 16 bits on this target");
+
 /* ---- counted objects (classes). Naive, non-atomic reference counting.
  * An object starts with count 1 (owned by whoever received it). At 0, tx_release_ calls its drop
  * function, which releases the references the object itself holds; the memory is freed once no
@@ -526,6 +529,30 @@ static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
   if (n) memcpy(d, p, n);
   d[n] = 0;
   return (tx_str){ d, n, o };
+}
+/* A code point as UTF-8 in `o` (at most 4 bytes); one that is not a character (a surrogate, past U+10FFFF) becomes U+FFFD. */
+static inline size_t tx_utf8_enc(uint32_t c, unsigned char *o) {
+  if (c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)) c = 0xFFFDu;
+  if (c < 0x80u) { o[0] = (unsigned char)c; return 1; }
+  if (c < 0x800u) { o[0] = (unsigned char)(0xC0u | (c >> 6)); o[1] = (unsigned char)(0x80u | (c & 0x3Fu)); return 2; }
+  if (c < 0x10000u) {
+    o[0] = (unsigned char)(0xE0u | (c >> 12)); o[1] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[2] = (unsigned char)(0x80u | (c & 0x3Fu));
+    return 3;
+  }
+  o[0] = (unsigned char)(0xF0u | (c >> 18)); o[1] = (unsigned char)(0x80u | ((c >> 12) & 0x3Fu));
+  o[2] = (unsigned char)(0x80u | ((c >> 6) & 0x3Fu)); o[3] = (unsigned char)(0x80u | (c & 0x3Fu));
+  return 4;
+}
+/* `char` (bits 8) is one byte, written as it is; `rune` (bits 32) is written as UTF-8. */
+static inline void tx_write_char(uint32_t c, int bits) {
+  unsigned char b[4];
+  size_t n = bits == 8 ? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);
+  tx_put((const char *)b, n);
+}
+static inline tx_str tx_char_str(uint32_t c, int bits, const char *loc) {
+  unsigned char b[4];
+  size_t n = bits == 8 ? (b[0] = (unsigned char)c, (size_t)1) : tx_utf8_enc(c, b);
+  return tx_str_new((const char *)b, n, loc);
 }
 static inline void tx_sink_push(void) {
   if (tx_nsinks == tx_capsinks) {

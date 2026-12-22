@@ -1,0 +1,17 @@
+# expect: 9 14 5
+# expect: 7
+# C's int, unsigned int, short and unsigned short are the same types as int32_t, uint32_t, int16_t and uint16_t, so they mix freely;
+# long, long long and char are not (they differ between targets).
+import c "stdlib.h" as libc
+fn main()
+  unsafe
+    let n: c.int = libc.abs(-4)
+    let m: int32_t = 5
+    let k = n + m
+    let u: c.uint = 14
+    let v: uint32_t = u
+    let s: c.short = 5
+    let w: int16_t = s
+    print("#{k} #{v} #{w}")
+    let l: c.long = libc.labs(-7)
+    print("#{l as int64_t}")

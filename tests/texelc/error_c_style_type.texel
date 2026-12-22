@@ -1,0 +1,4 @@
+# expect-error: texel has no C-style `long`
+fn main()
+  let x: long = 5
+  print("#{x}")

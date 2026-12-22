@@ -214,7 +214,10 @@ proc cvt(h: Header, t: CXType, hint = ""): Ty =
   of 3: result = tBool
   of 4, 5, 8, 9, 10, 11, 13, 14, 16, 17, 18, 19:
     let (name, signed) = cIntNames[t.kind]
-    result = Ty(kind: tyInt, bits: int(clang_Type_getSizeOf(t)) * 8, signed: signed, cname: name)
+    # C's short, unsigned short, int and unsigned int are the same type as int16_t, uint16_t, int32_t and uint32_t on every target we
+    # build for (rt.h asserts it), so they are those types; the others (char, long, long long, ...) differ per target and stay distinct
+    let same = t.kind in [16, 8, 17, 9]
+    result = Ty(kind: tyInt, bits: int(clang_Type_getSizeOf(t)) * 8, signed: signed, cname: (if same: "" else: name))
   of 21: result = tF32
   of 22: result = tF64
   of 101:
@@ -407,10 +410,10 @@ proc cTypeNamed*(target: Target, name: string): Ty =
   of "char": ci(8, true, "char")
   of "schar": ci(8, true, "signed char")
   of "uchar": ci(8, false, "unsigned char")
-  of "short": ci(16, true, "short")
-  of "ushort": ci(16, false, "unsigned short")
-  of "int": ci(32, true, "int")
-  of "uint": ci(32, false, "unsigned int")
+  of "short": ci(16, true, "")
+  of "ushort": ci(16, false, "")
+  of "int": ci(32, true, "")
+  of "uint": ci(32, false, "")
   of "long": ci(longBits, true, "long")
   of "ulong": ci(longBits, false, "unsigned long")
   of "longlong": ci(64, true, "long long")

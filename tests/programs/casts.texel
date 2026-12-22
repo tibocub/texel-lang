@@ -16,6 +16,6 @@ fn main()
   print("#{g as int32_t}")
   let i = 5
   print("#{i as double:.4}")
-  let c = 'a'
+  let c: uint8_t = 'a'
   print("#{c}")
   print("#{true as int32_t}")

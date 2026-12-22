@@ -1,0 +1,7 @@
+# expect-error: mismatched types
+import c "stdlib.h" as libc
+fn main()
+  unsafe
+    let l: c.long = libc.labs(-7)
+    let m: int64_t = 3
+    print("#{l + m}")

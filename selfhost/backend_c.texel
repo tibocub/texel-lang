@@ -147,6 +147,8 @@ fn c_type(t: Ty): str
       idx = (fn_types.len as int) - 1
     return "tx_fn_#{idx}"
   if k == TyKind.Int
+    if t.chr.length() > 0
+      return t.bits == 8 ? "uint8_t" : "uint32_t"
     return t.cname.length() > 0 ? t.cname : ty_name(t)
   return ty_name(t)
 
@@ -506,6 +508,10 @@ fn ex_builtin(e: IExpr): str
     return "tx_write_f64(" + ex(arg_of(e, 0)) + ", #{e.ival})"
   if b == Builtin.WriteBool
     return "tx_write_bool(" + ex(arg_of(e, 0)) + ")"
+  if b == Builtin.WriteChar
+    return "tx_write_char(" + ex(arg_of(e, 0)) + ", #{e.ival})"
+  if b == Builtin.CharStr
+    return "tx_char_str(" + ex(arg_of(e, 0)) + ", #{e.ival}, " + loc_str(e.loc) + ")"
   if b == Builtin.Newline
     return "tx_newline()"
   if b == Builtin.StrEq

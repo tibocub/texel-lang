@@ -6,9 +6,21 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 
 ## Values and types
 
+Three rings of types, from everyday to raw:
+1. **Everyday code:** `int` (`int32_t`), the stdint types, `size_t`, `float`, `double`, `bool`, `char`, `rune`, `str`, `array`, structs, classes. Same
+   size and same behaviour on every target; each is one C type (or a plain C struct).
+2. **Raw control:** `T*`, `alloc`/`free`, `unsafe`, `c.void*`, casts, `fnptr`, `+%`: C's machine model, for when you want to tune.
+3. **C's platform-dependent types:** `c.long`, `c.ulong`, `c.longlong`, `c.ulonglong`, `c.char`, `c.wchar_t`. They differ between targets (`long` is 32 bits on
+   Windows and 64 on Linux, `int64_t` is `long` on Linux and `long long` on Windows and macOS, `char` is signed on x86 and unsigned on ARM Linux), so they
+   are never the same type as a fixed-width one: a type error is the same on every target. They come from C headers and type inference carries them;
+   you rarely write the name. Turning one into an everyday type is one `as`, the place where a platform difference can enter.
+   `c.int`, `c.uint`, `c.short` and `c.ushort` are not in this ring: they are `int32_t`, `uint32_t`, `int16_t` and `uint16_t` on every target we build
+   for (the runtime asserts it), so they mix freely.
+
 | texel                                   | What it is                                                                                                                                                                                                                             | In C terms                                                                                                           |
 |-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
 | `int`, `uint8_t`, `double`, `size_t`... | `int` is `int32_t`; the stdint names are the real names                                                                                                                                                                                | the same types; `c.int`, `c.long`, `c.char` name C's platform-dependent ones                                         |
+| `char`, `rune`                          | `char`: an unsigned byte that prints as a character (`'a'`); `rune`: a 32-bit code point that prints as UTF-8 (`U'é'`). In C: `uint8_t`, `uint32_t`
 | `str`                                   | immutable bytes plus length, UTF-8, counted when it owns a buffer                                                                                                                                                                      | `struct { const char *p; size_t n; obj *own; }` (always NUL-terminated, so `c_str(s)` is free)                       |
 | `array[T]`                              | growable array, a shared reference like a class                                                                                                                                                                                        | a counted struct `{ len, cap, T *data }` generated per element type                                                  |
 | `Map[K, V]`                             | insertion-ordered hash map (written in texel, `std/prelude.texel`)                                                                                                                                                                     | no equivalent; ~100 lines of C if hand-written                                                                       |

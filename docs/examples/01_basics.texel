@@ -45,9 +45,10 @@ fn main()
   # print("#{big + 1}")       # aborts: "overflow at 01_basics.texel:LINE"
 
   # Operators are C's: `&&` `||` `!` for logic (no `and`/`or`/`not`), and
-  # `&` `|` `^` `~` `<<` `>>` for bits. `'a'` is a character literal: a `uint8_t`
-  # holding the ASCII code, an error if the character does not fit in one byte.  # ?
-  let ch = 'a'
+  # `&` `|` `^` `~` `<<` `>>` for bits. `'a'` is a character literal: the ASCII code
+  # of the character, in the one-byte type its context asks for (a `uint8_t` here, so it prints as a number; with no type it is a
+  # `char`, which prints as a character). An error if the character does not fit in one byte.  # ?
+  let ch: uint8_t = 'a'
   print("char: #{ch}")
   print("bits: #{0x0F & 0x3C} #{1 << 4} #{~(0 as uint8_t)} #{6 | 1} #{5 ^ 1}")
   # C's old trap, `x & 1 == 0` meaning `x & (1 == 0)`, is a compile error here:

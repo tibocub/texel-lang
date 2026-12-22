@@ -1,6 +1,6 @@
-# expect-error: argument 1 of `abs`: expected c.int, found int32_t
+# expect-error: argument 1 of `labs`: expected c.long, found int64_t
 import c "stdlib.h" as libc
 fn main()
-  let x: int32_t = 1
+  let x: int64_t = 1
   unsafe
-    libc.abs(x)
+    libc.labs(x)

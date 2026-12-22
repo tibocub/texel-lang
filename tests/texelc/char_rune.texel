@@ -1,0 +1,21 @@
+# expect: y 121 y
+# expect: é 233 2 é
+# expect: Y true true
+# expect: [a, b, c] h 3
+# expect: 😀 4 A
+# `char` is an unsigned byte that prints as a character, `rune` a 32-bit code point that prints as UTF-8. A character literal takes the integer
+# type its context wants, so byte code written with `s[i] == 'a'` keeps working, and `as` gives the number or the text.
+fn upper(c: char): char
+  return c >= 'a' && c <= 'z' ? c - 32 : c
+
+fn main()
+  var c = 'y'
+  print("#{c} #{c as int} #{c as str}")
+  let r = U'é'
+  print("#{r} #{r as uint32_t} #{(r as str).len} #{r as str}")
+  let b: uint8_t = 'a'
+  print("#{upper(c)} #{b == 'a'} #{'a' == b}")
+  let text = "hé"
+  print("#{['a', 'b', 'c']} #{text[0] as char} #{text.len}")
+  let big = U'😀'
+  print("#{big} #{(big as str).len} #{0x41 as char}")
