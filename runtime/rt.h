@@ -493,6 +493,39 @@ static inline void tx_mbox_close(void *h) {
 }
 #endif
 
+#ifdef TX_LEAKCHECK
+/* With -DTX_LEAKCHECK every live object is remembered with the place that allocated it, so the exit report can say where the leaked ones came
+   from (a cycle shows up as a few allocation sites that never go away). A side table keyed by address: the object header does not change. */
+typedef struct tx_lk { void *p; const char *loc; struct tx_lk *next; } tx_lk;
+static tx_lk *tx_lk_tab[4096];
+#  ifdef TX_THREADS
+static atomic_flag tx_lk_flag = ATOMIC_FLAG_INIT;
+#    define TX_LK_LOCK() while (atomic_flag_test_and_set(&tx_lk_flag)) { }
+#    define TX_LK_UNLOCK() atomic_flag_clear(&tx_lk_flag)
+#  else
+#    define TX_LK_LOCK() ((void)0)
+#    define TX_LK_UNLOCK() ((void)0)
+#  endif
+#  define TX_LK_SLOT(p) (((uintptr_t)(p) >> 4) & 4095)
+static void tx_lk_add(void *p, const char *loc) {
+  tx_lk *e = (tx_lk *)malloc(sizeof(tx_lk));
+  if (!e) return;
+  e->p = p; e->loc = loc;
+  TX_LK_LOCK();
+  e->next = tx_lk_tab[TX_LK_SLOT(p)]; tx_lk_tab[TX_LK_SLOT(p)] = e;
+  TX_LK_UNLOCK();
+}
+static void tx_lk_del(void *p) {
+  TX_LK_LOCK();
+  for (tx_lk **q = &tx_lk_tab[TX_LK_SLOT(p)]; *q; q = &(*q)->next)
+    if ((*q)->p == p) { tx_lk *e = *q; *q = e->next; free(e); break; }
+  TX_LK_UNLOCK();
+}
+#else
+#  define tx_lk_add(p, loc) ((void)0)
+#  define tx_lk_del(p) ((void)0)
+#endif
+
 static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
   tx_obj *o = (tx_obj *)malloc(size);          /* malloc and clear: calloc is slower for small objects */
   if (TX_UNLIKELY(!o)) tx_panic("out of memory", loc);
@@ -500,11 +533,12 @@ static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *lo
   o->rc = 1;
   o->drop = drop;
   tx_live++;
+  tx_lk_add(o, loc);
   TX_STAT(TXS_OBJ);
   TX_STAT_ADD(TXS_BYTES, size);
   return o;
 }
-static inline void tx_free_mem(tx_obj *o) { tx_live--; TX_STAT(TXS_FREE); free(o); }
+static inline void tx_free_mem(tx_obj *o) { tx_live--; tx_lk_del(o); TX_STAT(TXS_FREE); free(o); }
 static inline void tx_run_drop(void *p) {
   tx_obj *o = (tx_obj *)p;
   o->weak++;
@@ -664,6 +698,21 @@ static void tx_leakcheck(void) {
   if (tx_live != 0 && !tx_panicking) {
     fflush(stdout);
     fprintf(stderr, "texel: leak: %ld object(s) never released\n", (long)tx_live);
+    /* the allocation sites that still hold objects, most first (the table's own entries are not objects) */
+    const char *site[512]; long cnt[512]; int ns = 0;
+    for (int i = 0; i < 4096; i++)
+      for (tx_lk *e = tx_lk_tab[i]; e; e = e->next) {
+        int k = 0;
+        while (k < ns && strcmp(site[k], e->loc) != 0) k++;
+        if (k == ns && ns < 512) { site[ns] = e->loc; cnt[ns++] = 0; }
+        if (k < ns) cnt[k]++;
+      }
+    for (int shown = 0; shown < 8 && ns > 0; shown++) {
+      int b = 0;
+      for (int k = 1; k < ns; k++) if (cnt[k] > cnt[b]) b = k;
+      fprintf(stderr, "  %ld allocated at %s\n", cnt[b], site[b]);
+      site[b] = site[ns - 1]; cnt[b] = cnt[ns - 1]; ns--;
+    }
     _Exit(102);
   }
 }

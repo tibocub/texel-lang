@@ -45,10 +45,26 @@ class Node
   kids: array[Node] = []         # the forward edge does
 ```
 
+**Where the leaks are: the leak report names them (2026-12-22).** `-D TX_LEAKCHECK` (compiled and interpreted) now prints, after the count, the
+places that allocated the objects still alive at exit, most first:
+
+```
+texel: leak: 2 object(s) never released
+  1 allocated at leak_report.texel:13
+  1 allocated at leak_report.texel:14
+```
+
+A cycle shows up as a few allocation sites whose objects never go away; `tests/texelc/leak_report.texel` is the smallest example. First real
+measurement: **the compiler itself** (the biggest texel program, about 20,000 lines) leaks about 1,150 objects per run on its own source, and the sites
+(`check.texel`'s `array[Field]`, `ir.texel`'s `Ty`) are its type graph: a recursive type refers to itself (`Node.kids: array[Node]`), so the
+graph is a cycle, and nothing breaks it. For a compiler that runs for a second this costs nothing; it is a fair sign that real programs
+(trees with parent links, graphs, caches) will build cycles without anyone choosing to. Not all of the report is cycles: objects held by a global
+when the program calls `exit()` also count, so read the sites before blaming a cycle.
+
 **Not built, and why it might be**: a Nim-style trial-deletion cycle collector in the shared
 runtime. It would make `weak[T]` unnecessary for correctness (only for intent) at the price of
 extra header bits and a traversal function per class. We will wait to see whether weak references
-are enough in real code before paying for it.
+are enough in real code before paying for it. (The measurement above is the first data: a cycle that nobody wrote on purpose.)
 
 **Also planned, separately:** `own T` (unique owner, no count, cannot form cycles) and an
 `unmanaged` raw reference for hot loops (like Nim's `cursor`, unchecked, inside `unsafe`).
