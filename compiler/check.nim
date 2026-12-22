@@ -225,15 +225,31 @@ proc settle(c: Ctx, e: IExpr): IExpr =
   result = varRef(t, e.ty, e.loc)
   result.owned = needsRc(e.ty)
 
-proc stableArg(c: Ctx, e: IExpr): IExpr =
-  ## A counted argument that is not a plain variable (a field, say) could be released by the very
-  ## call it is passed to; hold a reference of our own for the call.
-  if not needsRc(e.ty) or e.kind in {ieVar, ieNull} or movesOnly(e.ty): return e
+proc isGlobalVar(c: Ctx, name: string): bool =
+  ## Does `name` mean a top-level variable here (not a local that happens to share its name)?
+  for i in countdown(c.scopes.high, 0):
+    if name in c.scopes[i]: return c.scopes[i][name].global
+  false
+
+proc holdArg(c: Ctx, e: IExpr): IExpr =
+  ## A reference of our own to `e` for the duration of the call (released with the scope).
   let t = newTmpName(c)
   emit(c, stmt(isVar, e.loc, name = t, ty = e.ty, a = own(c, e)))
   track(c, t, e.ty)
   result = varRef(t, e.ty, e.loc)
   result.at = c.outp.len + 1
+
+proc rootVarName(e: IExpr): string =
+  ## The variable a place (`x`, `x.f`, `x[i]`, `*x`) is part of, or "".
+  var x = e
+  while x.kind in {ieField, ieArrAt, ieIndex, ieDeref, ieVarField} and x.args.len > 0: x = x.args[0]
+  if x.kind == ieVar: x.sval else: ""
+
+proc stableArg(c: Ctx, e: IExpr): IExpr =
+  ## A counted argument that is not a plain local variable (a field or a global, say) could be released by the very
+  ## call it is passed to; hold a reference of our own for the call. A local is safe: only this function assigns it.
+  if not needsRc(e.ty) or e.kind == ieNull or (e.kind == ieVar and not isGlobalVar(c, e.sval)) or movesOnly(e.ty): return e
+  holdArg(c, e)
 
 proc emitReturn(c: Ctx, l: Loc, v: IExpr) =
   ## Return `v` (nil: nothing). The value is evaluated first, then every counted local of every
@@ -1221,7 +1237,8 @@ proc printCall(c: Ctx, n: Node): IExpr =
 proc cloneNode(n: Node): Node
 
 proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
-               fromArg: int, refs: seq[bool] = @[], ro: seq[bool] = @[], defaults: seq[Node] = @[]): seq[IExpr] =
+               fromArg: int, refs: seq[bool] = @[], ro: seq[bool] = @[], defaults: seq[Node] = @[],
+               recv: IExpr = nil): seq[IExpr] =
   ## Lower and type-check call arguments n.kids[fromArg..] against params[first..]. A parameter with a default may be
   ## left out at the end: the default expression is then written at the call, so it sees the caller's names.
   let want = params.len - first
@@ -1258,6 +1275,8 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
   if got != want:
     let range = (if required < want: $required & " to " & $want else: $want)
     bad(n, "`" & what & "` takes " & range & " argument(s), found " & $(n.kids.len - fromArg))
+  var lent: seq[string]        # variables the callee may assign through a `var` parameter (the receiver of a changing method too)
+  if not recv.isNil and recv.kind == ieAddr: lent.add rootVarName(recv.args[0])
   for i in 0 ..< got:
     let an = argNodes[i]
     if an.kind in {nkNamedArg, nkBlock}: unsupported(an, "named and block arguments")
@@ -1287,6 +1306,7 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
             "pass a variable, a field or an element that can be changed")
       if not (place.ty == pt.elem): mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt.elem, place.ty)
       checkMutable(c, place, an)
+      lent.add rootVarName(place)
       result.add addrOf(place, place.loc)
       continue
     let e0 = expr(c, an, pt)
@@ -1296,6 +1316,11 @@ proc checkArgs(c: Ctx, n: Node, what: string, params: seq[Param], first: int,
     if e.isNil: mismatch(an, "argument " & $(i + 1) & " of `" & what & "`", pt, e0.ty)
     # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
     result.add (if movesOnly(pt): own(c, e) else: stableArg(c, e))
+  # `f(xs, xs)` with a `var` parameter: the callee may assign `xs` and free what the other parameter lends, so hold it
+  if lent.len > 0:
+    for i in 0 ..< result.len:
+      let a = result[i]
+      if a.kind == ieVar and needsRc(a.ty) and not movesOnly(a.ty) and a.sval in lent: result[i] = holdArg(c, a)
 
 proc structLiteral(c: Ctx, n: Node, st: Ty): IExpr =
   let l = locOf(c, n)
@@ -1577,7 +1602,7 @@ proc methodCall(c: Ctx, n: Node): IExpr =
     checkMutable(c, obj, objNode)
     args.add addrOf(obj, l)
   else: args.add obj
-  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro, sig.defaults)
+  args.add checkArgs(c, n, callee.text, sig.params, 1, 1, sig.refs, sig.ro, sig.defaults, args[0])
   sequenced(c, args)
   result = call(key, sig.ret, args, l)
   if obj.ty.kind == tyClass:
@@ -2188,7 +2213,7 @@ proc matchExpr(c: Ctx, n: Node, hint: Ty): IExpr =
   let arms = n.kids[1 .. ^1]
   var sc = exprRaw(c, n.kids[0])
   if sc.ty.kind == tyVoid: bad(n.kids[0], "this expression has no value to match on")
-  if sc.kind != ieVar:                     # look at the value once, in a variable of our own
+  if sc.kind != ieVar or isGlobalVar(c, sc.sval):   # look at the value once, in a variable of our own (a global can be assigned by anything the arms call)
     let t = newTmpName(c)
     emit(c, stmt(isVar, l, name = t, ty = sc.ty, a = own(c, sc)))
     track(c, t, sc.ty)

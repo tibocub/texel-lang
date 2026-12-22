@@ -549,6 +549,14 @@ rules at the border, all checked by the compiler:
 4. **Raw pointers into counted objects** (`&obj.field`) are legal in `unsafe` and may dangle.
    The sanitizers are what catch it; the compiler does not.
 
+**When the caller holds an argument (decided 2026-12-22, after two use-after-free holes were found).** A counted argument is passed
+borrowed: no count changes on the call. That is only safe while nothing the callee runs can free what it lends. So the caller takes a
+reference of its own for the call unless the argument is a plain *local* variable, which only the current function can assign. It
+holds: a field or element (`f(x.items)`, `f(xs[0])`), a **global** (any function can assign it), and a local that is also passed to the
+same call as a `var` argument or as the receiver of a method that changes it (`f(xs, xs)`, `p.merge(p)`). The same rule makes `match`
+look at a global through a copy. Cost: one retain/release pair per held argument; `--opt` removes the pairs it can prove are not needed
+(`ARCHITECTURE.md`). Tests: `global_borrow`, `var_arg_alias`, `opt_alias`.
+
 `@nogc` stays a plain check on the IR: since retain and release are explicit instructions, a
 function containing none (and calling only such functions) passes. Borrowed parameters mean a
 `@nogc` function may still receive class references and read through them; copying one out

@@ -1,0 +1,35 @@
+# expect: 6
+# expect: 9
+# expect: 3
+# A local passed both as a borrowed argument and as a `var` argument (or as the receiver of a method that changes it): the callee
+# can assign through the `var` and free what the other argument lends. The caller holds the borrowed one for the call.
+# Without that the sanitizers report a use-after-free.
+import std/str
+
+struct Pair
+  name: str = ""
+
+  fn merge(var self, other: Pair): int
+    self.name = "new"
+    return other.name.length() as int
+
+fn fresh(a: str, b: str): str = a + b
+
+fn both(p: array[str], var q: array[str]): int
+  q = ["z"]
+  var t = 0
+  for s in p
+    t += s.length() as int
+  return t
+
+fn len_then_set(s: str, var t: str): int
+  t = "q"
+  return s.length() as int
+
+fn main()
+  var xs = [fresh("ab", "cd"), "ef"]
+  print("#{both(xs, xs)}")
+  var p = Pair(name: fresh("alpha", "bet!"))
+  print("#{p.merge(p)}")
+  var w = fresh("abc", "")
+  print("#{len_then_set(w, w)}")

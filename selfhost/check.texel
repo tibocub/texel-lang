@@ -204,6 +204,21 @@ class ReplInfo
   lams: array[IFunc] = []
   lam_n: int = 0
 
+# The variable a place (`x`, `x.f`, `x[i]`, `*x`) is part of, or "".
+fn root_var_name(e: IExpr): str
+  var x = e
+  while (x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.Index || x.kind == ExprKind.Deref || x.kind == ExprKind.VarField) && x.args.len > 0
+    x = x.args[0] as IExpr
+  if x.kind == ExprKind.Var
+    return x.sval
+  return ""
+
+fn name_in(xs: array[str], s: str): bool
+  for x in xs
+    if x == s
+      return true
+  return false
+
 class Checker
   repl: ReplInfo? = NULL
   repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
@@ -422,17 +437,32 @@ class Checker
     r.owned = needs_rc(e.ty as Ty)
     return r
 
-  # A counted argument that is not a plain variable could be released by the very call it is passed to: hold a reference.
-  fn stable_arg(self, e: IExpr): IExpr
+  # A reference of our own to `e` for the duration of the call (released with the scope).
+  fn hold_arg(self, e: IExpr): IExpr
     let t0 = e.ty as Ty
-    if !needs_rc(t0) || e.kind == ExprKind.Var || e.kind == ExprKind.Null || moves_only(t0)
-      return e
     let t = self.new_tmp()
     self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: self.own(e)))
     self.track(t, t0)
     let r = var_ref(t, t0, e.loc)
     r.at = self.outp.len as int + 1
     return r
+
+  # Does `name` mean a top-level variable here (not a local that happens to share its name)?
+  fn is_global_var(self, name: str): bool
+    var i = self.scopes.len as int - 1
+    while i >= 0
+      if self.scopes[i].has(name)
+        return self.scopes[i].at(name).global
+      i -= 1
+    return false
+
+  # A counted argument that is not a plain local variable (a field or a global, say) could be released by the very call it is passed to:
+  # hold a reference of our own. A local is safe: only this function assigns it.
+  fn stable_arg(self, e: IExpr): IExpr
+    let t0 = e.ty as Ty
+    if !needs_rc(t0) || e.kind == ExprKind.Null || (e.kind == ExprKind.Var && !self.is_global_var(e.sval)) || moves_only(t0)
+      return e
+    return self.hold_arg(e)
 
   # Return `v` (NULL: nothing). The value is evaluated first, then every counted local of every open scope is released,
   # then the function returns. `return x` of a counted local hands its reference over instead of retaining a second one.
@@ -1454,7 +1484,7 @@ class Checker
     var sc = self.expr_raw(n.kids[0], NULL)?
     if (sc.ty as Ty).kind == TyKind.Void
       return err(bad(n.kids[0], "this expression has no value to match on"))
-    if sc.kind != ExprKind.Var       # look at the value once, in a variable of our own
+    if sc.kind != ExprKind.Var || self.is_global_var(sc.sval)       # look at the value once, in a variable of our own (a global can be assigned by anything the arms call)
       let t = self.new_tmp()
       self.emit(stmt(StmtKind.Var, l, name: t, ty: sc.ty, a: self.own(sc)))
       self.track(t, sc.ty as Ty)
@@ -2012,7 +2042,7 @@ class Checker
 
   # ---------------------------------------------------------------- calls
 
-  fn check_args(self, n: Node, what: str, sig: Sig, first: int, from_arg: int): Result[array[IExpr], TexelError]
+  fn check_args(self, n: Node, what: str, sig: Sig, first: int, from_arg: int, recv: IExpr? = NULL): Result[array[IExpr], TexelError]
     let want = (sig.params.len as int) - first
     var arg_nodes: array[Node] = []
     for i in from_arg..(n.kids.len as int)
@@ -2070,6 +2100,9 @@ class Checker
         range = "#{required} to #{want}"
       return err(bad(n, "`#{what}` takes #{range} argument(s), found #{(n.kids.len as int) - from_arg}"))
     var out: array[IExpr] = []
+    var lent: array[str] = []      # variables the callee may assign through a `var` parameter (the receiver of a changing method too)
+    if recv != NULL && (recv as IExpr).kind == ExprKind.Addr
+      lent.push(root_var_name((recv as IExpr).args[0] as IExpr))
     for i in 0..got
       let an = arg_nodes[i]
       if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
@@ -2105,6 +2138,7 @@ class Checker
         if !ty_eq(place.ty as Ty, pe)
           return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, place.ty as Ty))
         self.check_mutable(place, an)?
+        lent.push(root_var_name(place))
         out.push(addr_of(place, place.loc))
         continue
       let e0 = self.expr(an, pt)?
@@ -2116,6 +2150,12 @@ class Checker
         return err(mismatch(an, "argument #{i + 1} of `#{what}`", pt, e0.ty as Ty))
       # an `own` parameter takes the value over: a variable is moved, a fresh value is passed as it is
       out.push(moves_only(pt) ? self.own(e as IExpr) : self.stable_arg(e as IExpr))
+    # `f(xs, xs)` with a `var` parameter: the callee may assign `xs` and free what the other parameter lends, so hold it
+    if lent.len > 0
+      for i in 0..out.len
+        let a = out[i]
+        if a.kind == ExprKind.Var && needs_rc(a.ty as Ty) && !moves_only(a.ty as Ty) && name_in(lent, a.sval)
+          out[i] = self.hold_arg(a)
     return ok(out)
 
   fn struct_literal(self, n: Node, st: Ty): Result[IExpr, TexelError]
@@ -2320,7 +2360,7 @@ class Checker
       args.push(addr_of(obj, l))
     else
       args.push(obj)
-    for a in self.check_args(n, callee.text, sig, 1, 1)?
+    for a in self.check_args(n, callee.text, sig, 1, 1, args[0])?
       args.push(a)
     self.sequenced(args)
     var as_opt: array[IExpr?] = []
