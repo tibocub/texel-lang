@@ -1,0 +1,35 @@
+# expect: [2707161783, 2068313097, 3122475824]
+# expect: [3, 9, 9, 2, 0, 6, 8, 2] [-2, 3, -2, 2, -1, 2] 940853
+# expect: [7, 2, 8, 6, 5, 3, 1, 4]
+# expect: [1739, 1624, 1627, 1690, 1632, 1688]
+# expect: true
+# The expected numbers come from a second implementation of PCG32 (written in Python from the paper, and C for the first three).
+import std/random
+
+fn main()
+  let a = rng(42)
+  print("#{[a.next_u32(), a.next_u32(), a.next_u32()]}")
+  let b = rng(5)
+  var below_ten: array[int] = []
+  for i in 0..8
+    below_ten.push(b.below(10) as int)
+  var spans: array[int] = []
+  for i in 0..6
+    spans.push(b.range(-3, 3))
+  print("#{below_ten} #{spans} #{(b.next_float() * 1000000.0) as int}")
+  let c = rng(9)
+  var xs = [1, 2, 3, 4, 5, 6, 7, 8]
+  c.shuffle(xs)
+  print("#{xs}")
+  let d = rng(2024)
+  var counts = [0, 0, 0, 0, 0, 0]
+  for i in 0..10000
+    counts[d.below(6) as int] += 1
+  print("#{counts}")
+  # the clock generator gives numbers in range and works at all
+  let e = clock_rng()
+  var ok = true
+  for i in 0..100
+    let f = e.next_float()
+    ok = ok && f >= 0.0 && f < 1.0 && e.range(5, 5) == 5
+  print("#{ok}")

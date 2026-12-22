@@ -33,11 +33,7 @@ tests/bootstrap.sh
 python3 tests/fuzz_arith.py 8 1
 python3 tests/sat_reference.py
 tests/build_script.sh
-# every file in std/ must be listed in the compiler, or `import std/x` cannot find it (the frozen Nim compiler lacks async, so the modules
-# written with it are only in texelc)
+# every file in std/ must be embedded in texelc, or `import std/x` cannot find it (the Nim compiler is frozen: it does not get new modules)
 for f in std/*.texel; do
-  case "$(basename $f .texel)" in async|time|thread) ;; *)
-    grep -q "\"$(basename $f .texel)\"" compiler/modules.nim || { echo "std/$(basename $f) is not listed in compiler/modules.nim"; exit 1; } ;;
-  esac
   grep -q "std/$(basename $f)\"" selfhost/modules.texel || { echo "std/$(basename $f) is not embedded in selfhost/modules.texel"; exit 1; }
 done

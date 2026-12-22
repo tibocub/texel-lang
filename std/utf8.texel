@@ -1,0 +1,71 @@
+# UTF-8 text. A `str` is bytes; these functions read and build it as code points (a `rune` is a 32-bit number). `import std/utf8`.
+# A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.
+
+# how many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF)
+fn seq_len(first: uint8_t): int
+  if first < 0x80
+    return 1
+  if first >= 0xC2 && first <= 0xDF
+    return 2
+  if first >= 0xE0 && first <= 0xEF
+    return 3
+  if first >= 0xF0 && first <= 0xF4
+    return 4
+  return 0
+
+# the code point that starts at byte `at` of s, and how many bytes it takes
+fn decode(s: str, at: int): (rune, int)
+  let bad = (0xFFFD as rune, 1)
+  let b0 = s[at] as int
+  let k = seq_len(s[at])
+  if k == 1
+    return (b0 as rune, 1)
+  if k == 0 || at + k > s.length()
+    return bad
+  var cp = b0 & (k == 2 ? 0x1F : (k == 3 ? 0x0F : 0x07))
+  for i in 1..k
+    let b = s[at + i] as int
+    if (b & 0xC0) != 0x80
+      return bad
+    cp = (cp << 6) | (b & 0x3F)
+  # the shortest form only, no surrogates (0xD800..0xDFFF), nothing above U+10FFFF
+  if (k == 3 && cp < 0x800) || (k == 4 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)
+    return bad
+  return (cp as rune, k)
+
+# how many characters s has (a bad byte counts as one)
+fn rune_count(s: str): int
+  var n = 0
+  var i = 0
+  while i < s.length()
+    let d = decode(s, i)
+    i += d.1
+    n += 1
+  return n
+
+fn runes(s: str): array[rune]
+  var out: array[rune] = []
+  var i = 0
+  while i < s.length()
+    let d = decode(s, i)
+    out.push(d.0)
+    i += d.1
+  return out
+
+import std/str
+
+fn from_runes(rs: array[rune]): str
+  let sb = StringBuilder.new()
+  for r in rs
+    sb.add(r as str)
+  return sb.to_str()
+
+# is every byte of s part of a well-formed character?
+fn valid(s: str): bool
+  var i = 0
+  while i < s.length()
+    let d = decode(s, i)
+    if d.0 == (0xFFFD as rune) && d.1 == 1       # a real U+FFFD in the text takes 3 bytes
+      return false
+    i += d.1
+  return true

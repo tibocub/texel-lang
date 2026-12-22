@@ -1,0 +1,36 @@
+# expect: 12 22 true
+# expect: [104, 233, 108, 108, 111, 44, 32, 26085, 26412, 35486, 32, 128512]
+# expect: héllo, 日本語 😀
+# expect: 1 2 3 4 0 0
+# expect: false 3 | false 2 | false 3 | false 4 | false 2
+# expect: true 1 true
+# expect: [97, 65533, 98]
+import std/utf8
+import std/str
+
+fn from_bytes(bs: array[uint8_t]): str
+  unsafe
+    str_from(bs.ptr, bs.len)
+
+fn numbers(rs: array[rune]): array[int]
+  var out: array[int] = []
+  for r in rs
+    out.push(r as int)
+  return out
+
+fn bad(bs: array[uint8_t]): str
+  let s = from_bytes(bs)
+  return "#{valid(s)} #{rune_count(s)}"
+
+fn main()
+  let text = "héllo, 日本語 😀"
+  print("#{rune_count(text)} #{text.length()} #{valid(text)}")
+  print("#{numbers(runes(text))}")
+  print(from_runes(runes(text)))
+  print("#{seq_len('a')} #{seq_len(0xC3)} #{seq_len(0xE6)} #{seq_len(0xF0)} #{seq_len(0x80)} #{seq_len(0xFF)}")
+  # a byte that is not UTF-8 reads as U+FFFD, one byte at a time: a lone 0xFF, an overlong form, a surrogate, one above U+10FFFF, a cut-off character
+  print("#{bad([0x61, 0xFF, 0x62])} | #{bad([0xC0, 0x80])} | #{bad([0xED, 0xA0, 0x80])} | #{bad([0xF4, 0x90, 0x80, 0x80])} | #{bad([0xE6, 0x97])}")
+  # a real U+FFFD (3 bytes) is valid
+  let real = from_runes([0xFFFD as rune])
+  print("#{valid(real)} #{rune_count(real)} #{valid("")}")
+  print("#{numbers(runes(from_bytes([0x61, 0xFF, 0x62])))}")

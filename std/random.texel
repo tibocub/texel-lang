@@ -1,0 +1,66 @@
+# Random numbers: PCG32 (O'Neill 2014), a small generator with good statistics. `import std/random`.
+# Not for secrets: the whole sequence follows from the seed. The same seed gives the same numbers on every machine and every backend.
+import std/time
+
+class Rng
+  state: uint64_t = 0
+  inc: uint64_t = 1
+
+  # the next 32 random bits
+  fn next_u32(self): uint32_t
+    let old = self.state
+    self.state = old *% 6364136223846793005 +% self.inc
+    let xorshifted = (((old >> 18) ^ old) >> 27) as uint32_t
+    let rot = (old >> 59) as uint32_t
+    return (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))
+
+  # a number from 0 up to n (n not included), every value equally likely; n must be above 0
+  fn below(self, n: uint32_t): uint32_t
+    if n == 0
+      panic("Rng.below(0)")
+    # throw away the values that would make the small remainders more likely than the large ones
+    let floor = (0 - n) % n
+    while true
+      let r = self.next_u32()
+      if r >= floor
+        return r % n
+    return 0
+
+  # a whole number from lo up to hi, both included
+  fn range(self, lo: int, hi: int): int
+    if hi < lo
+      panic("Rng.range: hi is below lo")
+    let span = (hi as int64_t) - (lo as int64_t) + 1
+    if span > 4294967295
+      return lo + (self.next_u32() as int)
+    return lo + (self.below(span as uint32_t) as int)
+
+  # a double from 0 up to 1 (1 not included), 53 random bits
+  fn next_float(self): double
+    let a = (self.next_u32() >> 5) as double
+    let b = (self.next_u32() >> 6) as double
+    return (a * 67108864.0 + b) / 9007199254740992.0
+
+  fn next_bool(self): bool = (self.next_u32() & 1) == 1
+
+# puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`
+fn shuffle[T](r: Rng, a: array[T])
+  var i = a.len as int - 1
+  while i > 0
+    let j = r.below((i + 1) as uint32_t) as int
+    let t = a[i]
+    a[i] = a[j]
+    a[j] = t
+    i -= 1
+
+# a generator for this seed; `stream` picks one of 2^63 different sequences for the same seed
+fn rng(seed: uint64_t, stream: uint64_t = 54): Rng
+  let r = Rng.new()
+  r.inc = (stream << 1) | 1
+  r.next_u32()
+  r.state = r.state +% seed
+  r.next_u32()
+  return r
+
+# a generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree)
+fn clock_rng(): Rng = rng(now_ms() as uint64_t)
