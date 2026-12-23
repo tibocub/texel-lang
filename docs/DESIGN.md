@@ -963,3 +963,15 @@ compile; it is the right tool only for the C++-template interop we postponed.
 **Proposal:** an optional `compileC(source, symbols)` provider with two implementations, TinyCC (in-process, if its
 library is present) and the system `cc` (as today). The REPL and macros use the fastest available; the interpreter stays
 for platforms without either. Decided (2026-12-21): yes, as an optional provider loaded at run time (`--jit`, `tools/build-libtcc.sh`), never embedded or linked; the language must behave identically compiled, interpreted and jitted, and the test corpus runs all three.
+
+## Syntax decisions (December 2026, after comparing real programs side by side)
+
+- **Declarations stay name first with a colon:** `fn open(path: str, mode: str = "r"): Result[File, IoError]`, `var n: int = 0`. Type-first (C) and
+  colon-less (Go) were written out for a whole program and rejected: the colon version reads cleaner, generics read in order (`fn first[T](a: array[T]): T`),
+  the type is the optional part so it comes last, and a call with named arguments looks like the declaration. `fn` stays (lambdas need it too).
+- **Comments stay `#` and `#[ ... ]#`.** No `//` and `/* */`: a second spelling of the same thing is more to parse, to format and to get wrong,
+  and the core must stay small enough to carry a transpiler, an interpreter and later other backends.
+- **Wanted, not built yet:** optional `{ }` blocks and `;` mixed freely with indentation (the plan and its rules are in the drafts this was
+  decided from: braces replace only the block delimiter, a newline still ends a statement, `;` joins statements on one line, one-line `match`
+  arms are separated by `;`). They change the parser only; the tree, the checker and every backend stay as they are.
+- **Open:** `@tag` against `when` blocks with `else` (plus a signature contract across variants), doc comments `##`, `elif`, the leading `|` of a match arm.
