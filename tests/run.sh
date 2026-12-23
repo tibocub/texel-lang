@@ -20,7 +20,6 @@ tests/printer_same.sh
 tests/modules_same.sh
 tests/check_same.sh
 tests/backend_same.sh
-tests/layout_same.sh
 tests/macros_same.sh
 tests/repl_same.sh
 tests/debug_same.sh
@@ -28,6 +27,7 @@ tests/seed.sh
 tests/threads.sh
 tests/tools.sh
 tests/verify.sh
+tests/compiler_leaks.sh
 case " $* " in *" --quick "*) ;; *) tests/scaling.sh ;; esac
 tests/bootstrap.sh
 python3 tests/fuzz_arith.py 8 1

@@ -127,7 +127,7 @@ Four rules keep the two backends from drifting apart:
 
 Every value in the interpreter lives in real memory laid out as the C backend's structs are, so there is nothing to convert:
 - `compiler/layout.nim` computes the size, alignment and field offsets of every texel type with C's rules (a `str` is 24 bytes,
-  a class is a 16-byte `tx_obj` header then its fields with the base class first, an array is `{ hdr; len; cap; data }`, a
+  a class is a 24-byte `tx_obj` header (count, weak count and flags, drop function, place in the cycle collector's list) then its fields with the base class first, an array is `{ hdr; len; cap; data }`, a
   data enum is `{ int32_t tag; union }`, a closure environment is `{ tx_clo; captures }`).
 - **The C compiler checks those numbers.** `texel layout-check FILE` prints the generated C plus a `_Static_assert` for every
   size and offset; `tests/layout.sh` compiles that for the whole corpus, so a type that the interpreter lays out differently
@@ -200,7 +200,7 @@ Each stage is kept equal to its Nim counterpart by a comparison test, so the two
 | modules, prelude | `modules_same.sh` | the merged tree |
 | checker | `check_same.sh` | the typed IR dump |
 | C backend | `backend_same.sh` | the generated C, byte for byte |
-| layout | `layout_same.sh` | the `_Static_assert`s of `layout-check`, byte for byte |
+| layout | `layout.sh` | the `_Static_assert`s of `layout-check` compile against `rt.h` (the Nim layout is no longer the reference: the header grew to 24 bytes, 2026-12-23) |
 | interpreter, jit | `programs.nim`, configs "texel interpreter (texelc)" and "tcc jit (texelc)" | every test program's output and exit status under `texelc run --interp` |
 | debugger | `debug_same.sh` | the output of 8 command scripts fed to `texel dbg`/`repl` and `texelc dbg`/`repl` |
 | REPL | `repl_same.sh` | the output of six sessions (`tests/repl/*.txt`) fed to `texel repl` and `texelc repl` |

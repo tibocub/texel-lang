@@ -133,8 +133,7 @@ discussion of December 2026; change them freely, but change them here.
 
 ## Open
 
-1. Cycles: weak references only, or a cycle collector like Nim's ORC? Scoped
-   arenas (`with arena: ...`) as a later tier?
+1. Scoped arenas (`with arena: ...`) as a later tier? (Cycles are decided: weak references plus a trial-deletion cycle collector, 2026-12-23, see CYCLES.md.)
 2. Macro execution: compile each macro and run it, or interpreter first.
    Macros defined and used in one file.
 3. Surface syntax: see `docs/examples/` (drafts) and its README for the list.
@@ -526,9 +525,8 @@ Read from the Lua 5.5.1 sources: `lgc.c`, `lgc.h`, `lmem.c`, `lstate.h`, `lobjec
   destructor runs is an error); abort with "out of memory" instead of an emergency collection.
 - **Not borrowed:** `TValue` tags. texel is statically typed, so interpreter slots can be raw
   8-byte values; that is only workable because counting needs no per-slot type map.
-- **Weak spot to plan for:** cycles. Weak references first; a trial-deletion cycle collector over
-  candidate roots (Python, Nim's ORC) later, in the shared runtime so both backends behave alike.
-  Heavily cyclic structures (scene graphs, DOMs) are where a tracing collector would win.
+- **Cycles (built 2026-12-23):** weak references, and a trial-deletion cycle collector over candidate roots (Bacon and Rajan, as in Nim's ORC) in the shared
+  runtime, so every backend behaves alike; see `CYCLES.md`. Heavily cyclic structures (scene graphs, DOMs) are where a tracing collector would still win.
 
 ## Reference counting next to manual memory: the boundary rules (2026-12-20)
 
@@ -621,8 +619,8 @@ be the answer for hot paths that today need raw pointers. Not started.
   own: you must `get()` first. This breaks cycles (`parent: weak[Node]`) without a cycle collector.
   Runtime: each object has a strong and a weak count; at strong 0 its drop releases what it holds,
   and the memory goes when the weak count is 0 too (as Rust's `Rc`/`Weak`). A drop holds one weak
-  count while it runs, so an object may weakly reference itself. Strong-strong cycles still leak
-  (the leak check says so); the trial-deletion collector is not built.
+  count while it runs, so an object may weakly reference itself. Strong-strong cycles are freed by the cycle collector
+  (`collect_cycles()` runs it now; `CYCLES.md`); `weak[T]` still frees sooner and says what you mean.
 
 - **Top-level `const` (implemented):** `const NAME: T = value` or `const NAME = value`. The value must
   be a number, bool or string literal expression (it may use other constants); it is written out at

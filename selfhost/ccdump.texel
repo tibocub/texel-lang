@@ -29,4 +29,4 @@ fn main()
           else
             print("ERROR #{e.msg}")
         | ok(prog) =>
-          print(emit_c(prog))
+          print(emit_c(prog, true, false, false, false))

@@ -4,6 +4,7 @@ import std/str
 import std/fmt
 import ir
 import layout
+import cycles
 
 const C_RESERVED = ["auto", "break", "case", "char", "const", "continue", "default", "do",
   "double", "else", "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long",
@@ -168,7 +169,7 @@ fn retain_text(t: Ty, e: str): str
 fn release_text(t: Ty, e: str): str
   let k = t.kind
   if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
-    return "tx_release_(" + e + ")"
+    return (slot_c(t) ? "tx_release_c_(" : "tx_release_(") + e + ")"
   if k == TyKind.Weak
     return "tx_weak_release(" + e + ")"
   if k == TyKind.Own
@@ -176,6 +177,13 @@ fn release_text(t: Ty, e: str): str
   if k == TyKind.Str
     return "tx_release_str(" + e + ")"
   return "tx_release_" + tag_of(t) + "(" + e + ")"
+
+# C text that shows the collector every counted reference a value holds (the tracing mode of the drop functions, see rt.h)
+fn visit_text(t: Ty, e: str): str
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
+    return "tx_trace(" + e + ");"
+  return "tx_trace_" + tag_of(t) + "(&" + e + ");"
 
 fn oct3(c: int): str
   let b = StringBuilder.new()
@@ -536,7 +544,8 @@ fn ex_builtin(e: IExpr): str
     uses_threads = true
     return "tx_thread_start(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.RtCall
-    uses_threads = true
+    if e.sval != "tx_collect_now"          # the others are the thread library's
+      uses_threads = true
     return e.sval + "(" + ex_list(e.args).join(", ") + ")"
   if b == Builtin.Zeroed
     let zt = tag_of(plain_class(ty_of(e)))
@@ -725,7 +734,8 @@ fn find_func(prog: IProgram, name: str): IFunc?
 # C11 source text for the whole program.
 var uses_threads: bool = false      # set while emitting a program that starts threads: the generated C then defines TX_THREADS
 
-fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layout_checks: bool = false): str
+fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layout_checks: bool = false, cycles: bool = true): str
+  cycles_setup(prog, cycles)
   uses_threads = false
   fn_types = []
   arr_types = []
@@ -841,6 +851,19 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         if any
           rc_defs.add("    break;\n")
       rc_defs.add("  default: break;\n  }\n}\n")
+      if traced_ty(st)
+        rc_defs.add("TX_UNUSED static inline void tx_trace_" + tg + "(" + t + " *v) {\n  switch (v->tag) {\n")
+        for v in st.variants
+          var anyv = false
+          for f in v.fields
+            if traced_ty(f.ty)
+              if !anyv
+                rc_defs.add("  case " + tg + "_" + c_name(v.name) + ":\n")
+              anyv = true
+              rc_defs.add("    " + visit_text(f.ty, "v->u.v_" + c_name(v.name) + "." + c_name(f.name)) + "\n")
+          if anyv
+            rc_defs.add("    break;\n")
+        rc_defs.add("  default: break;\n  }\n}\n")
     if st.kind == TyKind.Struct && needs_rc(st)
       let t = c_type(st)
       rc_defs.add("TX_UNUSED static inline " + t + " tx_retain_" + tag_of(st) + "(" + t + " v) {\n")
@@ -852,6 +875,12 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         if needs_rc(f.ty)
           rc_defs.add("  " + release_text(f.ty, "v." + c_name(f.name)) + ";\n")
       rc_defs.add("}\n")
+      if traced_ty(st)
+        rc_defs.add("TX_UNUSED static inline void tx_trace_" + tag_of(st) + "(" + t + " *v) {\n")
+        for f in st.fields
+          if traced_ty(f.ty)
+            rc_defs.add("  " + visit_text(f.ty, "v->" + c_name(f.name)) + "\n")
+        rc_defs.add("}\n")
   for st in prog.structs
     if st.kind == TyKind.Class
       let tag = tag_of(st)
@@ -867,6 +896,12 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       for f in field_list(st)
         rc_defs.add("  tx_o->" + fpath(st, f.name) + " = " + c_name(f.name) + ";\n")
       rc_defs.add("  return tx_o;\n}\nTX_UNUSED static inline void tx_drop_" + tag + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+      if class_tracing(st)
+        rc_defs.add("  if (TX_UNLIKELY(tx_trace)) {\n")
+        for f in field_list(st)
+          if traced_ty(f.ty)
+            rc_defs.add("    " + visit_text(f.ty, "o->" + fpath(st, f.name)) + "\n")
+        rc_defs.add("    return;\n  }\n")
       # user `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run
       var hooks = ""
       var anc2: Ty? = st
@@ -891,6 +926,12 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       env_defs.add(" " + c_type(cl.captures[k].ty) + " c#{k};")
     env_defs.add(" } " + tag + ";\n")
     env_defs.add("TX_UNUSED static void tx_drop_env_" + id + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+    if g_cycles.on && g_cycles.cyc.has("F")
+      env_defs.add("  if (TX_UNLIKELY(tx_trace)) {\n")
+      for k in 0..(cl.captures.len as int)
+        if traced_ty(cl.captures[k].ty)
+          env_defs.add("    " + visit_text(cl.captures[k].ty, "o->c#{k}") + "\n")
+      env_defs.add("    return;\n  }\n")
     for k in 0..(cl.captures.len as int)
       if needs_rc(cl.captures[k].ty)
         env_defs.add("  " + release_text(cl.captures[k].ty, "o->c#{k}") + ";\n")
@@ -940,6 +981,11 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     let m = mangle(E)
     arr_defs.add("struct " + tag + " { tx_obj tx_hdr; size_t len, cap; " + E + " *data; };\n")
     arr_defs.add("TX_UNUSED static inline void tx_drop_arr_" + m + "(void *p) {\n  " + tag + " *a = (" + tag + " *)p;\n")
+    if g_cycles.on && g_cycles.cyc.has("A:" + elem_key(el))
+      arr_defs.add("  if (TX_UNLIKELY(tx_trace)) {\n")
+      if traced_ty(el)
+        arr_defs.add("    for (size_t i = 0; i < a->len; i++) " + visit_text(el, "a->data[i]") + "\n")
+      arr_defs.add("    return;\n  }\n")
     if needs_rc(el)
       arr_defs.add("  for (size_t i = 0; i < a->len; i++) " + release_text(el, "a->data[i]") + ";\n")
     arr_defs.add("  free(a->data);\n}\n")

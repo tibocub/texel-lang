@@ -26,6 +26,8 @@ against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l f
     build/texelc dbg FILE                                  # the debugger on the interpreter; `texelc debug FILE` starts gdb
     build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
     build/texelc emit-c FILE                               # read the C it generates
+    build/texelc run --safe FILE                           # the sanitizers, the leak check with sites and the IR rules in one switch (docs/SAFETY.md)
+    build/texelc check --unsafe-report FILE                # every `unsafe` block, to audit
     build/texelc check FILE                                # errors only, one line each (file:line:col: error: ...), silent when fine
     build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
     build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
@@ -54,6 +56,7 @@ syntax tree, which the printer does not have yet.
 | `DESIGN.md` | decisions and their reasons: syntax, memory model, concurrency, macros, interop, JIT |
 | `ARCHITECTURE.md` | the pipeline, the typed IR, how backends stay equal, which test guards which stage |
 | `AST.md` | the syntax-tree conventions macros see |
+| `SAFETY.md` | what "memory safe" means for texel, what Zig, Odin, D, Pony, ARC, Checked C, Cyclone, Fil-C, V and Miri did, the `--safe` switch and the plan |
 | `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
 | `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow |
 | `BENCHMARKS.md` | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, the scaling check, how to run them |
@@ -61,7 +64,7 @@ syntax tree, which the printer does not have yet.
 
 ## Known limits
 
-- Cycles of counted objects leak unless one side is `weak[T]`; there is no cycle collector yet.
+- Cycles of counted objects are freed by a cycle collector (not at a fixed time: `collect_cycles()` runs it now, `-D TX_LEAKCHECK` runs it at exit); a program whose live data is one big cyclic graph pays about 15% for it (`--no-cycles` turns it off). A `drop` method of an object in a cycle must not touch the other objects of the cycle (`CYCLES.md`).
 - Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS, BSD, Android and iOS are untested.
 - Expressions nest at most 200 levels and chain at most 500 operators in a row (parser limits).
 

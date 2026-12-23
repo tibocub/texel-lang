@@ -1,0 +1,49 @@
+# expect: 500000
+# expect: 500000
+# expect: ok
+# A cycle a million links long is walked without recursion, so the C stack does not matter (a list, then a tree that is deep on one side).
+import std/gc
+class Link
+  next: Link? = NULL
+  n: int = 0
+
+class Tr
+  left: Tr? = NULL
+  up: Tr? = NULL
+
+var freed = 0
+
+class Mark
+  me: Mark? = NULL
+  fn drop(self)
+    freed += 1
+
+fn ring(n: int): int
+  let first = Link.new(n: 0)
+  var cur = first
+  var i = 1
+  while i < n
+    let l = Link.new(n: i)
+    cur.next = l
+    cur = l
+    i += 1
+  cur.next = first
+  return n
+
+fn deep(n: int): int
+  let root = Tr.new()
+  var cur = root
+  var i = 1
+  while i < n
+    let t = Tr.new()
+    t.up = cur
+    cur.left = t
+    cur = t
+    i += 1
+  return n
+
+fn main()
+  print("#{ring(500000)}")
+  print("#{deep(500000)}")
+  collect_cycles()
+  print("ok")

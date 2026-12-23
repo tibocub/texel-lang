@@ -78,4 +78,12 @@ if cmp -s "$T/m.texel" "$T/m1.texel"; then ok "fmt (whitespace only, a string ke
 if $TEXELC fmt --check "$T/m.texel" > /dev/null 2>&1; then ok "fmt (idempotent)"; else bad "fmt not idempotent"; fi
 # the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
 if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
+# `--safe`: the one-line summary on a clean run, the leak report (exit 102) on a leaking one, and the unsafe report
+$TEXELC run --safe "$T/g.texel" > "$T/out" 2>&1
+if grep -q '^x$' "$T/out" && grep -q 'texelc: --safe: ran clean with the IR rules' "$T/out"; then ok "run --safe (clean)"; else bad "run --safe: $(cat "$T/out")"; fi
+$TEXELC run --safe --interp "$T/g.texel" 2>&1 | grep -q 'checked memory from `alloc`' && ok "run --safe --interp" || bad "run --safe --interp"
+$TEXELC run --safe tests/texelc/leak_report.texel > "$T/out" 2>&1; rc=$?
+if [ $rc = 102 ] && grep -q 'allocated at leak_report.texel:' "$T/out" && ! grep -q -- '--safe: ran clean' "$T/out"; then ok "run --safe (a leak: exit 102, with sites)"; else bad "run --safe on a leak: rc=$rc"; fi
+$TEXELC check --unsafe-report docs/examples/04_memory.texel > "$T/out" 2>&1
+if grep -q '04_memory.texel:25: unsafe in `sum_raw`' "$T/out" && grep -q '^unsafe: 2 block(s) in your files' "$T/out"; then ok "check --unsafe-report"; else bad "unsafe report: $(cat "$T/out")"; fi
 exit $fail

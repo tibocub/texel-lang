@@ -2,7 +2,7 @@
 for every program the texel front end accepts. Programs it does not support yet are counted, not compared."""
 import subprocess, sys, glob, difflib
 
-files = sorted(glob.glob("docs/examples/*.texel") + glob.glob("tests/programs/*.texel") + glob.glob("selfhost/*.texel") + [f for f in glob.glob("std/*.texel") if f != "std/thread.texel"])   # std/thread uses what only texelc has
+files = sorted(glob.glob("docs/examples/*.texel") + glob.glob("tests/programs/*.texel") + glob.glob("selfhost/*.texel") + [f for f in glob.glob("std/*.texel") if f not in ("std/thread.texel", "std/gc.texel")])   # std/thread uses what only texelc has
 if len(sys.argv) > 1:
     files = sys.argv[1:]
 known = {l.split("#")[0].split()[0] for l in open("tests/same_exceptions.txt") if l.split("#")[0].strip()}   # fixed in selfhost/ only, so they differ from the Nim compiler on purpose

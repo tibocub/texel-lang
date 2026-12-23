@@ -343,6 +343,12 @@ a closure through it; there is no helper for that yet.
   `free` you must not forget or repeat; Rust: `Box<T>`). Use-after-move is a compile error.
 - `fn f(var n: int)`: the caller's variable is passed by address and `f` can change it (C: pointer parameter, `&`/`*` implicit).
 - `x.f(args)` is `f(x, args)` when `x` has no method `f` (Nim's UFCS).
+- `import std/gc`, then `collect_cycles()`: free the objects that only refer to each other (a parent with a strong link to its child and the child back); returns how many. The runtime
+  also does it by itself; `weak[T]` still frees sooner. `--no-cycles` turns the collector off. (Python's `gc.collect()`; C: you free them yourself.)
+- `texelc run --safe FILE` (also `build`): the sanitizers (address, undefined behaviour), the leak check with allocation sites and the IR rules in one
+  switch, and one line at the end saying what ran. With `--interp` it checks memory from `alloc` instead of using the sanitizers. Bounds, null,
+  overflow and cast checks are on without it. (C: `-fsanitize=address,undefined` plus valgrind, and nothing ties them together.)
+- `texelc check --unsafe-report FILE`: lists every `unsafe` block with the function it is in; `--all` includes `std/`. The places to audit, in one command.
 
 ## Memory, in one paragraph
 

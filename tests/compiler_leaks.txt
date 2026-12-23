@@ -1,0 +1,6 @@
+# How many objects the compiler (built with -D TX_LEAKCHECK) leaves alive when it exits after `texelc ir FILE`. A ratchet: the count may go down, never up.
+# Before the cycle collector the compiler leaked about 1,150 objects on its own source (its type graph is cyclic: a recursive class refers to itself).
+# Every line is 0 now: the ratchet keeps it so.
+docs/examples/01_basics.texel 0
+tests/programs/generics_result.texel 0
+selfhost/check.texel 0

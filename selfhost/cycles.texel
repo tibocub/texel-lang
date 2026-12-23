@@ -1,0 +1,165 @@
+# Which types can be part of a reference cycle. The C backend and the interpreter both ask this, so a compiled, a jitted and an interpreted
+# program run the cycle collector (runtime/rt.h `tx_collect`, docs/CYCLES.md) at the same points and free the same objects.
+#
+# A graph of "kinds of counted value": a class, an array of some element type, and one node for every closure. An edge means "can hold a counted
+# reference to": a class holds what its fields hold (flattening enums and structs held by value) and every class that is a subtype of it,
+# because a field of type `Shape` may hold a `Circle`; an array holds its element type; a closure holds what any lambda captures.
+# A node that can reach itself is on a cycle (the checker cannot know which values really do form one).
+import ir
+
+class CycleInfo
+  on: bool = false
+  cyc: Map[str, bool] = Map[str, bool].new()          # node keys that can be on a cycle
+  maybe: Map[str, bool] = Map[str, bool].new()        # class names (plain): the class or a subtype can be on a cycle: release it with tx_release_c_
+  tracing: Map[str, bool] = Map[str, bool].new()      # class names: the drop function must have the tracing mode (the class can sit in a traced slot)
+
+var g_cycles: CycleInfo = CycleInfo.new()
+
+fn key_of(t: Ty): str
+  if t.kind == TyKind.Class
+    return "C:" + plain_class(t).sname
+  if t.kind == TyKind.Array
+    return "A:" + elem_key(t.elem as Ty)
+  if t.kind == TyKind.Closure
+    return "F"
+  return ""
+
+fn elem_key(e: Ty): str
+  let k = key_of(e)
+  return k.length() > 0 ? k : ty_name(e)
+
+# the counted nodes a value of type `t` holds directly (an enum or struct held by value holds what its fields hold)
+fn flatten(t: Ty, out: array[Ty])
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
+    out.push(t)
+  else if k == TyKind.Enum
+    for v in t.variants
+      for f in v.fields
+        flatten(f.ty, out)
+  else if k == TyKind.Struct
+    if t.cname.length() == 0
+      for f in t.fields
+        flatten(f.ty, out)
+
+class Graph
+  classes: array[Ty] = []                       # every plain class and interface
+  nodes: Map[str, Ty] = Map[str, Ty].new()
+  edges: Map[str, array[str]] = Map[str, array[str]].new()
+  order: array[str] = []
+
+  fn node_for(self, t: Ty): str
+    let k = key_of(t)
+    if !self.nodes.has(k)
+      self.nodes.set(k, t.kind == TyKind.Class ? plain_class(t) : t)
+      self.order.push(k)
+    return k
+
+  fn add_edges(self, k: str, held: array[Ty], out: array[str])
+    for h in held
+      out.push(self.node_for(h))
+
+  fn compute(self, prog: IProgram, k: str)
+    let t = self.nodes.at(k)
+    var held: array[Ty] = []
+    var out: array[str] = []
+    if t.kind == TyKind.Class
+      for f in field_list(t)
+        flatten(f.ty, held)
+      for x in self.classes
+        if x.sname != t.sname && is_subclass(x, t)
+          held.push(x)
+    else if t.kind == TyKind.Array
+      flatten(t.elem as Ty, held)
+    else
+      for cl in prog.closures
+        for c in cl.captures
+          flatten(c.ty, held)
+    self.add_edges(k, held, out)
+    self.edges.set(k, out)
+
+  fn reaches_self(self, start: str): bool
+    var seen = Map[str, bool].new()
+    var stack: array[str] = []
+    for e in self.edges.at(start)
+      stack.push(e)
+    while stack.len > 0
+      let k = stack.pop()
+      if k == start
+        return true
+      if !seen.has(k)
+        seen.set(k, true)
+        for e in self.edges.at(k)
+          stack.push(e)
+    return false
+
+fn analyse(prog: IProgram): CycleInfo
+  let info = CycleInfo.new()
+  info.on = true
+  let g = Graph.new()
+  for s in prog.structs
+    if s.kind == TyKind.Class && s.base == NULL
+      g.classes.push(s)
+      g.node_for(s)
+  for i in prog.ifaces
+    if i.kind == TyKind.Class && i.base == NULL
+      var known = false
+      for c in g.classes
+        if c.sname == i.sname
+          known = true
+      if !known
+        g.classes.push(i)
+        g.node_for(i)
+  if prog.closures.len > 0
+    g.node_for(Ty.new(kind: TyKind.Closure))
+  var i = 0
+  while i < (g.order.len as int)                 # computing a node's edges may find more nodes (arrays of arrays)
+    g.compute(prog, g.order[i])
+    i += 1
+  for k in g.order
+    if g.reaches_self(k)
+      info.cyc.set(k, true)
+  for y in g.classes                             # a class is released with tx_release_c_ if it or a subtype can be on a cycle
+    if info.cyc.has("C:" + y.sname)
+      for u in g.classes
+        if is_subclass(y, u)
+          info.maybe.set(u.sname, true)
+  for x in g.classes                             # ... and every class that can be found in such a slot must trace itself
+    for u in g.classes
+      if info.maybe.has(u.sname) && is_subclass(x, u)
+        info.tracing.set(x.sname, true)
+  return info
+
+fn cycles_setup(prog: IProgram, on: bool)
+  g_cycles = on ? analyse(prog) : CycleInfo.new()
+
+# Is a value of this (class, array or closure) type released with tx_release_c_, and visited when the collector traces a holder?
+fn slot_c(t: Ty): bool
+  if !g_cycles.on
+    return false
+  if t.kind == TyKind.Class
+    return g_cycles.maybe.has(plain_class(t).sname)
+  if t.kind == TyKind.Array || t.kind == TyKind.Closure
+    return g_cycles.cyc.has(key_of(t))
+  return false
+
+# does a value of this type hold anything the collector must visit?
+fn traced_ty(t: Ty): bool
+  let k = t.kind
+  if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
+    return slot_c(t)
+  if k == TyKind.Enum
+    for v in t.variants
+      for f in v.fields
+        if traced_ty(f.ty)
+          return true
+    return false
+  if k == TyKind.Struct
+    if t.cname.length() > 0
+      return false
+    for f in t.fields
+      if traced_ty(f.ty)
+        return true
+  return false
+
+fn class_tracing(t: Ty): bool = g_cycles.on && g_cycles.tracing.has(plain_class(t).sname)

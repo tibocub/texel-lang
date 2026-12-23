@@ -8,6 +8,7 @@ import std/str
 import std/os
 import ir
 import layout
+import cycles
 import tcc
 import c "ffi_shim.h" as ff
 import c "stdlib.h" as libc
@@ -913,6 +914,10 @@ fn own_free(elem: Ty, p: uint64_t)
   c_free(p)
 
 fn release_obj(p: uint64_t)
+  release_gen(p, false)
+
+# `cyc`: the static type of the value can be part of a reference cycle, so a count that does not reach 0 makes the object a candidate (rt.h, tx_release_c_)
+fn release_gen(p: uint64_t, cyc: bool)
   if p == 0
     return
   if prof_on
@@ -920,7 +925,11 @@ fn release_obj(p: uint64_t)
   let rc = ldi32(pa(p, OBJ_RC)) - 1
   sti32(pa(p, OBJ_RC), rc)
   if rc != 0
+    if cyc && (ldi32(pa(p, OBJ_WEAK)) & (GC_BUF | GC_DYING)) == 0
+      gc_buffer(p)
     return
+  if (ldi32(pa(p, OBJ_WEAK)) & GC_DYING) != 0
+    return                         # garbage the collector is dropping: it frees it itself
   if s_in_drop
     s_pending.push(p)
     return
@@ -935,6 +944,14 @@ fn release_obj(p: uint64_t)
     sti32(pa(q, OBJ_WEAK), w)
     if w == 0
       free_obj(q)
+    else if (w & GC_BUF) != 0
+      if gc_remove(q)
+        let w2 = w & ~GC_BUF
+        sti32(pa(q, OBJ_WEAK), w2)
+        if w2 == 0
+          free_obj(q)
+      else
+        sti32(pa(q, OBJ_WEAK), w | GC_DEAD)       # the candidate list still points at it: the collector frees it
     if s_pending.len == 0
       more = false
     else
@@ -952,6 +969,213 @@ fn weak_release(p: uint64_t)
   sti32(pa(p, OBJ_WEAK), w)
   if w == 0 && ldi32(pa(p, OBJ_RC)) == 0
     free_obj(p)
+
+# ---------------------------------------------------------------- the cycle collector (a mirror of tx_collect in runtime/rt.h; see there)
+const GC_BUF = 0x40000000
+const GC_DEAD = 0x20000000
+const GC_DYING = 0x10000000
+const GC_GRAY = 0x08000000
+const GC_WHITE = 0x04000000
+const GC_COLOR = 0x0C000000
+
+var gc_cand: array[uint64_t] = []
+var gc_limit: int = 1024
+var gc_busy: bool = false
+var gc_seen: int = 0
+var gc_mode: int = 0                 # what gc_visit does: 1 gray, 2 scan, 3 black, 4 white, 5 give a reference back
+var gc_s: array[uint64_t] = []
+var gc_b: array[uint64_t] = []
+var gc_w: array[uint64_t] = []
+
+fn gc_reset()
+  gc_cand = []
+  gc_limit = 1024
+  gc_busy = false
+  gc_s = []
+  gc_b = []
+  gc_w = []
+
+# an object that dies while in the candidate list is taken out of it, so it is freed at once; it knows its place (rt.h, tx_cand_remove)
+fn gc_remove(o: uint64_t): bool
+  let i = ldi32(pa(o, OBJ_CI)) as int
+  if i < (gc_cand.len as int) && gc_cand[i] == o
+    gc_cand[i] = 0
+    while gc_cand.len > 0 && gc_cand[gc_cand.len - 1] == 0
+      gc_cand.pop()
+    return true
+  return false
+
+fn gc_buffer(p: uint64_t)
+  sti32(pa(p, OBJ_WEAK), ldi32(pa(p, OBJ_WEAK)) | GC_BUF)
+  sti32(pa(p, OBJ_CI), gc_cand.len as int32_t)
+  gc_cand.push(p)
+  if (gc_cand.len as int) >= gc_limit
+    gc_collect()
+
+fn gc_visit(c: uint64_t)
+  if c == 0
+    return
+  let m = gc_mode
+  let wk = ldi32(pa(c, OBJ_WEAK))
+  if m == 1
+    sti32(pa(c, OBJ_RC), ldi32(pa(c, OBJ_RC)) - 1)
+    if (wk & GC_GRAY) == 0
+      sti32(pa(c, OBJ_WEAK), wk | GC_GRAY)
+      gc_s.push(c)
+      gc_seen += 1
+  else if m == 2
+    if (wk & GC_GRAY) != 0
+      gc_s.push(c)
+  else if m == 3
+    sti32(pa(c, OBJ_RC), ldi32(pa(c, OBJ_RC)) + 1)
+    if (wk & GC_COLOR) != 0
+      sti32(pa(c, OBJ_WEAK), wk & ~GC_COLOR)
+      gc_b.push(c)
+  else if m == 4
+    if (wk & GC_WHITE) != 0
+      sti32(pa(c, OBJ_WEAK), (wk & ~GC_WHITE) | GC_DYING)
+      gc_s.push(c)
+      gc_w.push(c)
+  else
+    sti32(pa(c, OBJ_RC), ldi32(pa(c, OBJ_RC)) + 1)
+
+# visit every counted reference a value of type `t` at `p` holds, when its type is one the collector traces
+fn trace_at(t: Ty, p: uint64_t)
+  if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
+    if slot_c(t)
+      gc_visit(ld64(p))
+  else if t.kind == TyKind.Struct
+    if t.cname.length() == 0 && traced_ty(t)
+      let l = layout_of(t)
+      var i = 0
+      for f in t.fields
+        if traced_ty(f.ty)
+          trace_at(f.ty, pa(p, l.offsets[i]))
+        i += 1
+  else if t.kind == TyKind.Enum
+    if !is_plain_enum(t) && traced_ty(t)
+      let tag = ldi32(p) as int
+      var j = 0
+      for f in t.variants[tag].fields
+        if traced_ty(f.ty)
+          trace_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
+        j += 1
+
+# the tracing mode of an object's drop function (rt.h: `if (tx_trace) { ...; return; }`)
+fn gc_trace(p: uint64_t, mode: int)
+  gc_mode = mode
+  let info = info_of(p)
+  if info.kind == DropKind.Class
+    let ity = info.ty as Ty
+    let lay = instance_layout(ity)
+    var i = 0
+    for f in field_list(ity)
+      if traced_ty(f.ty)
+        trace_at(f.ty, pa(p, lay.offsets[i]))
+      i += 1
+  else if info.kind == DropKind.Array
+    let el = (info.ty as Ty).elem as Ty
+    if traced_ty(el)
+      let n = ldi64(pa(p, ARR_LEN)) as int
+      let d = ld64(pa(p, ARR_DATA))
+      let es = size_of_t(el)
+      var i = 0
+      while i < n
+        trace_at(el, pa(d, i * es))
+        i += 1
+  else if info.kind == DropKind.Closure
+    let id = ld64(pa(p, CLO_FN)) as int
+    let cl = s_prog.closures[id - 1]
+    let lay = s_clo_lay[id - 1]
+    var k = 0
+    for f in cl.captures
+      if traced_ty(f.ty)
+        trace_at(f.ty, pa(p, lay.offsets[k]))
+      k += 1
+
+fn gc_black(n: uint64_t)
+  sti32(pa(n, OBJ_WEAK), ldi32(pa(n, OBJ_WEAK)) & ~GC_COLOR)
+  gc_b.push(n)
+  while gc_b.len > 0
+    let m = gc_b.pop()
+    gc_trace(m, 3)
+
+fn gc_collect()
+  if gc_busy || s_in_drop || gc_cand.len == 0
+    return
+  gc_busy = true
+  let list = gc_cand
+  gc_cand = []
+  var roots: array[uint64_t] = []
+  for o in list
+    if o == 0
+      continue
+    var wk = ldi32(pa(o, OBJ_WEAK)) & ~GC_BUF
+    if (wk & GC_DEAD) != 0
+      wk = wk & ~GC_DEAD
+      sti32(pa(o, OBJ_WEAK), wk)
+      if wk == 0
+        free_obj(o)
+    else
+      sti32(pa(o, OBJ_WEAK), wk)
+      if ldi32(pa(o, OBJ_RC)) > 0
+        roots.push(o)
+  gc_seen = 0
+  for r in roots                       # 1. mark gray
+    if (ldi32(pa(r, OBJ_WEAK)) & GC_GRAY) == 0
+      sti32(pa(r, OBJ_WEAK), ldi32(pa(r, OBJ_WEAK)) | GC_GRAY)
+      gc_s.push(r)
+      gc_seen += 1
+      while gc_s.len > 0
+        let m = gc_s.pop()
+        gc_trace(m, 1)
+  for r in roots                       # 2. scan
+    gc_s.push(r)
+    while gc_s.len > 0
+      let m = gc_s.pop()
+      let wk = ldi32(pa(m, OBJ_WEAK))
+      if (wk & GC_GRAY) != 0
+        if ldi32(pa(m, OBJ_RC)) > 0
+          gc_black(m)
+        else
+          sti32(pa(m, OBJ_WEAK), (wk & ~GC_GRAY) | GC_WHITE)
+          gc_trace(m, 2)
+  gc_w = []
+  for r in roots                       # 3. what is white is garbage
+    let wk = ldi32(pa(r, OBJ_WEAK))
+    if (wk & GC_WHITE) != 0
+      sti32(pa(r, OBJ_WEAK), (wk & ~GC_WHITE) | GC_DYING)
+      gc_s.push(r)
+      gc_w.push(r)
+      while gc_s.len > 0
+        let m = gc_s.pop()
+        gc_trace(m, 4)
+  let ws = gc_w
+  gc_w = []
+  for w in ws                          # 4. give the references back, drop, free
+    gc_trace(w, 5)
+  for w in ws
+    drop_body(w, info_of(w))
+  for w in ws
+    sti32(pa(w, OBJ_RC), 0)
+    let wk = ldi32(pa(w, OBJ_WEAK)) & ~(GC_DYING | GC_BUF | GC_DEAD)
+    sti32(pa(w, OBJ_WEAK), wk)
+    if wk == 0
+      free_obj(w)
+  var base = gc_seen / 2 > 1024 ? gc_seen / 2 : 1024
+  if (ws.len as int) * 16 < (roots.len as int)       # almost no garbage: wait twice as long as last time (rt.h)
+    let d = gc_limit * 2
+    gc_limit = d > base ? d : base
+    if gc_limit > 4194304
+      gc_limit = 4194304
+  else
+    gc_limit = base
+  gc_busy = false
+
+fn collect_now(): int
+  let before = live
+  gc_collect()
+  return before - live
 
 fn retain_at(t: Ty, p: uint64_t)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
@@ -981,7 +1205,7 @@ fn retain_at(t: Ty, p: uint64_t)
 
 fn release_at(t: Ty, p: uint64_t)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
-    release_obj(ld64(p))
+    release_gen(ld64(p), slot_c(t))
   else if t.kind == TyKind.Str
     release_obj(ld64(pa(p, 16)))
   else if t.kind == TyKind.Weak
@@ -1721,7 +1945,7 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     store_w(dst, ety(e), p)
   else if b == Builtin.WeakGet
     let p = eval_w(f, ea(e, 0))
-    if p == 0 || ldi32(pa(p, OBJ_RC)) == 0
+    if p == 0 || ldi32(pa(p, OBJ_RC)) == 0 || (ldi32(pa(p, OBJ_WEAK)) & GC_DYING) != 0
       store_w(dst, ety(e), 0)
     else
       retain_p(p)
@@ -1752,6 +1976,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
   else if b == Builtin.Zeroed
     let zc = plain_class(ety(e))
     store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
+  else if b == Builtin.RtCall && e.sval == "tx_collect_now"
+    store_w(dst, ety(e), iw(collect_now() as int64_t))
   else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 
@@ -2089,6 +2315,8 @@ fn new_session(prog: IProgram, args: array[str])
   s_dbg = NULL
   s_in_drop = false
   s_pending = []
+  gc_reset()
+  cycles_setup(prog, vm_cycles)
   sinks = []
   s_globals = Map[str, uint64_t].new()
   s_funcs = Map[str, IFunc].new()
@@ -2323,6 +2551,7 @@ fn dbg_local_types(i: int): array[LocalType]
 var run_prog: IProgram = IProgram.new()
 var run_args: array[str] = []
 var run_leak: bool = false
+var vm_cycles: bool = true          # texelc --no-cycles turns the collector off
 var run_code: int = 0
 var run_dbg: Debugger? = NULL
 
@@ -2338,6 +2567,8 @@ fn main_body(arg: void*)
   run_code = 0
   if (mn.ret).kind == TyKind.Int
     run_code = wi(load_w(dst, mn.ret)) as int
+  if run_leak
+    gc_collect()                    # a cycle nobody can reach is not a leak the program could have avoided
   if run_leak && live != 0
     flush_out()
     eput("texel: leak: #{live} object(s) never released\n")

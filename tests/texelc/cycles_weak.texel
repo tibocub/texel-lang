@@ -1,0 +1,53 @@
+# expect: 3 kids, parent alive
+# expect: gone
+# expect: dropped 4
+# A tree with weak back links is freed by counting alone; a strong back link makes a cycle that the collector frees, and a weak reference to it
+# then reads NULL.
+import std/gc
+var dropped = 0
+
+class Tree
+  name: str
+  up: weak[Tree] = NULL
+  kids: array[Tree] = []
+  fn drop(self)
+    dropped += 1
+
+class Loop
+  me: Loop? = NULL
+
+class Watch
+  target: weak[Loop] = NULL
+
+fn tree(): int
+  let root = Tree.new(name: "root")
+  var i = 0
+  while i < 3
+    let k = Tree.new(name: "kid")
+    k.up = weak(root)
+    root.kids.push(k)
+    i += 1
+  let first = root.kids[0]
+  let p = first.up.get()
+  if p == NULL
+    return -1
+  print("#{root.kids.len} kids, parent alive")
+  return 0
+
+fn watch(): Watch
+  let l = Loop.new()
+  l.me = l
+  let w = Watch.new()
+  w.target = weak(l)
+  return w
+
+fn main()
+  tree()
+  let w = watch()
+  collect_cycles()
+  let l = w.target.get()
+  if l == NULL
+    print("gone")
+  else
+    print("still there")
+  print("dropped #{dropped}")

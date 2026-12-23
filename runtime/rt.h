@@ -65,7 +65,7 @@ static TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
 /* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.
  * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
 #ifdef TX_STATS
-enum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_N };
+enum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_CAND, TXS_COLLECT, TXS_VISIT, TXS_N };
 static long tx_st[TXS_N];
 #define TX_STAT(i) (tx_st[i]++)
 #define TX_STAT_ADD(i, n) (tx_st[i] += (long)(n))
@@ -75,6 +75,7 @@ static void tx_stats_report(void) {
   fprintf(stderr, "  objects made      %12ld   (strings %ld, %ld bytes)\n", tx_st[TXS_OBJ], tx_st[TXS_STR], tx_st[TXS_BYTES]);
   fprintf(stderr, "  retains           %12ld\n  releases          %12ld\n  objects freed     %12ld\n", tx_st[TXS_RETAIN], tx_st[TXS_RELEASE], tx_st[TXS_FREE]);
   fprintf(stderr, "  alloc() calls     %12ld\n  array growths     %12ld\n", tx_st[TXS_ALLOC], tx_st[TXS_GROW]);
+  fprintf(stderr, "  cycle candidates  %12ld\n  collections       %12ld\n  nodes walked      %12ld   (by the cycle collector)\n", tx_st[TXS_CAND], tx_st[TXS_COLLECT], tx_st[TXS_VISIT]);
   fprintf(stderr, "  checked arithmetic %11ld   (+ - * with an overflow check)\n  bounds checks     %12ld   (array and string indexing)\n", tx_st[TXS_ARITH], tx_st[TXS_BOUNDS]);
 }
 __attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_report); }
@@ -308,13 +309,45 @@ _Static_assert(sizeof(int) == 4 && sizeof(short) == 2, "texel: int must be 32 bi
  * function, which releases the references the object itself holds; the memory is freed once no
  * weak reference can look at it either. `weak` counts the weak references (tx_weak_retain), plus
  * one while the drop runs, so an object holding a weak reference to itself is safe.
- * Drops triggered while a drop is running are queued, so freeing a long chain never recurses. */
-typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } tx_obj;
+ * Drops triggered while a drop is running are queued, so freeing a long chain never recurses.
+ *
+ * Reference cycles are found by a cycle collector (synchronous trial deletion, Bacon and Rajan 2001; docs/CYCLES.md). The flags it needs
+ * live in the high bits of `weak`; the weak count is the low bits, and `weak == 0` still means "no weak reference
+ * and no flag", which is when the memory may be freed. */
+typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; } tx_obj;   /* ci: where the object is in the candidate list */
+#define TX_F_BUF   0x40000000   /* is in the candidate list */
+#define TX_F_DEAD  0x20000000   /* its count reached 0 while in the list: dropped already, the collector frees the memory */
+#define TX_F_DYING 0x10000000   /* garbage found by the collector, being dropped */
+#define TX_F_GRAY  0x08000000   /* the collector's colours (trial deletion) */
+#define TX_F_WHITE 0x04000000
+#define TX_F_COLOR (TX_F_GRAY | TX_F_WHITE)
 
 static tx_counter tx_live = 0;           /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */
 static TX_TLS void **tx_pending = NULL;
 static TX_TLS size_t tx_npending = 0, tx_cappending = 0;
 static TX_TLS int tx_in_drop = 0;
+/* the cycle collector's per-thread state (see tx_collect) */
+static TX_TLS tx_obj **tx_cand = NULL;
+static TX_TLS size_t tx_ncand = 0, tx_capcand = 0;
+#ifndef TX_GCLIMIT
+#  define TX_GCLIMIT 1024
+#endif
+#define TX_GCMAX ((size_t)1 << 22)      /* the most candidates to wait for, however little the last collections found */
+static TX_TLS size_t tx_cand_limit = TX_GCLIMIT;
+static TX_TLS int tx_collecting = 0;
+static TX_TLS tx_obj **tx_gs = NULL, **tx_gb = NULL, **tx_gw = NULL;      /* work stacks: scan, black; the white list */
+static TX_TLS size_t tx_gsn = 0, tx_gscap = 0, tx_gbn = 0, tx_gbcap = 0, tx_gwn = 0, tx_gwcap = 0;
+/* An object that dies while in the candidate list is taken out of it again, so its memory is freed at once: it knows its place (`ci`), so this
+ * costs nothing however long the list is (searching for it made a tree-building program three times slower). A removed entry leaves a NULL. */
+static int tx_cand_remove(void *o) {
+  size_t i = (size_t)((tx_obj *)o)->ci;
+  if (i < tx_ncand && tx_cand[i] == o) {
+    tx_cand[i] = NULL;
+    while (tx_ncand && !tx_cand[tx_ncand - 1]) tx_ncand--;
+    return 1;
+  }
+  return 0;
+}
 
 /* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it
  * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */
@@ -322,6 +355,8 @@ static TX_TLS int tx_in_drop = 0;
 static void tx_thread_free(void) {
   free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;
   free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;
+  free(tx_cand); tx_cand = NULL; tx_ncand = tx_capcand = 0;
+  free(tx_gs); free(tx_gb); free(tx_gw); tx_gs = tx_gb = tx_gw = NULL; tx_gsn = tx_gscap = tx_gbn = tx_gbcap = tx_gwn = tx_gwcap = 0;
 }
 static TX_TLS int tx_thread_registered;
 #  ifdef _WIN32
@@ -544,10 +579,15 @@ static inline void tx_run_drop(void *p) {
   o->weak++;
   o->drop(o);
   if (--o->weak == 0) tx_free_mem(o);
+  else if (o->weak & TX_F_BUF) {
+    if (tx_cand_remove(o)) { o->weak &= ~TX_F_BUF; if (o->weak == 0) tx_free_mem(o); }
+    else o->weak |= TX_F_DEAD;                                  /* the candidate list still points at it: the collector frees it */
+  }
 }
 static inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }
 /* the count reached zero: run the destructor (and, one level at a time, the destructors of what it held) */
 static TX_NOINLINE void tx_release_slow(void *p) {
+  if (((tx_obj *)p)->weak & TX_F_DYING) return;     /* garbage the collector is dropping: it frees it itself */
   if (tx_in_drop) {
     if (tx_npending == tx_cappending) {
       tx_thread_register();
@@ -576,9 +616,142 @@ static inline void tx_weak_release(void *p) {
 /* a new strong reference, or NULL when the object has been destroyed */
 static inline void *tx_weak_get(void *p) {
   tx_obj *o = (tx_obj *)p;
-  if (!o || o->rc == 0) return NULL;
+  if (!o || o->rc == 0 || (o->weak & TX_F_DYING)) return NULL;
   o->rc++;
   return o;
+}
+/* ---- the cycle collector. A type that can be part of a reference cycle (a recursive class, an array of one, a closure that captures its own
+ * owner) is released with tx_release_c_ instead of tx_release_: when the count does not reach 0 the object becomes a candidate. When enough
+ * candidates have gathered, tx_collect finds the garbage among everything they reach: subtract the references that come from inside that
+ * graph (mark gray), keep what still has a reference from outside (scan, black), and what is left (white) can only be reached from itself.
+ * The generated drop function of such a type has a second mode: when tx_trace is set it calls tx_trace on each counted field and returns,
+ * so the collector needs no per-type table. Everything uses explicit stacks: a list of a million nodes must not overflow the C stack. */
+static TX_TLS void (*tx_trace)(void *) = NULL;
+static TX_TLS size_t tx_gc_seen = 0;
+static void tx_collect(void);
+
+#define TX_GPUSH(arr, n, cap, o) do { \
+    if ((n) == (cap)) { (cap) = (cap) ? (cap) * 2 : 256; (arr) = (tx_obj **)realloc((arr), (cap) * sizeof(tx_obj *)); \
+      if (!(arr)) { fputs("texel: out of memory\n", stderr); exit(101); } } \
+    (arr)[(n)++] = (o); } while (0)
+
+static void tx_v_gray(void *p) {
+  tx_obj *c = (tx_obj *)p;
+  if (!c) return;
+  c->rc--;
+  if (!(c->weak & TX_F_GRAY)) { c->weak |= TX_F_GRAY; TX_GPUSH(tx_gs, tx_gsn, tx_gscap, c); tx_gc_seen++; }
+}
+static void tx_v_scan(void *p) {
+  tx_obj *c = (tx_obj *)p;
+  if (c && (c->weak & TX_F_GRAY)) TX_GPUSH(tx_gs, tx_gsn, tx_gscap, c);
+}
+static void tx_v_black(void *p) {
+  tx_obj *c = (tx_obj *)p;
+  if (!c) return;
+  c->rc++;
+  if (c->weak & TX_F_COLOR) { c->weak &= ~TX_F_COLOR; TX_GPUSH(tx_gb, tx_gbn, tx_gbcap, c); }
+}
+static void tx_v_white(void *p) {
+  tx_obj *c = (tx_obj *)p;
+  if (c && (c->weak & TX_F_WHITE)) {
+    c->weak = (c->weak & ~TX_F_WHITE) | TX_F_DYING;
+    TX_GPUSH(tx_gs, tx_gsn, tx_gscap, c);
+    TX_GPUSH(tx_gw, tx_gwn, tx_gwcap, c);
+  }
+}
+static void tx_v_inc(void *p) { if (p) ((tx_obj *)p)->rc++; }
+static inline void tx_trace_node(tx_obj *n, void (*v)(void *)) { tx_trace = v; n->drop(n); tx_trace = NULL; }
+static void tx_scan_black(tx_obj *n) {
+  n->weak &= ~TX_F_COLOR;
+  TX_GPUSH(tx_gb, tx_gbn, tx_gbcap, n);
+  while (tx_gbn) { tx_obj *m = tx_gb[--tx_gbn]; tx_trace_node(m, tx_v_black); }
+}
+static void tx_collect(void) {
+  if (tx_collecting || tx_in_drop || tx_ncand == 0) return;
+  tx_collecting = 1;
+  TX_STAT(TXS_COLLECT);
+  size_t n = tx_ncand;
+  tx_obj **list = tx_cand;                       /* take the list; new candidates found while dropping go to a fresh one */
+  tx_cand = NULL; tx_ncand = tx_capcand = 0;
+  size_t nroots = 0;
+  for (size_t i = 0; i < n; i++) {
+    tx_obj *o = list[i];
+    if (!o) continue;
+    o->weak &= ~TX_F_BUF;
+    if (o->weak & TX_F_DEAD) { o->weak &= ~TX_F_DEAD; if (o->weak == 0) tx_free_mem(o); }   /* dropped while waiting */
+    else if (o->rc > 0) list[nroots++] = o;
+  }
+  tx_gc_seen = 0;
+  for (size_t i = 0; i < nroots; i++) {          /* 1. mark gray: take away every reference that comes from inside the graph */
+    tx_obj *r = list[i];
+    if (r->weak & TX_F_GRAY) continue;
+    r->weak |= TX_F_GRAY; TX_GPUSH(tx_gs, tx_gsn, tx_gscap, r); tx_gc_seen++;
+    while (tx_gsn) { tx_obj *m = tx_gs[--tx_gsn]; tx_trace_node(m, tx_v_gray); }
+  }
+  for (size_t i = 0; i < nroots; i++) {          /* 2. scan: what still has a count is reachable from outside, so give its references back */
+    TX_GPUSH(tx_gs, tx_gsn, tx_gscap, list[i]);
+    while (tx_gsn) {
+      tx_obj *m = tx_gs[--tx_gsn];
+      if (!(m->weak & TX_F_GRAY)) continue;
+      if (m->rc > 0) tx_scan_black(m);
+      else { m->weak = (m->weak & ~TX_F_GRAY) | TX_F_WHITE; tx_trace_node(m, tx_v_scan); }
+    }
+  }
+  tx_gwn = 0;
+  for (size_t i = 0; i < nroots; i++) {          /* 3. what is white is garbage: list it */
+    tx_obj *r = list[i];
+    if (!(r->weak & TX_F_WHITE)) continue;
+    r->weak = (r->weak & ~TX_F_WHITE) | TX_F_DYING;
+    TX_GPUSH(tx_gs, tx_gsn, tx_gscap, r); TX_GPUSH(tx_gw, tx_gwn, tx_gwcap, r);
+    while (tx_gsn) { tx_obj *m = tx_gs[--tx_gsn]; tx_trace_node(m, tx_v_white); }
+  }
+  free(list);
+  /* 4. the garbage's references to each other and to the rest were taken away by step 1; give them back, so that the drops below can release
+   * them like any other (a DYING object whose count reaches 0 is left alone, see tx_release_slow) */
+  size_t nw = tx_gwn;
+  for (size_t i = 0; i < nw; i++) tx_trace_node(tx_gw[i], tx_v_inc);
+  for (size_t i = 0; i < nw; i++) { tx_obj *w = tx_gw[i]; w->drop(w); }
+  for (size_t i = 0; i < nw; i++) {              /* 5. free the memory (a weak reference may still look at the husk) */
+    tx_obj *w = tx_gw[i];
+    w->rc = 0;
+    w->weak &= ~(TX_F_DYING | TX_F_BUF | TX_F_DEAD);
+    if (w->weak == 0) tx_free_mem(w);
+  }
+  tx_gwn = 0;
+  TX_STAT_ADD(TXS_VISIT, (long)tx_gc_seen);
+  /* the work of a collection is what it walked, so wait for a share of that many candidates; and when it found almost no garbage (a program whose
+   * cycles are alive, like a compiler's syntax tree), wait twice as long as the last time (Nim's ORC does the same) */
+  size_t base = tx_gc_seen / 2 > TX_GCLIMIT ? tx_gc_seen / 2 : TX_GCLIMIT;
+  if (nw * 16 < nroots) { size_t d = tx_cand_limit * 2; tx_cand_limit = d > base ? d : base; if (tx_cand_limit > TX_GCMAX) tx_cand_limit = TX_GCMAX; }
+  else tx_cand_limit = base;
+  tx_collecting = 0;
+}
+static TX_NOINLINE void tx_gc_buffer(tx_obj *o) {
+  TX_STAT(TXS_CAND);
+  o->weak |= TX_F_BUF;
+  if (tx_ncand == tx_capcand) {
+    tx_thread_register();
+    tx_capcand = tx_capcand ? tx_capcand * 2 : 256;
+    tx_cand = (tx_obj **)realloc(tx_cand, tx_capcand * sizeof(tx_obj *));
+    if (!tx_cand) { fputs("texel: out of memory\n", stderr); exit(101); }
+  }
+  o->ci = (int32_t)tx_ncand;
+  tx_cand[tx_ncand++] = o;
+  if (tx_ncand >= tx_cand_limit) tx_collect();
+}
+/* the release of a value whose type can be part of a cycle */
+static inline void tx_release_c_(void *p) {
+  if (!p) return;
+  TX_STAT(TXS_RELEASE);
+  tx_obj *o = (tx_obj *)p;
+  if (TX_UNLIKELY(--o->rc == 0)) tx_release_slow(p);
+  else if (!(o->weak & (TX_F_BUF | TX_F_DYING))) tx_gc_buffer(o);     /* a DYING one is about to be freed by the collector */
+}
+/* texel's collect_cycles(): run a collection now; the number of objects freed */
+TX_UNUSED static int32_t tx_collect_now(void) {
+  long before = (long)tx_live;
+  tx_collect();
+  return (int32_t)(before - (long)tx_live);
 }
 /* ---- hashing (std Map): splitmix64 finalizer for integers, FNV-1a for strings */
 static inline uint64_t tx_hash_u64(uint64_t x) {
@@ -695,6 +868,7 @@ static inline void *tx_nn(void *p, const char *loc) {
 }
 #ifdef TX_LEAKCHECK
 static void tx_leakcheck(void) {
+  tx_collect();                          /* a cycle nobody can reach is not a leak the program could have avoided */
   if (tx_live != 0 && !tx_panicking) {
     fflush(stdout);
     fprintf(stderr, "texel: leak: %ld object(s) never released\n", (long)tx_live);

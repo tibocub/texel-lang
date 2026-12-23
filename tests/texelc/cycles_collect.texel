@@ -1,0 +1,77 @@
+# expect: 28000
+# expect: before 0
+# expect: after 4
+# expect: live 1 9
+# expect: ok
+# The cycle collector: objects that only refer to each other are freed (with their `drop` methods), through inheritance, interfaces, enum
+# payloads, maps and arrays; one that is still reachable from a variable is not. The run also passes with -D TX_LEAKCHECK (no leak at exit).
+import std/gc
+interface Shape
+  fn area(self): int
+
+class Node
+  id: int
+  kids: array[Node] = []
+  shape: Shape? = NULL
+
+class Circle < Shape
+  r: int
+  owner: Node? = NULL
+  fn area(self): int = self.r * self.r
+
+enum Link
+  Empty
+  To(n: Node)
+
+class Holder
+  link: Link = Link.Empty
+  items: Map[str, Node] = Map[str, Node].new()
+  ring: array[Holder] = []
+
+var drops = 0
+
+class D
+  other: D? = NULL
+  fn drop(self)
+    drops += 1
+
+fn make_shapes(k: int): int
+  let n = Node.new(id: k)
+  let c = Circle.new(r: 2)
+  c.owner = n
+  n.shape = c
+  n.kids.push(Node.new(id: k + 1))
+  return (n.shape as Shape).area()
+
+fn make_enum(k: int): int
+  let h = Holder.new()
+  let a = Node.new(id: k)
+  h.link = Link.To(a)
+  a.kids.push(a)
+  h.items.set("a", a)
+  h.ring.push(h)
+  return h.items.has("a") ? 1 : 0
+
+fn make_pair()
+  let a = D.new()
+  let b = D.new()
+  a.other = b
+  b.other = a
+
+fn main()
+  var t = 0
+  var i = 0
+  while i < 2000
+    t += make_shapes(i) * 3 + make_enum(i) * 2
+    i += 1
+  print("#{t}")
+  make_pair()
+  make_pair()
+  print("before #{drops}")
+  collect_cycles()
+  print("after #{drops}")
+  let live = Node.new(id: 9)
+  live.kids.push(live)
+  collect_cycles()
+  print("live #{live.kids.len} #{live.kids[0].id}")
+  print("ok")

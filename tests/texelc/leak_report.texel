@@ -1,16 +1,18 @@
-# expect: cycle built
+# expect: references handed out
 # expect-exit: 102
 # expect-stderr: 2 object(s) never released
 # expect-stderr: allocated at leak_report.texel:
-# Two objects that point at each other are never freed (counting alone cannot see a cycle: `weak[T]` is how to break it, see docs/CYCLES.md).
-# The leak check (-D TX_LEAKCHECK, on in every test configuration) says so at exit, and now also where the leaked objects were allocated.
+# Casting a class reference to a raw pointer hands one counted reference to C, which nobody takes back: the two objects are never freed, and
+# no collector could know (a cycle, by contrast, is freed: see cycles_collect.texel and docs/CYCLES.md).
+# The leak check (-D TX_LEAKCHECK, on in every test configuration) says so at exit, and also where the leaked objects were allocated.
 # This program leaks on purpose, so the sanitizers' own leak detection is off for it (see tests/programs.nim: a program that exits 102 is expected).
 class Node
-  other: Node? = NULL
+  n: int = 0
 
 fn main()
   let a = Node.new()
   let b = Node.new()
-  a.other = b
-  b.other = a
-  print("cycle built")
+  unsafe
+    let pa = a as c.void*
+    let pb = b as c.void*
+    print("references handed out")

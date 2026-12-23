@@ -1,0 +1,29 @@
+# needs: threads
+# expect: 6000
+# expect: ok
+# Every thread has its own candidate list: a worker thread that builds cycles collects them itself, and the starter's objects are untouched.
+import std/gc
+import std/thread
+
+class Cell
+  other: Cell? = NULL
+  v: int = 0
+
+fn work(n: int): int
+  var total = 0
+  var i = 0
+  while i < n
+    let a = Cell.new(v: 1)
+    let b = Cell.new(v: 2)
+    a.other = b
+    b.other = a
+    total += a.v + b.v
+    i += 1
+  collect_cycles()
+  return total
+
+fn main()
+  let h = spawn_thread(work, 2000)
+  let mine = work(0)
+  print("#{h.join() + mine}")
+  print("ok")

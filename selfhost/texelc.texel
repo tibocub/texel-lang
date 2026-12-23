@@ -29,6 +29,11 @@ class Opts
   no_line: bool = false
   werror: bool = false
   check_only: bool = false      # fmt: change nothing, say which files would change
+  no_cycles: bool = false       # --no-cycles: no cycle collector (the C is then what the Nim compiler wrote)
+  safe: bool = false            # --safe: the checks of docs/SAFETY.md in one switch
+  unsafe_report: bool = false   # check --unsafe-report: list every `unsafe` block
+  all_files: bool = false       # ... including the ones in std/
+  safe_note: str = ""           # what --safe had to leave out for this target
   lib: bool = false
   interp: bool = false
   jit: bool = false
@@ -125,6 +130,14 @@ fn parse_opts(first: int): Opts
       o.werror = true
     else if a == "--check"
       o.check_only = true
+    else if a == "--safe"
+      o.safe = true
+    else if a == "--no-cycles"
+      o.no_cycles = true
+    else if a == "--unsafe-report"
+      o.unsafe_report = true
+    else if a == "--all"
+      o.all_files = true
     else if a == "--lib"
       o.lib = true
     else if a == "--interp"
@@ -157,7 +170,30 @@ fn parse_opts(first: int): Opts
     else
       o.rest.push(a)
     i += 1
+  if o.safe
+    apply_safe(o)
   return o
+
+# `--safe`: every check texel can run in one switch (docs/SAFETY.md): the IR rules, the leak check with allocation sites, and the C sanitizers
+# (address and undefined behaviour) where the target has them. Bounds, null, overflow and cast checks are always on, with or without it.
+fn apply_safe(o: Opts)
+  o.verify = true
+  var has_leak = false
+  for d in o.defines
+    if d == "TX_LEAKCHECK"
+      has_leak = true
+  if !has_leak
+    o.defines.push("TX_LEAKCHECK")
+  if !o.opt_set
+    o.opt = "1"
+  if o.cc.contains("mingw") || o.cc.contains("emcc") || o.cc.ends_with(".exe")
+    o.safe_note = " (the C sanitizers are not available for this target, so they were left out)"
+  else
+    o.sanitize = true
+
+fn safe_summary(o: Opts, what: str): str
+  let tools = o.interp ? "the IR rules, the leak check with allocation sites, checked memory from `alloc`" : "the IR rules, the leak check with allocation sites, the C sanitizers"
+  return "texelc: --safe: #{what} with #{tools}#{o.safe_note}"
 
 # Flags for libclang when it reads C headers: the defines, and for a cross compiler (mingw) its target and its own header directories, so the
 # declarations are those of the system being built for.
@@ -417,6 +453,42 @@ fn same_main(path: str): int
   print("same: #{path} (#{names.join(", ")})")
   return 0
 
+# `texelc check --unsafe-report FILE`: every `unsafe` block of the program (and of the files it imports), with the function it is in, so the places a
+# person must audit are one command away. Blocks in std/ are only counted, unless --all.
+fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines: array[str], std_count: Map[str, int])
+  var cur = fname
+  var own = owner
+  if n.kind == NodeKind.Class || n.kind == NodeKind.Struct || n.kind == NodeKind.Interface || n.kind == NodeKind.Enum
+    own = n.text
+  if n.kind == NodeKind.Fn
+    cur = own.length() > 0 ? "#{own}.#{n.text}" : n.text
+  if n.kind == NodeKind.Unsafe
+    let (file, line) = sm.line_at(n.lo)
+    if file.starts_with("std/") && !all
+      std_count.set(file, (std_count.get(file) ?? 0) + 1)
+    else
+      lines.push("#{file}:#{line}: unsafe in #{cur.length() > 0 ? "`" + cur + "`" : "the top level"}")
+  for k in n.kids
+    unsafe_walk(sm, k, own, cur, all, lines, std_count)
+
+fn unsafe_report_main(path: str, o: Opts): int
+  let sm = SourceMap.new()
+  match load_program(sm, path, "", o.tags)
+    | err(e) =>
+      eprint(sm.render_short(e))
+      return 1
+    | ok(tree) =>
+      var lines: array[str] = []
+      var std_count = Map[str, int].new()
+      unsafe_walk(sm, tree, "", "", o.all_files, lines, std_count)
+      for l in lines
+        print(l)
+      var std_total = 0
+      for f, n in std_count
+        std_total += n
+      print("unsafe: #{lines.len} block(s) in your files, #{std_total} in the standard library#{std_total > 0 ? " (texelc check --unsafe-report --all lists them)" : ""}")
+  return 0
+
 # `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout
 fn fmt_main(path: str, o: Opts): int
   var status = 0
@@ -447,7 +519,7 @@ fn main()
     repl_main()
     return
   if arg_count() < 3
-    die("usage: texelc run|build|check|fmt|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|fmt|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   let cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -465,6 +537,8 @@ fn main()
     exit(same_main(path))
   if cmd == "fmt"
     exit(fmt_main(path, o))
+  if cmd == "check" && o.unsafe_report
+    exit(unsafe_report_main(path, o))
   if cmd == "check"
     g_short_errors = true
   var stem = base_name(path)
@@ -524,11 +598,15 @@ fn main()
     for d in o.defines
       if d == "TX_LEAKCHECK"
         leak = true
-    exit(run_main(prog, prog_args, leak))
+    vm_cycles = !o.no_cycles
+    let icode = run_main(prog, prog_args, leak)
+    if o.safe && icode == 0
+      eprint(safe_summary(o, "ran clean"))
+    exit(icode)
   if cmd == "layout-check"
-    print(emit_c(prog, false, false, true))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
+    print(emit_c(prog, false, false, true, false))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
     return
-  var csrc = emit_c(prog, !o.no_line, o.lib)
+  var csrc = emit_c(prog, !o.no_line, o.lib, false, !o.no_cycles)
   phase("emit C:                   ")
   if cmd == "emit-c"
     if o.output.length() > 0
@@ -648,4 +726,6 @@ fn main()
       run_cmd += " " + quote_shell(o.rest[i])
     let code = run(run_cmd)
     run("rm -rf " + quote_shell(run_dir))
+    if o.safe && code == 0
+      eprint(safe_summary(o, "ran clean"))
     exit(code)

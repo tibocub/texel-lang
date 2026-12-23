@@ -85,8 +85,8 @@ fn instance_layout(t: Ty): Layout
   let key = "#{p.sname}/instance"
   if cache.has(key)
     return cache.at(key)
-  # tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); } first (as `tx_hdr`, or the base class's whole struct as `tx_base`)
-  var start = 2 * PTR_SIZE
+  # tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; } first (as `tx_hdr`, or the base class's whole struct as `tx_base`)
+  var start = OBJ_HEADER
   var al = PTR_SIZE
   var offs: array[int] = []
   if p.super != NULL
@@ -112,15 +112,16 @@ fn variant_field_offset(t: Ty, variant: int, field: int): int
 const OBJ_RC = 0                # int32_t
 const OBJ_WEAK = 4              # int32_t
 const OBJ_DROP = 8              # void (*)(void *)
-const OBJ_HEADER = 16
+const OBJ_CI = 16               # int32_t: the object's place in the cycle collector's candidate list (then 4 bytes of padding)
+const OBJ_HEADER = 24
 # an array is `struct { tx_obj tx_hdr; size_t len, cap; T *data; }`
-const ARR_LEN = 16
-const ARR_CAP = 24
-const ARR_DATA = 32
-const ARR_SIZE = 40
+const ARR_LEN = 24
+const ARR_CAP = 32
+const ARR_DATA = 40
+const ARR_SIZE = 48
 # a closure environment is `{ tx_clo base (tx_obj + fn); captured values... }`
-const CLO_FN = 16
-const CLO_HEADER = 24
+const CLO_FN = 24
+const CLO_HEADER = 32
 
 # `typedef struct tx_env_N { tx_clo base; T0 c0; T1 c1; ... }`
 fn closure_layout(captures: array[Field]): Layout = struct_of(types_of(captures), CLO_HEADER, PTR_SIZE)

@@ -10,6 +10,7 @@ bad=0
 for f in docs/examples/*.texel tests/programs/*.texel selfhost/*.texel std/*.texel; do
   grep -qE '^(macro |import std/ast)' "$f" && continue
   [ "$f" = std/thread.texel ] && continue     # uses the `threads` tag, which the frozen Nim compiler does not know
+  [ "$f" = std/gc.texel ] && continue         # uses `rt_call`, which it does not know either
   want=$(./build/texel expand "$f" 2>/dev/null) || continue
   got=$(./build/modulesdump "$f" 2>&1)
   n=$((n + 1))

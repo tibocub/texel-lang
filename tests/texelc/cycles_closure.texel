@@ -1,0 +1,29 @@
+# expect: 3
+# expect: 0
+# expect: ok
+# A closure stored in an object it captures makes a cycle through the closure's environment; an array of such objects, too.
+import std/gc
+var alive = 0
+
+class Button
+  count: int = 0
+  on_click: fn(): int = fn() 0
+  fn drop(self)
+    alive -= 1
+
+fn make(): int
+  let b = Button.new()
+  alive += 1
+  b.on_click = fn() b.count + 3
+  let f = b.on_click
+  return f()
+
+fn main()
+  print("#{make()}")
+  var i = 0
+  while i < 100
+    make()
+    i += 1
+  collect_cycles()
+  print("#{alive}")
+  print("ok")
