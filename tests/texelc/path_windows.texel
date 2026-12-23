@@ -1,0 +1,15 @@
+# expect: C:/a/b|b|C:/a|C:/a/b/c.txt|true|false
+# expect: C:/x|C:/|C:/|C:.|C:a|false
+# expect: //srv/share/d|d|//srv/share/|//srv/share/|true
+# expect: C:/a/c|C:../a|C:/|//srv/share/|a/b/c|.|true
+# expect: [a, b] [x, y] 2
+# needs: windows
+# std/path on Windows: a drive or a network share is the start of the path and not an element, `\` is read as `/`, `..` cannot leave the drive.
+import std/path
+
+fn main()
+  print("#{clean_path("C:\\a\\b")}|#{file_name("C:\\a\\b")}|#{parent_dir("C:\\a\\b")}|#{join_path("C:\\a\\b", "c.txt").replace("\\", "/")}|#{is_absolute("C:\\a")}|#{is_absolute("C:a")}")
+  print("#{join_path("C:/x", "")}|#{parent_dir("C:/x")}|#{parent_dir("C:/")}|#{parent_dir("C:a")}|#{clean_path("C:a/b/..")}|#{is_absolute("C:")}")
+  print("#{clean_path("//srv/share/d")}|#{file_name("//srv/share/d")}|#{parent_dir("//srv/share/d")}|#{parent_dir("//srv/share/")}|#{is_absolute("//srv/share/d")}")
+  print("#{clean_path("C:/a/b/../c")}|#{clean_path("C:../a")}|#{clean_path("C:/../..")}|#{clean_path("//srv/share/..")}|#{clean_path("a\\b/c")}|#{clean_path("")}|#{is_absolute("\\x")}")
+  print("#{path_parts("C:\\a\\b")} #{path_parts("//s/h/x/y")} #{path_parts("//s/h/x/y").len}")

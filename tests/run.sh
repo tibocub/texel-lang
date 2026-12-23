@@ -26,6 +26,7 @@ tests/debug_same.sh
 tests/seed.sh
 tests/threads.sh
 tests/tools.sh
+tests/fs_python.sh
 tests/verify.sh
 tests/compiler_leaks.sh
 case " $* " in *" --quick "*) ;; *) tests/scaling.sh ;; esac

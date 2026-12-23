@@ -1,0 +1,31 @@
+# expect: 7 ab 8 9 10 3.5
+# expect: 36
+# expect: 7 xyz 8
+# expect: 32 7
+# expect: 0 0 0
+# A C struct with array members (`char name[12]`, `int16_t tags[3]`): reading one gives a pointer to its first element, as in C. The
+# struct's size and offsets are the C compiler's (the interpreter works them out from the fields: tests/layout.sh checks that too).
+import c "lib/recs.c" as rc
+import c "string.h" as cstr
+
+fn text(p: uint8_t*): str
+  var out = ""
+  unsafe
+    out = str_from(p, cstr.strlen(p as c.char*))
+  return out
+
+fn main()
+  unsafe
+    var r = zeroed(rc.rec)
+    rc.rec_fill(&r, 7, c"ab")
+    let tags = r.tags
+    print("#{r.id} #{text(r.name as uint8_t*)} #{tags[0]} #{tags[1]} #{r.tags[2]} #{r.w}")
+    print("#{rc.rec_sum(r)}")
+    let p = &r
+    cstr.strcpy(p->name, c"xyz")
+    p->tags[1] = 99
+    print("#{p->id} #{text(p->name as uint8_t*)} #{r.tags[0]}")
+    let made = rc.rec_make(7, c"hello")
+    print("#{sizeof(rc.rec)} #{made.id}")
+    var blank: rc.rec
+    print("#{blank.id} #{blank.tags[2]} #{blank.name[0]}")

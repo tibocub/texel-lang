@@ -241,6 +241,12 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - `import c "header.h" as lib` reads the header with libclang when you build (needed only on the
   developer's machine) and gives you `lib.function`, `lib.struct_name`, constants. Calls must be
   inside `unsafe`.
+- A C struct is a texel struct with the same layout (checked against the C compiler's `sizeof` and `offsetof`). A member that is a C array
+  (`char name[12]`) reads as a pointer to its first element, as in C, and needs `unsafe`. A C struct can be declared without a value
+  (`var s: st.stat`) or made with `zeroed(st.stat)`: all bytes 0, like `= {0}`. Both are allowed only for C structs.
+- `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
+  libffi call, so the three backends agree. Read it before calling anything else.
+- On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.
 - `@export` on a function or class makes it part of a C library (`texel build --lib` writes
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
@@ -320,8 +326,23 @@ a closure through it; there is no helper for that yet.
   JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
 - `std/date`: a UTC calendar in plain arithmetic, so the same everywhere (checked against Python's `datetime` on 2,398 timestamps, years 1 to 9999):
   `from_unix`/`to_unix`, `weekday`, `day_of_year`, `format(d, "%Y-%m-%d %H:%M:%S %a %b ...")`, `iso`, `parse_iso` (an `Option`), `unix_now`. No time zones yet.
-- `std/str` (text helpers and `StringBuilder`) and `std/os` (files, processes, environment, paths) are written in
-  texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
+- `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
+  `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
+- `std/path`: file names as text, nothing touched on disk, the same on every backend. `join_path`, `clean_path` (lexical: `a/./b/../c` is `a/c`),
+  `parent_dir`, `file_name`, `extension`, `file_stem`, `with_extension`, `path_parts`, `is_absolute`. The separator is `/`; a trailing one is ignored.
+  On Windows a drive (`C:/x`, `C:x`) or share (`//srv/share/x`) starts a path and is not an element, and `\` is read as `/`.
+- `std/fs`: files and directories, errors as values (`Result[T, IoError]`; `IoError` has a portable `kind`, the OS `code`, the `op` and the `path`).
+  Paths are UTF-8 `str` on every system (converted to UTF-16 only inside the Windows calls). The calls are the same on POSIX and Windows:
+  - `read_file`, `write_file`, `append_file`, `write_file_atomic` (writes a temp file, syncs, then renames over the target: readers see the old file or the new one);
+  - `open(path, "r"|"w"|"a"|"x"|"r+")` gives a `File` (always binary, 64-bit offsets): `read(max)`, `read_all`, `write`, `seek(offset, Whence)`, `size`, `sync`, `close`;
+    a `File` closes itself when it is dropped. **A handle stays open as long as its value is alive** (a `match open(...)` keeps its result to the end of the
+    enclosing block): `close()` it when Windows must be able to delete the file afterwards;
+  - `stat`, `lstat` (a link is described, not followed), `exists`, `is_file`, `is_dir`; `FileInfo` has `kind`, `size`, `mtime_ns` and `mode`
+    (on Windows only the read-only bit is real: the exact permission bits are POSIX); `set_mode`;
+  - `list_dir` (sorted by name as bytes, no `.` and `..`), `make_dir`, `make_dir_all`, `remove_file`, `remove_dir`, `remove_all` (never follows a link),
+    `rename` (replaces a file), `copy_file`, `current_dir`, `set_current_dir`, `temp_dir`, `make_temp_dir`.
+  - Checked against Python on a real tree (`tests/fs_python.sh`) and with a file past 2 GiB, 3,000 open-and-drop cycles, non-ASCII names and
+    symbolic link loops, on every backend and under mingw/wine. Not done: async files, locks, memory maps, change watching, wasm.
 
 ## Targets
 

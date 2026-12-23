@@ -625,6 +625,33 @@ const GUARD = 16
 var blocks: array[Block] = []        # sorted by base; freed blocks stay (as tombstones) to catch use after free
 var live_blocks: int = 0
 
+# A freed block is not given back to C at once: its memory waits in a quarantine (as in AddressSanitizer), so that nothing else can be allocated
+# at its address while its tombstone is still in `blocks`. (Without this, memory that C allocated later, like the buffer `readdir` reads from, could
+# land on a tombstone and a correct access to it would be reported as a use after free.) The oldest leave first, when too much is waiting.
+const QUARANTINE_BYTES = 33554432
+const QUARANTINE_BLOCKS = 16384
+var quarantine: array[uint64_t] = []
+var q_head: int = 0
+var q_bytes: int = 0
+
+fn quarantine_add(base: uint64_t, size: int)
+  quarantine.push(base)
+  q_bytes += size + GUARD
+  while (q_bytes > QUARANTINE_BYTES || (quarantine.len as int) - q_head > QUARANTINE_BLOCKS) && q_head < (quarantine.len as int)
+    let ob = quarantine[q_head]
+    q_head += 1
+    let i = block_at(ob)
+    if i >= 0 && blocks[i].base == ob && blocks[i].freed
+      q_bytes -= blocks[i].size + GUARD
+      c_free(ob)
+      blocks.remove_at(i)
+  if q_head > 4096 && q_head * 2 > (quarantine.len as int)
+    var rest: array[uint64_t] = []
+    for k in q_head..(quarantine.len as int)
+      rest.push(quarantine[k])
+    quarantine = rest
+    q_head = 0
+
 fn block_at(a: uint64_t): int
   var lo = 0
   var hi = (blocks.len as int) - 1
@@ -673,7 +700,7 @@ fn free_block(a: uint64_t, l: Loc)
       vpanic("invalid free (double free)", l)
     blocks[i].freed = true
     live_blocks -= 1
-    c_free(a)
+    quarantine_add(a, blocks[i].size)
   else if i >= 0 && a < blocks[i].base + (blocks[i].size as uint64_t) + (GUARD as uint64_t) && !blocks[i].freed
     vpanic("invalid free (the pointer is not the start of the block)", l)
   else
@@ -1341,7 +1368,8 @@ fn ffi_of(t: Ty): uint64_t
       return ffi_structs.at(key)
     var ms: array[uint64_t] = []
     for f in t.fields
-      ms.push(ffi_of(f.ty))
+      for k in 0..(f.count > 0 ? f.count : 1)      # libffi has no array type: an array member is its elements one after the other
+        ms.push(ffi_of(f.ty))
     var r: uint64_t = 0
     unsafe
       r = ff.tx_ffi_t_struct(ms.len as c.int, ffi_types_of(ms) as ff.ffi_type**) as uint64_t
@@ -1973,11 +2001,20 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     store_w(dst, ety(e), alloc_block((n * sz) as int))
   else if b == Builtin.Free
     free_block(eval_w(f, ea(e, 0)), e.loc)
+  else if b == Builtin.Zeroed && ety(e).kind == TyKind.Struct
+    zero_mem(dst, size_of_t(ety(e)))
   else if b == Builtin.Zeroed
     let zc = plain_class(ety(e))
     store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
   else if b == Builtin.RtCall && e.sval == "tx_collect_now"
     store_w(dst, ety(e), iw(collect_now() as int64_t))
+  else if b == Builtin.RtCall && e.sval == "tx_clear_errno"
+    store_w(dst, ety(e), iw(0))                   # the interpreter clears errno before each C call itself
+  else if b == Builtin.RtCall && e.sval == "tx_errno"
+    var en = 0
+    unsafe
+      en = ff.tx_ffi_last_errno() as int
+    store_w(dst, ety(e), iw(en as int64_t))
   else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 

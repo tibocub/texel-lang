@@ -5,6 +5,7 @@
 #ifndef TEXEL_RT_H
 #define TEXEL_RT_H
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -748,6 +749,20 @@ static inline void tx_release_c_(void *p) {
   else if (!(o->weak & (TX_F_BUF | TX_F_DYING))) tx_gc_buffer(o);     /* a DYING one is about to be freed by the collector */
 }
 /* texel's collect_cycles(): run a collection now; the number of objects freed */
+/* C's errno, for std/fs: read it right after the call that failed (the interpreter keeps the value of its last C call for the same purpose) */
+TX_UNUSED static int32_t tx_errno(void) { return (int32_t)errno; }
+#ifdef _WIN32
+/* the three Win32 calls std/fs needs that the C runtime does not have (windows.h cannot be read by libclang, so they are declared here by hand;
+ * paths are UTF-16, as `const unsigned short *`): replace a file atomically, ask for a file's attributes (a link is a "reparse point"), and
+ * the error Win32 left (its numbers are not errno's) */
+__declspec(dllimport) int __stdcall MoveFileExW(const unsigned short *from, const unsigned short *to, unsigned long flags);
+__declspec(dllimport) unsigned long __stdcall GetFileAttributesW(const unsigned short *path);
+__declspec(dllimport) unsigned long __stdcall GetLastError(void);
+TX_UNUSED static int32_t tx_win_replace(const void *from, const void *to) { return MoveFileExW((const unsigned short *)from, (const unsigned short *)to, 1u | 8u) ? 0 : (int32_t)GetLastError(); }
+TX_UNUSED static int32_t tx_win_attrs(const void *path) { return (int32_t)GetFileAttributesW((const unsigned short *)path); }
+TX_UNUSED static int32_t tx_win_error(void) { return (int32_t)GetLastError(); }
+#endif
+TX_UNUSED static int32_t tx_clear_errno(void) { errno = 0; return 0; }      /* before a call that returns the same value for "end" and "error" (readdir) */
 TX_UNUSED static int32_t tx_collect_now(void) {
   long before = (long)tx_live;
   tx_collect();

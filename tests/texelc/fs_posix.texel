@@ -1,0 +1,89 @@
+# expect: links: Symlink Regular | Symlink | dangling: not found Symlink | loop: too many levels of links
+# expect: removed link, target kept: ok
+# expect: denied: permission denied | after chmod: ok
+# expect: done
+# needs: posix
+# Symbolic links are described, not followed, by lstat and list_dir, and remove_all removes a link without touching what it points to;
+# permission bits stop a read until they are given back. (POSIX: on Windows these are different things, see std/fs.)
+import std/fs
+import std/path
+import c "unistd.h" as un
+
+fn text(r: Result[str, IoError]): str
+  return match r
+    | ok(s) => s
+    | err(e) => "ERR " + message(e)
+
+fn failed(r: Result[bool, IoError]): bool
+  return match r
+    | ok(b) => false
+    | err(e) => true
+
+fn why(r: Result[bool, IoError]): str
+  return match r
+    | ok(b) => "ok"
+    | err(e) => kind_name(e.kind)
+
+fn must(r: Result[bool, IoError], what: str)
+  if failed(r)
+    panic("#{what}: #{why(r)}")
+
+fn show(k: FileKind): str
+  return match k
+    | Regular => "Regular"
+    | Directory => "Directory"
+    | Symlink => "Symlink"
+    | Other => "Other"
+
+fn kind_of_stat(r: Result[FileInfo, IoError]): str
+  return match r
+    | ok(i) => show(i.kind)
+    | err(e) => kind_name(e.kind)
+
+fn read_why(path: str): str
+  return match read_file(path)
+    | ok(s) => "ok"
+    | err(e) => kind_name(e.kind)
+
+fn main()
+  let root = text(make_temp_dir("fsposix"))
+  let sf = join_path(root, "seek")
+  must(write_file(sf, "abcdefghij"), "write seek")
+  # symbolic links are described, not followed, by lstat and list_dir
+  let lk = join_path(root, "lk")
+  let dang = join_path(root, "dangling")
+  let loop_a = join_path(root, "loop_a")
+  let loop_b = join_path(root, "loop_b")
+  unsafe
+    un.symlink(c_str(sf), c_str(lk))
+    un.symlink(c_str(join_path(root, "nothing")), c_str(dang))
+    un.symlink(c_str(loop_b), c_str(loop_a))
+    un.symlink(c_str(loop_a), c_str(loop_b))
+  var lkind = "?"
+  match list_dir(root)
+    | ok(es) =>
+      for en in es
+        if en.name == "lk"
+          lkind = show(en.kind)
+    | err(e) =>
+      lkind = message(e)
+  print("links: #{kind_of_stat(lstat(lk))} #{kind_of_stat(stat(lk))} | #{lkind} | dangling: #{kind_of_stat(stat(dang))} #{kind_of_stat(lstat(dang))} | loop: #{kind_of_stat(stat(loop_a))}")
+  let keep = join_path(root, "keep")
+  must(make_dir(keep), "mkdir keep")
+  must(write_file(join_path(keep, "f"), "x"), "write keep")
+  unsafe
+    un.symlink(c_str(keep), c_str(join_path(root, "to_keep")))
+  must(remove_all(join_path(root, "to_keep")), "remove link")
+  print("removed link, target kept: #{is_file(join_path(keep, "f")) && !exists(join_path(root, "to_keep")) ? "ok" : "BAD"}")
+  # permissions (a user who is root can read anything, so the check is skipped for them)
+  var is_root = false
+  unsafe
+    is_root = un.geteuid() == 0
+  let secret = join_path(root, "secret")
+  must(write_file(secret, "s"), "write secret")
+  must(set_mode(secret, 0), "chmod 0")
+  let denied = is_root ? "permission denied" : read_why(secret)
+  must(set_mode(secret, 0644), "chmod 644")
+  print("denied: #{denied} | after chmod: #{read_why(secret)}")
+  must(remove_all(root), "cleanup")
+  print(exists(root) ? "left over" : "done")

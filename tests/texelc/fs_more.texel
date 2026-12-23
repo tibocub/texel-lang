@@ -1,0 +1,166 @@
+# expect: binary 256 ok
+# expect: empty 0 |  | 0
+# expect: seek 5 3 10 xxcYYfghij
+# expect: big 2147483658 ok
+# expect: closed twice ok | after close: invalid input
+# expect: 3000 opened, none leaked
+# expect: dir read: is a directory | mkdir exists: already exists | through file: not a directory
+# expect: names: héllo.txt 日本 | héllo.txt:Regular 日本:Directory
+# expect: cwd ok
+# expect: no temp files left: 2
+# expect: done
+# The cases where a file library usually goes wrong: bytes that are not text, a file past 2 GiB, handles that must not leak,
+# names that are not ASCII, atomic writes. (Links and permissions are in fs_posix: Windows has no such bits.)
+import std/fs
+import std/path
+import std/str
+
+fn text(r: Result[str, IoError]): str
+  return match r
+    | ok(s) => s
+    | err(e) => "ERR " + message(e)
+
+fn failed(r: Result[bool, IoError]): bool
+  return match r
+    | ok(b) => false
+    | err(e) => true
+
+fn why(r: Result[bool, IoError]): str
+  return match r
+    | ok(b) => "ok"
+    | err(e) => kind_name(e.kind)
+
+fn must(r: Result[bool, IoError], what: str)
+  if failed(r)
+    panic("#{what}: #{why(r)}")
+
+fn kind_of_stat(r: Result[FileInfo, IoError]): str
+  return match r
+    | ok(i) => show(i.kind)
+    | err(e) => kind_name(e.kind)
+
+fn show(k: FileKind): str
+  return match k
+    | Regular => "Regular"
+    | Directory => "Directory"
+    | Symlink => "Symlink"
+    | Other => "Other"
+
+fn size_of(r: Result[FileInfo, IoError]): int64_t
+  return match r
+    | ok(i) => i.size
+    | err(e) => -1
+
+fn pos(r: Result[int64_t, IoError]): int64_t
+  return match r
+    | ok(p) => p
+    | err(e) => -1
+
+fn open_ok(path: str, mode: str): bool
+  return match open(path, mode)
+    | ok(f) => true
+    | err(e) => false
+
+fn read_why(path: str): str
+  return match read_file(path)
+    | ok(s) => "ok"
+    | err(e) => kind_name(e.kind)
+
+fn main()
+  let root = text(make_temp_dir("fsmore"))
+  # bytes that are not text, NUL included, come back unchanged
+  var bin = ""
+  for i in 0..256
+    bin += char_str(i as uint8_t)
+  let bf = join_path(root, "bin")
+  must(write_file(bf, bin), "write bin")
+  let back = text(read_file(bf))
+  print("binary #{back.length()} #{back == bin ? "ok" : "DIFFERENT"}")
+  # an empty file
+  let ef = join_path(root, "empty")
+  must(write_file(ef, ""), "write empty")
+  print("empty #{text(read_file(ef)).length()} | #{text(read_file(ef))} | #{size_of(stat(ef))}")
+  # positions: seek from the start, from here and from the end; overwrite in place
+  let sf = join_path(root, "seek")
+  must(write_file(sf, "abcdefghij"), "write seek")
+  match open(sf, "r+")
+    | err(e) => print("ERR #{message(e)}")
+    | ok(f) =>
+      let p1 = pos(f.seek(5))
+      let p2 = pos(f.seek(-2, Whence.Current))
+      f.write("YY")
+      let p3 = pos(f.seek(0, Whence.End))
+      f.seek(0)
+      f.write("xx")
+      f.close()
+      print("seek #{p1} #{p2} #{p3} #{text(read_file(sf))}")
+  # a file past 2 GiB (sparse: no space is used on a system that has holes), read at its end
+  let big = join_path(root, "big")
+  match open(big, "w")
+    | err(e) => print("ERR #{message(e)}")
+    | ok(f) =>
+      f.seek(2147483648)
+      f.write("0123456789")
+      let closed = f.close()
+  match open(big, "r")
+    | err(e) => print("ERR #{message(e)}")
+    | ok(f) =>
+      f.seek(2147483648)
+      let tail = text(f.read(100))
+      print("big #{size_of(stat(big))} #{tail == "0123456789" ? "ok" : tail}")
+      let shut = f.close()          # shut now: Windows cannot delete an open file, and this `match`'s temporary lives to the end of `main`
+  # closing twice is fine; a closed file says so
+  match open(sf, "r")
+    | err(e) => print("ERR #{message(e)}")
+    | ok(f) =>
+      let first = why(f.close())
+      let second = why(f.close())
+      let after = match f.read(1)
+        | ok(s) => "read worked"
+        | err(e) => kind_name(e.kind)
+      print("closed twice #{first == "ok" && second == "ok" ? "ok" : "BAD"} | after close: #{after}")
+  # 3000 files opened and dropped: the handles must go back (the usual limit is 1024)
+  var opened = 0
+  for i in 0..3000
+    if open_ok(sf, "r")
+      opened += 1
+  print("#{opened} opened, #{opened == 3000 ? "none leaked" : "LEAK"}")
+  # error kinds
+  let sub = join_path(root, "sub")
+  must(make_dir(sub), "mkdir sub")
+  print("dir read: #{read_why(sub)} | mkdir exists: #{why(make_dir(sub))} | through file: #{why(make_dir_all(join_path(sf, "x/y")))}")
+  # names that are not ASCII
+  let uni = join_path(root, "uni")
+  must(make_dir(uni), "mkdir uni")
+  must(write_file(join_path(uni, "héllo.txt"), "é"), "write uni")
+  must(make_dir_all(join_path(uni, "日本")), "mkdir 日本")
+  var line = ""
+  match list_dir(uni)
+    | ok(es) =>
+      for en in es
+        line += "#{en.name}:#{show(en.kind)} "
+    | err(e) =>
+      line = message(e)
+  print("names: héllo.txt 日本 | #{line.trim()}")
+  # the current directory
+  must(set_current_dir(root), "chdir")
+  let here = match current_dir()
+    | ok(d) => file_name(d)
+    | err(e) => "ERR"
+  print("cwd #{here == file_name(root) ? "ok" : here}")
+  # atomic writes leave nothing behind (a new file and a replaced one)
+  let at = join_path(root, "atomic")
+  must(write_file_atomic(at, "one"), "atomic 1")
+  must(write_file_atomic(at, "two"), "atomic 2")
+  var leftovers = 0
+  match list_dir(root)
+    | ok(es) =>
+      for en in es
+        if en.name.starts_with("atomic")
+          leftovers += 1
+    | err(e) =>
+      leftovers = -1
+  print("no temp files left: #{text(read_file(at)) == "two" ? leftovers + 1 : 99}")
+  must(set_current_dir("/"), "chdir back")
+  must(remove_all(root), "cleanup")
+  print(exists(root) ? "left over" : "done")

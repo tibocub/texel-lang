@@ -1,0 +1,17 @@
+# expect: a/b|b|a/b|/x|a||/|.
+# expect: a|/|.|a|a
+# expect: |||b|.gz|b.tar||
+# expect: a/b.md|/r/x.txt|noext.c|a/b|.hid.x
+# expect: a|/a|../a|../../a|/|.|a/c|.|a|/a/b
+# expect: 3 [a,b,c] 0 [] 0 []
+# Names as text: the same answers everywhere (no file system is asked). The rules are at the top of std/path.texel.
+import std/path
+
+fn main()
+  print("#{join_path("a", "b")}|#{file_name("x/b")}|#{join_path("a/", "b")}|#{join_path("a", "/x")}|#{join_path("a", "")}|#{join_path("", "")}|#{join_path("/", "")}|#{clean_path("")}")
+  print("#{parent_dir("a/b")}|#{parent_dir("/a")}|#{parent_dir("a")}|#{parent_dir("a/b/")}|#{parent_dir("a//b")}")
+  print("#{file_name("")}|#{file_name("/")}|#{file_name("a/..")}|#{file_name("a/b/")}|#{extension("x/b.tar.gz")}|#{file_stem("b.tar.gz")}|#{extension(".bashrc")}|#{extension("a/b")}")
+  print("#{with_extension("a/b.txt", "md")}|#{with_extension("/r/x.md", ".txt")}|#{with_extension("noext.o", "c")}|#{with_extension("a/b.txt", "")}|#{with_extension(".hid", "x")}")
+  print("#{clean_path("./a")}|#{clean_path("/../a")}|#{clean_path("../a")}|#{clean_path("a/../../../a")}|#{clean_path("//")}|#{clean_path("a/..")}|#{clean_path("a//b/../c")}|#{clean_path(".")}|#{clean_path("a/./")}|#{clean_path("/a/./b/")}")
+  let p = path_parts("/a//b/c/")
+  print("#{p.len} [#{p.join(",")}] #{path_parts("").len} [] #{path_parts("/").len} []")

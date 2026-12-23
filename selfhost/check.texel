@@ -1722,6 +1722,11 @@ class Checker
       o = IExpr.new(kind: ExprKind.NullCheck, ty: nullable_of(t, false), args: [obj], loc: l)
     for f in field_list(o.ty as Ty)
       if f.name == n.text
+        if f.count > 0
+          # a C array member: like in C, the name stands for a pointer to its first element
+          self.need_unsafe(n, "reaching into the array member `#{f.name}`")?
+          let place = field(o, f.name, ptr_to(f.ty), l)
+          return ok(IExpr.new(kind: ExprKind.Cast, ty: ptr_to(f.ty), args: [addr_of(place, l)], loc: l))
         return ok(field(o, f.name, f.ty, l))
     return err(bad(n, "#{ty_name(o.ty as Ty)} has no field `#{n.text}`"))
 
@@ -2944,10 +2949,12 @@ class Checker
     if callee.text == "zeroed" && !self.funcs.has("zeroed")
       self.need_unsafe(callee, "`zeroed`")?
       if n.kids.len != 2
-        return err(bad(n, "`zeroed` takes a class", "zeroed(Node)"))
+        return err(bad(n, "`zeroed` takes a class or a C struct", "zeroed(Node)"))
       let zt = self.type_of(to_type_node(n.kids[1]))?
+      if is_c_struct(zt)
+        return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: zt, loc: l))
       if zt.kind != TyKind.Class || zt.nullable || zt.iface
-        return err(bad(n.kids[1], "`zeroed` needs a class, found #{ty_name(zt)}"))
+        return err(bad(n.kids[1], "`zeroed` needs a class or a C struct, found #{ty_name(zt)}"))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: zt, loc: l, owned: true))
     if (callee.text == "rt_call" && !self.funcs.has("rt_call")) || (callee.text == "rt_ptr" && !self.funcs.has("rt_ptr"))
       # call a function of the runtime header (rt.h) by name: `rt_call(bool, "tx_mbox_send", h, msg)`. The first argument is the result
@@ -3400,9 +3407,13 @@ class Checker
     var ann: Ty? = NULL
     if n.kids[1].kind != NodeKind.Empty
       ann = self.type_of(n.kids[1])?
+    var v = void_expr()
     if n.kids[2].kind == NodeKind.Empty
-      return err(bad(n, "`#{name_node.text}` needs an initial value for now"))
-    var v = self.owned_expr(n.kids[2], ann)?
+      if ann == NULL || !is_c_struct(ann as Ty)
+        return err(bad(n, "`#{name_node.text}` needs an initial value for now", "only a C struct can be declared without one: it starts as all zero bytes, as `T x = {0};` does in C"))
+      v = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: ann, loc: self.loc_of(n))
+    else
+      v = self.owned_expr(n.kids[2], ann)?
     if (v.ty as Ty).kind == TyKind.Void
       return err(bad(n.kids[2], "this expression has no value"))
     if ann != NULL

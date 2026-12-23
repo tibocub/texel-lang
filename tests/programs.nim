@@ -6,6 +6,8 @@
 ##   # interp-only: yes     run on the interpreter only (it checks something the C build leaves to the sanitizers)
 ##   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
 ##   # needs: threads       real OS threads: not run by the interpreter, the JIT (no thread-local storage) or the mingw configurations
+##   # needs: posix         POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
+##   # needs: windows       Windows paths and calls: run only by the mingw configurations
 ##   programs in tests/texelc/ use features only the compiler written in texel has (the Nim one is frozen): they run in its configurations only
 ## Usage: programs [--quick] FILE...
 import std/[os, osproc, strutils, sequtils]
@@ -80,6 +82,8 @@ for path in files:
   var expectExit = 0
   var interpOnly = false
   var needsThreads = false
+  var needsPosix = false
+  var needsWindows = false
   let texelcOnly = path.parentDir.splitPath.tail == "texelc"
   var expectErr, expectCompileErr: seq[string]
   var extraFlags: seq[string]
@@ -94,6 +98,8 @@ for path in files:
     elif t.startsWith("expect-stderr:"): expectErr.add t[14 .. ^1].strip()
     elif t.startsWith("interp-only:"): interpOnly = true
     elif t.startsWith("needs:") and "threads" in t: needsThreads = true
+    elif t.startsWith("needs:") and "posix" in t: needsPosix = true
+    elif t.startsWith("needs:") and "windows" in t: needsWindows = true
     elif t.startsWith("flags:"): extraFlags = t[6 .. ^1].strip().splitWhitespace()
     elif t.startsWith("expect-error:"): expectCompileErr.add t[13 .. ^1].strip()
   let shownName = path.splitFile.name
@@ -111,6 +117,8 @@ for path in files:
     continue
   for cfg in configs:
     if interpOnly and cfg.cc notin ["interp", "tinterp"]: continue
+    if needsWindows and not cfg.cc.contains("mingw"): continue
+    if needsPosix and (cfg.cc.contains("mingw") or cfg.cc.contains("emcc")): continue
     if needsThreads and (cfg.cc in ["interp", "tinterp", "jit", "tjit"] or cfg.cc.contains("mingw") or cfg.cc.contains("emcc")): continue
     if texelcOnly and not (cfg.cc in ["tinterp", "tjit"] or cfg.cc.startsWith("texelc:")): continue
     # a C source file imported into the interpreter is compiled with TinyCC

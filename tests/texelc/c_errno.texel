@@ -1,0 +1,23 @@
+# expect: open failed: 2
+# expect: not a directory: 20
+# expect: ok
+# errno after a failing C call: `rt_call(int, "tx_errno")`, read right after the call (std/fs does this). The same value compiled, jitted and
+# interpreted (the interpreter keeps the errno of its last C call).
+import c "stdio.h" as io
+import c "sys/stat.h" as st
+
+fn errno(): int
+  var e = 0
+  unsafe
+    e = rt_call(int, "tx_errno")
+  return e
+
+fn main()
+  unsafe
+    let f = io.fopen(c"/no/such/dir/file.txt", c"rb")
+    if f == NULL
+      print("open failed: #{errno()}")
+    let r = st.mkdir(c"/dev/null/x", 0755)
+    if r != 0
+      print("not a directory: #{errno()}")
+  print("ok")

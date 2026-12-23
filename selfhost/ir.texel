@@ -165,6 +165,7 @@ fn stmtkind_name(k: StmtKind): str = stmtkind_names[k as int]
 struct Field
   name: str
   ty: Ty
+  count: int = 0         # a C struct's array member `T name[count]`: `ty` is T (reading the field gives a pointer to its first element)
 
 struct Variant
   name: str
@@ -411,6 +412,9 @@ fn plain_class(t: Ty): Ty
   return t
 
 # Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
+# a struct imported from a C header whose fields are known (so its size and layout are too)
+fn is_c_struct(t: Ty): bool = t.kind == TyKind.Struct && t.cname.length() > 0 && !t.opaque
+
 fn field_list(t: Ty): array[Field]
   let p = plain_class(t)
   var out: array[Field] = []

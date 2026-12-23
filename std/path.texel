@@ -1,0 +1,131 @@
+# File names as text: no file is touched, so these work everywhere (also in wasm) and behave the same on every backend. `import std/path`.
+#
+# A path is a `str` of UTF-8 bytes. The separator is `/`. Rules, chosen to be the same everywhere:
+#  - a trailing separator is ignored (`parent_dir("a/b/")` is `"a"`, like Rust and unlike Python and Go);
+#  - the root is `/`; a path with no directory part has the parent `"."`;
+#  - `file_name` of the root, of `""` and of a path ending in `..` is `""`: there is no name.
+# On Windows a path may also start with a drive (`C:/dir`, `C:dir`) or be a network path (`//server/share/dir`), and `\` is read as `/` (the
+# functions give `/` back: Windows takes it everywhere). The drive or share is kept as it is, is not an element, and `..` cannot climb out of it.
+import std/str
+
+@posix
+fn _norm(p: str): str = p
+
+@windows
+fn _norm(p: str): str = p.replace("\\", "/")
+
+# how many bytes of `p` (already read with `/`) are a drive or a network share; none on POSIX
+@posix
+fn _prefix_len(p: str): int = 0
+
+@windows
+fn _prefix_len(p: str): int
+  if p.length() >= 2 && is_alpha(p[0]) && p[1] == ':'
+    return 2
+  if p.length() >= 3 && p[0] == '/' && p[1] == '/' && p[2] != '/'
+    var i = 2                                  # //server/share: up to the end of the share name
+    var slashes = 0
+    while i < p.length() && slashes < 2
+      if p[i] == '/'
+        slashes += 1
+      if slashes < 2
+        i += 1
+    return i
+  return 0
+
+fn is_absolute(p: str): bool
+  let n = _norm(p)
+  let k = _prefix_len(n)
+  return n.length() > k && n[k] == '/'
+
+# the path without its trailing separators (the root stays `/`)
+fn _trim_end(p: str): str
+  var n = p.length()
+  let k = _prefix_len(p)
+  while n > k + 1 && p[n - 1] == '/'
+    n -= 1
+  return n == p.length() ? p : p.slice(0, n)
+
+# `a` then `b`: `b` itself when it is absolute (or names another drive), `a` when `b` is empty, else the two with one separator between them.
+# Nothing else is touched (`..` stays), because on a system with symbolic links `a/b/..` is not always `a`: `clean_path` is the separate,
+# lexical step.
+fn join_path(a: str, b: str): str
+  if a.length() == 0 || is_absolute(b) || _prefix_len(_norm(b)) > 0
+    return b
+  if b.length() == 0
+    return a
+  return a.ends_with("/") || _norm(a).ends_with("/") ? a + b : a + "/" + b
+
+# The elements: `"/a//b/"` is `["a", "b"]`; the root and the empty path have none. A leading separator or drive is not an element (ask `is_absolute`).
+fn path_parts(p: str): array[str]
+  let n = _norm(p)
+  var out: array[str] = []
+  for part in n.tail(_prefix_len(n)).split("/")
+    if part.length() > 0
+      out.push(part)
+  return out
+
+# The same path written the shortest way, by reading it, not by asking the file system: `//` and `.` go, `x/..` cancels, `..` at the start of
+# a relative path stays, `..` above the root goes. The empty path is `.`.
+fn clean_path(p: str): str
+  let n = _norm(p)
+  let k = _prefix_len(n)
+  let prefix = n.slice(0, k)
+  let rooted = n.length() > k && n[k] == '/'
+  var out: array[str] = []
+  for part in path_parts(n)
+    if part == "."
+      continue
+    if part == ".."
+      if out.len > 0 && out[out.len - 1] != ".."
+        out.pop()
+      else if !rooted
+        out.push("..")
+      continue
+    out.push(part)
+  let body = out.join("/")
+  if rooted
+    return prefix + "/" + body
+  if body.length() == 0
+    return prefix + "."
+  return prefix + body
+
+# Everything but the last element: `"a/b"` is `"a"`, `"a"` is `"."`, `"/a"` is `"/"`.
+fn parent_dir(p: str): str
+  let t = _trim_end(_norm(p))
+  let k = _prefix_len(t)
+  let i = t.rfind("/")
+  if i < k
+    return t.slice(0, k) + "."
+  if i == k
+    return t.slice(0, k) + "/"
+  return _trim_end(t.slice(0, i))
+
+# The last element, or `""` when there is none (see the top of the file).
+fn file_name(p: str): str
+  let t = _trim_end(_norm(p))
+  let k = _prefix_len(t)
+  let i = t.rfind("/")
+  let n = i < k ? t.tail(k) : t.tail(i + 1)
+  return n == ".." || n == "." ? "" : n
+
+# the extension of the last element with its dot (`"a/b.tar.gz"` is `".gz"`), or `""`; a name that only starts with a dot (`.bashrc`) has none
+fn extension(p: str): str
+  let n = file_name(p)
+  let i = n.rfind(".")
+  return i <= 0 ? "" : n.tail(i)
+
+# the last element without its extension (`"a/b.tar.gz"` is `"b.tar"`)
+fn file_stem(p: str): str
+  let n = file_name(p)
+  return n.slice(0, n.length() - extension(n).length())
+
+# the path with the extension of its last element replaced (`ext` with or without the dot; `""` takes it off); `p` itself if there is no last element
+fn with_extension(p: str, ext: str): str
+  let n = file_name(p)
+  if n.length() == 0
+    return p
+  let t = _trim_end(_norm(p))
+  let head = t.slice(0, t.length() - n.length())
+  let dot = ext.length() == 0 || ext[0] == '.' ? ext : "." + ext
+  return head + file_stem(n) + dot

@@ -1,0 +1,1064 @@
+# Files and directories, the same on every system and every backend (compiled, jitted, interpreted). `import std/fs`. Names are text: see std/path.
+#
+# Two layers. The `_sys_*` functions at the bottom are the only code that knows an operating system (POSIX today, Windows next); each takes
+# and gives plain texel values and reports a failure as an `IoError`. Everything above them is portable and says the same on every system.
+# What you can rely on, wherever it runs:
+#  - Failures are values: every operation gives `Result[T, IoError]`. `e.kind` is one of a few portable kinds; `e.code` is the system's own code
+#    (errno) for whoever needs it; `message(e)` is a sentence that names the operation and the path.
+#  - A path is UTF-8 text. Files hold bytes: nothing is translated (no newline conversion), a `str` can hold any byte.
+#  - Sizes and positions are 64-bit, whatever the system's `long` is. Times are nanoseconds since 1970-01-01 UTC (what the system
+#    stores may be coarser).
+#  - `list_dir` is sorted by name (bytewise) and leaves out `.` and `..`, so a program prints the same on every system.
+#  - Links are not followed unless said: `lstat`, `remove_all` and `list_dir` never follow one; `stat`, `read_file` and `open` do.
+#  - Testing a path first and then using it is a race (`exists` says what was true a moment ago): do the operation and look at the error.
+# shortcut: POSIX and Windows only (not wasm yet); no async I/O, locks, memory maps or change watching. On Windows: a symbolic link or junction
+# is seen as a link only by `lstat`/`list_dir`/`remove_all` (what `stat` does with one depends on the C runtime), and a path that is not valid
+# UTF-8 is read with U+FFFD in place of the bad bytes.
+import std/str
+import std/path
+@windows
+import std/utf8
+@windows
+import c "time.h" as ctime
+@any(posix, windows)
+import c "fcntl.h" as fc
+@any(posix, windows)
+import c "sys/stat.h" as st
+@any(posix, windows)
+import c "errno.h" as er
+@any(posix, windows)
+import c "stdlib.h" as libc
+@any(posix, windows)
+import c "string.h" as cstr
+@posix
+import c "unistd.h" as un
+@posix
+import c "dirent.h" as dr
+@posix
+import c "stdio.h" as io
+@windows
+import c "io.h" as wio
+@windows
+import c "direct.h" as wdir
+@windows
+import c "process.h" as wproc
+
+# ------------------------------------------------------------------------------------------------------------------ errors
+
+enum ErrorKind
+  NotFound
+  PermissionDenied
+  AlreadyExists
+  NotADirectory
+  IsADirectory
+  DirectoryNotEmpty
+  InvalidInput
+  Interrupted
+  NoSpace
+  ReadOnly
+  CrossDevice
+  TooManyLinks
+  NameTooLong
+  Other
+
+struct IoError
+  kind: ErrorKind
+  code: int          # the system's own error number (errno)
+  op: str            # what was being done: "open", "mkdir", ...
+  path: str
+
+fn kind_name(k: ErrorKind): str
+  return match k
+    | NotFound => "not found"
+    | PermissionDenied => "permission denied"
+    | AlreadyExists => "already exists"
+    | NotADirectory => "not a directory"
+    | IsADirectory => "is a directory"
+    | DirectoryNotEmpty => "directory not empty"
+    | InvalidInput => "invalid input"
+    | Interrupted => "interrupted"
+    | NoSpace => "no space left"
+    | ReadOnly => "read-only file system"
+    | CrossDevice => "different file systems"
+    | TooManyLinks => "too many levels of links"
+    | NameTooLong => "name too long"
+    | Other => "other error"
+
+# "open /x/y: not found (error 2)"
+fn message(e: IoError): str
+  let at = e.path.length() > 0 ? " " + e.path : ""
+  return "#{e.op}#{at}: #{kind_name(e.kind)} (error #{e.code})"
+
+fn _fail(op: str, path: str): IoError
+  let code = _errno()
+  return IoError(kind: _kind_of(code), code: code, op: op, path: path)
+
+# ------------------------------------------------------------------------------------------------------------------ what a file is
+
+enum FileKind
+  Regular
+  Directory
+  Symlink
+  Other
+
+struct FileInfo
+  kind: FileKind
+  size: int64_t       # bytes (of the link itself for a symlink seen by `lstat`)
+  mtime_ns: int64_t   # last change of the content
+  mode: int           # the permission bits, like 0644 (on Windows only the read-only bit is real: 0444 or 0666)
+
+struct DirEntry
+  name: str
+  kind: FileKind
+
+fn stat(path: str): Result[FileInfo, IoError] = _sys_stat(path, true)
+
+# like `stat`, but a symlink is described itself, not what it points to
+fn lstat(path: str): Result[FileInfo, IoError] = _sys_stat(path, false)
+
+# whether `stat` finds it. Only what was true a moment ago (see the top of the file).
+fn exists(path: str): bool
+  return match _sys_stat(path, true)
+    | ok(i) => true
+    | err(e) => false
+
+fn is_file(path: str): bool
+  return match _sys_stat(path, true)
+    | ok(i) => i.kind == FileKind.Regular
+    | err(e) => false
+
+fn is_dir(path: str): bool
+  return match _sys_stat(path, true)
+    | ok(i) => i.kind == FileKind.Directory
+    | err(e) => false
+
+# ------------------------------------------------------------------------------------------------------------------ open files
+
+# Where `seek` counts from.
+enum Whence
+  Start
+  Current
+  End
+
+# An open file. It closes itself when the last reference goes away (and cannot tell you if that failed: call `close` to find out).
+class File
+  fd: int
+  path: str
+
+  fn drop(self)
+    if self.fd >= 0
+      _sys_close(self.fd)
+
+  # at most `max` bytes; `""` when the end of the file is reached
+  fn read(self, max: int): Result[str, IoError]
+    if self.fd < 0
+      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "read", path: self.path))
+    return _sys_read(self.fd, max, self.path)
+
+  # everything from here to the end
+  fn read_all(self): Result[str, IoError]
+    var chunk = 65536
+    let known = _sys_size(self.fd, self.path)
+    match known
+      | ok(n) =>
+        if n >= 0 && n < 1048576
+          chunk = (n as int) + 1          # a regular file: one read gets it all, the next one sees the end
+      | err(e) =>
+        chunk = 65536
+    if chunk < 4096
+      chunk = 4096
+    var parts: array[str] = []
+    while true
+      let part = self.read(chunk)?
+      if part.length() == 0
+        break
+      parts.push(part)
+    return ok(parts.join(""))
+
+  # all of `s`, or an error
+  fn write(self, s: str): Result[bool, IoError]
+    if self.fd < 0
+      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "write", path: self.path))
+    return _sys_write(self.fd, s, self.path)
+
+  # moves the position and gives the new one, counted from the start
+  fn seek(self, offset: int64_t, from: Whence = Whence.Start): Result[int64_t, IoError]
+    var w = 0
+    if from == Whence.Current
+      w = 1
+    else if from == Whence.End
+      w = 2
+    return _sys_seek(self.fd, offset, w, self.path)
+
+  fn size(self): Result[int64_t, IoError] = _sys_size(self.fd, self.path)
+
+  # asks the system to put what was written on the disk (not just in its cache)
+  fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)
+
+  # closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.
+  fn close(self): Result[bool, IoError]
+    if self.fd < 0
+      return ok(true)
+    let fd = self.fd
+    self.fd = -1
+    return _sys_close_checked(fd, self.path)
+
+# Opens a file. `mode`: "r" read (the file must exist), "w" write (created, or emptied), "a" append (created if missing), "x" write a
+# new file (an error if it exists), "r+" read and write an existing file.
+fn open(path: str, mode: str = "r"): Result[File, IoError]
+  if mode != "r" && mode != "w" && mode != "a" && mode != "x" && mode != "r+"
+    return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "open (mode #{mode})", path: path))
+  let fd = _sys_open(path, mode)?
+  return ok(File.new(fd: fd, path: path))
+
+# ------------------------------------------------------------------------------------------------------------------ whole files
+
+fn read_file(path: str): Result[str, IoError]
+  let f = open(path, "r")?
+  return f.read_all()
+
+# creates the file or empties it, then writes `data`
+fn write_file(path: str, data: str): Result[bool, IoError]
+  let f = open(path, "w")?
+  f.write(data)?
+  return f.close()
+
+fn append_file(path: str, data: str): Result[bool, IoError]
+  let f = open(path, "a")?
+  f.write(data)?
+  return f.close()
+
+# Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never
+# half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.)
+fn write_file_atomic(path: str, data: str): Result[bool, IoError]
+  var n = 0
+  while true
+    let tmp = "#{path}.tmp#{_sys_pid()}.#{n}"
+    match _sys_open(tmp, "x")
+      | err(e) =>
+        if e.kind == ErrorKind.AlreadyExists && n < 100
+          n += 1
+          continue
+        return err(e)
+      | ok(fd) =>
+        let f = File.new(fd: fd, path: tmp)
+        match _fill(f, data)
+          | err(e) =>
+            f.close()
+            remove_file(tmp)
+            return err(e)
+          | ok(w) =>
+            match rename(tmp, path)
+              | err(e) =>
+                remove_file(tmp)
+                return err(e)
+              | ok(r) =>
+                return ok(true)
+  return ok(true)
+
+fn _fill(f: File, data: str): Result[bool, IoError]
+  f.write(data)?
+  f.sync()?
+  return f.close()
+
+# ------------------------------------------------------------------------------------------------------------------ directories
+
+# What is in a directory, sorted by name; `.` and `..` are left out. Symlinks are reported as such, not followed.
+fn list_dir(path: str): Result[array[DirEntry], IoError]
+  let names = _sys_list(path)?
+  var out: array[DirEntry] = []
+  for nm in names
+    var k = FileKind.Other
+    match _sys_stat(join_path(path, nm), false)
+      | ok(i) =>
+        k = i.kind
+      | err(e) =>
+        k = FileKind.Other           # it was removed since the list was made
+    out.push(DirEntry(name: nm, kind: k))
+  sort_by(out, fn(a: DirEntry, b: DirEntry) a.name < b.name)
+  return ok(out)
+
+# one directory (the parent must exist)
+fn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)
+
+# the directory and any missing parents; not an error if it is there already
+fn make_dir_all(path: str): Result[bool, IoError]
+  let clean = clean_path(path)
+  if clean == "." || clean == "/"
+    return ok(true)
+  let there = _sys_stat(clean, true)
+  match there
+    | ok(i) =>
+      if i.kind == FileKind.Directory
+        return ok(true)
+      return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: "mkdir", path: clean))
+    | err(e) =>
+      if e.kind != ErrorKind.NotFound
+        return err(e)
+  make_dir_all(parent_dir(clean))?
+  match _sys_mkdir(clean)
+    | ok(m) =>
+      return ok(true)
+    | err(e) =>
+      if e.kind == ErrorKind.AlreadyExists && is_dir(clean)         # someone else made it meanwhile
+        return ok(true)
+      return err(e)
+  return ok(true)
+
+fn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)
+
+# an empty directory
+fn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)
+
+# A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.
+fn remove_all(path: str): Result[bool, IoError]
+  match _sys_stat(path, false)
+    | err(e) =>
+      if e.kind == ErrorKind.NotFound
+        return ok(true)
+      return err(e)
+    | ok(i) =>
+      if i.kind != FileKind.Directory
+        return _sys_unlink(path)
+  for entry in list_dir(path)?
+    remove_all(join_path(path, entry.name))?
+  return _sys_rmdir(path)
+
+# Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).
+fn rename(from: str, to: str): Result[bool, IoError] = _sys_rename(from, to)
+
+# copies the content and the permission bits; `to` is created or emptied
+fn copy_file(from: str, to: str): Result[bool, IoError]
+  let src = open(from, "r")?
+  let dst = open(to, "w")?
+  while true
+    let part = src.read(65536)?
+    if part.length() == 0
+      break
+    dst.write(part)?
+  _sys_chmod(to, _mode_of(from))?
+  return dst.close()
+
+fn _mode_of(path: str): int
+  return match _sys_stat(path, true)
+    | ok(i) => i.mode
+    | err(e) => 0644
+
+# ------------------------------------------------------------------------------------------------------------------ the process's places
+
+fn current_dir(): Result[str, IoError] = _sys_getcwd()
+fn set_current_dir(path: str): Result[bool, IoError] = _sys_chdir(path)
+
+# Sets the permission bits (like 0644). On Windows only "may be written" is real: any mode without a write bit makes the file read-only.
+fn set_mode(path: str, mode: int): Result[bool, IoError] = _sys_chmod(path, mode)
+
+# the directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`)
+fn temp_dir(): str = _sys_temp_dir()
+
+# Makes a new empty directory with a name nobody else has (`prefix` and some random letters) in `temp_dir()` and gives its path. The caller
+# removes it (`remove_all`).
+fn make_temp_dir(prefix: str = "texel"): Result[str, IoError]
+  return _sys_mkdtemp(join_path(temp_dir(), prefix))
+
+# ================================================================================================================== POSIX
+
+@any(posix, windows)
+fn _errno(): int
+  var e = 0
+  unsafe
+    e = rt_call(int, "tx_errno")
+  return e
+
+@any(posix, windows)
+fn _clear_errno()
+  unsafe
+    rt_call(int, "tx_clear_errno")
+
+@any(posix, windows)
+fn _kind_of(code: int): ErrorKind
+  if code == er.ENOENT
+    return ErrorKind.NotFound
+  if code == er.EACCES || code == er.EPERM
+    return ErrorKind.PermissionDenied
+  if code == er.EEXIST
+    return ErrorKind.AlreadyExists
+  if code == er.ENOTDIR
+    return ErrorKind.NotADirectory
+  if code == er.EISDIR
+    return ErrorKind.IsADirectory
+  if code == er.ENOTEMPTY
+    return ErrorKind.DirectoryNotEmpty
+  if code == er.EINVAL
+    return ErrorKind.InvalidInput
+  if code == er.EINTR
+    return ErrorKind.Interrupted
+  if code == er.ENOSPC
+    return ErrorKind.NoSpace
+  if code == er.EROFS
+    return ErrorKind.ReadOnly
+  if code == er.EXDEV
+    return ErrorKind.CrossDevice
+  if code == er.ELOOP
+    return ErrorKind.TooManyLinks
+  if code == er.ENAMETOOLONG
+    return ErrorKind.NameTooLong
+  return ErrorKind.Other
+
+@posix
+fn _sys_pid(): int
+  var p = 0
+  unsafe
+    p = un.getpid() as int
+  return p
+
+@posix
+fn _sys_getenv(name: str): str
+  var out = ""
+  unsafe
+    let v = libc.getenv(c_str(name))
+    if v != NULL
+      out = str_from(v as uint8_t*, cstr.strlen(v))
+  return out
+
+# the open(2) flags for a mode of `open`
+@posix
+fn _flags_of(mode: str): int
+  var f = 0
+  unsafe
+    if mode == "r"
+      f = fc.O_RDONLY
+    else if mode == "r+"
+      f = fc.O_RDWR
+    else if mode == "w"
+      f = fc.O_WRONLY | fc.O_CREAT | fc.O_TRUNC
+    else if mode == "a"
+      f = fc.O_WRONLY | fc.O_CREAT | fc.O_APPEND
+    else
+      f = fc.O_WRONLY | fc.O_CREAT | fc.O_EXCL
+    f = f | fc.O_CLOEXEC
+  return f
+
+@posix
+fn _sys_open(path: str, mode: str): Result[int, IoError]
+  let flags = _flags_of(mode)
+  while true
+    var fd = -1
+    unsafe
+      fd = fc.open(c_str(path), flags as c.int, 0666) as int
+    if fd >= 0
+      return ok(fd)
+    let e = _fail("open", path)
+    if e.kind != ErrorKind.Interrupted
+      return err(e)
+  return err(_fail("open", path))
+
+@posix
+fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
+  if max <= 0
+    return ok("")
+  while true
+    var got: int64_t = -1
+    var text = ""
+    unsafe
+      let buf = alloc(uint8_t, max as size_t)
+      got = un.read(fd as c.int, buf as c.void*, max as size_t) as int64_t
+      if got > 0
+        text = str_from(buf, got as size_t)
+      free(buf)
+    if got >= 0
+      return ok(text)
+    let e = _fail("read", path)
+    if e.kind != ErrorKind.Interrupted
+      return err(e)
+  return ok("")
+
+@posix
+fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
+  var done = 0
+  let total = s.length()
+  while done < total
+    var n: int64_t = -1
+    unsafe
+      let p = c_str(s) as uint8_t*
+      n = un.write(fd as c.int, &p[done] as c.void*, (total - done) as size_t) as int64_t
+    if n < 0
+      let e = _fail("write", path)
+      if e.kind != ErrorKind.Interrupted
+        return err(e)
+    else
+      done += n as int
+  return ok(true)
+
+@posix
+fn _sys_close(fd: int)
+  unsafe
+    un.close(fd as c.int)
+
+@posix
+fn _sys_close_checked(fd: int, path: str): Result[bool, IoError]
+  var r = 0
+  unsafe
+    r = un.close(fd as c.int) as int
+  if r != 0
+    return err(_fail("close", path))
+  return ok(true)
+
+@posix
+fn _sys_seek(fd: int, offset: int64_t, whence: int, path: str): Result[int64_t, IoError]
+  var r: int64_t = -1
+  unsafe
+    r = un.lseek(fd as c.int, offset as c.long, whence as c.int) as int64_t
+  if r < 0
+    return err(_fail("seek", path))
+  return ok(r)
+
+@posix
+fn _sys_size(fd: int, path: str): Result[int64_t, IoError]
+  var r = -1
+  var size: int64_t = 0
+  unsafe
+    var s: st.stat
+    r = st.fstat(fd as c.int, &s) as int
+    size = s.st_size as int64_t
+  if r != 0
+    return err(_fail("stat", path))
+  return ok(size)
+
+@posix
+fn _sys_sync(fd: int, path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = un.fsync(fd as c.int) as int
+  if r != 0
+    return err(_fail("sync", path))
+  return ok(true)
+
+# the file type in `st_mode`: these octal values are the same on Linux, the BSDs, macOS and Windows (the C macros are not always importable)
+const S_FMT = 0170000
+const S_REG = 0100000
+const S_DIR = 0040000
+const S_LNK = 0120000
+
+fn _kind_of_mode(m: int): FileKind
+  let fmt = m & S_FMT
+  if fmt == S_REG
+    return FileKind.Regular
+  if fmt == S_DIR
+    return FileKind.Directory
+  if fmt == S_LNK
+    return FileKind.Symlink
+  return FileKind.Other
+
+@posix
+fn _sys_temp_dir(): str
+  let t = _sys_getenv("TMPDIR")
+  return t.length() > 0 ? t : "/tmp"
+
+@all(posix, !macos)
+fn _mtime_ns(s: st.stat*): int64_t
+  var t: int64_t = 0
+  unsafe
+    t = (s->st_mtim.tv_sec as int64_t) * 1000000000 + (s->st_mtim.tv_nsec as int64_t)
+  return t
+
+@macos
+fn _mtime_ns(s: st.stat*): int64_t
+  var t: int64_t = 0
+  unsafe
+    t = (s->st_mtimespec.tv_sec as int64_t) * 1000000000 + (s->st_mtimespec.tv_nsec as int64_t)
+  return t
+
+@posix
+fn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]
+  var r = -1
+  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)
+  unsafe
+    var s: st.stat
+    if follow
+      r = st.stat(c_str(path), &s) as int
+    else
+      r = st.lstat(c_str(path), &s) as int
+    if r == 0
+      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as int64_t, mtime_ns: _mtime_ns(&s), mode: (s.st_mode as int) & 0777)
+  if r != 0
+    return err(_fail(follow ? "stat" : "lstat", path))
+  return ok(info)
+
+@posix
+fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = st.chmod(c_str(path), mode as c.uint) as int
+  if r != 0
+    return err(_fail("chmod", path))
+  return ok(true)
+
+@posix
+fn _sys_mkdir(path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = st.mkdir(c_str(path), 0777) as int
+  if r != 0
+    return err(_fail("mkdir", path))
+  return ok(true)
+
+@posix
+fn _sys_unlink(path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = un.unlink(c_str(path)) as int
+  if r != 0
+    return err(_fail("remove", path))
+  return ok(true)
+
+@posix
+fn _sys_rmdir(path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = un.rmdir(c_str(path)) as int
+  if r != 0
+    return err(_fail("rmdir", path))
+  return ok(true)
+
+@posix
+fn _sys_rename(from: str, to: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = io.rename(c_str(from), c_str(to)) as int
+  if r != 0
+    return err(_fail("rename", from))
+  return ok(true)
+
+# the names in a directory, in the order the system gives them, without `.` and `..`
+@posix
+fn _sys_list(path: str): Result[array[str], IoError]
+  var names: array[str] = []
+  var failed = false
+  var code = 0
+  var closed = 0
+  unsafe
+    let d = dr.opendir(c_str(path))
+    if d == NULL
+      failed = true
+    else
+      var more = true
+      while more
+        _clear_errno()
+        let e = dr.readdir(d)
+        if e == NULL
+          code = _errno()
+          more = false
+        else
+          let nm = str_from(e->d_name as uint8_t*, cstr.strlen(e->d_name))
+          if nm != "." && nm != ".."
+            names.push(nm)
+      closed = dr.closedir(d) as int
+  if failed
+    return err(_fail("opendir", path))
+  if code != 0
+    return err(IoError(kind: _kind_of(code), code: code, op: "readdir", path: path))
+  return ok(names)
+
+@posix
+fn _sys_getcwd(): Result[str, IoError]
+  var size = 256
+  while size <= 1048576
+    var out = ""
+    var code = 0
+    unsafe
+      let buf = alloc(uint8_t, size as size_t)
+      let r = un.getcwd(buf as c.char*, size as size_t)
+      if r != NULL
+        out = str_from(buf, cstr.strlen(buf as c.char*))
+      else
+        code = _errno()
+      free(buf)
+    if out.length() > 0
+      return ok(out)
+    if code != er.ERANGE
+      return err(IoError(kind: _kind_of(code), code: code, op: "getcwd", path: ""))
+    size = size * 4
+  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: "getcwd", path: ""))
+
+@posix
+fn _sys_chdir(path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = un.chdir(c_str(path)) as int
+  if r != 0
+    return err(_fail("chdir", path))
+  return ok(true)
+
+# `prefix` and six random letters, as a new directory
+@posix
+fn _sys_mkdtemp(prefix: str): Result[str, IoError]
+  let template = prefix + "XXXXXX"
+  var out = ""
+  unsafe
+    let n = template.length()
+    let buf = alloc(uint8_t, (n + 1) as size_t)
+    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as size_t)
+    buf[n] = 0
+    let r = libc.mkdtemp(buf as c.char*)
+    if r != NULL
+      out = str_from(buf, n as size_t)
+    free(buf)
+  if out.length() == 0
+    return err(_fail("mkdtemp", prefix))
+  return ok(out)
+
+
+# ================================================================================================================== Windows
+# The C runtime's wide-character functions (`_wopen`, `_wstat64`, ...) give the same behaviour as the POSIX calls with UTF-16 paths; errno is set as
+# on POSIX. Three Win32 calls the runtime lacks are in rt.h (`tx_win_*`).
+
+# a path as UTF-16 code units, with the final 0
+@windows
+fn _wide(s: str): array[uint16_t]
+  var out: array[uint16_t] = []
+  for r in runes(s)
+    if r >= 0x10000
+      let v = r - 0x10000
+      out.push((0xD800 + (v >> 10)) as uint16_t)
+      out.push((0xDC00 + (v & 0x3FF)) as uint16_t)
+    else
+      out.push(r as uint16_t)
+  out.push(0)
+  return out
+
+# UTF-16 (to the final 0) as UTF-8; a lone surrogate becomes U+FFFD
+@windows
+fn _from_wide(p: uint16_t*): str
+  var rs: array[rune] = []
+  unsafe
+    var i = 0
+    while p[i] != 0
+      let u = p[i] as uint32_t
+      if u >= 0xD800 && u < 0xDC00 && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000
+        rs.push((0x10000 + ((u - 0xD800) << 10) + ((p[i + 1] as uint32_t) - 0xDC00)) as rune)
+        i += 2
+      else if u >= 0xD800 && u < 0xE000
+        rs.push(0xFFFD as rune)
+        i += 1
+      else
+        rs.push(u as rune)
+        i += 1
+  return from_runes(rs)
+
+# Win32's own error numbers (`rt.h`: tx_win_replace gives one) as a kind
+@windows
+fn _kind_of_win(code: int): ErrorKind
+  if code == 2 || code == 3
+    return ErrorKind.NotFound
+  if code == 5 || code == 32 || code == 33
+    return ErrorKind.PermissionDenied
+  if code == 80 || code == 183
+    return ErrorKind.AlreadyExists
+  if code == 145
+    return ErrorKind.DirectoryNotEmpty
+  if code == 17
+    return ErrorKind.CrossDevice
+  if code == 112
+    return ErrorKind.NoSpace
+  if code == 123 || code == 161 || code == 206
+    return ErrorKind.NameTooLong
+  return ErrorKind.Other
+
+@windows
+fn _sys_pid(): int
+  var p = 0
+  unsafe
+    p = wproc._getpid() as int
+  return p
+
+@windows
+fn _sys_getenv(name: str): str
+  var out = ""
+  let w = _wide(name)
+  unsafe
+    let v = libc._wgetenv(w.ptr)
+    if v != NULL
+      out = _from_wide(v)
+  return out
+
+@windows
+fn _sys_temp_dir(): str
+  var t = _sys_getenv("TEMP")
+  if t.length() == 0
+    t = _sys_getenv("TMP")
+  return t.length() > 0 ? t.replace("\\", "/") : "C:/Windows/Temp"
+
+@windows
+fn _sys_open(path: str, mode: str): Result[int, IoError]
+  var flags = 0
+  unsafe
+    if mode == "r"
+      flags = fc._O_RDONLY
+    else if mode == "r+"
+      flags = fc._O_RDWR
+    else if mode == "w"
+      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_TRUNC
+    else if mode == "a"
+      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_APPEND
+    else
+      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_EXCL
+    flags = flags | fc._O_BINARY | fc._O_NOINHERIT
+  let w = _wide(path)
+  var fd = -1
+  unsafe
+    fd = wio._wopen(w.ptr, flags as c.int, (st._S_IREAD | st._S_IWRITE) as c.int) as int
+  if fd >= 0
+    return ok(fd)
+  let e = _fail("open", path)
+  if e.code == er.EACCES && (_attrs(path) & 0x10) != 0 && _attrs(path) != -1      # the C runtime says "access denied" for a directory
+    return err(IoError(kind: ErrorKind.IsADirectory, code: e.code, op: "open", path: path))
+  return err(e)
+
+@windows
+fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
+  if max <= 0
+    return ok("")
+  let want = max > 1073741824 ? 1073741824 : max
+  var got = -1
+  var text = ""
+  unsafe
+    let buf = alloc(uint8_t, want as size_t)
+    got = wio._read(fd as c.int, buf as c.void*, want as c.uint) as int
+    if got > 0
+      text = str_from(buf, got as size_t)
+    free(buf)
+  if got < 0
+    return err(_fail("read", path))
+  return ok(text)
+
+@windows
+fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
+  var done = 0
+  let total = s.length()
+  while done < total
+    var n = -1
+    let part = total - done > 1073741824 ? 1073741824 : total - done
+    unsafe
+      let p = c_str(s) as uint8_t*
+      n = wio._write(fd as c.int, &p[done] as c.void*, part as c.uint) as int
+    if n < 0
+      return err(_fail("write", path))
+    done += n
+  return ok(true)
+
+@windows
+fn _sys_close(fd: int)
+  unsafe
+    wio._close(fd as c.int)
+
+@windows
+fn _sys_close_checked(fd: int, path: str): Result[bool, IoError]
+  var r = 0
+  unsafe
+    r = wio._close(fd as c.int) as int
+  if r != 0
+    return err(_fail("close", path))
+  return ok(true)
+
+@windows
+fn _sys_seek(fd: int, offset: int64_t, whence: int, path: str): Result[int64_t, IoError]
+  var r: int64_t = -1
+  unsafe
+    r = wio._lseeki64(fd as c.int, offset as c.longlong, whence as c.int) as int64_t
+  if r < 0
+    return err(_fail("seek", path))
+  return ok(r)
+
+@windows
+fn _sys_size(fd: int, path: str): Result[int64_t, IoError]
+  var r = -1
+  var size: int64_t = 0
+  unsafe
+    var s: st._stat64
+    r = st._fstat64(fd as c.int, &s) as int
+    size = s.st_size as int64_t
+  if r != 0
+    return err(_fail("stat", path))
+  return ok(size)
+
+@windows
+fn _sys_sync(fd: int, path: str): Result[bool, IoError]
+  var r = -1
+  unsafe
+    r = wio._commit(fd as c.int) as int
+  if r != 0
+    return err(_fail("sync", path))
+  return ok(true)
+
+# the file attributes (-1 if there are none), see rt.h
+@windows
+fn _attrs(path: str): int
+  let w = _wide(path)
+  var a = -1
+  unsafe
+    a = rt_call(int, "tx_win_attrs", w.ptr)
+  return a
+
+@windows
+fn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]
+  let w = _wide(path)
+  var r = -1
+  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)
+  unsafe
+    var s: st._stat64
+    r = st._wstat64(w.ptr, &s) as int
+    if r == 0
+      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as int64_t, mtime_ns: (s.st_mtime as int64_t) * 1000000000, mode: (s.st_mode as int) & 0777)
+  let attrs = _attrs(path)
+  let is_link = attrs != -1 && (attrs & 0x400) != 0                 # FILE_ATTRIBUTE_REPARSE_POINT: a symlink or a junction
+  if !follow && is_link
+    info.kind = FileKind.Symlink
+    return ok(info)
+  if r != 0
+    return err(_fail(follow ? "stat" : "lstat", path))
+  return ok(info)
+
+@windows
+fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
+  let w = _wide(path)
+  var r = -1
+  unsafe
+    r = wio._wchmod(w.ptr, ((mode & 0200) != 0 ? (st._S_IREAD | st._S_IWRITE) : st._S_IREAD) as c.int) as int
+  if r != 0
+    return err(_fail("chmod", path))
+  return ok(true)
+
+@windows
+fn _sys_mkdir(path: str): Result[bool, IoError]
+  let w = _wide(path)
+  var r = -1
+  unsafe
+    r = wdir._wmkdir(w.ptr) as int
+  if r != 0
+    return err(_fail("mkdir", path))
+  return ok(true)
+
+@windows
+fn _sys_rmdir(path: str): Result[bool, IoError]
+  let w = _wide(path)
+  var r = -1
+  unsafe
+    r = wdir._wrmdir(w.ptr) as int
+  if r != 0
+    return err(_fail("rmdir", path))
+  return ok(true)
+
+# A file, or a link to a directory (which Windows removes like a directory, and which must not be followed). A read-only file is made writable
+# first: on POSIX such a file can be removed, and `remove_all` relies on that.
+@windows
+fn _sys_unlink(path: str): Result[bool, IoError]
+  let attrs = _attrs(path)
+  if attrs != -1 && (attrs & 0x400) != 0 && (attrs & 0x10) != 0
+    return _sys_rmdir(path)
+  let w = _wide(path)
+  var r = -1
+  unsafe
+    r = wio._wunlink(w.ptr) as int
+    if r != 0 && _errno() == er.EACCES
+      wio._wchmod(w.ptr, (st._S_IREAD | st._S_IWRITE) as c.int)
+      r = wio._wunlink(w.ptr) as int
+  if r != 0
+    return err(_fail("remove", path))
+  return ok(true)
+
+# replaces `to` if it is there (MoveFileExW), which is atomic
+@windows
+fn _sys_rename(from: str, to: str): Result[bool, IoError]
+  let a = _wide(from)
+  let b = _wide(to)
+  var code = 0
+  unsafe
+    code = rt_call(int, "tx_win_replace", a.ptr, b.ptr)
+  if code != 0
+    return err(IoError(kind: _kind_of_win(code), code: code, op: "rename", path: from))
+  return ok(true)
+
+@windows
+fn _sys_list(path: str): Result[array[str], IoError]
+  match _sys_stat(path, true)
+    | ok(i) =>
+      if i.kind != FileKind.Directory
+        return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: "opendir", path: path))
+    | err(e) =>
+      return err(e)
+  var names: array[str] = []
+  let w = _wide(clean_path(path) + "/*")
+  var code = 0
+  var closed = 0
+  unsafe
+    var d: wio._wfinddata64i32_t
+    _clear_errno()
+    let h = wio._wfindfirst64i32(w.ptr, &d)
+    if h == -1
+      code = _errno()
+    else
+      var more = true
+      while more
+        let nm = _from_wide(d.name as uint16_t*)
+        if nm != "." && nm != ".."
+          names.push(nm)
+        _clear_errno()
+        if wio._wfindnext64i32(h, &d) != 0
+          code = _errno()
+          more = false
+      closed = wio._findclose(h) as int
+  if code != 0 && code != er.ENOENT                     # ENOENT is how the C runtime says "no more entries" (or "an empty directory")
+    return err(IoError(kind: _kind_of(code), code: code, op: "readdir", path: path))
+  return ok(names)
+
+@windows
+fn _sys_getcwd(): Result[str, IoError]
+  var size = 256
+  while size <= 1048576
+    var out = ""
+    var code = 0
+    unsafe
+      let buf = alloc(uint16_t, size as size_t)
+      let r = wdir._wgetcwd(buf, size as c.int)
+      if r != NULL
+        out = _from_wide(buf)
+      else
+        code = _errno()
+      free(buf)
+    if out.length() > 0
+      return ok(out.replace("\\", "/"))
+    if code != er.ERANGE
+      return err(IoError(kind: _kind_of(code), code: code, op: "getcwd", path: ""))
+    size = size * 4
+  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: "getcwd", path: ""))
+
+@windows
+fn _sys_chdir(path: str): Result[bool, IoError]
+  let w = _wide(path)
+  var r = -1
+  unsafe
+    r = wdir._wchdir(w.ptr) as int
+  if r != 0
+    return err(_fail("chdir", path))
+  return ok(true)
+
+# Windows has no mkdtemp: `prefix` and six random letters, tried until a name is free
+@windows
+fn _sys_mkdtemp(prefix: str): Result[str, IoError]
+  var x: uint64_t = 0
+  unsafe
+    x = (ctime.time(NULL) as uint64_t) ^ ((_sys_pid() as uint64_t) << 20) ^ ((ctime.clock() as uint64_t) << 40)
+  var tries = 0
+  while tries < 100
+    var name = prefix
+    for i in 0..6
+      x = x *% 6364136223846793005ull +% 1442695040888963407ull
+      name += char_str(('a' as int + ((x >> 33) % 26) as int) as uint8_t)
+    match _sys_mkdir(name)
+      | ok(m) =>
+        return ok(name)
+      | err(e) =>
+        if e.kind != ErrorKind.AlreadyExists
+          return err(e)
+    tries += 1
+  return err(IoError(kind: ErrorKind.AlreadyExists, code: 0, op: "mkdtemp", path: prefix))

@@ -178,11 +178,23 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       if cl.tx_clang_Cursor_isBitField(cur) != 0
         fa_ok = false
       else
-        match cvt(fa_h as Header, cl.tx_clang_getCursorType(cur), "")
-          | ok(t) =>
-            fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t))
-          | err(e) =>
-            fa_ok = false
+        let ft = cl.tx_clang_getCursorType(cur)
+        if type_kind(ft) == 112                # `char name[256]`: kept as an array member (a multi-dimensional one has an array as its element: not supported)
+          let n = cl.tx_clang_getArraySize(ft) as int
+          match cvt(fa_h as Header, cl.tx_clang_getArrayElementType(ft), "")
+            | ok(t) =>
+              if n > 0
+                fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t, count: n))
+              else
+                fa_ok = false
+            | err(e) =>
+              fa_ok = false
+        else
+          match cvt(fa_h as Header, ft, "")
+            | ok(t) =>
+              fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t))
+            | err(e) =>
+              fa_ok = false
   return cl.CXChildVisit_Continue
 
 fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]

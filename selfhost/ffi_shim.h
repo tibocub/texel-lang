@@ -40,6 +40,10 @@ static inline ffi_type *tx_ffi_t_struct(int n, ffi_type **members) {
   return t;
 }
 
+/* errno as the last C function the interpreter called left it (the interpreter's own work in between could change the real one) */
+static int tx_ffi_saved_errno;
+static inline int tx_ffi_last_errno(void) { return tx_ffi_saved_errno; }
+
 /* call `fn`; `nfixed` < 0: not variadic. 0 if libffi rejects the signature */
 static inline int tx_ffi_call(void *fn, ffi_type *ret, int n, ffi_type **types, void **args, int nfixed, void *retbuf) {
   ffi_cif cif;
@@ -48,7 +52,9 @@ static inline int tx_ffi_call(void *fn, ffi_type *ret, int n, ffi_type **types, 
   if (st != FFI_OK) return 0;
   void (*f)(void);
   memcpy(&f, &fn, sizeof f);                    /* ISO C has no cast from an object pointer to a function pointer */
+  errno = 0;                                    /* so that what is left is this call's own */
   ffi_call(&cif, f, retbuf, args);
+  tx_ffi_saved_errno = errno;
   return 1;
 }
 

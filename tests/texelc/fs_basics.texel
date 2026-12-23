@@ -1,0 +1,110 @@
+# expect: file 5 readable writable
+# expect: hello|world
+# expect: a.txt:Regular b.txt:Regular sub:Directory
+# expect: not found | open
+# expect: exists
+# expect: not a dir | not found
+# expect: moved 5
+# expect: copied hello | 5
+# expect: deep ok | removed
+# expect: appended: hello!!
+# expect: atomic: new
+# expect: kinds: DirectoryNotEmpty AlreadyExists
+# expect: done
+# Files and directories through std/fs, in a fresh directory of their own: the same on every system and every backend.
+import std/fs
+import std/path
+
+fn show(k: FileKind): str
+  return match k
+    | Regular => "Regular"
+    | Directory => "Directory"
+    | Symlink => "Symlink"
+    | Other => "Other"
+
+# (the prelude has no Result helpers yet)
+fn text(r: Result[str, IoError]): str
+  return match r
+    | ok(s) => s
+    | err(e) => "ERR " + message(e)
+
+fn failed(r: Result[bool, IoError]): bool
+  return match r
+    | ok(b) => false
+    | err(e) => true
+
+fn error_kind(r: Result[bool, IoError]): ErrorKind
+  return match r
+    | ok(b) => ErrorKind.Other
+    | err(e) => e.kind
+
+fn list_error(r: Result[array[DirEntry], IoError]): ErrorKind
+  return match r
+    | ok(es) => ErrorKind.Other
+    | err(e) => e.kind
+
+fn must(r: Result[bool, IoError], what: str)
+  if failed(r)
+    panic("#{what}: #{text_of_error(r)}")
+
+fn text_of_error(r: Result[bool, IoError]): str
+  return match r
+    | ok(b) => ""
+    | err(e) => message(e)
+
+fn main()
+  let root = text(make_temp_dir("fsbasics"))
+  if root.length() == 0
+    panic("no temp dir")
+  let a = join_path(root, "a.txt")
+  let b = join_path(root, "b.txt")
+  must(write_file(a, "hello"), "write")
+  match stat(a)
+    | ok(i) => print("file #{i.size} #{(i.mode & 0400) != 0 ? "readable" : "-"} #{(i.mode & 0200) != 0 ? "writable" : "-"}")   # the exact bits are POSIX only
+    | err(e) => print(message(e))
+  must(write_file(b, "world"), "write b")
+  must(make_dir(join_path(root, "sub")), "mkdir")
+  print("#{text(read_file(a))}|#{text(read_file(b))}")
+  var line = ""
+  match list_dir(root)
+    | ok(es) =>
+      for en in es
+        line += "#{en.name}:#{show(en.kind)} "
+    | err(e) =>
+      line = message(e)
+  print(line.trim())
+  match read_file(join_path(root, "nope.txt"))
+    | ok(s) => print("?")
+    | err(e) => print("#{kind_name(e.kind)} | #{e.op}")
+  match open(a, "x")
+    | ok(f) => print("?")
+    | err(e) => print(e.kind == ErrorKind.AlreadyExists ? "exists" : "other")
+  match list_dir(a)
+    | ok(es) => print("?")
+    | err(e) => print("#{e.kind == ErrorKind.NotADirectory ? "not a dir" : kind_name(e.kind)} | #{kind_name(list_error(list_dir(join_path(root, "zz"))))}")
+  must(rename(b, join_path(root, "c.txt")), "rename")
+  print("moved #{text(read_file(join_path(root, "c.txt"))).length()}")
+  must(copy_file(a, join_path(root, "d.txt")), "copy")
+  var dsize: int64_t = -1
+  match stat(join_path(root, "d.txt"))
+    | ok(i) =>
+      dsize = i.size
+    | err(e) =>
+      dsize = -1
+  print("copied #{text(read_file(join_path(root, "d.txt")))} | #{dsize}")
+  must(make_dir_all(join_path(root, "x/y/z")), "mkdir_all")
+  must(make_dir_all(join_path(root, "x/y/z")), "mkdir_all again")
+  write_file(join_path(root, "x/y/z/f"), "1")
+  let deep = is_dir(join_path(root, "x/y/z"))
+  let gone = !failed(remove_all(join_path(root, "x")))
+  print("deep #{deep ? "ok" : "missing"} | #{gone ? "removed" : "failed"}")
+  must(append_file(a, "!"), "append")
+  must(append_file(a, "!"), "append")
+  print("appended: #{text(read_file(a))}")
+  must(write_file_atomic(a, "new"), "atomic")
+  print("atomic: #{text(read_file(a))}")
+  let k1 = error_kind(remove_dir(root))
+  let k3 = error_kind(make_dir(root))
+  print("kinds: #{k1 == ErrorKind.DirectoryNotEmpty ? "DirectoryNotEmpty" : kind_name(k1)} #{k3 == ErrorKind.AlreadyExists ? "AlreadyExists" : kind_name(k3)}")
+  must(remove_all(root), "cleanup")
+  print(exists(root) ? "left over" : "done")

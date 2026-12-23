@@ -11,6 +11,8 @@ for f in docs/examples/*.texel tests/programs/*.texel selfhost/*.texel std/*.tex
   grep -qE '^(macro |import std/ast)' "$f" && continue
   [ "$f" = std/thread.texel ] && continue     # uses the `threads` tag, which the frozen Nim compiler does not know
   [ "$f" = std/gc.texel ] && continue         # uses `rt_call`, which it does not know either
+  [ "$f" = std/path.texel ] && continue       # new modules: the frozen Nim compiler does not get them
+  [ "$f" = std/fs.texel ] && continue
   want=$(./build/texel expand "$f" 2>/dev/null) || continue
   got=$(./build/modulesdump "$f" 2>&1)
   n=$((n + 1))

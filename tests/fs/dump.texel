@@ -1,0 +1,30 @@
+# Prints, for the directory given as the argument and everything below it, one line per entry: `NAME KIND SIZE MTIME_NS` (the path from the
+# argument, kind d/f/l/o, size in bytes, modification time in nanoseconds), in the order std/fs gives them. tests/fs_python.sh checks it against Python.
+import std/fs
+import std/path
+
+fn kind_char(k: FileKind): str
+  return match k
+    | Regular => "f"
+    | Directory => "d"
+    | Symlink => "l"
+    | Other => "o"
+
+fn walk(dir: str, rel: str)
+  match list_dir(dir)
+    | err(e) =>
+      print("ERROR #{message(e)}")
+    | ok(entries) =>
+      for en in entries
+        let full = join_path(dir, en.name)
+        let shown = rel.length() == 0 ? en.name : rel + "/" + en.name
+        match lstat(full)
+          | err(e) =>
+            print("ERROR #{message(e)}")
+          | ok(i) =>
+            print("#{shown} #{kind_char(i.kind)} #{i.kind == FileKind.Directory ? 0 as int64_t : i.size} #{i.mtime_ns}")
+            if i.kind == FileKind.Directory
+              walk(full, shown)
+
+fn main()
+  walk(arg(1), "")

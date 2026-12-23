@@ -21,22 +21,30 @@ fn scalar(n: int): Layout = Layout.new(size: n, align: n)
 fn imax(a: int, b: int): int = a > b ? a : b
 
 # Members in order, each at the next multiple of its alignment; the size is padded to the largest alignment.
-fn struct_of(fields: array[Ty], start: int = 0, start_align: int = 1): Layout
+fn struct_of(fields: array[Ty], start: int = 0, start_align: int = 1, counts: array[int] = []): Layout
   var off = start
   var al = start_align
   var offs: array[int] = []
+  var i = 0
   for ft in fields
     let l = layout_of(ft)
     off = align_up(off, l.align)
     offs.push(off)
-    off += l.size
+    off += l.size * (i < (counts.len as int) && counts[i] > 0 ? counts[i] : 1)       # an array member: `count` elements, aligned like one
     al = imax(al, l.align)
+    i += 1
   return Layout.new(size: align_up(off, al), align: al, offsets: offs)
 
 fn types_of(fs: array[Field]): array[Ty]
   var out: array[Ty] = []
   for f in fs
     out.push(f.ty)
+  return out
+
+fn counts_of(fs: array[Field]): array[int]
+  var out: array[int] = []
+  for f in fs
+    out.push(f.count)
   return out
 
 fn layout_of(t: Ty): Layout
@@ -57,7 +65,7 @@ fn layout_of(t: Ty): Layout
     return cache.at(key)
   var res = Layout.new()
   if t.kind == TyKind.Struct
-    res = struct_of(types_of(t.fields))
+    res = struct_of(types_of(t.fields), 0, 1, counts_of(t.fields))
     if t.fields.len == 0
       res = Layout.new(size: 1, align: 1)       # C has no empty struct; an opaque C struct has no known size
   else if is_plain_enum(t)
