@@ -975,3 +975,43 @@ for platforms without either. Decided (2026-12-21): yes, as an optional provider
   decided from: braces replace only the block delimiter, a newline still ends a statement, `;` joins statements on one line, one-line `match`
   arms are separated by `;`). They change the parser only; the tree, the checker and every backend stay as they are.
 - **Open:** `@tag` against `when` blocks with `else` (plus a signature contract across variants), doc comments `##`, `elif`, the leading `|` of a match arm.
+
+## C++ interop (plan, December 2026)
+
+**Goal:** use C++ libraries from texel about as easily as C ones, in compiled programs and in the REPL. The output of the compiler stays C.
+
+**Why texel cannot call C++ directly:** there is no stable C++ ABI (names are mangled differently by compiler and OS; classes with destructors are
+passed by hidden pointer), a template has no symbol until somebody instantiates it, and exceptions cannot cross a C boundary. Today the importer
+reads headers as C (`-x c -std=c11`, `selfhost/cimport.texel`), so a header that includes `<string>` fails at once.
+
+**Approach: generate glue, call it as C.** Read the C++ header with libclang in C++ mode and write
+1. a `.cpp` of `extern "C"` wrappers (constructor, destructor, each method and function, one wrapper per overload and per default-argument form),
+   built by the C++ compiler that built the library, and
+2. a C header for those wrappers, which texel imports exactly like a C header.
+Only the C boundary touches texel, so `std::string` and the C++ standard library never cross into texel code.
+
+**Proved by hand (scratch test, December 2026):** a namespaced class with a constructor that throws, a destructor, a method returning `std::string` and a
+function with a default argument, wrapped in 20 lines of glue, built with `g++ -shared`, and used from a texel class whose `drop` calls the C++
+destructor and whose constructor error comes back as a `Result`. Same output compiled (`--safe`, clean) and under `--interp`.
+
+**What the generator should map**
+- Free functions and namespaces (a namespace becomes a texel module prefix), overloads, default arguments, enum classes.
+- Classes: constructors, destructor (the texel wrapper's `drop`), methods, `const`, references (as pointers), static members; by-value
+  C++ objects live on the heap behind the wrapper.
+- Exceptions: every wrapper catches and returns an error, which the texel side sees as `Result` (fits "errors are values").
+- `std::string` (copied in and out), `std::vector<T>`, `std::optional<T>` and other templates **for the instantiations the program names**
+  (`import cpp "x.hpp" use vector[int]`): the glue contains the explicit instantiation.
+- Virtual methods: calling works; overriding from texel (a generated C++ subclass that forwards to function pointers) comes later.
+
+**Not planned:** general templates and expression-template libraries (Eigen, Boost), SFINAE, ADL tricks, multiple inheritance, move-only semantics beyond
+what a wrapper can hide. Truly general C++ in a REPL means embedding clang as a JIT (Cling, CppInterOp, what jank does): a different weight class
+(a large LLVM dependency), possible later as an optional provider like TinyCC, never required.
+
+**REPL and interpreter:** the interpreter calls C through libffi, so the glue must be a shared library first. First import of a header costs a C++
+compile (seconds); the result is cached by header content, so later runs are instant. A C++ compiler must be installed (TinyCC cannot compile C++).
+
+**Texel libraries used from C++:** the C export already works (the generated header has `extern "C"` guards). For comfort, a later generated
+**header-only C++ facade** over the C handles: classes as RAII wrappers (texel's reference counts fit a smart pointer), modules as namespaces,
+`Result` as `std::expected` or an exception, `str` as `std::string_view`. No need to transpile texel to C++.
+
+**First real tests:** Dear ImGui (cimgui is a generated C binding to compare against) and Box2D 2.4.
