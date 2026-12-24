@@ -2,13 +2,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "host_shim.h"
 #include <string.h>
 #include "clang_shim.h"
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <errno.h>
-#include <unistd.h>
 #include <dirent.h>
 #include "tcc_shim.h"
 #include "ffi_shim.h"
@@ -7136,6 +7136,7 @@ bool u_file_exists(tx_str path);
 bool u_os__remove_file(tx_str path);
 int32_t u__exit_status(int32_t raw);
 int32_t u_run(tx_str cmd);
+int32_t u_process_id(void);
 s_Result__str__str u_capture(tx_str cmd);
 s_Option__str u_getenv(tx_str name);
 void u_exit(int32_t code);
@@ -13761,10 +13762,10 @@ tx_str u_StringBuilder__to_str(s_StringBuilder* self) {
 s_Result__str__str u_os__read_file(tx_str path) {
   struct _IO_FILE* f = fopen(((const char *)((char *)(path).p)), ((const char *)((char*)"rb")));
   if (f == ((struct _IO_FILE*)NULL)) {
-    return ((s_Result__str__str){ .tag = s_Result__str__str_err, .u.v_err = { tx_str_cat(TX_STR("cannot open "), path, "std/os.texel:13") } });
+    return ((s_Result__str__str){ .tag = s_Result__str__str_err, .u.v_err = { tx_str_cat(TX_STR("cannot open "), path, "std/os.texel:17") } });
   }
-  s_StringBuilder* all = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:164"), "std/os.texel:14");
-  uint8_t* buf = ((uint8_t*)tx_alloc(((size_t)UINT64_C(4096)), sizeof(uint8_t), "std/os.texel:15"));
+  s_StringBuilder* all = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:164"), "std/os.texel:18");
+  uint8_t* buf = ((uint8_t*)tx_alloc(((size_t)UINT64_C(4096)), sizeof(uint8_t), "std/os.texel:19"));
   size_t n = fread(((void*)buf), ((size_t)UINT64_C(1)), ((size_t)UINT64_C(4096)), f);
   while (n > ((size_t)UINT64_C(0))) {
     {
@@ -13786,7 +13787,7 @@ s_Result__str__str u_os__read_file(tx_str path) {
 s_Result__bool__str u_os__write_file(tx_str path, tx_str text) {
   struct _IO_FILE* f = fopen(((const char *)((char *)(path).p)), ((const char *)((char*)"wb")));
   if (f == ((struct _IO_FILE*)NULL)) {
-    return ((s_Result__bool__str){ .tag = s_Result__bool__str_err, .u.v_err = { tx_str_cat(TX_STR("cannot write "), path, "std/os.texel:30") } });
+    return ((s_Result__bool__str){ .tag = s_Result__bool__str_err, .u.v_err = { tx_str_cat(TX_STR("cannot write "), path, "std/os.texel:34") } });
   }
   if ((text).n > ((size_t)UINT64_C(0))) {
     struct _IO_FILE* tx_t1 = f;
@@ -13815,7 +13816,7 @@ int32_t u__exit_status(int32_t raw) {
   if (raw < INT32_C(0)) {
     return INT32_C(-1);
   }
-  return ((((int32_t)(raw & INT32_C(127))) != INT32_C(0)) ? tx_add_i32(INT32_C(128), ((int32_t)(raw & INT32_C(127))), "std/os.texel:53") : ((int32_t)(tx_shr_i32(raw, (int64_t)(INT32_C(8)), "std/os.texel:53") & INT32_C(255))));
+  return ((((int32_t)(raw & INT32_C(127))) != INT32_C(0)) ? tx_add_i32(INT32_C(128), ((int32_t)(raw & INT32_C(127))), "std/os.texel:57") : ((int32_t)(tx_shr_i32(raw, (int64_t)(INT32_C(8)), "std/os.texel:57") & INT32_C(255))));
 }
 
 int32_t u_run(tx_str cmd) {
@@ -13823,10 +13824,16 @@ int32_t u_run(tx_str cmd) {
   return u__exit_status(system(((const char *)((char *)(cmd).p))));
 }
 
+int32_t u_process_id(void) {
+  int32_t p = INT32_C(0);
+  p = getpid();
+  return p;
+}
+
 s_Result__str__str u_capture(tx_str cmd) {
-  tx_str tmp = tx_retain_str(TX_STR("texel_capture.tmp"));
-  tx_str tx_t1 = tx_str_cat(cmd, TX_STR(" > "), "std/os.texel:68");
-  tx_str tx_t2 = tx_str_cat(tx_t1, tmp, "std/os.texel:68");
+  tx_str tmp = (tx_sink_push(), tx_write_str(TX_STR("texel_capture_")), tx_write_i64(((int64_t)u_process_id())), tx_write_str(TX_STR(".tmp")), tx_sink_pop("std/os.texel:87"));
+  tx_str tx_t1 = tx_str_cat(cmd, TX_STR(" > "), "std/os.texel:88");
+  tx_str tx_t2 = tx_str_cat(tx_t1, tmp, "std/os.texel:88");
   u_run(tx_t2);
   s_Result__str__str out = u_os__read_file(tmp);
   u_os__remove_file(tmp);
@@ -13842,7 +13849,7 @@ s_Option__str u_getenv(tx_str name) {
   if (v == ((char*)NULL)) {
     return ((s_Option__str){ .tag = s_Option__str_none });
   }
-  return ((s_Option__str){ .tag = s_Option__str_some, .u.v_some = { tx_str_new((const char *)(((uint8_t*)v)), strlen(((const char *)v)), "std/os.texel:79") } });
+  return ((s_Option__str){ .tag = s_Option__str_some, .u.v_some = { tx_str_new((const char *)(((uint8_t*)v)), strlen(((const char *)v)), "std/os.texel:99") } });
 }
 
 void u_exit(int32_t code) {
@@ -13856,17 +13863,17 @@ tx_str u_os__join_path(tx_str a, tx_str b) {
   if (u_length(b) == INT32_C(0)) {
     return tx_retain_str(a);
   }
-  if (tx_str_at(b, ((int64_t)INT32_C(0)), "std/os.texel:92") == UINT8_C(47)) {
+  if (tx_str_at(b, ((int64_t)INT32_C(0)), "std/os.texel:112") == UINT8_C(47)) {
     return tx_retain_str(b);
   }
   tx_str tx_t1 = tx_retain_str(TX_STR("/"));
   bool tx_t2 = u_ends_with(a, tx_t1);
   tx_str tx_t4; memset(&tx_t4, 0, sizeof tx_t4);
   if (tx_t2) {
-    tx_t4 = tx_str_cat(a, b, "std/os.texel:94");
+    tx_t4 = tx_str_cat(a, b, "std/os.texel:114");
   } else {
-    tx_str tx_t3 = tx_str_cat(a, TX_STR("/"), "std/os.texel:94");
-    tx_t4 = tx_str_cat(tx_t3, b, "std/os.texel:94");
+    tx_str tx_t3 = tx_str_cat(a, TX_STR("/"), "std/os.texel:114");
+    tx_t4 = tx_str_cat(tx_t3, b, "std/os.texel:114");
     tx_release_str(tx_t3);
   }
   tx_str tx_t5 = tx_t4;
@@ -13881,7 +13888,7 @@ tx_str u_base_name(tx_str p) {
   if (i < INT32_C(0)) {
     tx_t3 = tx_retain_str(p);
   } else {
-    tx_str tx_t2 = u_tail(p, tx_add_i32(i, INT32_C(1), "std/os.texel:98"));
+    tx_str tx_t2 = u_tail(p, tx_add_i32(i, INT32_C(1), "std/os.texel:118"));
     tx_t3 = tx_retain_str(tx_t2);
     tx_release_str(tx_t2);
   }
@@ -13933,7 +13940,7 @@ tx_str u_without_extension(tx_str p) {
   tx_str e = u_os__extension(p);
   int32_t tx_t2 = u_length(p);
   int32_t tx_t1 = u_length(e);
-  tx_str tx_t3 = u_slice(p, INT32_C(0), tx_sub_i32(tx_t2, tx_t1, "std/os.texel:114"));
+  tx_str tx_t3 = u_slice(p, INT32_C(0), tx_sub_i32(tx_t2, tx_t1, "std/os.texel:134"));
   tx_str tx_t4 = tx_t3;
   tx_release_str(e);
   return tx_t4;
@@ -22510,7 +22517,7 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t10;
   }
   if (tx_str_eq(name, TX_STR("os"))) {
-    s_Result__str__str tx_t11 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files, processes and the environment, over the C library. `import std/os`.\n# Needs a C compiler's headers when compiling (libclang reads <stdio.h> and friends); POSIX-style on every host for now.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\nimport std/str\n\n# the whole file as text\nfn read_file(path: str): Result[str, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return err(\"cannot open \" + path)\n    var all = StringBuilder.new()\n    let buf = alloc(u8, 4096)\n    var n = io.fread(buf as c.void*, 1, 4096, f)\n    while n > 0\n      for i in 0..n\n        all.add_byte(buf[i])\n      n = io.fread(buf as c.void*, 1, 4096, f)\n    free(buf)\n    io.fclose(f)\n    ok(all.to_str())\n\n# writes (or replaces) the file\nfn write_file(path: str, text: str): Result[bool, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"wb\")\n    if f == NULL\n      return err(\"cannot write \" + path)\n    if text.len > 0\n      io.fwrite(c_str(text) as c.void*, 1, text.len, f)\n    io.fclose(f)\n    ok(true)\n\nfn file_exists(path: str): bool\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return false\n    io.fclose(f)\n    true\n\nfn remove_file(path: str): bool\n  unsafe\n    io.remove(c_str(path)) == 0\n\n# what `system` returns is a wait status on POSIX (exit code in bits 8..15, a signal in the low bits) and the code itself on Windows\n@posix\nfn _exit_status(raw: int): int\n  if raw < 0\n    return -1\n  return (raw & 0x7f) != 0 \? 128 + (raw & 0x7f) : (raw >> 8) & 0xff\n\n@windows\nfn _exit_status(raw: int): int = raw\n\n# runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.\nfn run(cmd: str): int\n  unsafe\n    io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant\n    _exit_status(libc.system(c_str(cmd)) as int)\n\n# runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture.tmp in the current\n# directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on)\nfn capture(cmd: str): Result[str, str]\n  let tmp = \"texel_capture.tmp\"\n  run(cmd + \" > \" + tmp)\n  let out = read_file(tmp)\n  remove_file(tmp)\n  return out\n\n# the environment variable, or none\nfn getenv(name: str): Option[str]\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v == NULL\n      return none\n    some(str_from(v as u8*, cstr.strlen(v)))\n\n# ends the program with this exit status (counted objects still alive are not released)\nfn exit(code: int)\n  unsafe\n    libc.exit(code as c.int)\n\n# Paths, with `/` as the separator.\nfn join_path(a: str, b: str): str\n  if a.length() == 0\n    return b\n  if b.length() == 0\n    return a\n  if b[0] == '/'\n    return b\n  return a.ends_with(\"/\") \? a + b : a + \"/\" + b\n\nfn base_name(p: str): str\n  let i = p.rfind(\"/\")\n  return i < 0 \? p : p.tail(i + 1)\n\nfn dir_name(p: str): str\n  let i = p.rfind(\"/\")\n  if i < 0\n    return \".\"\n  return i == 0 \? \"/\" : p.slice(0, i)\n\n# the extension with its dot (\"a/b.txt\" -> \".txt\"), or \"\"\nfn extension(p: str): str\n  let b = base_name(p)\n  let i = b.rfind(\".\")\n  return i <= 0 \? \"\" : b.tail(i)\n\nfn without_extension(p: str): str\n  let e = extension(p)\n  return p.slice(0, p.length() - e.length())\n")) } });
+    s_Result__str__str tx_t11 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files, processes and the environment, over the C library. `import std/os`.\n# Needs a C compiler's headers when compiling (libclang reads <stdio.h> and friends); POSIX-style on every host for now.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\n@posix\nimport c \"unistd.h\" as un\n@windows\nimport c \"process.h\" as wproc\nimport std/str\n\n# the whole file as text\nfn read_file(path: str): Result[str, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return err(\"cannot open \" + path)\n    var all = StringBuilder.new()\n    let buf = alloc(u8, 4096)\n    var n = io.fread(buf as c.void*, 1, 4096, f)\n    while n > 0\n      for i in 0..n\n        all.add_byte(buf[i])\n      n = io.fread(buf as c.void*, 1, 4096, f)\n    free(buf)\n    io.fclose(f)\n    ok(all.to_str())\n\n# writes (or replaces) the file\nfn write_file(path: str, text: str): Result[bool, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"wb\")\n    if f == NULL\n      return err(\"cannot write \" + path)\n    if text.len > 0\n      io.fwrite(c_str(text) as c.void*, 1, text.len, f)\n    io.fclose(f)\n    ok(true)\n\nfn file_exists(path: str): bool\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return false\n    io.fclose(f)\n    true\n\nfn remove_file(path: str): bool\n  unsafe\n    io.remove(c_str(path)) == 0\n\n# what `system` returns is a wait status on POSIX (exit code in bits 8..15, a signal in the low bits) and the code itself on Windows\n@posix\nfn _exit_status(raw: int): int\n  if raw < 0\n    return -1\n  return (raw & 0x7f) != 0 \? 128 + (raw & 0x7f) : (raw >> 8) & 0xff\n\n@windows\nfn _exit_status(raw: int): int = raw\n\n# runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.\nfn run(cmd: str): int\n  unsafe\n    io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant\n    _exit_status(libc.system(c_str(cmd)) as int)\n\n# the number of this process (C11 has no way to ask)\n@posix\nfn process_id(): int\n  var p = 0\n  unsafe\n    p = un.getpid() as int\n  return p\n\n@windows\nfn process_id(): int\n  var p = 0\n  unsafe\n    p = wproc._getpid() as int\n  return p\n\n# runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture_PID.tmp in the current\n# directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on. The process number is in the\n# name because several processes may capture at once, as the test runners do)\nfn capture(cmd: str): Result[str, str]\n  let tmp = \"texel_capture_#{process_id()}.tmp\"\n  run(cmd + \" > \" + tmp)\n  let out = read_file(tmp)\n  remove_file(tmp)\n  return out\n\n# the environment variable, or none\nfn getenv(name: str): Option[str]\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v == NULL\n      return none\n    some(str_from(v as u8*, cstr.strlen(v)))\n\n# ends the program with this exit status (counted objects still alive are not released)\nfn exit(code: int)\n  unsafe\n    libc.exit(code as c.int)\n\n# Paths, with `/` as the separator.\nfn join_path(a: str, b: str): str\n  if a.length() == 0\n    return b\n  if b.length() == 0\n    return a\n  if b[0] == '/'\n    return b\n  return a.ends_with(\"/\") \? a + b : a + \"/\" + b\n\nfn base_name(p: str): str\n  let i = p.rfind(\"/\")\n  return i < 0 \? p : p.tail(i + 1)\n\nfn dir_name(p: str): str\n  let i = p.rfind(\"/\")\n  if i < 0\n    return \".\"\n  return i == 0 \? \"/\" : p.slice(0, i)\n\n# the extension with its dot (\"a/b.txt\" -> \".txt\"), or \"\"\nfn extension(p: str): str\n  let b = base_name(p)\n  let i = b.rfind(\".\")\n  return i <= 0 \? \"\" : b.tail(i)\n\nfn without_extension(p: str): str\n  let e = extension(p)\n  return p.slice(0, p.length() - e.length())\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
