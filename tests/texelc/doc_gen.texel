@@ -1,0 +1,70 @@
+# expect: fn add(a: int, b: int): int
+# expect:   lib/docgen_geo.texel:21
+# expect:
+# expect:   DEPRECATED: Use Pt.
+# expect:
+# expect:   Adds two numbers.
+# expect:
+# expect:   Params
+# expect:     a   the first
+# expect: ----
+# expect: module docgen_geo
+# expect:   lib/docgen_geo.texel
+# expect:
+# expect:   Plane things.
+# expect:
+# expect:   The module Pt lives here.
+# expect:
+# expect:   Types
+# expect:     struct Pt   A point.
+# expect:
+# expect:   Functions
+# expect:     fn add(a: int, b: int): int   Deprecated. Adds two numbers.  [posix]
+# expect:     fn undocumented(): int
+# expect: ----
+# expect: struct Pt
+# expect:   lib/docgen_geo.texel:7
+# expect:
+# expect:   A point.
+# expect:
+# expect:   Fields
+# expect:     x: int         Across.
+# expect:     _hidden: int   A secret.  [private]
+# expect: ----
+# expect: ### `struct Pt` {#pt}
+# expect:
+# expect: A point.
+# expect:
+# expect: | Field | |
+# expect: |---|---|
+# expect: | `x: int` | Across. |
+# expect:
+# expect: [source](lib/docgen_geo.texel#L7)
+# expect: ----
+# expect: fn here(): int
+# expect:   doc_gen.texel:55
+# expect:
+# expect:   The function of this very module.
+# expect: ----
+# expect: true true
+import lib/docgen_geo as geo
+
+# `doc.gen(x)` is an ordinary call: the text of the documentation is known when compiling and kept in the program as a string.
+
+## The function of this very module.
+fn here(): int
+  return 1
+
+fn main()
+  print(doc.gen(geo.add))
+  print("----")
+  print(doc.gen(geo))
+  print("----")
+  print(doc.gen(geo.Pt, private: true))
+  print("----")
+  print(doc.gen(geo.Pt, format: "md"))
+  print("----")
+  print(doc.gen(here))
+  print("----")
+  let json = doc.gen(geo.add, format: "json")
+  print("#{json.length() > 100} #{json.contains("\"deprecated\": \"Use [Pt].\"")}")

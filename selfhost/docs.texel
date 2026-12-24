@@ -7,6 +7,9 @@
 # module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
 import std/str
 import std/doc
+import std/doc/md_page
+import std/doc/term
+import std/json
 import std/markdown
 import lexer
 import ast
@@ -306,3 +309,14 @@ fn find_item(it: doc.Item, path: str): Option[doc.Item]
       | some(f) => return some(f)
       | none => continue
   return none
+
+# one item (or a whole module) in a format: what `doc.gen(x, format: "md")` and `texelc doc --format` print
+fn render_item(it: doc.Item, format: str, private: bool): Result[str, str]
+  if format == "text"
+    return ok(term.render(it, private))
+  if format == "md"
+    return ok(it.kind == "module" ? md_page.render(it).trim_end() : md_page.render_item(it))
+  if format == "json"
+    return ok(json.pretty(doc.item_json(it)))
+  return err("the format `#{format}` is not available (text, md or json)")
+

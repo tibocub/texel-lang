@@ -1,0 +1,4 @@
+# expect-error: `geo` has no `nothing`
+import lib/docgen_geo as geo
+fn main()
+  print(doc.gen(geo.nothing))

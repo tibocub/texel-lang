@@ -7,6 +7,8 @@ import c "string.h" as cs
 import diag
 import ast
 import parser
+import docs
+import std/doc
 
 fn std_names(): array[str]
   return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "doc/md_page", "doc/term"]
@@ -237,6 +239,9 @@ class Loader
   c_imports: Map[str, bool] = Map[str, bool].new()           # `header as alias`, so two modules may import the same header
   mods: array[Mod] = []
   declared: Map[str, Map[str, bool]] = Map[str, Map[str, bool]].new()   # module key -> its top-level names
+  srcs: Map[str, str] = Map[str, str].new()                  # module key -> its source text, for `doc.gen`
+  docs_of: Map[str, doc.Item] = Map[str, doc.Item].new()     # module key -> its documentation, read when a `doc.gen` needs it
+  cur_vars: Map[str, bool] = Map[str, bool].new()            # the variables of the module being resolved: a variable named `doc` is not the `doc.gen` form
 
   # ---- tags
 
@@ -312,6 +317,7 @@ class Loader
     if self.seen.has(key)
       return ok(true)
     let base = self.sm.add(name, shown, src)
+    self.srcs.set(key, src)
     var tree = new_node(NodeKind.Block, 0, 0)
     match parse_module(src)
       | err(e) =>
@@ -419,9 +425,70 @@ class Loader
       out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
     return out
 
+  # `doc.gen(x)`: the documentation of what `x` names, as text, known when compiling and kept in the program as a string literal (like `embed`)
+  #   x: an imported module (`geo`), something in it (`geo.area`, `geo.Polygon.sides`), or a name of this module; options: `private: true`, `format: "text"|"md"|"json"`
+  fn doc_gen(self, key: str, aliases: Map[str, str], n: Node): Result[str, TexelError]
+    var target: Node? = NULL
+    var format = "text"
+    var private = false
+    for i in 1..(n.kids.len as int)
+      let a = n.kids[i]
+      if a.kind == NodeKind.NamedArg && a.text == "private"
+        private = a.kids[0].kind == NodeKind.Bool && a.kids[0].text == "true"
+      else if a.kind == NodeKind.NamedArg && a.text == "format"
+        if a.kids[0].kind != NodeKind.Str
+          return err(new_err("`format` is a string: \"text\", \"md\" or \"json\"", a.lo, a.hi))
+        format = a.kids[0].text
+      else if a.kind == NodeKind.NamedArg
+        return err(new_err("`doc.gen` has no option `#{a.text}`", a.lo, a.hi, "the options are `private: true` and `format: \"md\"`"))
+      else if target == NULL
+        target = a
+      else
+        return err(new_err("`doc.gen` takes one thing to document", a.lo, a.hi))
+    if target == NULL
+      return err(new_err("`doc.gen` needs what to document", n.lo, n.hi, "doc.gen(module.name)"))
+    let arg = target as Node
+    var chain: array[str] = []
+    var cur = arg
+    while cur.kind == NodeKind.Field && cur.kids.len == 1
+      chain.insert_at(0, cur.text)
+      cur = cur.kids[0]
+    if cur.kind != NodeKind.Name
+      return err(new_err("`doc.gen` takes a module or a name in one: `geo`, `geo.area`, `geo.Polygon.sides`", arg.lo, arg.hi))
+    chain.insert_at(0, cur.text)
+    var mod_key = key
+    var rest = chain
+    if aliases.has(chain[0])
+      mod_key = aliases.at(chain[0])
+      rest = chain.sub(1, chain.len as int)
+    else if !self.declared.at(key).has(chain[0])
+      return err(new_err("`#{chain[0]}` is not a module imported here or a name of this module", cur.lo, cur.hi))
+    if !self.docs_of.has(mod_key)
+      match doc_module(self.srcs.at(mod_key), self.shown_as.at(mod_key))
+        | err(e) => return err(new_err(e.msg, arg.lo, arg.hi))
+        | ok(m) => self.docs_of.set(mod_key, m)
+    let m = self.docs_of.at(mod_key)
+    var path = m.path
+    for seg in rest
+      path += "." + seg
+    match find_item(m, path)
+      | none =>
+        let owner = rest.len > 1 ? "#{chain[0]}.#{rest.sub(0, (rest.len as int) - 1).join(".")}" : chain[0]
+        return err(new_err("`#{owner}` has no `#{chain[chain.len as int - 1]}`", arg.lo, arg.hi, "a documented thing: a module, type, function, method, field, variant or constant"))
+      | some(it) =>
+        match render_item(it, format, private)
+          | err(msg) => return err(new_err(msg, n.lo, n.hi))
+          | ok(text) => return ok(text)
+
   fn walk_names(self, key: str, aliases: Map[str, str], imported: Map[str, str], private_owner: Map[str, str],
                 clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
+    if n.kind == NodeKind.Call && n.kids.len >= 2 && n.kids[0].kind == NodeKind.Field && n.kids[0].text == "gen" && n.kids[0].kids.len == 1 && n.kids[0].kids[0].kind == NodeKind.Name && n.kids[0].kids[0].text == "doc" && !imported.has("doc") && !self.cur_vars.has("doc") && !mine.has("doc")
+      let text = self.doc_gen(key, imported, n)?
+      n.kind = NodeKind.Str
+      n.text = text
+      n.kids = []
+      return ok(true)
     if (n.kind == NodeKind.Field || n.kind == NodeKind.Arrow || n.kind == NodeKind.NamedArg) && is_private_field(n.text) && !fields.at(key).has(n.text)
       for other, names in fields
         if other != key && names.has(n.text)
@@ -505,6 +572,7 @@ class Loader
       for a, target in m.aliases
         if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
+      self.cur_vars = vars
       self.walk_names(m.key, aliases, m.aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
 

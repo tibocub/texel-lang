@@ -1,0 +1,11 @@
+# expect: mine 1
+# expect: 3
+# A variable called `doc` is not the documentation form: `doc.gen(x)` is then a method call on it, and the module's own `doc` wins over the form.
+class Mine
+  fn gen(self, x: int): str
+    return "mine #{x}"
+
+fn main()
+  let doc = Mine.new()
+  print(doc.gen(1))
+  print(1 + 2)

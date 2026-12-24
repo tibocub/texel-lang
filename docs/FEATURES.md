@@ -347,6 +347,9 @@ a closure through it; there is no helper for that yet.
 - `embed("path")` is the text of a file, read when compiling and kept in the program as a string literal, so the program needs
   no data file at run time. The path is relative to the source file that writes the call (a string literal, not an expression).
   In C: C23's `#embed`, or a generated array. The texel compiler uses it to carry `runtime/rt.h` and `std/` inside its own binary.
+- `doc.gen(x)` is the documentation of `x` (an imported module, something in it such as `geo.area` or `geo.Polygon.sides`, or a name of this module) as text, read from its `##` comments when compiling and
+  kept in the program as a string literal, so it prints the same compiled, interpreted and in the REPL: `print(doc.gen(geo.area))`. `private: true` also shows the `_` items; `format: "md"` or `"json"`
+  gives the Markdown or the JSON form (`text` is the default). A variable or an import named `doc` takes the name back. In C: a string constant. See `docs/DOCGEN.md`.
 - `const NAME = literal` is written out at every use and has no storage. `var NAME: T = value` at the top level is a global variable, set before `main` runs (C: a file-scope `static` assigned in an init function).
 
 ## Running without compiling

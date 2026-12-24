@@ -1,0 +1,26 @@
+## Plane things.
+##
+## The module [Pt] lives here.
+import std/str
+
+## A point.
+struct Pt
+  ## Across.
+  x: int = 0
+  ## A secret.
+  _hidden: int = 0
+
+## Adds two numbers.
+##
+## # Params
+## - a: the first
+##
+## # Deprecated
+## Use [Pt].
+@posix
+fn add(a: int, b: int): int
+  return a + b
+
+# a plain comment, not documentation
+fn undocumented(): int
+  return 1

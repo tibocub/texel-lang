@@ -142,6 +142,9 @@ fn _group(m: doc.Item, title: str, kinds: array[str]): array[str]
         parts.push(p)
   return parts
 
+## The part of the page for one item that is not a module: its heading, text, tables and source link, with no newline at the end.
+fn render_item(it: doc.Item): str = _item(it).join("\n\n")
+
 ## The page for a module item, ending with a newline.
 fn render(m: doc.Item): str
   var parts: array[str] = ["# Module `" + m.name + "`", "*Source: [" + m.at.file + "](" + m.at.file + ")*"]
