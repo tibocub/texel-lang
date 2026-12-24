@@ -56,22 +56,38 @@ The Nim compiler is only useful as a reference **for the corpus we have today** 
   same way they did when the port was verified.
 - **C. Keep Nim installable as an optional reference** (`tests/run.sh --with-nim`). Keeps the dependency alive in everyone's head: not recommended.
 
-## Done so far
+## Done so far (2026-12-24)
 
-- **2026-12-24, D1 = A (frozen hashes).** With every `*_same` comparison passing on the tree of the commit tagged `nim-last` (lexer 374 files, parser 401, printer, modules 328,
-  check 182, backend 182, macros 7, repl 6, debug 8: 0 differ), `tests/golden.py --update` recorded 2,200 SHA-256 results in `tests/golden/*.txt`, and
-  `python3 tests/golden.py` checks them (4 minutes: it rebuilds the dump programs and runs each of them per file). The recorded set is a little larger than what
-  Nim agreed with: it also holds the outputs for files the Nim compiler rejected or does not know (error samples, new std modules), which only say "texelc still
-  prints this". `macros_same` has no golden: those 7 programs carry `# expect:` lines that the program matrix checks on every configuration.
-- Not yet wired into `tests/run.sh` (it still runs the `*_same` scripts): that happens with step 4 of the order below.
+| # | | state |
+|---|-|-------|
+| 1 | `tests/run.sh` builds with `nim c` | **done**: it runs `make` (the seed), builds the current sources with that compiler, then the runners with `texelc` |
+| 2 | the three Nim test runners | **done**: `tests/programs.texel` (on `std/testing`), `selfhost/roundtrip.texel`, `selfhost/syntax_cases.texel` (imports `selfhost/` modules, so they live there). The old ones are still in the tree, unused |
+| 3 | `tests/bootstrap.sh` stage 0 | **done**: stage 1 is `build/texelc`; stage 1 and 2 must write identical C, and stage 2 and 3 must be the same binary |
+| 4 | the nine `*_same` comparisons | **done**: replaced by `python3 tests/golden.py` (2,200+ SHA-256 results recorded at the tag `nim-last` while all nine passed). `macros_same` has no golden: its 7 programs carry `# expect:` lines. The scripts are still in the tree, unused |
+| 5 | the `*dump.texel` helpers | still used, built by `texelc` (`golden.py` builds them) |
+| 6 | tests whose subject was the Nim binary | **done**: `repl.sh`, `debug.sh`, `export.sh`, `build_script.sh`, `threads.sh` now run `texelc` |
+| 7 | `tests/layering.sh` | **done**: same rules over `selfhost/` |
+| 8 | docs | partly: `docs/README.md`, `ARCHITECTURE.md`, `FEATURES.md`, CI comment |
+| 9 | std and selfhost in the old syntax | **lifted** for new code: the rule is now "only what the committed seed has" |
 
-## Order
+What porting found (real gaps, now fixed in `selfhost/`, none of them in the Nim code):
 
-1. D1 decided. Run the Nim compiler **one last time** to record the hashes (A) from the current tree, and keep a git tag `nim-last` on that commit.
-2. `std/testing` (+ `temp_dir` if needed), then port `programs`, `roundtrip`, `syntax_cases` to texel and make `run.sh` build them with `texelc`. Run old and new
-   runners side by side once: same check counts, same failures.
-3. Point the REPL, debugger, export, build-script and thread tests at `build/texelc` (6); port `layering.sh` to `selfhost/` (7).
-4. Replace each `*_same` with its golden check (4, 5); change `bootstrap.sh` stage 0 to the seed (3).
-5. `tests/run.sh` and CI have no `nim` in them. Full suite once, Windows once. **Only then** may `compiler/` and `tests/*.nim` be deleted.
-6. After deletion: drop the old-syntax rule for `std/` and `selfhost/` (9), rename the roughly 900 old type spellings and make error messages print `u8` instead of
-   `uint8_t`, regenerate the seed, update the docs (8).
+- `texelc build [STEP]` (a directory's `build.texel`) and `texelc jit-available` did not exist; only the Nim binary had them.
+- The REPL did not recompile a changed C file (`import c "live.c"`): `tests/repl.sh` passed only against the Nim REPL.
+- Three diagnostics only the Nim checker had: a spread in a call, the "define it with `fn +(a: P, b: P)`" hint, and a field that is already in the base class
+  (the last one was an error in Nim and **accepted silently** by `texelc`). The `error_*` programs in `tests/programs/` had only ever been run by the Nim compiler.
+- The printer wrote `let  = $value` for a spliced name and nothing for an empty arm body (`if let` without `else`): `tests/run.sh` ran the round trip but
+  ignored its exit status, so it never failed. It is now a real check over all of `selfhost/` and `tests/texelc/` too.
+- A module with a variable named like one of its imports (`std/fs` has `path` parameters and imports `std/path`) lost that import for plain-name lookup, so a
+  program importing both `std/os` and `std/fs` failed on `join_path` (`tests/texelc/modules_shadowed_import.texel`).
+- The program matrix no longer runs every program through two compilers (the Nim one and `texelc`), so the number of checks is lower; `gcc -O2 portable` and
+  `clang` now run through `texelc` as well.
+
+Still to do: delete `compiler/`, `tests/*.nim`, `tests/*_same.*`, the `bench/` Nim column stays. See the order below.
+
+## Order (steps 1 to 4 are done; what is left)
+
+5. Full `tests/run.sh` (not `--quick`), then one Windows round (`TEXEL_WINDOWS=1`), both with no Nim installed. **Only then** delete `compiler/`, `tests/*.nim` and the
+   `*_same.*` scripts (the tag `nim-last` keeps them reachable).
+6. After deletion: rename the roughly 900 old type spellings in `std/`, `selfhost/` and the tests, make error messages print `u8` instead of `uint8_t`, regenerate the
+   seed (and the golden results that change with the renames), update the docs (8).
