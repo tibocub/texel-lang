@@ -403,6 +403,7 @@ a closure through it; there is no helper for that yet.
   examples compile together with `pdflatex` (`tests/latex.sh`). `std/markdown/man` (`to_man`, `to_man_with`) writes man(7) macros with no GNU extension (sections, lists, quotes, code, tables through `tbl`); the same 664 examples as one page give no
   message from `groff -ww` (`tests/man.sh`). `std/markdown/text` (`to_text`, `to_text_with(doc, Opts)`) writes terminal text: wrapped at a width, lists and quotes indented, tables with bars, optional styles. `std/terminal` has the ANSI styles
   (`bold`, `italic`, `underline`, `fg`, `rgb`, ...) plus `strip` and `width`, which look at text that already holds escapes. All three writers run clean under the sanitizers on every spec example.
+- `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
   `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 - `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),

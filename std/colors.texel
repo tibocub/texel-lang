@@ -1,0 +1,109 @@
+## Colours as three bytes. `import std/colors`.
+##
+## A `Color` is red, green and blue, 0 to 255 each, with no alpha. It is the value that a stylesheet, a terminal escape (`terminal.rgb(c.r as int, ...)`) or an image
+## needs, with no knowledge of any of them. `parse` reads `#rgb`, `#rrggbb` and the sixteen basic names of CSS; `hex` writes `#rrggbb` back.
+##
+## # Examples
+## ```texel
+## import std/colors
+## fn main()
+##   let c = colors.parse("#ff8000") ?? colors.BLACK
+##   print(colors.hex(c))
+##   print(colors.hex(colors.mix(colors.RED, colors.BLUE, 0.5)))
+##   print(colors.name(colors.parse("teal") ?? colors.BLACK) ?? "none")
+## # expect: #ff8000
+## # expect: #800080
+## # expect: teal
+## ```
+import std/str
+import std/math
+
+## Red, green and blue, each 0 to 255.
+struct Color
+  r: u8 = 0
+  g: u8 = 0
+  b: u8 = 0
+
+var BLACK: Color = Color(r: 0, g: 0, b: 0)
+var WHITE: Color = Color(r: 255, g: 255, b: 255)
+var RED: Color = Color(r: 255, g: 0, b: 0)
+var GREEN: Color = Color(r: 0, g: 128, b: 0)
+var BLUE: Color = Color(r: 0, g: 0, b: 255)
+
+# the sixteen basic names of CSS, in the order that `name` looks for them
+var _NAMES: array[str] = ["black", "silver", "gray", "white", "maroon", "red", "purple", "fuchsia", "green", "lime", "olive", "yellow", "navy", "blue", "teal", "aqua"]
+var _VALUES: array[int] = [0x000000, 0xc0c0c0, 0x808080, 0xffffff, 0x800000, 0xff0000, 0x800080, 0xff00ff, 0x008000, 0x00ff00, 0x808000, 0xffff00, 0x000080, 0x0000ff, 0x008080, 0x00ffff]
+
+## The colour of three parts, each clamped to 0..255.
+fn rgb(r: int, g: int, b: int): Color
+  return Color(r: _byte(r), g: _byte(g), b: _byte(b))
+
+fn _byte(x: int): u8
+  if x < 0
+    return 0
+  if x > 255
+    return 255
+  return x as u8
+
+## The colour of a 24-bit number, `0xRRGGBB`.
+fn from_int(v: int): Color
+  return Color(r: ((v >> 16) & 255) as u8, g: ((v >> 8) & 255) as u8, b: (v & 255) as u8)
+
+## The colour as a 24-bit number, `0xRRGGBB`.
+fn to_int(c: Color): int
+  return ((c.r as int) << 16) | ((c.g as int) << 8) | (c.b as int)
+
+fn _hex2(x: u8): str
+  let digits = "0123456789abcdef"
+  return char_str(digits[(x >> 4) as int]) + char_str(digits[(x & 15) as int])
+
+## The colour written `#rrggbb`, in lower case.
+fn hex(c: Color): str
+  return "#" + _hex2(c.r) + _hex2(c.g) + _hex2(c.b)
+
+## Reads `#rgb`, `#rrggbb` (a `#` is optional) or one of the sixteen basic names of CSS, in any case. Anything else is `none`.
+fn parse(text: str): Option[Color]
+  var s = to_lower(text.trim())
+  let i = _NAMES.index_of(s)
+  if i >= 0
+    return some(from_int(_VALUES[i]))
+  if s.starts_with("#")
+    s = s.tail(1)
+  if s.length() != 3 && s.length() != 6
+    return none
+  var digits: array[int] = []
+  for k in 0..s.length()
+    let c = s[k]
+    if !(is_digit(c) || (c >= 'a' && c <= 'f'))
+      return none
+    digits.push(hex_value(c))
+  if digits.len == 3
+    return some(rgb(digits[0] * 17, digits[1] * 17, digits[2] * 17))
+  return some(rgb(digits[0] * 16 + digits[1], digits[2] * 16 + digits[3], digits[4] * 16 + digits[5]))
+
+## The basic name of a colour, when it is one of the sixteen.
+fn name(c: Color): Option[str]
+  let i = _VALUES.index_of(to_int(c))
+  if i < 0
+    return none
+  return some(_NAMES[i])
+
+fn _lerp(a: u8, b: u8, t: f64): u8
+  return _byte(floor((a as f64) * (1.0 - t) + (b as f64) * t + 0.5) as int)
+
+## The colour a fraction `t` of the way from `a` to `b` (0.0 is `a`, 1.0 is `b`; outside that it is clamped), computed channel by channel and rounded to the nearest (a half goes up).
+fn mix(a: Color, b: Color, t: f64): Color
+  var f = t
+  if f < 0.0
+    f = 0.0
+  if f > 1.0
+    f = 1.0
+  return Color(r: _lerp(a.r, b.r, f), g: _lerp(a.g, b.g, f), b: _lerp(a.b, b.b, f))
+
+## How bright the colour looks, 0.0 to 1.0 (the weights of Rec. 709, on the channels as they are).
+fn luminance(c: Color): f64
+  return (0.2126 * (c.r as f64) + 0.7152 * (c.g as f64) + 0.0722 * (c.b as f64)) / 255.0
+
+## Black or white, whichever reads better on top of this colour.
+fn contrast(c: Color): Color
+  return luminance(c) > 0.5 ? BLACK : WHITE

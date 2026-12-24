@@ -1,0 +1,23 @@
+# expect: #ff8000 #ffaa00 #123456
+# expect: none none none none none
+# expect: red teal none
+# expect: #800080 #000000 #ffffff #808080
+# expect: #ff0000 #ffffff #00ff00
+# expect: black white black
+# expect: 0xff8000 0 true
+# Colours: parse (forms, case, bad input), hex, name, mix, clamping, luminance and contrast.
+import std/colors
+
+fn hex_of(text: str): str
+  match colors.parse(text)
+    some(c) => return colors.hex(c)
+    none => return "none"
+
+fn main()
+  print("#{hex_of("#ff8000")} #{hex_of("#FA0")} #{hex_of("123456")}")
+  print("#{hex_of("#12345")} #{hex_of("#gg0000")} #{hex_of("")} #{hex_of("#")} #{hex_of("bluish")}")
+  print("#{colors.name(colors.RED) ?? "none"} #{colors.name(colors.parse("TEAL") ?? colors.BLACK) ?? "none"} #{colors.name(Color(r: 1, g: 2, b: 3)) ?? "none"}")
+  print("#{colors.hex(colors.mix(colors.RED, colors.BLUE, 0.5))} #{colors.hex(colors.mix(colors.BLACK, colors.WHITE, -3.0))} #{colors.hex(colors.mix(colors.BLACK, colors.WHITE, 9.0))} #{colors.hex(colors.mix(colors.BLACK, colors.WHITE, 0.5))}")
+  print("#{colors.hex(colors.rgb(300, -5, 0))} #{colors.hex(colors.rgb(255, 255, 255))} #{colors.hex(colors.from_int(0x00ff00))}")
+  print("#{colors.name(colors.contrast(colors.WHITE)) ?? "-"} #{colors.name(colors.contrast(colors.BLACK)) ?? "-"} #{colors.name(colors.contrast(colors.parse("yellow") ?? colors.WHITE)) ?? "-"}")
+  print("0x#{colors.to_int(colors.parse("#ff8000") ?? colors.BLACK) == 0xff8000 ? "ff8000" : "bad"} #{colors.luminance(colors.BLACK) as int} #{colors.luminance(colors.WHITE) > 0.99}")
