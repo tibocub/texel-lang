@@ -1,0 +1,9 @@
+# expect-error: pointer arithmetic is only allowed inside `unsafe`
+fn main()
+  let b = unsafe_buf()
+  let p = b + 1
+  print("#{p == b}")
+
+fn unsafe_buf(): i32*
+  unsafe
+    return alloc(i32, 4)

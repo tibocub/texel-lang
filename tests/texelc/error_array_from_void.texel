@@ -1,0 +1,6 @@
+# expect-error: `array_from` needs a pointer to the elements
+fn main()
+  unsafe
+    let p = alloc(u8, 4) as void*
+    let a = array_from(p, 4)
+    print("#{a.len}")

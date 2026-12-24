@@ -270,7 +270,17 @@ class Lexer
         self.space_before = true
         continue
       if c == '\t'
-        return err(self.fail("tabs are not allowed; indent with spaces", self.i, self.i + 1))
+        # a tab between the things of a line is only space (to align declarations and comments); one that indents a line is not, because
+        # how wide it is would change what the layout means. A line that holds nothing but spaces and tabs is blank.
+        if self.first && !self.sub
+          var j = self.i
+          while j < text.length() && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r')
+            j += 1
+          if j < text.length() && text[j] != '\n'
+            return err(self.fail("a tab cannot indent a line; indent with spaces", self.i, self.i + 1, "a tab is fine between the things of a line, to align them"))
+        self.i += 1
+        self.space_before = true
+        continue
       if c == '#' && self.i + 1 < text.length() && text[self.i + 1] == '['
         # a block comment `#[ ... ]#`; they nest, so a block of code can be commented out whatever it holds
         let cstart = self.i

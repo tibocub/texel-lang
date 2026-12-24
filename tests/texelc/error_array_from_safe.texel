@@ -1,0 +1,4 @@
+# expect-error: `array_from` is only allowed inside `unsafe`
+fn main()
+  let a = array_from(c_str("abc"), 3)
+  print("#{a.len}")

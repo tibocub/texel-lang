@@ -1,0 +1,16 @@
+# expect: 24 2
+# expect: 7
+# Tabs between the things of a line align declarations and comments; they count as one space, so layout is not affected. Lines of only spaces and tabs are blank.
+const	A	=	1		# one
+const	LONGER	=	22	# two
+
+struct	P
+  x:	int		# the x
+  yy:	int		# the y
+
+fn	main()
+  let	p	=	P(x: 1,	yy: 2)
+  print("#{A + LONGER + p.x} #{p.yy}")
+  let	q	=	1	+
+    6
+  print("#{q}")		# a comment after tabs

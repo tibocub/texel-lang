@@ -1,0 +1,6 @@
+# expect-error: `-` on pointers of different types: i32* and u8*
+fn main()
+  unsafe
+    let a = alloc(i32, 4)
+    let b = alloc(u8, 4)
+    print("#{a - b}")

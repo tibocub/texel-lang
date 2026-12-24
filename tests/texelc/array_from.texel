@@ -1,0 +1,27 @@
+# expect: [97, 98, 99] 3
+# expect: [10, 20, 30, 40] [30, 40] true
+# expect: 7 5 0
+# `array_from(p, n)` copies n elements of C memory (here `alloc`ed memory and a string's bytes) into a new array: a copy, so a later write through the pointer is not seen.
+struct P
+  x: int
+  y: int
+
+fn main()
+  unsafe
+    let bytes = array_from(c_str("abc"), 3)
+    print("#{bytes} #{bytes.len}")
+    let buf = alloc(i32, 4)
+    for i in 0..4
+      buf[i] = (i as i32 + 1) * 10
+    let a = array_from(buf, 4)
+    buf[0] = 99
+    let tail = array_from(&buf[2], 2)
+    print("#{a} #{tail} #{a[0] == 10}")
+    let ps = alloc(P, 2)
+    ps[0] = P(x: 7, y: 8)
+    ps[1] = P(x: 3, y: 5)
+    let pa = array_from(ps, 2)
+    let empty = array_from(ps, 0)
+    print("#{pa[0].x} #{pa[1].y} #{empty.len}")
+    free(buf)
+    free(ps)

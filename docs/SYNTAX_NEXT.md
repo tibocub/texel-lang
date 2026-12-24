@@ -1,7 +1,7 @@
-# The next syntax (agreed 24 December 2026; built 24 December 2026, `slice_from(ptr, len)` excepted)
+# The next syntax (agreed 24 December 2026; built 24 December 2026)
 
 This is the syntax we settled on in the review of docs/SURVEY.md. **Built** in the compiler written in texel (`selfhost/`; the frozen Nim compiler does not have it):
-everything below except `slice_from(ptr, len)` of Part 8. The rules are now written down in docs/FEATURES.md; this file keeps the reasoning and the examples.
+everything below (`slice_from(ptr, len)` of Part 8 became `array_from(p, n)`, a copy). The rules are now written down in docs/FEATURES.md; this file keeps the reasoning and the examples.
 The code blocks are a proposal file, not one program, so they do not run as they stand. The same inventory program is written in four styles, then each rule has a short section. Part 10 lists what stays as it is.
 
 **Decided:** layout, braces and `;` all optional and mixable (rules L1 to L8, with a new "value never used" error); `|` in match arms optional, a comma for "one of several",
@@ -313,7 +313,7 @@ fn demo()
 #  - a slice holds a counted reference to its array plus offset and length, so it can never point at freed memory.
 #    If the array shrinks below the slice's end, the next access aborts with a clear message.
 #  - `slice_from(ptr, len)` inside `unsafe` makes a slice of raw C memory; it owns nothing.   NOT BUILT: a slice's base is a counted texel array (so it survives the array growing),
-#    and a raw view would need a second form of slice or a borrowed array; waiting for a decision.
+#    and a raw view would need a second form of slice or a borrowed array. DECIDED: not built; `array_from(p, n)` copies C memory into an array instead.
 
 ################################################################################
 # PART 9. ASKED FOR, BUT NOT ADDED AS SYNTAX (kept in the library, as you said)

@@ -1,0 +1,25 @@
+# expect: 30 40 true
+# expect: 3 -3 true false
+# expect: 20 20
+# expect: 2 7
+# Pointer arithmetic (inside `unsafe`), as in C: `p + n` is `&p[n]`, `n + p` too, `p - n` steps back, `p - q` is the distance in elements (an isize), and pointers of one type compare with `<` `<=` `>` `>=`. The unit is the element: 4 bytes for an i32, 16 for a P.
+struct P
+  x: int
+  y: int
+
+fn main()
+  unsafe
+    let buf = alloc(i32, 6)
+    for i in 0..6
+      buf[i] = (i as i32 + 1) * 10
+    let p = buf + 2
+    print("#{*p} #{*(p + 1)} #{p == &buf[2]}")
+    let end = buf + 5
+    print("#{end - p} #{p - end} #{p < end} #{p > end}")
+    print("#{*(2 + buf + 1 - 2)} #{(buf + 3)[-2]}")
+    let ps = alloc(P, 4)
+    ps[1] = P(x: 2, y: 7)
+    let q = ps + 1
+    print("#{q->x} #{(q + 0)->y}")
+    free(buf)
+    free(ps)

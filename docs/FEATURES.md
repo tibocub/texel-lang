@@ -61,7 +61,7 @@ Three rings of types, from everyday to raw:
 - An array does **not** convert to a slice by itself: pass `a[..]`. Spelling `slice[T]` in a signature infers `T` for a generic function like `array[T]` does.
 - `"text"[i..j]` is a `str` (a copy of that part, as `str_slice` always was); `t[..]`, `t[i..]`, `t[..j]` work too.
 - C meaning: `struct { array* base; size_t off; size_t len; }` and `base->data[off + i]` after a check. No new C feature is used.
-- Not built: `slice_from(ptr, len)` (a view of raw C memory that owns nothing); a slice's base is always a texel array. Open question: see docs/SYNTAX_NEXT.md, Part 8.
+- There is no `slice_from(ptr, len)`: a slice's base is always a counted texel array, so it can outlive the array growing. To read C memory use `array_from(p, n)` (a copy, see the raw-memory section); to keep it in place use the pointer.
 
 ### Writing numbers and text
 
@@ -106,7 +106,8 @@ Three rings of types, from everyday to raw:
 
 C expands to the same blocks, statements and expressions; only how they are written differs. Three ways to write a block, freely mixed:
 
-- **Layout:** the indented lines under a header are its block, a newline ends a statement.
+- **Layout:** the indented lines under a header are its block, a newline ends a statement. A line is indented with spaces. A **tab** is only allowed between the things of a line, where it counts as one space
+  (to align declarations and comments); a tab that indents a line is an error, since how wide it is would change what the layout means. A line of only spaces and tabs is blank, and `texel fmt` leaves inline tabs alone.
 - **`;`** ends a statement wherever it stands, and is never required: `let a = 1; let b = 2`. At the end of a line it does nothing.
 - **Braces:** a `{` where a block would start opens one, closed by the matching `}`: `fn sq(a: int): int { return a * a }`,
   `if x { a() } else { b() }` (`else` may follow the `}`), `match n { 1 => "a"; _ => "b" }`, and `test "x" { ... }` for a call that takes a block.
@@ -317,6 +318,10 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
+- **Pointer arithmetic**, in `unsafe`, counted in elements of the pointed type as in C: `p + n` and `n + p` (the same as `&p[n]`), `p - n`, `p - q` (an `isize`, both pointers of one type)
+  and `p < q`, `p <= q`, `p > q`, `p >= q`. `p == q` was always allowed. A `void*` has no unit: cast it to a pointer of what it holds first. `p[n]` is the element, `p + n` is its address.
+- **`array_from(p, n)`**, in `unsafe`: a new `array[T]` holding a copy of the `n` elements at `p` (`T*` where `T` is a number, a pointer or a plain C struct; not a `str`, class or array, which texel counts).
+  It is a copy: a later write through `p` is not seen by the array, and the array does not free `p`. For C memory you want to change in place, keep the pointer.
 - A 64-bit integer is an address, as in C: `p as u64` and `addr as T*` work inside `unsafe` (other integer sizes do not,
   so a cast can never silently drop address bits). The interpreter written in texel keeps every address in a `u64`.
 - A lambda that uses no outside variable can be passed straight to C as a function pointer; a

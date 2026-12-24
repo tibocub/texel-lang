@@ -76,6 +76,12 @@ $TEXELC fmt "$T/m.texel" > /dev/null 2>&1
 printf 'fn main()\n\n\n  # keep  me\n  print("a  b")\n' > "$T/m1.texel"
 if cmp -s "$T/m.texel" "$T/m1.texel"; then ok "fmt (whitespace only, a string keeps its spaces)"; else bad "fmt result: $(cat -A "$T/m.texel")"; fi
 if $TEXELC fmt --check "$T/m.texel" > /dev/null 2>&1; then ok "fmt (idempotent)"; else bad "fmt not idempotent"; fi
+# tabs: between the things of a line they are space and `fmt` keeps them; a line of only spaces and tabs is blank, and `fmt` empties it
+printf 'fn\tmain()\n  let\tx\t=\t2\t# two\n\t \t\n  print("#{x}")\n' > "$T/t.texel"
+$TEXELC run "$T/t.texel" > "$T/out" 2>&1
+if [ "$(cat "$T/out")" = "2" ]; then ok "tabs between the things of a line, and a blank line of tabs"; else bad "tabbed program"; fi
+cp "$T/t.texel" "$T/t0.texel"; $TEXELC fmt "$T/t.texel" > /dev/null 2>&1
+if [ "$(diff "$T/t0.texel" "$T/t.texel" | grep -c '^[<>]')" = 2 ] && grep -q 'let	x	=	2	# two' "$T/t.texel"; then ok "fmt keeps inline tabs, empties a blank line of tabs"; else bad "fmt and tabs: $(cat -A "$T/t.texel")"; fi
 # the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
 if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
 # `--safe`: the one-line summary on a clean run, the leak report (exit 102) on a leaking one, and the unsafe report

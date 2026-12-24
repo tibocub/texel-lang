@@ -1,0 +1,6 @@
+# expect-error: arithmetic on a void* has no unit
+fn main()
+  unsafe
+    let p = alloc(u8, 4) as void*
+    let q = p + 1
+    print("#{q == p}")

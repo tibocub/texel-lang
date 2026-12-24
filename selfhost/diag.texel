@@ -36,7 +36,10 @@ fn render(file: str, src: str, e: TexelError): str
   let gutter = "#{line}".length()
   var out = "error: #{e.msg}\n" + " ".repeat(gutter) + "--> #{file}:#{line}:#{col}\n"
   out = out + " ".repeat(gutter + 1) + "|\n#{line} | #{text}\n"
-  out = out + " ".repeat(gutter + 1) + "| " + " ".repeat(col - 1) + "^".repeat(width)
+  var pad = ""                                # a tab of the source stays a tab, so the caret lines up under it in any terminal
+  for k in 0..(col - 1)
+    pad += (k < text.length() && text[k] == '\t') ? "\t" : " "
+  out = out + " ".repeat(gutter + 1) + "| " + pad + "^".repeat(width)
   if e.hint.length() > 0
     out = out + " " + e.hint
   return out

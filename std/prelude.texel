@@ -80,6 +80,14 @@ struct Slice[T]
   fn sub_tail(self, lo: i64): Slice[T]
     return self.sub(lo, self.len as i64)
 
+# `array_from(p, n)` (inside `unsafe`; the compiler checks that and the element type): a new array with a copy of the `n` elements at `p`
+fn array_from__[T](p: T*, n: usize): array[T]
+  var out: array[T] = []
+  unsafe
+    for i in 0..(n as int)
+      out.push(p[i])
+  return out
+
 # `a == b` for two slices of the same type: the same elements in the same order
 fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
   if a.len != b.len

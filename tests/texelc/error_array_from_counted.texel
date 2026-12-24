@@ -1,0 +1,6 @@
+# expect-error: `array_from` copies plain C data, and a str is counted by texel
+fn main()
+  unsafe
+    let words = alloc(str, 2)
+    let a = array_from(words, 2)
+    print("#{a.len}")

@@ -1,0 +1,3 @@
+# expect-error: a tab cannot indent a line; indent with spaces
+fn main()
+	print(1)
