@@ -1,4 +1,4 @@
-# expect-error: cannot be applied
+# expect-error: ordering pointers is only allowed inside `unsafe`
 struct P
   x: int
   y: int

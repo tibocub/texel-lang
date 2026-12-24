@@ -73409,7 +73409,7 @@ s_Result__IExpr___TexelError u_Checker__ptr_arith(s_Checker* self, s_ast__Node* 
     return tx_t1;
   }
   s_Loc l = u_Checker__loc_of(((s_Checker *)self), n);
-  tx_str tx_t2 = tx_retain_str(TX_STR("pointer arithmetic"));
+  tx_str tx_t2 = tx_retain_str((order ? TX_STR("ordering pointers") : TX_STR("pointer arithmetic")));
   s_Result__bool__TexelError tx_t3 = u_Checker__need_unsafe(((s_Checker *)self), n, tx_t2);
   if ((tx_t3).tag == INT32_C(1)) {
     s_Result__IExpr___TexelError tx_t4 = ((s_Result__IExpr___TexelError){ .tag = s_Result__IExpr___TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t3).u.v_err.error) } });

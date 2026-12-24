@@ -4435,7 +4435,7 @@ class Checker
     if !step && !between
       return ok(NULL)
     let l = self.loc_of(n)
-    self.need_unsafe(n, "pointer arithmetic")?
+    self.need_unsafe(n, order ? "ordering pointers" : "pointer arithmetic")?
     let pt = ap ? at : bt
     if (pt.elem as Ty).kind == TyKind.Void
       return err(bad(n, "arithmetic on a void* has no unit", "cast it to a pointer to what it holds first: `p as u8*`"))
