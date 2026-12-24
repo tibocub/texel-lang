@@ -97,6 +97,7 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - A statement that only computes a value and does nothing (`- b` on its own line, `a + 1`, a bare name) is an error, "this value is never used", so a flat
   wrapped line cannot silently become a no-op.
 - Parameter lists and named-argument lists may put one item per line and drop the commas; commas still work, also at the end of a line.
+- The debugger and `texel dbg` step by source line, so `a; b; c` on one line is one step. The REPL keeps asking for more lines while a `{` is open.
 - **Fields** whose names start with `_` and a letter (`_cache`) are private to the file that declares them, like private functions and types.
   Tuple members (`_0`) stay public.
 
