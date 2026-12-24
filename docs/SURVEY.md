@@ -154,6 +154,23 @@ continue from the start of a line); a `\` outside a string is "unexpected charac
   `"""` blocks for multi-line text with the indentation of the closing quotes removed. No adjacent-literal joining: in a list, `["apple" "pear"]` with a forgotten comma would silently become one string.
 - `"a" + "b"` of two constants should be joined by the compiler instead of at run time.
 
+**5.7 Research for 5.2, 5.4 and 5.5 (24 December; other languages from memory, texel numbers measured on 414 files).**
+
+*Interpolation.* Measured: 6,787 string literals, 1,304 interpolate (19%), 2,037 interpolations. Their shape: bare name 31%, `a.b.c` 24%, with a call 29%, other expression 15%.
+Characters that occur literally inside strings: `$` 12, `{` 73, `%` 60, `&` 50, `@` 19, `^` 17, `~` 14. So `$` is the rarest of the candidates, and a bare `{` (Python, Rust, C#)
+would clash six times more often. Others: Ruby/Crystal/Elixir `#{}`; JavaScript `${}`; Kotlin and Dart `$name` and `${}`; Scala `$name` with `$$` for a literal dollar; Swift `\()`; Python/C# `{}` with `{{`
+doubling and a prefix (`f"..."`, `$"..."`); Rust `{}` with `{{`; Go, Zig, Odin: none, printf-style `%`. Texel's `$$` idea is exactly Scala's, and `%%` in printf.
+Proposal: `$name` for a bare name, `$(expr)` for anything else, `$$` for a dollar sign, and a **strict** rule: any other `$` in a string is an error ("write `$$` for a dollar sign"),
+so a price or a shell variable is never silently turned into a value or silently kept. Costs: `$name_x` reads as one name (write `$(name)_x`); a macro that splices into an interpolation reads
+`"$($n)"` (one occurrence today); 12 strings need `$$` (the migration tool does it); the `\#` escape (3 uses) disappears. `%` is a bad choice because strings handed to C `printf` contain it.
+
+*Conditional compilation.* C, C++, C#: `#if` text preprocessor. Rust: `#[cfg(...)]` on an item or statement. Go: a build line at the top of a file, or a file name ending in `_windows.go`. D: `version(...)` and `static if`.
+Nim and Odin: `when cond:` ... `else:`. Swift: `#if os(Windows)` ... `#else`. V: `$if windows {`. Zig: a plain `if` whose condition is known at compile time (the untaken branch is not analysed). Kotlin: `expect`/`actual` declarations.
+Smallest for texel: Zig's way (no new word: an `if` whose condition uses only build tags is decided while compiling); next smallest: `when`, one keyword that replaces `@posix`, `@windows`, `@all(...)`, `@any(...)`.
+
+*Field privacy.* Camps: no enforcement, a convention (Python, JavaScript, Zig, Odin, Lua); private to the module or package (Go, D, Nim, Rust); private to the class (Java, C#, C++, Swift). No camp treats functions and fields differently.
+Texel today is in an odd middle: functions, types, constants and variables with `_` are private to their file, fields are not. Six fields start with `_` in our code, all tuple fields `_0` to `_4` in the prelude, which must stay public (`t._0`).
+
 ## 6. What we would add anyway (no decision needed)
 `assert`, `test` blocks with `texel test`, `errdefer`, `distinct`, labeled `break`, `if let`, `?.`, digit separators, multi-line and raw strings, `Option` and
 `Result` helpers. Each is small and old programs keep working.
