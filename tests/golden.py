@@ -36,7 +36,10 @@ CORPUS = ["docs/examples/*.texel", "tests/programs/*.texel", "tests/programs/lib
 NEW_STD = ["std/thread.texel", "std/gc.texel", "std/path.texel", "std/fs.texel"]
 
 def dump_of(prog, extra=()):
-    return lambda f: run([f"./build/{prog}", f, *extra])
+    # tokens is its own small program; the other stages are `build/dump STAGE FILE`
+    if prog == "tokens":
+        return lambda f: run(["./build/tokens", f, *extra])
+    return lambda f: run(["./build/dump", prog, f, *extra])
 
 NOSELF = ["docs/examples/*.texel", "tests/programs/*.texel", "std/*.texel"]
 
@@ -50,11 +53,11 @@ def uses_macros(f):
 # stage: (dump program, corpus, how to get the output of one file)
 STAGES = {
     "lexer":  ("tokens", files(*CORPUS, "tests/lexer_errors/*.texel"), dump_of("tokens")),
-    "parser": ("astdump", files(*CORPUS, "tests/lexer_errors/*.texel", "tests/parser_errors/*.texel"), dump_of("astdump")),
-    "printer": ("printdump", files(*CORPUS, "tests/parser_errors/valid_*.texel"), dump_of("printdump")),
-    "modules": ("modulesdump", [f for f in files(*NOSELF) if f not in NEW_STD and not uses_macros(f)], dump_of("modulesdump")),
-    "ir": ("checkdump", [f for f in files(*NOSELF) if f not in NEW_STD], dump_of("checkdump")),
-    "c": ("ccdump", [f for f in files(*NOSELF) if f not in NEW_STD], dump_of("ccdump", ["--no-line"])),
+    "parser": ("ast", files(*CORPUS, "tests/lexer_errors/*.texel", "tests/parser_errors/*.texel"), dump_of("ast")),
+    "printer": ("print", files(*CORPUS, "tests/parser_errors/valid_*.texel"), dump_of("print")),
+    "modules": ("modules", [f for f in files(*NOSELF) if f not in NEW_STD and not uses_macros(f)], dump_of("modules")),
+    "ir": ("ir", [f for f in files(*NOSELF) if f not in NEW_STD], dump_of("ir")),
+    "c": ("c", [f for f in files(*NOSELF) if f not in NEW_STD], dump_of("c", ["--no-line"])),
 }
 
 # REPL sessions (tests/repl/*.txt on stdin) and debugger scripts (the ones tests/debug.sh checks against fixed text)
@@ -99,8 +102,10 @@ def results_of(name, update):
     """the sha of every item of one stage as the current compiler gives it"""
     if name in STAGES:
         prog, corpus, get = STAGES[name]
-        if subprocess.run([TEXELC, "build", f"selfhost/{prog}.texel", "-o", f"build/{prog}"], capture_output=True).returncode != 0:
-            sys.exit(f"FAIL: could not build selfhost/{prog}.texel")
+        src = "tokens" if prog == "tokens" else "dump"
+        if not os.path.exists(f"build/{src}") or os.path.getmtime(f"build/{src}") < os.path.getmtime("build/texelc"):
+            if subprocess.run([TEXELC, "build", f"selfhost/{src}.texel", "-o", f"build/{src}"], capture_output=True).returncode != 0:
+                sys.exit(f"FAIL: could not build selfhost/{src}.texel")
         return dict(zip(corpus, pmap(lambda f: (sha(get(f)), sha_file(f)), corpus)))
     if name == "repl":
         sessions = files("tests/repl/*.txt")

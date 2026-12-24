@@ -1,0 +1,98 @@
+# The comparison dumps of the compiler's stages, in one program so tests/golden.py builds it once (it used to build five, which was most of
+# its time): `dump STAGE FILE [--no-line]` with STAGE one of
+#   ast      the syntax tree of FILE (kinds, spans, flags)
+#   print    FILE parsed and printed back
+#   modules  the user's declarations after imports, tags and renames (no macros are run)
+#   ir       the typed IR; "UNSUPPORTED ..." when the checker does not handle the program
+#   c        the generated C (`--no-line`: without the #line directives)
+# The lexer's dump stays apart (selfhost/tokens.texel): it is tiny, and the interpreter runs it.
+import std/str
+import std/os
+import diag
+import ast
+import parser
+import printer
+import modules
+import ir
+import check
+import backend_c
+import tokens_fmt
+
+fn full(n: Node): str
+  var s = "#{kind_name(n.kind)}@#{n.lo}-#{n.hi} #{q(n.text)} f#{n.flags}"
+  if n.tparams.len > 0
+    s = s + " <" + n.tparams.join(",") + ">"
+  if n.kids.len > 0
+    var parts: array[str] = []
+    for k in n.kids
+      parts.push(full(k))
+    s = s + " (" + parts.join(", ") + ")"
+  return s
+
+fn dump_ast(file: str)
+  let src = read_file(file) ?? ""
+  match parse_module(src)
+    | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
+    | ok(tree) =>
+      for s in tree.kids
+        print(full(s))
+
+fn dump_print(file: str)
+  let src = read_file(file) ?? ""
+  match parse_module(src)
+    | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
+    | ok(tree) => print(print_node(tree))
+
+fn dump_modules(file: str)
+  let sm = SourceMap.new()
+  match load_program(sm, file)
+    | err(e) => print("ERROR #{q(e.msg)}")
+    | ok(tree) =>
+      var mine: array[Node] = []
+      for d in tree.kids
+        if sm.file_at(d.lo) == 1 && d.kind != NodeKind.ImportC
+          mine.push(d)
+      print(print_node(new_node(NodeKind.Block, 0, 0, "", mine)))
+
+# `ir` and `c` share the loading and checking; `want_c` picks what is printed
+fn dump_checked(file: str, want_c: bool, lines: bool)
+  let sm = SourceMap.new()
+  match load_program(sm, file)
+    | err(e) => print("ERROR #{want_c ? e.msg : q(e.msg)}")
+    | ok(tree) =>
+      var dir = dir_name(file)
+      if dir.length() == 0
+        dir = "."
+      let slash = file.rfind("/")
+      let name = want_c && slash >= 0 ? file.tail(slash + 1) : file       # the C dump has always named the module by its file name alone
+      match check_module(sm, name, tree, [dir])
+        | err(e) =>
+          if e.msg.ends_with("is not supported by the compiler yet")
+            print("UNSUPPORTED #{e.msg}")
+          else
+            print("ERROR #{want_c ? e.msg : q(e.msg)}")
+        | ok(prog) =>
+          if want_c
+            print(emit_c(prog, lines, false, false, false))
+          else
+            print(ir.dump(prog))
+
+fn main()
+  if arg_count() < 3
+    print("usage: dump ast|print|modules|ir|c FILE [--no-line]")
+    exit(2)
+  let stage = arg(1)
+  let file = arg(2)
+  if stage == "ast"
+    dump_ast(file)
+  else if stage == "print"
+    dump_print(file)
+  else if stage == "modules"
+    dump_modules(file)
+  else if stage == "ir"
+    dump_checked(file, false, true)
+  else if stage == "c"
+    dump_checked(file, true, !(arg_count() > 3 && arg(3) == "--no-line"))
+  else
+    print("unknown stage #{stage}")
+    exit(2)

@@ -1,4 +1,4 @@
-# Quoting of strings for the comparison dumps (selfhost/tokens.texel, selfhost/astdump.texel).
+# Quoting of strings for the comparison dumps (selfhost/tokens.texel, selfhost/dump.texel).
 import std/str
 
 fn q(s: str): str
