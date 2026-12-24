@@ -1,0 +1,17 @@
+# Digit separators: a `_` between two digits is ignored (decimal, hex, binary, octal, fractions, exponents, with suffixes).
+#
+# expect: 1000000
+# expect: 65535
+# expect: 5
+# expect: 511
+# expect: 1234.5
+# expect: 1000
+# expect: 4294967295
+fn main()
+  print("#{1_000_000}")
+  print("#{0xFF_FF}")
+  print("#{0b1_01}")
+  print("#{0_777}")
+  print("#{1_234.5_0}")
+  print("#{1e1_0 > 1.0 ? 1_000 : 0}")
+  print("#{4_294_967_295u}")

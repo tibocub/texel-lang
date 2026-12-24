@@ -1,0 +1,4 @@
+# expect-error: a `_` inside a number needs a digit on each side
+fn main()
+  let n = 10_
+  print("#{n}")
