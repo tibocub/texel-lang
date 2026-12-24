@@ -66,7 +66,7 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 - The first doc block of a file, if a blank line follows it, is the **module's** doc.
 - The text is CommonMark. The first paragraph is the summary (what lists and the REPL show next to a name). A line break in the source is a space.
 - Headings the tools know: `Params`, `Returns`, `Errors`, `Panics`, `Safety` (for `unsafe` code), `Examples`, `See also`, `Deprecated`. Any other `# Title` is kept as a section.
-  Under `Params` a list of `- `name`: text` documents the parameters; a name that is not a parameter is a warning, so is a parameter that is missing when the section exists.
+  Under `Params` a list of ``- `name`: text`` documents the parameters; a name that is not a parameter is a warning, so is a parameter that is missing when the section exists.
   `Deprecated` marks the item (badge, strike in editors, a warning where it is used, later).
 - `[name]` is a link. It is looked up in the module (`[area]`), as a member (`[Shape.Circle]`), then in the imports (`[std/str.trim]`, `[geo.area]`). A link that finds
   nothing is a warning of `texelc doc`, not an error.
