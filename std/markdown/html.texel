@@ -163,6 +163,53 @@ fn _node(w: _W, n: markdown.Node, tight: bool)
       w.cr()
     markdown.Kind.HtmlInline =>
       w.lit(n.text)
+    markdown.Kind.Table =>
+      w.cr()
+      w.lit("<table>")
+      w.cr()
+      var first = true
+      for r in n.kids
+        if first
+          w.lit("<thead>")
+          w.cr()
+          _node(w, r, false)
+          w.lit("</thead>")
+          w.cr()
+          if n.kids.len > 1
+            w.lit("<tbody>")
+            w.cr()
+        else
+          _node(w, r, false)
+        first = false
+      if n.kids.len > 1
+        w.lit("</tbody>")
+        w.cr()
+      w.lit("</table>")
+      w.cr()
+    markdown.Kind.Row =>
+      w.lit("<tr>")
+      w.cr()
+      for c in n.kids
+        let tag = n.level == 1 ? "th" : "td"
+        var attr = ""
+        if c.info != ""
+          attr = " align=\"#{c.info}\""
+        w.lit("<#{tag}#{attr}>")
+        _kids(w, c, false)
+        w.lit("</#{tag}>")
+        w.cr()
+      w.lit("</tr>")
+      w.cr()
+    markdown.Kind.Cell =>
+      w.lit("<td>")
+      _kids(w, n, false)
+      w.lit("</td>")
+    markdown.Kind.Strike =>
+      w.lit("<del>")
+      _kids(w, n, false)
+      w.lit("</del>")
+    markdown.Kind.TaskBox =>
+      w.lit(n.level == 2 ? "<input type=\"checkbox\" checked=\"\" disabled=\"\" />" : "<input type=\"checkbox\" disabled=\"\" />")
 
 ## The tree as HTML (a fragment: no `<html>` or `<body>`).
 fn to_html(doc: markdown.Node): str

@@ -1,10 +1,16 @@
 #!/bin/sh
-# The CommonMark spec's examples against std/markdown (see tests/commonmark.texel). The spec file is downloaded once and not kept in the repository.
-f=build/commonmark-spec.json
+# The CommonMark spec's examples, and GitHub's examples for tables, task lists and strikethrough, against std/markdown (see tests/commonmark.texel).
+# The spec texts are CC BY-SA: they are downloaded once into build/ and not kept in the repository.
 mkdir -p build
-if [ ! -f "$f" ]; then
-  curl -sS -m 60 -o "$f.part" https://spec.commonmark.org/0.31.2/spec.json && mv "$f.part" "$f" || { rm -f "$f.part"; echo "commonmark: no network and no $f: skipped"; exit 0; }
-fi
-# compiled with the sanitizers and the leak check, and interpreted: the same 652 results
-./build/texelc run -O 0 --sanitize -D TX_LEAKCHECK tests/commonmark.texel | tail -1 || exit 1
-./build/texelc run --interp tests/commonmark.texel | tail -1
+fetch() {  # fetch URL FILE
+  [ -f "$2" ] && return 0
+  curl -sS -m 60 -o "$2.part" "$1" && mv "$2.part" "$2" || { rm -f "$2.part"; return 1; }
+}
+fetch https://spec.commonmark.org/0.31.2/spec.json build/commonmark-spec.json || { echo "commonmark: no network and no build/commonmark-spec.json: skipped"; exit 0; }
+fetch https://raw.githubusercontent.com/github/cmark-gfm/master/test/spec.txt build/gfm-spec.txt || { echo "commonmark: no GFM spec: skipped"; exit 0; }
+python3 -I tests/gfm_extract.py build/gfm-spec.txt build/gfm-spec.json || exit 1
+# compiled with the sanitizers and the leak check, and interpreted: the same results
+for f in build/commonmark-spec.json build/gfm-spec.json; do
+  ./build/texelc run -O 0 --sanitize -D TX_LEAKCHECK tests/commonmark.texel --file $f | tail -1 || exit 1
+  ./build/texelc run --interp tests/commonmark.texel --file $f | tail -1 || exit 1
+done

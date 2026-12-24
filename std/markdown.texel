@@ -5,8 +5,8 @@
 ## `parse(text, refs: true)` is for doc comments: a `[name]` that is not a link of the document becomes a `Link` node with `ref: "name"` and
 ## no destination, so the caller can resolve it (the spec says such a text is plain text).
 ##
-## Not read yet (the tree has no node for them): GitHub's tables, strikethrough, task lists and bare-URL links. Named entities: the common
-## ones only; any other `&name;` stays as written.
+## GitHub's tables, strikethrough (`~~x~~`) and task lists (`- [x] done`) are read as well. Not read yet: bare-URL links (`www.example.com`). Named entities:
+## the common ones only; any other `&name;` stays as written.
 ##
 ## # Examples
 ## ```texel
@@ -40,10 +40,16 @@ enum Kind
   SoftBreak
   HardBreak
   HtmlInline
+  Table
+  Row
+  Cell
+  Strike
+  TaskBox
 
 ## One node of the tree. Which fields mean something depends on `kind`:
 ## `Text`, `Code`, `HtmlInline`, `HtmlBlock`: `text` is the content. `CodeBlock`: `text` is the code, `info` the word after the fence.
-## `Heading`: `level` (1 to 6). `List`: `ordered`, `start` (the number of the first item), `tight`. `Link`, `Image`: `dest`, `title`, and the
+## `Heading`: `level` (1 to 6). `Table`: its `Row`s, the first is the header (`level` 1); a `Row` holds `Cell`s, each with `info` set to `left`, `center`, `right` or "".
+## `TaskBox`: the box of a task list item, `level` 2 when it is checked. `Strike` is `~~text~~`. `List`: `ordered`, `start` (the number of the first item), `tight`. `Link`, `Image`: `dest`, `title`, and the
 ## label as `kids`; `ref` is set for a `[name]` reference (with `refs: true`) that is not defined. `line` is the line where the block starts.
 class Node
   kind: Kind
@@ -81,6 +87,11 @@ fn name(k: Kind): str
     Kind.SoftBreak => return "SoftBreak"
     Kind.HardBreak => return "HardBreak"
     Kind.HtmlInline => return "HtmlInline"
+    Kind.Table => return "Table"
+    Kind.Row => return "Row"
+    Kind.Cell => return "Cell"
+    Kind.Strike => return "Strike"
+    Kind.TaskBox => return "TaskBox"
 
 ## The text of a node and everything under it, without any markup (what a heading or a link label says).
 fn plain(n: Node): str
@@ -851,6 +862,8 @@ class _I
     let start = self.pos
     self.pos += sc.num
     let node = self.add_text(self.s.slice(start, self.pos))
+    if cc == _TILDE && sc.num > 2
+      return
     self.ds.push(_Delim.new(cc: cc, num: sc.num, orig: sc.num, node_id: node._id, can_open: sc.can_open, can_close: sc.can_close))
 
   fn add_bracket(self, node: Node, index: int, image: bool)
@@ -964,7 +977,7 @@ class _I
 
   fn process_emphasis(self, bottom: int)
     var ob: array[int] = []
-    for i in 0..12
+    for i in 0..18
       ob.push(bottom)
     var closer = bottom + 1
     while closer < (self.ds.len as int)
@@ -972,14 +985,19 @@ class _I
       if c.removed || !c.can_close
         closer += 1
         continue
-      let key = (c.cc == _UNDERSCORE ? 6 : 0) + (c.can_open ? 3 : 0) + (c.orig % 3)
+      let key = (c.cc == _UNDERSCORE ? 6 : (c.cc == _TILDE ? 12 : 0)) + (c.can_open ? 3 : 0) + (c.orig % 3)
       var opener = closer - 1
       var found = false
       while opener > bottom && opener > ob[key]
         let o = self.ds[opener]
         if !o.removed
           let odd = (c.can_open || o.can_close) && c.orig % 3 != 0 && (o.orig + c.orig) % 3 == 0
-          if o.cc == c.cc && o.can_open && !odd
+          if c.cc == _TILDE
+            # strikethrough: the two runs have the same length
+            if o.cc == c.cc && o.can_open && o.num == c.num
+              found = true
+              break
+          else if o.cc == c.cc && o.can_open && !odd
             found = true
             break
         opener -= 1
@@ -990,7 +1008,9 @@ class _I
         closer += 1
         continue
       let o = self.ds[opener]
-      let use = (c.num >= 2 && o.num >= 2) ? 2 : 1
+      var use = (c.num >= 2 && o.num >= 2) ? 2 : 1
+      if c.cc == _TILDE
+        use = c.num
       let oi = self.index_of(o.node_id)
       let ci = self.index_of(c.node_id)
       o.num -= use
@@ -999,7 +1019,7 @@ class _I
       let cnode = self.items[ci]
       onode.text = onode.text.slice(0, onode.text.length() - use)
       cnode.text = cnode.text.slice(0, cnode.text.length() - use)
-      let em = self.new_node(use == 1 ? Kind.Emph : Kind.Strong, "")
+      let em = self.new_node(c.cc == _TILDE ? Kind.Strike : (use == 1 ? Kind.Emph : Kind.Strong), "")
       var k = oi + 1
       while k < ci
         em.kids.push(self.items[k])
@@ -1101,7 +1121,7 @@ class _I
     let n = self.s.length()
     while j < n
       let c = self.s[j] as int
-      if c == _NL || c == _BACKTICK || c == _LBRACKET || c == _RBRACKET || c == _BSLASH || c == _BANG || c == _LT || c == _AMP || c == _STAR || c == _UNDERSCORE
+      if c == _NL || c == _BACKTICK || c == _LBRACKET || c == _RBRACKET || c == _BSLASH || c == _BANG || c == _LT || c == _AMP || c == _STAR || c == _UNDERSCORE || c == _TILDE
         break
       j += 1
     if j == start
@@ -1118,7 +1138,7 @@ class _I
       self.parse_backslash()
     else if c == _BACKTICK
       self.parse_backticks()
-    else if c == _STAR || c == _UNDERSCORE
+    else if c == _STAR || c == _UNDERSCORE || c == _TILDE
       self.handle_delim(c)
     else if c == _LBRACKET
       self.parse_open_bracket()
@@ -1195,6 +1215,62 @@ class _Block
   literal: str = ""
   level: int = 0
   html_type: int = 0
+
+# the cells of a table row: the outer pipes are optional, `\|` is a pipe inside a cell, each cell is trimmed
+fn _split_row(line: str): array[str]
+  let text = line.trim()
+  var cells: array[str] = []
+  var cur = StringBuilder.new()
+  var i = 0
+  let n = text.length()
+  if n > 0 && text[0] == '|'
+    i = 1
+  var ended_with_pipe = false
+  while i < n
+    let c = text[i]
+    ended_with_pipe = false
+    if c == '\\' && i + 1 < n && text[i + 1] == '|'
+      cur.add_byte('|')
+      i += 2
+    else if c == '\\' && i + 1 < n
+      cur.add_byte(c)
+      cur.add_byte(text[i + 1])
+      i += 2
+    else if c == '|'
+      cells.push(cur.to_str().trim())
+      cur = StringBuilder.new()
+      ended_with_pipe = true
+      i += 1
+    else
+      cur.add_byte(c)
+      i += 1
+  if !ended_with_pipe
+    cells.push(cur.to_str().trim())
+  return cells
+
+# the alignments of a delimiter row (`| :-- | --: |`), one of "", "left", "center", "right" per column; no entries when the line is not one
+fn _delimiter_row(line: str): array[str]
+  var out: array[str] = []
+  if !line.contains("|")
+    return out
+  for cell in _split_row(line)
+    var a = 0
+    var b = cell.length()
+    if b == 0
+      return []
+    let left = cell[0] == ':'
+    let right = b > 1 && cell[b - 1] == ':'
+    if left
+      a = 1
+    if right
+      b -= 1
+    if b - a < 1
+      return []
+    for i in a..b
+      if cell[i] != '-'
+        return []
+    out.push(left && right ? "center" : (left ? "left" : (right ? "right" : "")))
+  return out
 
 fn _new_block(kind: Kind, line: int): _Block = _Block.new(kind: kind, content: StringBuilder.new(), line: line)
 
@@ -1442,7 +1518,7 @@ class _P
       if self.blank && (b.html_type == 6 || b.html_type == 7)
         return 1
       return 0
-    if k == Kind.Paragraph
+    if k == Kind.Paragraph || k == Kind.Table
       return self.blank ? 1 : 0
     return 1
 
@@ -1655,7 +1731,38 @@ class _P
       self.close_unmatched()
       self.add_child(Kind.CodeBlock)
       return 2
+    # a table: the line is a delimiter row and the last line of the paragraph above is the header
+    if !self.indented && container.kind == Kind.Paragraph && self.table_start(container)
+      return 2
     return 0
+
+  fn table_start(self, container: _Block): bool
+    let aligns = _delimiter_row(self.line.tail(self.nns))
+    if aligns.len == 0
+      return false
+    let text = container.content.to_str()
+    var lines = text.split("\n")
+    if lines.len > 0 && lines[(lines.len as int) - 1] == ""
+      lines.pop()
+    if lines.len == 0
+      return false
+    let header = lines[(lines.len as int) - 1]
+    if _split_row(header).len != aligns.len
+      return false
+    self.close_unmatched()
+    let before = lines.sub(0, (lines.len as int) - 1).join("\n")
+    if before.length() > 0
+      container.content = StringBuilder.new()
+      container.content.add(before + "\n")
+      self.finalize()
+    else
+      self.chain.pop()
+      self.chain[(self.chain.len as int) - 1].kids.pop()
+    let t = self.add_child(Kind.Table)
+    t.literal = header
+    t.info = aligns.join(",")
+    self.advance_offset(self.line.length() - self.offset, false)
+    return true
 
   fn add_one_line(self, ln: str)
     self.line = ln
@@ -1708,7 +1815,12 @@ class _P
       while j <= cidx && j < (self.chain.len as int)
         self.chain[j].last_blank = last_blank
         j += 1
-      if _accepts_lines(t)
+      if t == Kind.Table && !self.blank && self.offset < self.line.length()
+        let r = _new_block(Kind.Row, self.line_no)
+        r.open = false
+        r.content.add(self.line.tail(self.offset))
+        container.kids.push(r)
+      else if _accepts_lines(t)
         self.add_line()
         if t == Kind.HtmlBlock && container.html_type >= 1 && container.html_type <= 5
           if _html_block_ends(container.html_type, self.line.tail(self.offset))
@@ -1769,13 +1881,47 @@ fn _convert(b: _Block, refs: Map[str, _Ref], want_refs: bool): Node
   if b.kind == Kind.HtmlBlock
     n.text = b.literal
     return n
+  if b.kind == Kind.Table
+    let aligns = b.info.split(",")
+    n.kids.push(_table_row(b.literal, aligns, true, refs, want_refs))
+    for r in b.kids
+      n.kids.push(_table_row(r.content.to_str(), aligns, false, refs, want_refs))
+    return n
   if b.kind == Kind.List
     n.ordered = b.ordered
     n.start = b.start
     n.tight = b.tight
+  var first = true
   for k in b.kids
-    n.kids.push(_convert(k, refs, want_refs))
+    if first && b.kind == Kind.Item && k.kind == Kind.Paragraph
+      n.kids.push(_convert_first(k, refs, want_refs))
+    else
+      n.kids.push(_convert(k, refs, want_refs))
+    first = false
   return n
+
+# a row of a table: as many cells as the header has (the missing ones are empty, the excess is dropped)
+fn _table_row(text: str, aligns: array[str], header: bool, refs: Map[str, _Ref], want_refs: bool): Node
+  let row = Node.new(kind: Kind.Row, level: header ? 1 : 0)
+  let cells = _split_row(text)
+  for i in 0..(aligns.len as int)
+    let cell = Node.new(kind: Kind.Cell, info: aligns[i])
+    cell.kids = _parse_inlines(i < (cells.len as int) ? cells[i] : "", refs, want_refs)
+    row.kids.push(cell)
+  return row
+
+# the first paragraph of a list item: `[ ]` or `[x]` and a space at its start make a task list item
+fn _convert_first(b: _Block, refs: Map[str, _Ref], want_refs: bool): Node
+  let text = b.content.to_str()
+  if text.length() > 3 && _is_ws(text[3] as int) && (text.has_at("[ ]", 0) || text.has_at("[x]", 0) || text.has_at("[X]", 0))
+    let n = Node.new(kind: Kind.Paragraph, line: b.line)
+    n.kids.push(Node.new(kind: Kind.TaskBox, level: text[1] == ' ' ? 1 : 2))
+    n.kids.push(Node.new(kind: Kind.Text, text: " "))
+    for x in _parse_inlines(text.tail(3), refs, want_refs)
+      n.kids.push(x)
+    n.kids = _merge_text(n.kids)
+    return n
+  return _convert(b, refs, want_refs)
 
 ## Reads Markdown. `refs: true` makes an undefined `[name]` a `Link` with `ref: "name"` (see the top of this file).
 fn parse(text: str, refs: bool = false): Node

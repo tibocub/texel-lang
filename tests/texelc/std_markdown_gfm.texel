@@ -1,0 +1,38 @@
+# expect: <p>text</p>
+# expect: <table>
+# expect: <thead>
+# expect: <tr>
+# expect: <th align="right">a</th>
+# expect: <th>b</th>
+# expect: </tr>
+# expect: </thead>
+# expect: <tbody>
+# expect: <tr>
+# expect: <td align="right">1</td>
+# expect: <td>2</td>
+# expect: </tr>
+# expect: </tbody>
+# expect: </table>
+# expect: <blockquote>
+# expect: <table>
+# expect: <thead>
+# expect: <tr>
+# expect: <th>x</th>
+# expect: </tr>
+# expect: </thead>
+# expect: <tbody>
+# expect: <tr>
+# expect: <td>y</td>
+# expect: </tr>
+# expect: </tbody>
+# expect: </table>
+# expect: </blockquote>
+# expect: <p>a <del>b <em>c</em></del> ~~~d~~~ e~f</p>
+import std/markdown
+import std/markdown/html
+
+# GitHub's extensions on top of CommonMark: a table may follow lines of a paragraph (they stay a paragraph), may sit in a quote, and `~~` strikes through
+fn main()
+  print(html.to_html(markdown.parse("text\n| a | b |\n| --: | --- |\n| 1 | 2 |\n")).trim())
+  print(html.to_html(markdown.parse("> | x |\n> | - |\n> | y |\n")).trim())
+  print(html.to_html(markdown.parse("a ~~b *c*~~ ~~~d~~~ e~f\n")).trim())
