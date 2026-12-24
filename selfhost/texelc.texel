@@ -328,6 +328,16 @@ fn runtime_header(): str
       return t
   return ""
 
+# `d` as an absolute path (what `cd d && pwd` says), or `d` itself when it does not exist
+fn absolute_dir(d: str): str
+  match capture("{ cd " + quote_shell(d) + " 2>/dev/null && pwd; }")      # braces: capture redirects the whole group to its file, from the folder we are in
+    | ok(p) =>
+      if p.trim().length() > 0
+        return p.trim()
+    | err(e) =>
+      return d
+  return d
+
 # Write the generated C and the runtime header to a temp dir and invoke the C compiler.
 fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   let made = capture("mktemp -d")
@@ -340,31 +350,46 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   write_file("#{dir}/rt.h", runtime_header())
   let cfile = "#{dir}/#{stem}.c"
   write_file(cfile, csrc)
-  var cmd = quote_shell(o.cc) + " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + quote_shell(dir) + " " + quote_shell(cfile) + " -o " + quote_shell(exe)
+  # compile flags (cf) and link flags (lf). With ccache installed the two steps run apart, because a compile-and-link command is not cached: the
+  # compile runs inside the temp dir on relative names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
+  let cached = (getenv("TEXEL_NO_CCACHE") ?? "").length() == 0 && run("command -v ccache >/dev/null 2>&1") == 0
+  var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
+  var lf = ""
   if o.sanitize
-    cmd += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+    cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+    lf += " -fsanitize=undefined,address"
   if csrc.contains("#define TX_THREADS")
     if o.cc.contains("mingw") || o.cc.ends_with(".exe")
-      cmd += " -static"                # rt.h uses Windows threads, but mingw's thread-local storage (gcc's emutls) needs libwinpthread-1.dll next to the .exe: link it in
+      lf += " -static"                 # rt.h uses Windows threads, but mingw's thread-local storage (gcc's emutls) needs libwinpthread-1.dll next to the .exe: link it in
     else
-      cmd += " -pthread"               # a program that starts threads (std/thread)
+      cf += " -pthread"                # a program that starts threads (std/thread)
+      lf += " -pthread"
   if o.debug_info
-    cmd += " -g -fno-omit-frame-pointer"
+    cf += " -g -fno-omit-frame-pointer"
+    lf += " -g"
   if o.lib
-    cmd += " -shared -fPIC -fvisibility=hidden"
+    cf += " -fPIC -fvisibility=hidden"
+    lf += " -shared"
   if o.werror
-    cmd += " -Werror"
+    cf += " -Werror"
   for d in o.inc_dirs
-    cmd += " -I " + quote_shell(d)
+    cf += " -I " + quote_shell(cached ? absolute_dir(d) : d)       # the cached compile runs inside the temp dir, so a relative folder must be made absolute here
   for d in o.lib_dirs
-    cmd += " -L" + quote_shell(d)
+    lf += " -L" + quote_shell(d)
   for l in o.libs
-    cmd += " -l" + quote_shell(l)
+    lf += " -l" + quote_shell(l)
   if !o.cc.contains("mingw") && !o.cc.ends_with(".exe")
-    cmd += " -lm"                          # std/math; mingw has it in libc
+    lf += " -lm"                           # std/math; mingw has it in libc
   for d in o.defines
-    cmd += " -D" + quote_shell(d)
-  let code = run(cmd)
+    cf += " -D" + quote_shell(d)
+  var code = 0
+  if cached
+    let obj = "#{dir}/#{stem}.o"
+    code = run("cd " + quote_shell(dir) + " && ccache " + quote_shell(o.cc) + cf + " -c " + quote_shell("#{stem}.c") + " -o " + quote_shell("#{stem}.o"))
+    if code == 0
+      code = run(quote_shell(o.cc) + " " + quote_shell(obj) + " -o " + quote_shell(exe) + lf)
+  else
+    code = run(quote_shell(o.cc) + cf + " " + quote_shell(cfile) + " -o " + quote_shell(exe) + lf)
   if o.keep_c
     print("texelc: generated C kept in #{cfile}")
   else

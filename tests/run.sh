@@ -1,5 +1,6 @@
 #!/bin/sh
-# Build the compiler and run every test suite. Usage: tests/run.sh [--quick]
+# Build the compiler and run every test suite. Usage: tests/run.sh [--quick] [--only=STEP,STEP...]
+# --only runs just the named steps after the builds (names as in the table printed at the end, spaces written as _: program_matrix, golden, bootstrap...).
 # No Nim: the compiler is built from the committed seed (bootstrap/texelc.c) with a C compiler, then it builds its own current sources
 # (if that fails, the sources use something the seed lacks: `make seed`, see tests/seed.sh).
 set -e
@@ -9,6 +10,17 @@ mkdir -p build
 TIMES=build/run-times.txt
 : > "$TIMES"
 T0=$(date +%s)
+ONLY=
+QUICK=
+for a in "$@"; do
+  case $a in
+    --only=*) ONLY=",$(echo "${a#--only=}" | tr ' ' '_'),";;
+    --quick) QUICK=1;;
+  esac
+done
+# arguments for the program matrix: everything except --only
+MATRIX_ARGS=
+for a in "$@"; do case $a in --only=*) ;; *) MATRIX_ARGS="$MATRIX_ARGS $a";; esac; done
 summary() {
   echo
   echo "time per step (seconds), longest first:"
@@ -19,6 +31,11 @@ trap summary EXIT
 # step NAME COMMAND...: runs the command, records how long it took (a failed step is recorded as FAILED and stops the run)
 step() {
   name=$1; shift
+  if [ -n "$ONLY" ]; then
+    case $name in "make seed compiler"|"build compiler from sources"|"build test tools") ;; *)
+      case "$ONLY" in *",$(echo "$name" | tr ' ' '_'),"*) ;; *) return 0;; esac;;
+    esac
+  fi
   s=$(date +%s)
   "$@" || { echo "$(( $(date +%s) - s )) $name FAILED" >> "$TIMES"; exit 1; }
   echo "$(( $(date +%s) - s )) $name" >> "$TIMES"
@@ -32,8 +49,11 @@ roundtrip() {
   ./build/roundtrip docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') tests/programs/lib/*.texel tests/texelc/lib/*.texel std/*.texel selfhost/*.texel > build/roundtrip.out || { grep -v '^ok ' build/roundtrip.out; return 1; }
   tail -1 build/roundtrip.out
 }
+# the programs are split over one runner per core (the runner is one process that compiles and runs them one after the other)
 matrix() {
-  ./build/programs "$@" tests/programs/*.texel $(ls tests/texelc/*.texel 2>/dev/null) docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel docs/examples/1[0-4]_*.texel
+  JOBS=$(nproc 2>/dev/null || echo 2)
+  ls tests/programs/*.texel tests/texelc/*.texel docs/examples/01_basics.texel docs/examples/02_types.texel docs/examples/03_pipes_collections.texel docs/examples/04_memory.texel docs/examples/05_macros.texel docs/examples/06_c_callback.texel docs/examples/07_c_library_and_errors.texel docs/examples/1[0-4]_*.texel \
+    | xargs -P "$JOBS" -n 40 ./build/programs $MATRIX_ARGS
 }
 embedded() {
   for f in std/*.texel; do
@@ -47,7 +67,7 @@ step layering tests/layering.sh
 step syntax_cases ./build/syntax_cases
 # every file that has to parse must survive print + parse unchanged (the error samples are not in the list)
 step roundtrip roundtrip
-step "program matrix" matrix "$@"
+step "program matrix" matrix
 step export tests/export.sh
 step repl tests/repl.sh
 step debug tests/debug.sh
@@ -60,7 +80,7 @@ step tools tests/tools.sh
 step fs_python tests/fs_python.sh
 step verify tests/verify.sh
 step compiler_leaks tests/compiler_leaks.sh
-case " $* " in *" --quick "*) ;; *) step scaling tests/scaling.sh ;; esac
+[ -n "$QUICK" ] || step scaling tests/scaling.sh
 step bootstrap tests/bootstrap.sh
 step fuzz_arith python3 tests/fuzz_arith.py 8 1
 step sat_reference python3 tests/sat_reference.py

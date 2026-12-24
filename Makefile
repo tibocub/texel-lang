@@ -6,9 +6,13 @@ CFLAGS ?= -O1
 
 all: build/texelc
 
+# With ccache installed the compile and the link run apart (a compile-and-link command is not cached), so a rebuild of an unchanged seed is a cache hit.
+CCACHE := $(shell command -v ccache 2>/dev/null)
+
 build/texelc: bootstrap/texelc.c runtime/rt.h selfhost/ffi_shim.h selfhost/tcc_shim.h selfhost/clang_shim.h selfhost/host_shim.h
 	mkdir -p build
-	$(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -w $(CFLAGS) -I runtime -I selfhost bootstrap/texelc.c -o $@ -lffi -lm -ldl
+	$(CCACHE) $(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -w $(CFLAGS) -I runtime -I selfhost -c bootstrap/texelc.c -o build/texelc.o
+	$(CC) build/texelc.o -o $@ -lffi -lm -ldl
 
 # After changing selfhost/ in a way that starts using a feature the current seed lacks, write a new seed with the compiler you just built
 # (tests/seed.sh says when it is needed): build/texelc must come from the Nim compiler or the old seed.

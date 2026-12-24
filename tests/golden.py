@@ -14,6 +14,12 @@ The loader, checker and backend stages leave out selfhost/: whole-program result
 and tests/seed.sh already check that compiler against itself. From then on these are regression tests: they say "this stage still prints what it printed when it agreed with the Nim compiler", not "it is correct".
 """
 import glob, hashlib, os, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+
+def pmap(fn, items):
+    """fn over items on every core (each call is a child process, so threads are enough); results in order"""
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as ex:
+        return list(ex.map(fn, items))
 
 TEXELC = "./build/texelc"
 G = "tests/golden"
@@ -95,9 +101,10 @@ def results_of(name, update):
         prog, corpus, get = STAGES[name]
         if subprocess.run([TEXELC, "build", f"selfhost/{prog}.texel", "-o", f"build/{prog}"], capture_output=True).returncode != 0:
             sys.exit(f"FAIL: could not build selfhost/{prog}.texel")
-        return {f: (sha(get(f)), sha_file(f)) for f in corpus}
+        return dict(zip(corpus, pmap(lambda f: (sha(get(f)), sha_file(f)), corpus)))
     if name == "repl":
-        return {f: (sha(run([TEXELC, "repl"], open(f, encoding="utf-8").read())), sha_file(f)) for f in files("tests/repl/*.txt")}
+        sessions = files("tests/repl/*.txt")
+        return dict(zip(sessions, pmap(lambda f: (sha(run([TEXELC, "repl"], open(f, encoding="utf-8").read())), sha_file(f)), sessions)))
     # a debugger script depends on its commands and on the program it debugs
     return {k: (sha(run([TEXELC, *cmd], inp)), sha(inp + " ".join(cmd) + "".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob("tests/debug/*.texel")))))
             for k, (cmd, inp) in DEBUG.items()}

@@ -17,6 +17,16 @@ The last one is only to compile: libclang itself is loaded when a program import
 runners are written in texel (`tests/programs.texel`, `selfhost/roundtrip.texel`, `selfhost/syntax_cases.texel`, on `std/testing`), and the results the Nim
 compiler used to be the reference for are frozen as hashes in `tests/golden/` (`python3 tests/golden.py`). The Nim compiler and the old `*_same.sh` scripts are deleted (tag `nim-last` keeps them: `git show nim-last:compiler/check.nim`).
 
+## Running the tests (and why it takes a while)
+
+`tests/run.sh` prints a table at the end of where the time went (also kept in `build/run-times.txt`). On the 4-thread laptop CPU it was written on, `--quick`
+takes about 12 minutes cold and the full run with Windows about half an hour; nearly all of it is C compiling. What helps:
+
+- **ccache** (used automatically when installed; `TEXEL_NO_CCACHE=1` turns it off): the driver compiles with `-c` apart from the link so the compile is cached. A
+  rebuild of the compiler with unchanged C goes from 97 s to 2 s, a program from 0.4 s to 0.1 s.
+- `tests/run.sh --only=golden,bootstrap` runs just those steps (after the builds). Use it after a fix instead of the whole suite.
+- The program matrix runs one runner per core. `--quick` runs the first configuration only.
+
 ## Try it
 
     build/texelc run docs/examples/01_basics.texel         # compile with cc and run
