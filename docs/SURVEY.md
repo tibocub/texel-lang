@@ -94,7 +94,7 @@ Skip: lifetimes, traits, borrow checking.
 | 5 | **Match arms and patterns** | `\| pat => expr`, **`\|` inside a pattern is bit-or** | Go/Zig `1, 2`, Rust/OCaml `1 \| 2`, guards `if` / `where` | **DECIDE**: see section 5 |
 | 6 | Compile-time choice | `@tag` before a declaration | `when`/`version`/`#if`/`cfg` blocks | **DECIDE**: `when` blocks with `else` |
 | 7 | **Slices** | none | `[]T`/`T[]` in Go, D, Zig, Odin, Rust, Hare, C3 | **DECIDE**: add `slice[T]` before std grows |
-| 8 | String interpolation | `"#{x}"` | `${x}`, `{x}`, `\(x)`, `$(x)` | **DECIDE**: keep or change (keyboard, section 5) |
+| 8 | String interpolation | `"#{x}"` | `${x}`, `{x}`, `\(x)`, `$(x)` | **decided**: keep `#{x}` (see 5.2) |
 | 9 | Multi-line and raw strings | none | `"""`, backticks, `r"..."` | add (spelling only) |
 | 10 | Digit separators | none | `1_000_000` (Rust, Zig, D, Odin, Nim, Python) | add (spelling only) |
 | 11 | Ranges | `a..b` excludes `b`, `a..=b` includes it | Rust the same; Nim `..` includes; Odin `..<` | keep (it works) |
@@ -122,7 +122,8 @@ Skip: lifetimes, traits, borrow checking.
 - 5.1: **accepted** (optional leading `|`, comma for "one of several", `if` guards, bare `|` in a pattern is an error).
 - 5.3: **accepted** (`slice[T]`).
 - 5.5: accepted, and found to be built already (see below).
-- 5.2 (`$` interpolation) and 5.4 (`when`) wait for the explanations below.
+- 5.2: **decided, keep `#{}`.** Shell commands, Makefiles, regexes and prices use `$`, and a single `{x}` (Python, Rust, C#) would clash with code written inside strings, which a language built for meta-programming does all the time. `#` and `{` are on the same modifier key on AZERTY (AltGr) and QWERTY (Shift), so the typing cost is the same as for any brace.
+- 5.4 (`when`) waits for a pick. 5.5: field privacy waits for the answer on privacy levels (see 5.8).
 - New file `docs/SPEC.md` starts the written specification (names, scope, visibility, closures) and lists three small decisions at its end.
 
 **5.1 Match arms and patterns (row 5).** Today `|` starts an arm and also means bit-or inside a pattern, so `| 1 | 2 =>` silently means 3. My proposal:
@@ -170,6 +171,11 @@ Smallest for texel: Zig's way (no new word: an `if` whose condition uses only bu
 
 *Field privacy.* Camps: no enforcement, a convention (Python, JavaScript, Zig, Odin, Lua); private to the module or package (Go, D, Nim, Rust); private to the class (Java, C#, C++, Swift). No camp treats functions and fields differently.
 Texel today is in an odd middle: functions, types, constants and variables with `_` are private to their file, fields are not. Six fields start with `_` in our code, all tuple fields `_0` to `_4` in the prelude, which must stay public (`t._0`).
+
+**5.8 Privacy levels.** Measured on `std/` and `selfhost/` (50 files, 1,068 top-level names): 77 names (7%) are private with `_`, in 6 files; **no class inherits from a class or interface in another file** (0 cases, 0 in the same file either).
+Languages with several levels: Java (4), Kotlin (4), C# (6), Swift (6), Rust (`pub(self)`, `pub(super)`, `pub(crate)`, `pub(in path)`), D (4), Scala (`private[x]`); with two: Go, Zig, Nim, Odin.
+Levels that earn their place: public, file-private, and (once libraries exist) library-internal (`internal` in Kotlin, Swift and C#; `pub(crate)` in Rust; `internal/` in Go). `protected` matters when subclasses live in other files (GUI and game frameworks), which our code never does.
+Proposal: two levels now (public, and `_name` for file-private, enforced for fields too). Add levels later as **attributes** (`@internal`, `@protected`), since the attribute syntax exists (`@export`, `@nogc`) and adding one is an addition, not a grammar change.
 
 ## 6. What we would add anyway (no decision needed)
 `assert`, `test` blocks with `texel test`, `errdefer`, `distinct`, labeled `break`, `if let`, `?.`, digit separators, multi-line and raw strings, `Option` and
