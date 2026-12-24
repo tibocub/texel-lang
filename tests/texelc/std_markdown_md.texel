@@ -1,0 +1,33 @@
+# expect: # Title
+# expect:
+# expect: Some *text* and `code`, a [link](/u "t") and ![img](/i.png).
+# expect:
+# expect: - a
+# expect: - b
+# expect:   - nested
+# expect:
+# expect: 3. three
+# expect: 4. four
+# expect:
+# expect: > quote
+# expect: > more
+# expect:
+# expect: ```texel
+# expect: let x = 1
+# expect: ```
+# expect:
+# expect: | a | b |
+# expect: | ---: | --- |
+# expect: | 1 \| 2 | `x` |
+# expect: true
+# expect: \* not \_a\_ list # \[x\]
+import std/markdown
+import std/markdown/md
+
+# What the writer produces: one fixed style, special characters escaped, and the text reads back as the same tree.
+fn main()
+  let src = "Title\n=====\n\nSome _text_ and `code`, a [link](</u> 't') and ![img](/i.png).\n\n* a\n* b\n    * nested\n\n3) three\n4) four\n\n> quote\nmore\n\n~~~texel\nlet x = 1\n~~~\n\n|a|b|\n|--:|---|\n|1 \\| 2|`x`|\n"
+  let out = md.to_md(markdown.parse(src))
+  print(out.trim())
+  print("#{md.to_md(markdown.parse(out)) == out}")
+  print(md.to_md(markdown.parse("\\* not \\_a\\_ list \\# \\[x\\]")).trim())

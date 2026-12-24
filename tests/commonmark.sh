@@ -14,3 +14,6 @@ for f in build/commonmark-spec.json build/gfm-spec.json; do
   ./build/texelc run -O 0 --sanitize -D TX_LEAKCHECK tests/commonmark.texel --file $f | tail -1 || exit 1
   ./build/texelc run --interp tests/commonmark.texel --file $f | tail -1 || exit 1
 done
+# what std/markdown/md writes reads back as the same document
+./build/texelc run tests/commonmark.texel --roundtrip | tail -1 || exit 1
+./build/texelc run tests/commonmark.texel --roundtrip --file build/gfm-spec.json | tail -1 || exit 1

@@ -1,0 +1,310 @@
+## A Markdown tree written as Markdown again, in one fixed style. `import std/markdown/md`.
+##
+## `to_md(doc)` is for a tool that changes a document (a doc tool that adds a section, a site builder that rewrites links) and for a formatter: the same tree always gives the same
+## text. The style: `#` headings, `-` for bullets (alternating with `*` when two lists follow each other) and `1.` for numbers, fenced code blocks, `*em*` and `**strong**`, backslash
+## line breaks, tables with a delimiter row, and a backslash before every character that could be read as markup. It is checked on the examples of the CommonMark spec: reading what
+## this writes gives a tree that is written as the same HTML as the first one.
+##
+## # Examples
+## ```texel
+## import std/markdown
+## import std/markdown/md
+## fn main()
+##   print(md.to_md(markdown.parse("Setext\n======\n* a\n* b")).trim())
+## # expect: # Setext
+## # expect:
+## # expect: - a
+## # expect: - b
+## ```
+import std/str
+import std/markdown
+
+# ---- text
+
+fn _is_an(c: int): bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+
+# the text with a backslash before what could be read as markup; `ls` says the text starts a line, `cell` that it is in a table cell
+fn _esc(s: str, ls: bool, cell: bool): str
+  let sb = StringBuilder.new()
+  let n = s.length()
+  var i = 0
+  while i < n
+    let c = s[i] as int
+    let first = ls && i == 0
+    let next = i + 1 < n ? (s[i + 1] as int) : -1
+    let prev = i > 0 ? (s[i - 1] as int) : -1
+    var esc = false
+    if c == 10 || c == 9
+      sb.add(c == 10 ? "&#10;" : "&#9;")
+      i += 1
+      continue
+    if c == 92 || c == 96 || c == 42 || c == 91 || c == 93 || c == 60 || c == 126
+      esc = true
+    else if c == 95
+      esc = !_is_an(prev) || !_is_an(next)
+    else if c == 38
+      esc = next == 35 || _is_an(next)
+    else if c == 124
+      esc = cell
+    else if first && (c == 35 || c == 62 || c == 61)
+      esc = true
+    else if first && (c == 45 || c == 43)
+      esc = next == -1 || next == 32 || next == 9 || c == 45
+    if esc
+      sb.add_byte(92)
+      sb.add_byte(s[i])
+      i += 1
+    else if first && c >= 48 && c <= 57
+      var j = i
+      while j < n && (s[j] as int) >= 48 && (s[j] as int) <= 57
+        j += 1
+      if j < n && (s[j] == '.' || s[j] == ')') && j - i <= 9
+        sb.add(s.slice(i, j))
+        sb.add_byte(92)
+        sb.add_byte(s[j])
+        i = j + 1
+      else
+        sb.add_byte(s[i])
+        i += 1
+    else
+      sb.add_byte(s[i])
+      i += 1
+  return sb.to_str()
+
+# the longest run of `ch` in s
+fn _longest_run(s: str, ch: u8): int
+  var best = 0
+  var run = 0
+  for i in 0..s.length()
+    if s[i] == ch
+      run += 1
+      if run > best
+        best = run
+    else
+      run = 0
+  return best
+
+fn _quote_title(t: str): str
+  return "\"" + t.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+fn _dest(d: str): str
+  var plain = d.length() > 0
+  var depth = 0
+  for i in 0..d.length()
+    let c = d[i] as int
+    if c <= 32 || c == 127 || c == 60 || c == 62
+      plain = false
+    if c == 40
+      depth += 1
+    if c == 41
+      depth -= 1
+      if depth < 0
+        plain = false
+  if depth != 0
+    plain = false
+  if plain
+    return d.replace("\\", "\\\\")
+  return "<" + d.replace("\\", "\\\\").replace("<", "\\<").replace(">", "\\>") + ">"
+
+# ---- inlines
+
+# `flat`: a line break becomes a space (a heading or a table cell is one line); `cell`: pipes are escaped
+fn _wordy(c: int): bool = _is_an(c) || c >= 128
+
+fn _word_start(k: Node): bool = k.kind == Kind.Text && k.text.length() > 0 && _wordy(k.text[0] as int)
+
+fn _word_end(k: Node): bool = k.kind == Kind.Text && k.text.length() > 0 && _wordy(k.text[k.text.length() - 1] as int)
+
+# does a line break sit anywhere in these inlines (also inside emphasis and links)?
+fn _has_break(kids: array[Node]): bool
+  for k in kids
+    if k.kind == Kind.SoftBreak || k.kind == Kind.HardBreak || _has_break(k.kids)
+      return true
+  return false
+
+# `inem` says the nodes are the content of an emphasis: one at its start or end uses `_` where the parent uses `*`, so that the two do not merge into one `**`
+fn _inlines(kids: array[Node], flat: bool, cell: bool, inem: bool = false): str
+  let sb = StringBuilder.new()
+  var ls = true
+  let last = (kids.len as int) - 1
+  for i in 0..(kids.len as int)
+    let k = kids[i]
+    # `_` instead of `*` next to the parent's delimiter, unless a word touches it (then `_` would not open or close)
+    var um = false
+    if inem && i == 0 && !(i < last && _word_start(kids[i + 1]))
+      um = true
+    if inem && i == last && !(i > 0 && _word_end(kids[i - 1]))
+      um = true
+    var t = _inline(k, ls, flat, cell, um)
+    # a `!` before a link would make it an image
+    if k.kind == Kind.Text && i < last && kids[i + 1].kind == Kind.Link && t.ends_with("!")
+      t = t.slice(0, t.length() - 1) + "\\!"
+    sb.add(t)
+    ls = k.kind == Kind.SoftBreak || k.kind == Kind.HardBreak
+  return sb.to_str()
+
+fn _inline(n: Node, ls: bool, flat: bool, cell: bool, um: bool = false): str
+  match n.kind
+    Kind.Text => return _esc(n.text, ls, cell)
+    Kind.Code =>
+      var t = n.text
+      if cell
+        t = t.replace("|", "\\|")
+      let fence = "`".repeat(_longest_run(t, '`') + 1)
+      var pad = t.length() > 0 && (t[0] == '`' || t[t.length() - 1] == '`')
+      if t.length() > 0 && t[0] == ' ' && t[t.length() - 1] == ' ' && t.trim().length() > 0
+        pad = true
+      return pad ? "#{fence} #{t} #{fence}" : "#{fence}#{t}#{fence}"
+    Kind.Emph =>
+      # an emphasis holding only a strong one: `***x***` reads back as exactly that
+      if !um && n.kids.len == 1 && n.kids[0].kind == Kind.Strong
+        return "***" + _inlines(n.kids[0].kids, flat, cell, true) + "***"
+      return (um ? "_" : "*") + _inlines(n.kids, flat, cell, true) + (um ? "_" : "*")
+    Kind.Strong => return (um ? "__" : "**") + _inlines(n.kids, flat, cell, true) + (um ? "__" : "**")
+    Kind.Strike => return "~~" + _inlines(n.kids, flat, cell) + "~~"
+    Kind.Link =>
+      if n.ref != ""
+        return "[" + _inlines(n.kids, flat, cell) + "]"
+      let title = n.title != "" ? " " + _quote_title(n.title) : ""
+      return "[" + _inlines(n.kids, flat, cell) + "](" + _dest(n.dest) + title + ")"
+    Kind.Image =>
+      let title = n.title != "" ? " " + _quote_title(n.title) : ""
+      return "![" + _inlines(n.kids, true, cell) + "](" + _dest(n.dest) + title + ")"
+    Kind.SoftBreak => return flat ? " " : "\n"
+    Kind.HardBreak => return flat ? " " : "\\\n"
+    Kind.HtmlInline => return n.text
+    Kind.TaskBox => return n.level == 2 ? "[x]" : "[ ]"
+    Kind.Doc => return ""
+    Kind.Quote => return ""
+    Kind.List => return ""
+    Kind.Item => return ""
+    Kind.Paragraph => return ""
+    Kind.Heading => return ""
+    Kind.ThematicBreak => return ""
+    Kind.CodeBlock => return ""
+    Kind.HtmlBlock => return ""
+    Kind.Table => return ""
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+# ---- blocks
+
+# every line of `text` after the first indented by `pad`, the first one prefixed by `first` (empty lines stay empty)
+fn _hang(text: str, first: str, pad: str): str
+  let lines = text.split("\n")
+  let sb = StringBuilder.new()
+  for i in 0..(lines.len as int)
+    if i > 0
+      sb.add("\n")
+    if lines[i] == ""
+      sb.add(i == 0 ? first.trim_end() : "")
+    else
+      sb.add(i == 0 ? first : pad)
+      sb.add(lines[i])
+  return sb.to_str()
+
+fn _row(cells: array[Node]): str
+  var parts: array[str] = []
+  for c in cells
+    parts.push(_inlines(c.kids, true, true))
+  return "| " + parts.join(" | ") + " |"
+
+fn _table(n: Node): str
+  var lines: array[str] = []
+  lines.push(_row(n.kids[0].kids))
+  var d: array[str] = []
+  for c in n.kids[0].kids
+    if c.info == "left"
+      d.push(":---")
+    else if c.info == "right"
+      d.push("---:")
+    else if c.info == "center"
+      d.push(":---:")
+    else
+      d.push("---")
+  lines.push("| " + d.join(" | ") + " |")
+  for i in 1..(n.kids.len as int)
+    lines.push(_row(n.kids[i].kids))
+  return lines.join("\n")
+
+fn _block(n: Node, tight: bool, alt: bool): str
+  match n.kind
+    Kind.Paragraph => return _inlines(n.kids, false, false)
+    Kind.Heading =>
+      if n.level <= 2 && _has_break(n.kids)
+        # only the underlined form can hold several lines
+        return _inlines(n.kids, false, false) + "\n" + (n.level == 1 ? "===" : "---")
+      var text = _inlines(n.kids, true, false)
+      # a run of `#` at the end would be read as the closing sequence
+      if text.ends_with("#") && !text.ends_with("\\#")
+        text = text.slice(0, text.length() - 1) + "\\#"
+      return "#".repeat(n.level) + (n.kids.len > 0 ? " " + text : "")
+    Kind.ThematicBreak => return "___"
+    Kind.CodeBlock =>
+      var ch: u8 = 96
+      if n.info.contains("`")
+        ch = 126
+      let fence = char_str(ch).repeat(_longest_run(n.text, ch) >= 3 ? _longest_run(n.text, ch) + 1 : 3)
+      var body = n.text
+      if body.ends_with("\n")
+        body = body.slice(0, body.length() - 1)
+      return fence + n.info + "\n" + (n.text == "" ? "" : body + "\n") + fence
+    Kind.HtmlBlock => return n.text
+    Kind.Quote =>
+      let lines = _blocks(n.kids, false).split("\n")
+      var out: array[str] = []
+      for l in lines
+        out.push(l == "" ? ">" : "> " + l)
+      return out.join("\n")
+    Kind.List =>
+      var items: array[str] = []
+      var num = n.start
+      for it in n.kids
+        var marker = alt ? "*" : "-"
+        if n.ordered
+          marker = "#{num}" + (alt ? ")" : ".")
+          num += 1
+        let body = _blocks(it.kids, n.tight)
+        items.push(body == "" ? marker : _hang(body, marker + " ", " ".repeat(marker.length() + 1)))
+      return items.join(n.tight ? "\n" : "\n\n")
+    Kind.Table => return _table(n)
+    Kind.Doc => return _blocks(n.kids, false)
+    Kind.Item => return _blocks(n.kids, tight)
+    Kind.Text => return _inline(n, true, false, false)
+    Kind.Code => return _inline(n, true, false, false)
+    Kind.Emph => return _inline(n, true, false, false)
+    Kind.Strong => return _inline(n, true, false, false)
+    Kind.Strike => return _inline(n, true, false, false)
+    Kind.Link => return _inline(n, true, false, false)
+    Kind.Image => return _inline(n, true, false, false)
+    Kind.SoftBreak => return ""
+    Kind.HardBreak => return ""
+    Kind.HtmlInline => return n.text
+    Kind.TaskBox => return _inline(n, true, false, false)
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+# blocks one after the other: a blank line between them (none between the blocks of an item of a tight list)
+fn _blocks(kids: array[Node], tight: bool): str
+  var parts: array[str] = []
+  var alt = false
+  var prev_list = false
+  var prev_ordered = false
+  for k in kids
+    if k.kind == Kind.List
+      if prev_list && prev_ordered == k.ordered
+        alt = !alt
+      else
+        alt = false
+      prev_list = true
+      prev_ordered = k.ordered
+    else
+      prev_list = false
+      alt = false
+    parts.push(_block(k, tight, alt))
+  return parts.join(tight ? "\n" : "\n\n")
+
+## The tree as Markdown text, ending with a newline.
+fn to_md(doc: Node): str
+  let t = _blocks(doc.kids, false)
+  return t == "" ? "" : t + "\n"
