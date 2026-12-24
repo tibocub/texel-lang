@@ -11,6 +11,8 @@
 ##   let d = doc.parse_doc("Adds two numbers.\n\n# Params\n- `a`: the first\n")
 ##   print(d.summary)
 ##   print(doc.param_doc(d, "a"))
+## # expect: Adds two numbers.
+## # expect: the first
 ## ```
 import std/str
 import std/json
@@ -103,7 +105,9 @@ fn parse_doc(text: str): DocText
         var expect: array[str] = []
         for f in fence
           if f.trim_start().starts_with("# expect:")
-            expect.push(f.trim_start().tail(9).trim())
+            # what follows the colon, less the one space after it: indentation inside the line is part of the expected output (as in tests/programs)
+            let v = f.trim_start().tail(9)
+            expect.push(v.starts_with(" ") ? v.tail(1) : v)
           else
             code.push(f)
         d.examples.push(Example(lang: fence_lang, code: code.join("\n"), expect: expect))

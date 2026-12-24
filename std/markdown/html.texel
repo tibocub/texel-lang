@@ -9,7 +9,7 @@
 ## import std/markdown
 ## import std/markdown/html
 ## fn main()
-##   print(html.to_html(markdown.parse("a *b*")))
+##   print(html.to_html(markdown.parse("a *b*")).trim_end())
 ## # expect: <p>a <em>b</em></p>
 ## ```
 import std/str

@@ -1,0 +1,11 @@
+## Docs.
+##
+## ```texel
+## print(f())
+## # expect: 1
+## ```
+fn f(): int
+  return 1
+
+fn main()
+  print(f())

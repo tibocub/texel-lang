@@ -17,6 +17,7 @@ import macros
 import errout
 import fmt
 import docs
+import doctest
 import std/doc
 import std/doc/md_page
 import std/doc/term
@@ -38,6 +39,7 @@ class Opts
   no_cycles: bool = false       # --no-cycles: no cycle collector (the C is then what the Nim compiler wrote)
   safe: bool = false            # --safe: the checks of docs/SAFETY.md in one switch
   unsafe_report: bool = false   # check --unsafe-report: list every `unsafe` block
+  doc_tests: bool = false       # test: run the examples of the doc comments (`texelc test --doc FILE...`)
   all_files: bool = false       # ... including the ones in std/
   safe_note: str = ""           # what --safe had to leave out for this target
   lib: bool = false
@@ -148,6 +150,8 @@ fn parse_opts(first: int): Opts
       o.unsafe_report = true
     else if a == "--all"
       o.all_files = true
+    else if a == "--doc"
+      o.doc_tests = true
     else if a == "--lib"
       o.lib = true
     else if a == "--interp"
@@ -596,7 +600,7 @@ fn main()
   if arg_count() >= 2 && arg(1) == "jit-available"       # exit status 0 when libtcc is there (`run --jit` works), 1 when it is not
     exit(jit_available() ? 0 : 1)
   if arg_count() < 2
-    die("usage: texelc run|build|check|fmt|doc|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   var cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -620,6 +624,10 @@ fn main()
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]
+  if cmd == "test"
+    if !o.doc_tests
+      die("usage: texelc test --doc FILE...   (runs the examples written in the doc comments)")
+    exit(doctest_main(o.rest, arg(0)))
   if cmd == "same"
     exit(same_main(path))
   if cmd == "fmt"

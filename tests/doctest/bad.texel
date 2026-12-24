@@ -1,0 +1,26 @@
+## Adds.
+##
+## # Examples
+## ```texel
+## print(add(1, 2))
+## # expect: 4
+## ```
+##
+## ```texel
+## print(add(1, "x"))
+## ```
+##
+## ```texel
+## print(add(2, 2))
+## # expect: 4
+## ```
+##
+## ```texel,ignore
+## this is not code
+## ```
+##
+## ```c
+## int main() {}
+## ```
+fn add(a: int, b: int): int
+  return a + b
