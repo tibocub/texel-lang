@@ -118,6 +118,48 @@ The goal is that an editor learns everything from the same model, so nothing is 
   separate small project and does not block anything.
 - **Other tools** (a site generator, a search index, a plugin in a language that cannot call texel code) read `texelc doc --json`; the model is versioned (`"model": 1`).
 
+## Markdown in, many formats out (libraries first, the doc tool on top)
+
+The doc tool, the REPL's `doc.gen`, the language server's hover and a later static-site builder all do the same two things: **read** Markdown and **write** it
+(or HTML, LaTeX, a man page, terminal text) again. So these are libraries of the standard library, and `std/doc` is only their first user.
+
+```
+std/markdown            parse(text): Doc          CommonMark + GitHub tables, strikethrough, task lists, autolinks; every node keeps its source line and column
+std/markdown/html       to_html(doc, opts): str   the same HTML the CommonMark spec's examples show (that is the test)
+std/markdown/md         to_md(doc, opts): str     a canonical re-writer (what a future `texel fmt` of doc comments uses)
+std/markdown/tex        to_tex(doc, opts): str    LaTeX body, characters escaped
+std/markdown/man        to_man(doc, opts): str    roff
+std/markdown/text       to_text(doc, opts): str   terminal text: wrapped at a width, indented, optional ANSI colour
+std/html                escape, a small element builder (what pages and templates are made of)
+std/json                exists
+std/highlight           a token stream of a code block -> coloured spans for html / tex / ANSI; texel code reuses the compiler's own lexer
+```
+
+- **One tree, not an event stream.** The tree is a `Node` enum (`Doc`, `Heading(level, ...)`, `Paragraph`, `List`, `Item`, `CodeBlock(info, text)`, `Quote`, `Table`, and inlines `Text`,
+  `Code`, `Emph`, `Strong`, `Link(dest, ...)`, `Image`, `SoftBreak`, `HardBreak`, plus `Custom(kind, attrs, children)` for what a tool adds). A tree is easy to *change*: the doc tool finds
+  the `# Params` heading and takes its list, resolves links, builds a table of contents, or cuts the first paragraph as the summary. (pulldown-cmark, from memory, uses an event stream
+  because it is faster and allocates nothing; for texel the editing is worth more than the speed, and a doc comment is a few lines.)
+- **Each writer is one function over a `match` on the node kind.** `match` is exhaustive in texel, so adding a node kind **does not compile until every writer handles it**. That is the
+  reason to prefer it to an interface of 25 methods with empty defaults, where a new kind is silently ignored by a writer someone forgot.
+- **Writers are the pandoc idea** (one document tree, many readers and writers; from memory, to read again when we build the second writer). What a format cannot show is dropped
+  with a warning, never silently: raw HTML in a comment is kept by the HTML writer and warned about by the others.
+- **`[name]` is the one place we leave CommonMark.** The spec says a `[name]` with no link definition is plain text. The parser takes an option (`refs: true`) and produces
+  `Link(ref: "name")` nodes instead; the doc tool resolves them (or warns) and every writer then sees an ordinary link.
+- **The doc model carries Markdown text, not a tree.** `Item.doc` keeps the comment text, and the JSON has the same text; a consumer that wants a tree calls `markdown.parse`. So the model stays
+  small and stable, and a program in another language only needs a CommonMark library.
+- **The same libraries serve other programs.** A site builder is `read page -> split front matter -> markdown.parse -> resolve links -> to_html -> template -> write`; the front matter
+  needs a small `std/toml` (later). The repo's own `docs/*.md` can be processed the same way, with `[area]`-style links into the code (what Nim's `nim book` does with its guides).
+- **Test: the CommonMark spec's own examples** (about 650, each a Markdown text and the HTML it must give; published as `spec.json`; the licence and the exact count to be checked when we
+  vendor it). The parser starts with the part the doc comments need and each spec section is turned on as it passes; GitHub's extensions have an example list of their own. Round trip
+  (`parse -> to_md -> parse` gives the same tree) and the golden files of `doc_example/expected/` come after.
+- **Order:** this library does not depend on the `##` work in the lexer, so it can be built first or alongside it; the doc tool's renderers (step 3) need it.
+
+## Decisions on the study's open questions (2026-12-24)
+
+1. **Every line of an example stays visible.** No hidden-line marker.
+2. **Notes and warnings are plain block quotes** (`> Note: ...`); no alert syntax.
+3. **Examples are fenced blocks in comments**; no new language form.
+
 ## Order of work
 
 1. `##` in the lexer, parser, AST and printer (+ tests; the golden hashes change on purpose).

@@ -54,9 +54,8 @@ the **rustdoc JSON, theme and source-link pages**. Nim was read from the clone i
 - **Public by default, a leading `_` hides** (Nim exports with `*`; Go with a capital): already so.
 - **Warnings, not errors**, for dead links and `Params` mismatches, with a flag to make them errors in CI (rustdoc's `deny` lints, not read on its page: to check).
 
-## Open questions this study leaves
+## Open questions this study left, and the answers (2026-12-24)
 
-1. **Hidden setup lines in examples** (rustdoc's `# ` prefix): an example often needs two lines of setup that would only distract. Allow a marker, or keep every line visible?
-2. **Notes and warnings** (`> [!NOTE]` as GitHub Markdown writes them, Nim's `.. note::`, rustdoc's `<div class="warning">`): worth one convention, or leave to plain block quotes?
-3. **Should an example be able to be real code**, as Nim's `runnableExamples` is (checked by the compiler and highlighted by editors with no extraction), at the price of a new
-   form in the language? Our default is comments plus extraction, which adds no syntax.
+1. Hidden setup lines in examples: **no, every line stays visible.**
+2. Notes and warnings: **plain block quotes.**
+3. Examples as real code, as Nim's `runnableExamples`: **no, fenced blocks in comments, no new syntax.**
