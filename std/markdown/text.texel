@@ -1,0 +1,240 @@
+## A Markdown tree written as text for a terminal. `import std/markdown/text`.
+##
+## `to_text(doc)` wraps paragraphs at 80 columns, indents lists and quotes, puts a rule under headings, shows code blocks indented by four spaces, and draws tables
+## with bars. `to_text_with(doc, opts)` sets the width, a left margin and whether to use styles (from `std/terminal`).
+##
+## Without styles the text is plain: emphasis, strong and strikethrough show no marker, a code span keeps its backticks, a link is its text followed by the address
+## in parentheses, a `[name]` reference (see `markdown.parse(text, refs: true)`) is just the name. With styles on, emphasis is italic, strong and headings are bold,
+## code is bold without backticks, a link is underlined, and the bar of a quote is dim.
+##
+## Limits: a table does not wrap, so a wide one runs past the width; a word longer than the width stays whole on its own line; column widths count a code point as one
+## column (see `std/terminal`); a style that spans a line break also covers the indent that follows.
+##
+## # Examples
+## ```texel
+## import std/markdown
+## import std/markdown/text
+## fn main()
+##   print(text.to_text(markdown.parse("Use `a` and *b*.\n\n- one\n- two")).trim())
+## # expect: Use `a` and b.
+## # expect:
+## # expect: - one
+## # expect: - two
+## ```
+import std/str
+import std/terminal
+import std/markdown
+
+## What `to_text_with` can be told: the number of columns, the left margin (it counts in the width), and whether to write styles.
+class Opts
+  width: int = 80
+  indent: int = 0
+  color: bool = false
+
+# a hard line break inside a paragraph is carried through the wrapper as this byte
+fn _hard(): str = char_str(1)
+
+# ---- inlines
+
+fn _inlines(kids: array[Node], o: Opts): str
+  let sb = StringBuilder.new()
+  for k in kids
+    sb.add(_inline(k, o))
+  return sb.to_str()
+
+fn _style(o: Opts, s: str, f: fn(str): str): str = o.color ? f(s) : s
+
+fn _inline(n: Node, o: Opts): str
+  match n.kind
+    Kind.Text => return n.text
+    Kind.Code => return o.color ? terminal.bold(n.text) : "`" + n.text + "`"
+    Kind.Emph => return _style(o, _inlines(n.kids, o), terminal.italic)
+    Kind.Strong => return _style(o, _inlines(n.kids, o), terminal.bold)
+    Kind.Strike => return _style(o, _inlines(n.kids, o), terminal.strike)
+    Kind.Link =>
+      let label = _inlines(n.kids, o)
+      if n.ref != "" || n.dest == "" || n.dest == markdown.plain(n)
+        return n.ref != "" ? label : _style(o, label, terminal.underline)
+      return _style(o, label, terminal.underline) + " (" + n.dest + ")"
+    Kind.Image => return "[image: " + markdown.plain(n) + "]"
+    Kind.SoftBreak => return " "
+    Kind.HardBreak => return _hard()
+    Kind.TaskBox => return n.level == 2 ? "[x]" : "[ ]"
+    Kind.HtmlInline => return ""
+    Kind.Doc => return ""
+    Kind.Quote => return ""
+    Kind.List => return ""
+    Kind.Item => return ""
+    Kind.Paragraph => return ""
+    Kind.Heading => return ""
+    Kind.ThematicBreak => return ""
+    Kind.CodeBlock => return ""
+    Kind.HtmlBlock => return ""
+    Kind.Table => return ""
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+# ---- layout
+
+# the text cut into lines of at most `width` columns, at spaces; a hard break starts a new line
+fn _wrap(text: str, width: int): array[str]
+  var lines: array[str] = []
+  for part in text.split(_hard())
+    var cur = ""
+    var cur_w = 0
+    for word in part.split(" ")
+      if word.length() == 0
+        continue
+      let w = terminal.width(word)
+      if cur_w == 0
+        cur = word
+        cur_w = w
+      else if cur_w + 1 + w <= width
+        cur += " " + word
+        cur_w += 1 + w
+      else
+        lines.push(cur)
+        cur = word
+        cur_w = w
+    lines.push(cur)
+  return lines
+
+fn _prefixed(lines: array[str], first: str, rest: str): array[str]
+  var out: array[str] = []
+  var i = 0
+  for l in lines
+    if l.length() == 0
+      out.push(i == 0 ? first.trim_end() : rest.trim_end())
+    else
+      out.push((i == 0 ? first : rest) + l)
+    i += 1
+  return out
+
+fn _pad(s: str, w: int, align: str): str
+  let gap = w - terminal.width(s)
+  if gap <= 0
+    return s
+  if align == "right"
+    return " ".repeat(gap) + s
+  if align == "center"
+    return " ".repeat(gap / 2) + s + " ".repeat(gap - gap / 2)
+  return s + " ".repeat(gap)
+
+fn _cell(c: Node, o: Opts): str = _inlines(c.kids, o).replace(_hard(), " ")
+
+fn _table(n: Node, o: Opts): array[str]
+  var rows: array[array[str]] = []
+  for r in n.kids
+    var cells: array[str] = []
+    for c in r.kids
+      cells.push(_cell(c, o))
+    rows.push(cells)
+  var widths: array[int] = []
+  for c in 0..(n.kids[0].kids.len as int)
+    var w = 1
+    for r in rows
+      if terminal.width(r[c]) > w
+        w = terminal.width(r[c])
+    widths.push(w)
+  var out: array[str] = []
+  var ri = 0
+  for r in rows
+    var parts: array[str] = []
+    for c in 0..(widths.len as int)
+      parts.push(_pad(r[c], widths[c], n.kids[0].kids[c].info))
+    out.push("| " + parts.join(" | ") + " |")
+    if ri == 0
+      var rule: array[str] = []
+      for w in widths
+        rule.push("-".repeat(w))
+      out.push("|-" + rule.join("-|-") + "-|")
+    ri += 1
+  return out
+
+# ---- blocks
+
+fn _block(n: Node, o: Opts, width: int): array[str]
+  match n.kind
+    Kind.Paragraph => return _wrap(_inlines(n.kids, o), width)
+    Kind.Heading =>
+      let title = _inlines(n.kids, o)
+      let shown = o.color ? terminal.bold(title) : title
+      if n.level >= 3
+        return [shown]
+      let w = terminal.width(title)
+      return [shown, (n.level == 1 ? "=" : "-").repeat(w > width ? width : w)]
+    Kind.ThematicBreak => return ["-".repeat(width)]
+    Kind.CodeBlock =>
+      var body = n.text
+      if body.ends_with("\n")
+        body = body.slice(0, body.length() - 1)
+      if n.text == ""
+        return []
+      return _prefixed(body.split("\n"), "    ", "    ")
+    Kind.HtmlBlock => return []
+    Kind.Quote =>
+      let bar = o.color ? terminal.dim(">") + " " : "> "
+      var out: array[str] = []
+      for l in _blocks(n.kids, o, width - 2, false)
+        out.push(l.length() == 0 ? (o.color ? terminal.dim(">") : ">") : bar + l)
+      return out
+    Kind.List =>
+      var out: array[str] = []
+      var num = n.start
+      var first = true
+      for it in n.kids
+        let marker = n.ordered ? "#{num}. " : "- "
+        num += 1
+        if !first && !n.tight
+          out.push("")
+        first = false
+        let body = _blocks(it.kids, o, width - marker.length(), n.tight)
+        for l in _prefixed(body, marker, " ".repeat(marker.length()))
+          out.push(l)
+      return out
+    Kind.Table => return _table(n, o)
+    Kind.Doc => return _blocks(n.kids, o, width, false)
+    Kind.Item => return _blocks(n.kids, o, width, true)
+    Kind.Text => return [_inline(n, o)]
+    Kind.Code => return [_inline(n, o)]
+    Kind.Emph => return [_inline(n, o)]
+    Kind.Strong => return [_inline(n, o)]
+    Kind.Strike => return [_inline(n, o)]
+    Kind.Link => return [_inline(n, o)]
+    Kind.Image => return [_inline(n, o)]
+    Kind.SoftBreak => return []
+    Kind.HardBreak => return []
+    Kind.HtmlInline => return []
+    Kind.TaskBox => return [_inline(n, o)]
+    Kind.Row => return []
+    Kind.Cell => return []
+
+# blocks one under the other, a blank line between them (none in a tight list item)
+fn _blocks(kids: array[Node], o: Opts, width: int, tight: bool): array[str]
+  var out: array[str] = []
+  var first = true
+  for k in kids
+    let lines = _block(k, o, width)
+    if lines.len == 0
+      continue
+    if !first && !tight
+      out.push("")
+    first = false
+    for l in lines
+      out.push(l)
+  return out
+
+## The tree as plain text of at most 80 columns, ending with a newline.
+fn to_text(doc: Node): str
+  return to_text_with(doc, Opts.new())
+
+## The same with options: the width, the left margin and the styles.
+fn to_text_with(doc: Node, opts: Opts): str
+  let lines = _blocks(doc.kids, opts, opts.width - opts.indent, false)
+  if lines.len == 0
+    return ""
+  var out: array[str] = []
+  let pad = " ".repeat(opts.indent)
+  for l in lines
+    out.push(l.length() == 0 ? "" : pad + l)
+  return out.join("\n") + "\n"

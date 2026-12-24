@@ -1,0 +1,37 @@
+# expect: Title
+# expect: =====
+# expect:
+# expect: Use `a`, b and c with a link (http://x.org) and
+# expect: ref. The text is cut at 50 columns, never inside a
+# expect: word. Hard
+# expect: break
+# expect:
+# expect: - one continued
+# expect: - two
+# expect:
+# expect: 3. three
+# expect:
+# expect: > quoted
+# expect:
+# expect:     let x = 1
+# expect:
+# expect: | name   |  n |
+# expect: |--------|----|
+# expect: | a      |  2 |
+# expect: | longer | 10 |
+# expect: <<
+# expect:   Use <E>[3mx<E>[23m and <E>[1my<E>[22m.
+# expect:
+# expect:   <E>[1mSub<E>[22m
+# expect:   ---
+import std/markdown
+import std/markdown/text
+
+fn show(s: str): str = s.replace(char_str(27), "<E>")
+
+# Plain output at a width of 50, then with styles and a left margin.
+fn main()
+  let src = "# Title\n\nUse `a`, *b* and **c** with a [link](http://x.org) and [ref]. The text is cut at 50 columns, never inside a word. Hard  \nbreak\n\n- one\n  continued\n- two\n\n3) three\n\n> quoted\n\n```\nlet x = 1\n```\n\n| name | n |\n|:--|--:|\n| a | 2 |\n| longer | 10 |\n"
+  print(text.to_text_with(markdown.parse(src, refs: true), text.Opts.new(width: 50)).trim())
+  print("<<")
+  print(show(text.to_text_with(markdown.parse("Use *x* and **y**.\n\n## Sub\n"), text.Opts.new(indent: 2, color: true))).trim_end())

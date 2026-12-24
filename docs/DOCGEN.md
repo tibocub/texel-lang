@@ -2,8 +2,9 @@
 
 What other generators do, with sources: [DOCGEN_STUDY.md](DOCGEN_STUDY.md).
 
-**Status:** `std/markdown` (parser) and `std/markdown/html` are built and pass all 652 CommonMark spec examples (`tests/commonmark.sh`). Next: the Markdown, LaTeX, man and text
-writers, then `##` in the lexer, then `std/doc`'s renderers.
+**Status (2026-12-24):** built and tested: `std/markdown` (CommonMark 0.31.2 + GFM tables, strikethrough, task lists: all 652 + 12 spec examples), and its writers `std/markdown/html`, `md`
+(canonical Markdown, round trip checked), `tex` (all examples compile with pdflatex), `man` (all examples read clean with groff -ww) and `text` (terminal, optional styles from `std/terminal`).
+Next: `##` in the lexer and parser, `std/doc`'s renderers over the writers (checked against `docs/doc_example/expected/`), `std/colors`, `docutils/highlight`, `texelc doc`, `doc.gen` and the LSP.
 
 Goal: write the docs in the code (`##` comments), and get from one model of the program: terminal help in the REPL, Markdown, HTML, man pages,
 LaTeX, and the data an editor needs (hover text, parameters, go to definition). The tool lives in the standard library, written in texel.

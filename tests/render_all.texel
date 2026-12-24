@@ -1,22 +1,23 @@
 # Writes every example of a spec JSON file (see tests/commonmark.texel) in one output format, one after the other: tests/latex.sh and tests/man.sh check the result.
-#   render_all SPEC.json tex|man
+#   render_all SPEC.json tex|man|text
 import std/os
 import std/str
 import std/json
 import std/markdown
 import std/markdown/tex
 import std/markdown/man
+import std/markdown/text
 
 fn main()
-  var text = ""
+  var spec = ""
   match read_file(arg(1))
     | err(e) =>
       print("render_all: #{e}")
       exit(2)
     | ok(t) =>
-      text = t
+      spec = t
   var doc = json.Json.Null
-  match json.parse(text)
+  match json.parse(spec)
     | err(e) =>
       print("render_all: #{e}")
       exit(2)
@@ -36,7 +37,10 @@ fn main()
           | some(s) => src = s
           | none => src = ""
       | none => src = ""
-    if arg(2) == "man"
+    if arg(2) == "text"
+      print("example #{n}")
+      print(text.to_text(markdown.parse(src, refs: true)))
+    else if arg(2) == "man"
       print(".\\\" example #{n}")
       print(".SH \"EXAMPLE #{n}\"")
       print(man.to_man(markdown.parse(src)))

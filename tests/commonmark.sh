@@ -17,3 +17,10 @@ done
 # what std/markdown/md writes reads back as the same document
 ./build/texelc run tests/commonmark.texel --roundtrip | tail -1 || exit 1
 ./build/texelc run tests/commonmark.texel --roundtrip --file build/gfm-spec.json | tail -1 || exit 1
+# the writers on every example, under the sanitizers and the leak check: they must not crash, read out of bounds or leak (their output is checked by tests/latex.sh, man.sh and the texelc tests)
+for f in build/commonmark-spec.json build/gfm-spec.json; do
+  for fmt in tex man text; do
+    ./build/texelc run -O 0 --sanitize -D TX_LEAKCHECK tests/render_all.texel $f $fmt > /dev/null || { echo "commonmark: writer $fmt failed on $f"; exit 1; }
+  done
+done
+echo "writers: tex man text ran clean on every example"

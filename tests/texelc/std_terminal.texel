@@ -1,0 +1,19 @@
+# expect: <E>[1mhi<E>[22m <E>[31mred<E>[39m
+# expect: 6 hi red
+# expect:
+# expect: <E>[1m<E>[3mx<E>[23m<E>[22m
+# expect: <E>[38;2;1;2;3mc<E>[39m <E>[44mb<E>[49m
+# expect: 3 5 1
+import std/terminal
+
+# the escapes are shown as <E> so that they can be written here
+fn show(s: str): str = s.replace(char_str(27), "<E>")
+
+fn main()
+  let s = terminal.bold("hi") + " " + terminal.fg(terminal.RED, "red")
+  print(show(s))
+  print("#{terminal.width(s)} #{terminal.strip(s)}")
+  print(show(terminal.bold("")))
+  print(show(terminal.bold(terminal.italic("x"))))
+  print(show(terminal.rgb(1, 2, 3, "c")) + " " + show(terminal.bg(terminal.BLUE, "b")))
+  print("#{terminal.width("abc")} #{terminal.width("héllo")} #{terminal.width(terminal.bold("x"))}")

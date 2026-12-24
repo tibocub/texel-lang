@@ -1,0 +1,88 @@
+## Styles for text in a terminal: ANSI escape sequences. `import std/terminal`.
+##
+## Every function takes the text and gives it back wrapped in the escape and the reset that ends it, so styles can be nested (`bold(italic("x"))`) and a
+## style never leaks past its text. An empty text stays empty. Whether to use them at all (is the output a terminal, is `NO_COLOR` set, did the user
+## ask for `--color`) is the caller's choice: nothing in here looks at the environment.
+##
+## `width` and `strip` look at text that may already hold escapes, which a wrapper needs: the width of a coloured word is what the reader sees.
+## A code point counts for one column: wide characters (CJK, emoji) are counted as one, and combining marks as one too.
+##
+## # Examples
+## ```texel
+## import std/terminal
+## fn main()
+##   let s = terminal.bold("hi") + " " + terminal.fg(terminal.RED, "there")
+##   print("#{terminal.width(s)} #{terminal.strip(s)}")
+## # expect: 8 hi there
+## ```
+import std/str
+
+## The foreground colours of the 16-colour palette, for `fg`; add 10 to get the matching background for `bg`.
+const BLACK: int = 30
+const RED: int = 31
+const GREEN: int = 32
+const YELLOW: int = 33
+const BLUE: int = 34
+const MAGENTA: int = 35
+const CYAN: int = 36
+const WHITE: int = 37
+const BRIGHT_BLACK: int = 90
+const BRIGHT_RED: int = 91
+const BRIGHT_GREEN: int = 92
+const BRIGHT_YELLOW: int = 93
+const BRIGHT_BLUE: int = 94
+const BRIGHT_MAGENTA: int = 95
+const BRIGHT_CYAN: int = 96
+const BRIGHT_WHITE: int = 97
+
+fn _wrap(open: str, close: str, s: str): str
+  if s.length() == 0
+    return s
+  return "\x1b[" + open + "m" + s + "\x1b[" + close + "m"
+
+## Bold (or bright, on some terminals).
+fn bold(s: str): str = _wrap("1", "22", s)
+
+## Dim.
+fn dim(s: str): str = _wrap("2", "22", s)
+
+fn italic(s: str): str = _wrap("3", "23", s)
+
+fn underline(s: str): str = _wrap("4", "24", s)
+
+fn strike(s: str): str = _wrap("9", "29", s)
+
+## Text in one of the colours above (a number from 30 to 37 or 90 to 97).
+fn fg(color: int, s: str): str = _wrap("#{color}", "39", s)
+
+## Text on a background colour (the colour number of `fg` plus 10 is added for you: pass the same constant).
+fn bg(color: int, s: str): str = _wrap("#{color + 10}", "49", s)
+
+## Text in a 24-bit colour; terminals that do not know it show the text unstyled.
+fn rgb(r: int, g: int, b: int, s: str): str = _wrap("38;2;#{r};#{g};#{b}", "39", s)
+
+## The text without its escape sequences.
+fn strip(s: str): str
+  let sb = StringBuilder.new()
+  var i = 0
+  let n = s.length()
+  while i < n
+    if s[i] == 27 && i + 1 < n && s[i + 1] == '['
+      i += 2
+      while i < n && !(s[i] >= 64 && s[i] <= 126)
+        i += 1
+      i += 1
+    else
+      sb.add_byte(s[i])
+      i += 1
+  return sb.to_str()
+
+## The number of columns the text takes on screen: its code points, without the escape sequences.
+fn width(s: str): int
+  var cols = 0
+  let plain = strip(s)
+  for i in 0..plain.length()
+    # a continuation byte of UTF-8 (10xxxxxx) does not start a character
+    if (plain[i] & 0xC0) != 0x80
+      cols += 1
+  return cols
