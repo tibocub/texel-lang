@@ -1,7 +1,7 @@
 #!/bin/sh
-# The debuggers: `texel dbg` (interpreter), the REPL's :break / :debug, and `texel debug` (gdb on the compiled program).
+# The debuggers: `texelc dbg` (interpreter), the REPL's :break / :debug, and `texelc debug` (gdb on the compiled program).
 cd "$(dirname "$0")/.."
-T=./build/texel
+T=./build/texelc
 fail=0
 check() {  # name, got, want
   if [ "$2" != "$3" ]; then echo "FAIL debug: $1"; echo "--- want"; echo "$3"; echo "--- got"; echo "$2"; fail=1; fi

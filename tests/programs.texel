@@ -1,0 +1,202 @@
+# Compile and run every test program with every configuration and compare the result with the directives in the file's leading comments:
+#   # expect: LINE          one line of stdout, in order (all of them, nothing more)
+#   # expect-exit: N        exit status (default 0)
+#   # expect-stderr: TEXT   stderr must contain TEXT
+#   # interp-only: yes      run on the interpreter only (it checks something the C build leaves to the sanitizers)
+#   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
+#   # needs: threads        real OS threads: not run by the interpreter, the JIT (no thread-local storage) or the mingw and emscripten configurations
+#   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
+#   # needs: windows        Windows paths and calls: run only by the mingw configuration
+#   # flags: ...            more options for the compiler
+# Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc] FILE...   (texel version of tests/programs.nim, built by tests/run.sh)
+# Configurations: gcc -O0 with the sanitizers (and again with the IR optimizer), gcc -O2 portable, the interpreter (and with the optimizer), the TinyCC JIT
+# when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node. --quick runs the first one only.
+import std/os
+import std/str
+import std/testing
+
+class Config
+  name: str
+  kind: str            # gcc | interp | jit | clang | mingw | wasm: what --only selects, and what the skip rules look at
+  mode: str            # cc (compile with `cc`, run) | interp | jit
+  cc: str = ""
+  flags: array[str] = []
+
+class Spec
+  expect_out: array[str] = []
+  expect_exit: int = 0
+  interp_only: bool = false
+  needs_threads: bool = false
+  needs_posix: bool = false
+  needs_windows: bool = false
+  expect_err: array[str] = []
+  expect_compile_err: array[str] = []
+  extra_flags: array[str] = []
+
+fn words(s: str): array[str]
+  var out: array[str] = []
+  for w in s.split(" ")
+    if w.length() > 0
+      out.push(w)
+  return out
+
+fn on_path(tool: str): bool = os.run("command -v " + tool + " > /dev/null 2>&1") == 0
+
+fn spec_of(src: str): Spec
+  let sp = Spec.new()
+  for line in src.lines()
+    if !line.starts_with("#")
+      break
+    let t = line.tail(1).trim()
+    if t.starts_with("expect:")
+      var v = line.tail(line.find("expect:") + 7)
+      if v.starts_with(" ")
+        v = v.tail(1)
+      sp.expect_out.push(v)
+    else if t.starts_with("expect-exit:")
+      sp.expect_exit = (t.tail(12).trim().parse_int() ?? 0) as int
+    else if t.starts_with("expect-stderr:")
+      sp.expect_err.push(t.tail(14).trim())
+    else if t.starts_with("interp-only:")
+      sp.interp_only = true
+    else if t.starts_with("needs:") && t.contains("threads")
+      sp.needs_threads = true
+    else if t.starts_with("needs:") && t.contains("posix")
+      sp.needs_posix = true
+    else if t.starts_with("needs:") && t.contains("windows")
+      sp.needs_windows = true
+    else if t.starts_with("flags:")
+      sp.extra_flags = words(t.tail(6).trim())
+    else if t.starts_with("expect-error:")
+      sp.expect_compile_err.push(t.tail(13).trim())
+  return sp
+
+# the lines of stdout the way a person counts them: no final empty line, no `\r` from Windows
+fn out_lines(s: str): array[str]
+  var out: array[str] = []
+  for l in s.split("\n")
+    out.push(l.ends_with("\r") ? l.slice(0, l.length() - 1) : l)
+  if out.len > 0 && out[(out.len as int) - 1] == ""
+    out.pop()
+  return out
+
+fn same_lines(a: array[str], b: array[str]): bool
+  if a.len != b.len
+    return false
+  for i in 0..(a.len as int)
+    if a[i] != b[i]
+      return false
+  return true
+
+fn flag_text(flags: array[str]): str
+  var q: array[str] = []
+  for f in flags
+    q.push(shell_quote(f))
+  return q.join(" ")
+
+fn main()
+  let texelc = "./build/texelc"
+  let leak = ["-D", "TX_LEAKCHECK"]
+  var configs: array[Config] = []
+  configs.push(Config.new(name: "gcc -O0 +ubsan/asan +leakcheck", kind: "gcc", mode: "cc", cc: "gcc", flags: ["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"]))
+  # the same with the IR optimizer on (--opt, off by default): a wrong elision shows up as a leak or a use-after-free
+  configs.push(Config.new(name: "gcc -O0 +ubsan/asan +leakcheck +opt", kind: "gcc", mode: "cc", cc: "gcc", flags: ["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK", "--opt"]))
+  configs.push(Config.new(name: "gcc -O2 portable +leakcheck", kind: "gcc", mode: "cc", cc: "gcc", flags: ["-O", "2", "-D", "TX_PORTABLE", "--werror", "-D", "TX_LEAKCHECK"]))
+  # Windows: cross-compile with mingw and run under wine (the first wine start can take minutes): opt in with TEXEL_WINDOWS=1
+  let mingw = "x86_64-w64-mingw32-gcc"
+  if (getenv("TEXEL_WINDOWS") ?? "") == "1" && on_path(mingw) && on_path("wine")
+    configs.push(Config.new(name: "mingw -O1 under wine +leakcheck", kind: "mingw", mode: "cc", cc: mingw,
+                            flags: ["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"]))
+  # WebAssembly: emscripten's emcc run by node (emcc is slow to start): opt in with TEXEL_WASM=1, with emcc on the PATH or EMSDK set
+  var emcc = ""
+  if on_path("emcc")
+    emcc = "emcc"
+  else if (getenv("EMSDK") ?? "").length() > 0
+    emcc = (getenv("EMSDK") ?? "") + "/upstream/emscripten/emcc"
+  if (getenv("TEXEL_WASM") ?? "") == "1" && emcc.length() > 0 && on_path("node")
+    configs.push(Config.new(name: "emcc wasm32 -O1 under node +leakcheck", kind: "emcc", mode: "cc", cc: emcc, flags: ["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "--runner", "node"]))
+  # the interpreter runs the same programs and must give the same answers (it is the other backend), also with the optimizer
+  configs.push(Config.new(name: "interpreter +leakcheck", kind: "interp", mode: "interp", flags: leak))
+  configs.push(Config.new(name: "interpreter +leakcheck +opt", kind: "interp", mode: "interp", flags: ["-D", "TX_LEAKCHECK", "--opt"]))
+  # the third way to run it: TinyCC compiles the generated C in memory (only if libtcc is there: tools/build-libtcc.sh)
+  let jit_there = os.run(texelc + " jit-available") == 0
+  if jit_there
+    configs.push(Config.new(name: "tcc jit +leakcheck", kind: "jit", mode: "jit", flags: leak))
+  if on_path("clang")
+    configs.push(Config.new(name: "clang -O1 +ubsan/asan", kind: "clang", mode: "cc", cc: "clang", flags: ["-O", "1", "--sanitize", "--werror"]))
+
+  var files: array[str] = []
+  var quick = false
+  var only = ""
+  for i in 1..(arg_count() as int)
+    let a = arg(i)
+    if a == "--quick"
+      quick = true
+    else if a.starts_with("--only=")
+      only = a.tail(7)
+    else
+      files.push(a)
+  if only.length() > 0
+    var keep: array[Config] = []
+    for c in configs
+      if c.kind == only
+        keep.push(c)
+    configs = keep
+  if quick
+    configs = [configs[0]]
+
+  let t = Suite.new(name: "checks")
+  for path in files
+    let src = read_file(path) ?? ""
+    let sp = spec_of(src)
+    let shown = without_extension(base_name(path))
+    # compile-error programs only need the compiler front end, once
+    if sp.expect_compile_err.len > 0
+      let r = exec(texelc + " ir " + flag_text(sp.extra_flags) + " " + shell_quote(path))
+      var bad = ""
+      if r.code != 1
+        bad = "expected the compiler to reject it (status 1), got #{r.code}"
+      for e in sp.expect_compile_err
+        if !r.err.contains(e)
+          bad = "message lacks \"#{e}\":\n#{r.err}"
+      t.check(shown, bad.length() == 0, bad)
+      continue
+    for cfg in configs
+      let host_c_less = cfg.kind == "mingw" || cfg.kind == "emcc"
+      if sp.interp_only && cfg.mode != "interp"
+        continue
+      if sp.needs_windows && cfg.kind != "mingw"
+        continue
+      if sp.needs_posix && host_c_less
+        continue
+      if sp.needs_threads && (cfg.mode != "cc" || host_c_less)
+        continue
+      # a C source file imported into the interpreter is compiled with TinyCC
+      if cfg.mode == "interp" && !jit_there && src.contains(".c\" as")
+        continue
+      # sqlite is not installed for mingw; every other header comes from mingw's own directories
+      if host_c_less && src.contains("sqlite3.h")
+        continue
+      let how = cfg.mode == "interp" ? "--interp" : (cfg.mode == "jit" ? "--jit" : "--cc " + cfg.cc)
+      var all_flags: array[str] = []
+      all_flags.extend(cfg.flags)
+      all_flags.extend(sp.extra_flags)
+      var cmd = texelc + " run " + how + " " + flag_text(all_flags) + " " + shell_quote(path)
+      # a program that aborts on purpose leaves its objects alive; that is not a leak
+      if sp.expect_exit == 101
+        cmd = "ASAN_OPTIONS=detect_leaks=0 " + cmd
+      cmd = "WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' " + cmd
+      let r = exec(cmd)
+      var bad = ""
+      let got = out_lines(r.out)
+      if !same_lines(got, sp.expect_out)
+        bad = "stdout differs\n  want: #{sp.expect_out}\n  got:  #{got}"
+      if r.code != sp.expect_exit
+        bad += "\n  exit status want #{sp.expect_exit}, got #{r.code}"
+      for e in sp.expect_err
+        if !r.err.contains(e)
+          bad += "\n  stderr lacks \"#{e}\"; it is: #{r.err.trim()}"
+      if r.code == 3 || r.err.contains("internal error")
+        bad += "\n  " + r.err.trim()
+      t.check("#{shown} [#{cfg.name}]", bad.length() == 0, bad)
+  exit(t.finish())

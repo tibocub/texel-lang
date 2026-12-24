@@ -1,0 +1,43 @@
+# For every file: parse, print, parse the printed text, and require the same tree; printing the second tree must give the identical text (the printer is
+# a fixed point). Usage: roundtrip FILE...  (The texel version of tests/roundtrip.nim, run by tests/run.sh. It lives here, next to the modules it imports.)
+import std/os
+import std/math
+import std/str
+import ast
+import diag
+import parser
+import printer
+
+fn main()
+  var failed = 0
+  for i in 1..(arg_count() as int)
+    let path = arg(i)
+    let src = read_file(path) ?? ""
+    match parse_module(src)
+      | err(e) =>
+        print("FAIL #{path}: does not parse")
+        print(render(path, src, e))
+        failed += 1
+      | ok(t1) =>
+        let out1 = print_node(t1)
+        match parse_module(out1)
+          | err(e) =>
+            print("FAIL #{path}: the printed text does not parse")
+            print(render(path + " (printed)", out1, e))
+            failed += 1
+          | ok(t2) =>
+            let out2 = print_node(t2)
+            if dump(t1) != dump(t2)
+              print("FAIL #{path}: tree changed after print + parse")
+              for j in 0..(min(t1.kids.len as int, t2.kids.len as int))
+                if dump(t1.kids[j]) != dump(t2.kids[j])
+                  print("  before: #{dump(t1.kids[j])}")
+                  print("  after:  #{dump(t2.kids[j])}")
+                  break
+              failed += 1
+            else if out1 != out2
+              print("FAIL #{path}: printer is not idempotent")
+              failed += 1
+            else
+              print("ok   #{path} (#{t1.kids.len} top-level items)")
+  exit(failed == 0 ? 0 : 1)

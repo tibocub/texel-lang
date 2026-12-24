@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.."
 fail=0
 check() {  # name, input, expected stdout
-  got=$(printf '%s\n' "$2" | ./build/texel repl 2>&1)
+  got=$(printf '%s\n' "$2" | ./build/texelc repl 2>&1)
   if [ "$got" != "$3" ]; then echo "FAIL repl: $1"; echo "  want: $3"; echo "  got:  $got"; fail=1; fi
 }
 check "expressions and variables" 'let x = 10
@@ -66,8 +66,8 @@ check ":vars and :reset" 'let q = 1
 :reset
 :vars' 'q: int32_t  (let)'
 # a C source file imported into a session is compiled in memory (TinyCC) and recompiled when it changes
-if ./build/texel jit-available; then
-  T=$PWD/build/texel; D=$(mktemp -d)
+if ./build/texelc jit-available; then
+  T=$PWD/build/texelc; D=$(mktemp -d)
   printf 'int answer(void) { return 41; }\n' > "$D/live.c"
   got=$(cd "$D" && { printf 'import c "live.c" as lv\nunsafe\n  print("#{lv.answer()}")\n\n'; sleep 1
                      printf 'int answer(void) { return 42; }\n' > live.c

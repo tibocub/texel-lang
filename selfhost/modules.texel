@@ -9,7 +9,7 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -95,6 +95,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/fs.texel"))
   if name == "utf8"
     return ok(embed("../std/utf8.texel"))
+  if name == "testing"
+    return ok(embed("../std/testing.texel"))
   if name == "random"
     return ok(embed("../std/random.texel"))
   if name == "json"
@@ -397,7 +399,7 @@ class Loader
       out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
     return out
 
-  fn walk_names(self, key: str, aliases: Map[str, str], private_owner: Map[str, str],
+  fn walk_names(self, key: str, aliases: Map[str, str], imported: Map[str, str], private_owner: Map[str, str],
                 clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
     if (n.kind == NodeKind.Field || n.kind == NodeKind.Arrow || n.kind == NodeKind.NamedArg) && is_private_field(n.text) && !fields.at(key).has(n.text)
@@ -416,7 +418,7 @@ class Loader
     else if n.kind == NodeKind.Name && clash.has(n.text) && !mine.has(n.text)
       # a plain name that several modules define: the one module among this one's imports that has it
       var from0: array[str] = []
-      for a, target in aliases
+      for a, target in imported            # every import, also one whose name a variable of this module shadows: that only stops `alias.name`
         if clash.at(n.text).has(target) && !from0.has(target)
           from0.push(target)
       if from0.len == 1
@@ -430,7 +432,7 @@ class Loader
       return err(new_err("`#{n.text}` is private to module `#{self.shown_as.at(private_owner.at(n.text))}`", n.lo, n.hi,
                          "names starting with `_` can only be used in the file that defines them"))
     for k in n.kids
-      self.walk_names(key, aliases, private_owner, clash, fields, k)?
+      self.walk_names(key, aliases, imported, private_owner, clash, fields, k)?
     return ok(true)
 
   # Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
@@ -483,7 +485,7 @@ class Loader
       for a, target in m.aliases
         if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
-      self.walk_names(m.key, aliases, private_owner, clash, fields, m.tree)?
+      self.walk_names(m.key, aliases, m.aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
 
 # `_x`, but not a tuple member (`_0`)

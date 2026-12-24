@@ -1,0 +1,68 @@
+# Running programs and counting checks: what a test program needs. `import std/testing`.
+#
+#     let t = Suite.new("my tests")
+#     let r = exec("./build/texelc run hello.texel")          # r.out, r.err (stderr) and r.code (exit status), separately
+#     t.check("hello", r.code == 0 && r.out == "hi\n", r.err)
+#     exit(t.finish())                                         # prints "all N checks pass" or the failures; 0 when there are none
+#
+# The runners in tests/ (programs, roundtrip, syntax_cases) are written with it. A command goes to the shell as one string: quote what you put in it with `shell_quote`.
+import std/os
+import std/fs
+import std/str
+
+struct Output
+  out: str
+  err: str
+  code: int
+
+var _dir: str = ""
+var _n: int = 0
+
+# the temporary directory of this program's runs, made on the first use and removed by `Suite.finish`
+fn _scratch(): str
+  if _dir.length() == 0
+    match make_temp_dir("texel-test")
+      | ok(d) => _dir = d
+      | err(e) =>
+        print("cannot make a temporary directory: #{message(e)}")
+        exit(2)
+  return _dir
+
+# `s` as one shell word: 'it'\''s'
+fn shell_quote(s: str): str = "'" + s.replace("'", "'\\''") + "'"
+
+# runs a shell command and returns what it wrote to stdout and to stderr, and its exit status (a signal is 128 + its number)
+fn exec(cmd: str): Output
+  _n += 1
+  let base = _scratch() + "/run#{_n}"
+  let code = os.run("(" + cmd + ") > " + base + ".out 2> " + base + ".err")
+  let o = Output(out: os.read_file(base + ".out") ?? "", err: os.read_file(base + ".err") ?? "", code: code)
+  os.remove_file(base + ".out")
+  os.remove_file(base + ".err")
+  return o
+
+# `NAME=value ` in front of a command, for the commands that need an environment variable
+fn with_env(name: str, value: str, cmd: str): str = name + "=" + shell_quote(value) + " " + cmd
+
+class Suite
+  name: str
+  checks: int = 0
+  failures: int = 0
+
+  # counts one check; a failed one is printed with the detail (what was expected, what came out)
+  fn check(self, what: str, ok: bool, detail: str = "")
+    self.checks += 1
+    if !ok
+      self.failures += 1
+      print("FAIL #{what}" + (detail.length() > 0 ? ": " + detail : ""))
+
+  # prints the result line and removes the temporary directory; the exit status for `exit`: 0 when every check passed
+  fn finish(self): int
+    if _dir.length() > 0
+      remove_all(_dir)
+      _dir = ""
+    if self.failures == 0
+      print("all #{self.checks} #{self.name} pass")
+      return 0
+    print("#{self.failures} of #{self.checks} #{self.name} failed")
+    return 1

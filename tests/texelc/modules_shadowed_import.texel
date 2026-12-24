@@ -1,0 +1,14 @@
+# A module that has a variable named like one of its imports (std/fs has parameters called `path` and imports std/path) must still find the functions it
+# imports when another module of the program defines a function of the same name (std/os and std/path both have `join_path`).
+#
+# expect: a/b a/b
+# expect: gone
+import std/os
+import std/fs
+import std/path
+
+fn main()
+  print("#{os.join_path("a", "b")} #{path.join_path("a", "b")}")
+  match fs.remove_all("/tmp/texel_no_such_dir_for_this_test")
+    | ok(_) => print("gone")
+    | err(e) => print("failed: #{fs.message(e)}")

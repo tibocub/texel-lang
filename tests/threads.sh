@@ -41,7 +41,7 @@ if [ -x build/texelc ] && command -v clang > /dev/null && echo 'int main(void){r
 fi
 # TinyCC has no thread-local storage: asking for threads there must be an error, not a crash later
 if [ -f build/libtcc.so ]; then
-  if build/texel run --jit -D TX_THREADS docs/examples/01_basics.texel 2>&1 | grep -q 'TinyCC (--jit) has none'; then echo "threads: tcc refuses ok"
+  if build/texelc run --jit -D TX_THREADS docs/examples/01_basics.texel 2>&1 | grep -q 'TinyCC (--jit) has none'; then echo "threads: tcc refuses ok"
   else echo "FAIL threads: tcc did not refuse TX_THREADS"; fail=1; fi
 fi
 exit $fail

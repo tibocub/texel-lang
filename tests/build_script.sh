@@ -1,8 +1,8 @@
 #!/bin/sh
-# `texel build` with a build.texel: build everything, run a step, report a missing step and a missing library.
+# `texelc build` with a build.texel: build everything, run a step, report a missing step and a missing library.
 set -e
 cd "$(dirname "$0")/build_project"
-T=../../build/texel
+T=../../build/texelc
 rm -rf build
 $T build > /dev/null 2>&1
 test -x build/app
