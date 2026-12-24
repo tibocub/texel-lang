@@ -111,6 +111,9 @@ Skip: lifetimes, traits, borrow checking.
 | 22 | `goto` | none | C, Go, D | later: only for the C to texel translator, `unsafe` only |
 | 23 | Generics brackets | `[T]` | `<T>` (C++, Rust, Java), `(T)` (Crystal) | keep: `<` is ambiguous in expressions |
 | 24 | Lambdas | `fn(x) x * x` | `\|x\| x*x`, `x => x*x` | keep |
+| 25 | Long lines | newlines are ignored inside `( )` and `[ ]`; a line ending in an operator or `,` continues; a deeper `\|>` line continues; `\` is an error | `\` at line end (C, Python, shell), `\` in strings (C, Rust) | **DECIDE**: section 5.6 |
+| 26 | Lists without commas | commas required (a trailing comma is fine) | Lisp, Haskell layout; Go needs commas too | **DECIDE**: only for parameters and named arguments (5.6) |
+| 27 | Long strings | none (`"a" +` on two lines works but joins at run time) | `"ab" "cd"` (C, Python), `\`-newline (Rust), `"""` blocks (Python, Swift, Kotlin, Java) | **DECIDE** (5.6) |
 
 ## 5. The decisions that need you
 
@@ -131,6 +134,17 @@ would otherwise be written for `array[T]` and need two versions later.
 **5.4 Tags and attributes (rows 6 and 14).** `when` blocks with `else`, plus a signature check across the variants. Attributes: keep `@` or use keyword modifiers.
 
 **5.5 Visibility (row 15).** Make a leading `_` private to its module, with a compile error from outside. Texel's own code already follows the habit.
+
+**5.6 Long lines, lists and strings (rows 25 to 27).** Tested today: a multi-line parameter list or call works **with commas** (a trailing comma too, `)` on its own line, then the
+indented body); without commas it is an error; `1 +` at the end of a line continues, `+ 2` at the start of the next does not (only operators with no unary form, like `&&`, `==`, `|>`,
+continue from the start of a line); a `\` outside a string is "unexpected character"; two adjacent string literals are an error. My proposal:
+- Parameters and named arguments may be separated by a newline instead of a comma. This is safe because the next item always starts with `name:`, which is only two tokens of lookahead.
+  Positional arguments and array elements keep their commas: `[1` newline `-2]` could be one element or two (the reason Go requires trailing commas). Commas stay legal everywhere.
+- No `\` line continuation in code for now. The rules above cover most cases (break after an operator, a comma or an open bracket), `\` needs AltGr on AZERTY and QWERTZ, and
+  a space after it silently breaks the line (a classic C and Python trap). If we ever add it, a `\` followed by spaces and a newline must be an error.
+- Strings: a `\` at the end of a line **inside a string** skips the newline and the next line's indentation (Rust's rule; `\` is already the escape character, so no new key), plus
+  `"""` blocks for multi-line text with the indentation of the closing quotes removed. No adjacent-literal joining: in a list, `["apple" "pear"]` with a forgotten comma would silently become one string.
+- `"a" + "b"` of two constants should be joined by the compiler instead of at run time.
 
 ## 6. What we would add anyway (no decision needed)
 `assert`, `test` blocks with `texel test`, `errdefer`, `distinct`, labeled `break`, `if let`, `?.`, digit separators, multi-line and raw strings, `Option` and
