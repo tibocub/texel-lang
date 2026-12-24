@@ -1,0 +1,316 @@
+# `texelc doc`: the documentation of a module, read from its source. The `##` comments are not tokens (a comment is the text between two tokens), so they are
+# found in those gaps and tied to the declaration that starts on the line right under them, and the declarations come from the parser. The result is a tree
+# of `std/doc` items (see docs/DOCGEN.md); the renderers are in std/doc and std/markdown.
+#
+# Rules: a block of consecutive `##` lines is the doc comment of the declaration (a function, a type, a constant, a field, a variant, a method) that starts on the
+# next line, or of the `@tag` lines right above it; a blank line or a plain `#` comment in between ties it to nothing. The block before the first token is the
+# module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
+import std/str
+import std/os
+import std/doc
+import std/markdown
+import lexer
+import ast
+import parser
+import printer
+import diag
+
+# a run of `##` lines: the lines it covers (1-based) and its text, the `##` and one space taken off each line
+struct DocBlock
+  first: int = 0
+  last: int = 0
+  text: str = ""
+
+class Ctx
+  src: str = ""
+  file: str = ""
+  module: str = ""
+  blocks: array[DocBlock] = []
+  paths: Map[str, str] = Map.new()      # the names a `[name]` can mean (`area`, `Polygon.sides`) and the paths they stand for
+
+fn line_of(src: str, pos: int): int
+  var line = 1
+  let end = pos < src.length() ? pos : src.length()
+  for i in 0..end
+    if src[i] == '\n'
+      line += 1
+  return line
+
+fn col_of(src: str, pos: int): int
+  var start = 0
+  for i in 0..pos
+    if src[i] == '\n'
+      start = i + 1
+  return pos - start + 1
+
+# the `##` blocks of a source text, found in the gaps between tokens (a `##` after code on the same line is not one)
+fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
+  var out: array[DocBlock] = []
+  var prev = 0
+  var cur = DocBlock()
+  var open = false
+  var gaps: array[(int, int)] = []
+  for t in toks
+    gaps.push((prev, t.lo))
+    prev = t.hi
+  gaps.push((prev, src.length()))
+  for g in gaps
+    let (a, b) = g
+    if b <= a
+      continue
+    let parts = src.slice(a, b).split("\n")
+    var line = line_of(src, a)
+    var i = 0
+    for part in parts
+      let at_line_start = i > 0 || a == 0 || src[a - 1] == '\n'
+      let t = part.trim_start()
+      var is_doc = false
+      if at_line_start && t.starts_with("##") && (t.length() == 2 || t[2] == ' ')
+        is_doc = true
+      if is_doc
+        let text = t.length() > 3 ? t.tail(3) : ""
+        if open && cur.last == line - 1
+          cur.last = line
+          cur.text += "\n" + text
+        else
+          if open
+            out.push(cur)
+          cur = DocBlock(first: line, last: line, text: text)
+          open = true
+      line += 1
+      i += 1
+  if open
+    out.push(cur)
+  return out
+
+# the doc block that ends on the line above `line`, if there is one
+fn block_above(c: Ctx, line: int): Option[DocBlock]
+  for b in c.blocks
+    if b.last == line - 1
+      return some(b)
+  return none
+
+# ---- reading a doc comment
+
+fn collect_links(n: markdown.Node, out: array[doc.Link], c: Ctx)
+  if n.kind == markdown.Kind.Link && n.ref != ""
+    var known = false
+    for l in out
+      if l.text == n.ref
+        known = true
+    if !known
+      out.push(doc.Link(text: n.ref, to: c.paths.get(n.ref).value_or("")))
+  for k in n.kids
+    collect_links(k, out, c)
+
+fn read_doc(c: Ctx, text: str): doc.DocText
+  var d = doc.parse_doc(text)
+  var links: array[doc.Link] = []
+  collect_links(markdown.parse(text, refs: true), links, c)
+  d.links = links
+  return d
+
+# ---- items
+
+fn head_name(ty: str): str
+  var i = 0
+  while i < ty.length() && (is_alnum(ty[i]) || ty[i] == '_' || ty[i] == '.')
+    i += 1
+  return ty.slice(0, i)
+
+fn text_of(n: ast.Node): str
+  if n.kind == NodeKind.Empty
+    return ""
+  return print_node(n)
+
+fn params_of(c: Ctx, params: ast.Node, self_type: str, d: doc.DocText, has_doc: bool): array[doc.Param]
+  var out: array[doc.Param] = []
+  if params.kind == NodeKind.Empty
+    return out
+  for p in params.kids
+    var mode = ""
+    if p.has(FL_VAR)
+      mode = "var"
+    if p.has(FL_REF)
+      mode = "ref"
+    var ty = text_of(p.kids[0])
+    if ty == "" && p.text == "self"
+      ty = self_type
+    var pr = doc.Param(name: p.text, ty: ty, default: text_of(p.kids[1]), mode: mode)
+    if has_doc
+      pr.doc = doc.param_doc(d, p.text)
+    if p.text != "self"
+      pr.to = c.paths.get(head_name(ty)).value_or("")
+    out.push(pr)
+  return out
+
+fn span_of(c: Ctx, n: ast.Node, col_node: ast.Node): doc.Span
+  let last = n.hi > n.lo ? n.hi - 1 : n.lo
+  return doc.Span(file: c.file, line: line_of(c.src, col_node.lo), col: col_of(c.src, col_node.lo), end_line: line_of(c.src, last))
+
+fn vis_of(name: str): str = name.starts_with("_") ? "private" : "public"
+
+# the node without its body or members: what the declaration looks like as a head
+fn head_of(n: ast.Node): ast.Node
+  if n.kind == NodeKind.Fn
+    return ast.Node.new(kind: n.kind, text: n.text, kids: [n.kids[0], n.kids[1], empty_node(n.lo)], lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Interface
+    return ast.Node.new(kind: n.kind, text: n.text, kids: [n.kids[0]], lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  if n.kind == NodeKind.Enum
+    return ast.Node.new(kind: n.kind, text: n.text, kids: [], lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  if n.kind == NodeKind.Const || n.kind == NodeKind.Var
+    return ast.Node.new(kind: n.kind, text: n.text, kids: [n.kids[0], n.kids[1], empty_node(n.lo)], lo: n.lo, hi: n.hi, flags: n.flags)
+  return n
+
+# the doc comment above a declaration: above the node itself, or above the `@tag` lines that came with it
+fn doc_for(c: Ctx, outer: ast.Node, inner: ast.Node): Option[DocBlock]
+  match block_above(c, line_of(c.src, outer.lo))
+    | some(b) => return some(b)
+    | none => return block_above(c, line_of(c.src, inner.lo))
+
+fn new_item(c: Ctx, kind: str, name: str, path: str, outer: ast.Node, inner: ast.Node, tags: array[str]): doc.Item
+  let it = doc.Item.new(kind: kind, name: name, path: path, vis: vis_of(name), tags: tags, at: span_of(c, inner, inner))
+  match doc_for(c, outer, inner)
+    | some(b) =>
+      it.doc = read_doc(c, b.text)
+      it.has_doc = true
+      it.deprecated = doc.section(it.doc, "Deprecated")
+    | none => it.has_doc = false
+  return it
+
+fn fn_item(c: Ctx, outer: ast.Node, n: ast.Node, tags: array[str], prefix: str, owner: str): doc.Item
+  let it = new_item(c, "fn", n.text, prefix + n.text, outer, n, tags)
+  it.sig = print_node(head_of(n))
+  it.params = params_of(c, n.kids[0], owner, it.doc, it.has_doc)
+  it.result = text_of(n.kids[1])
+  it.method = owner != ""
+  return it
+
+fn member_items(c: Ctx, n: ast.Node, prefix: str, owner: str): array[doc.Item]
+  var out: array[doc.Item] = []
+  if n.kind == NodeKind.Enum
+    for v in n.kids
+      let it = new_item(c, "variant", v.text, prefix + v.text, v, v, [])
+      var vn = ast.Node.new(kind: NodeKind.Fn, text: v.text, kids: [v.kids[0], empty_node(v.lo), empty_node(v.lo)], lo: v.lo, hi: v.hi)
+      it.sig = print_node(vn).tail(3)
+      it.params = params_of(c, v.kids[0], "", it.doc, it.has_doc)
+      out.push(it)
+    return out
+  for i in 1..(n.kids.len as int)
+    var m = n.kids[i]
+    var tags: array[str] = []
+    var outer = m
+    if m.kind == NodeKind.Annotated
+      let last = (m.kids.len as int) - 1
+      for j in 0..last
+        tags.push(m.kids[j].text)
+      m = m.kids[last]
+    if m.kind == NodeKind.FieldDecl
+      let it = new_item(c, "field", m.text, prefix + m.text, outer, m, [])
+      it.sig = print_node(m)
+      it.type = text_of(m.kids[0])
+      it.default = text_of(m.kids[1])
+      out.push(it)
+    else if m.kind == NodeKind.Fn
+      out.push(fn_item(c, outer, m, tags, prefix, owner))
+  return out
+
+# the names a `[name]` may mean, and the paths they stand for
+fn scope_names(c: Ctx, stmts: array[ast.Node])
+  for s in stmts
+    var n = s
+    if n.kind == NodeKind.Annotated
+      n = n.kids[(n.kids.len as int) - 1]
+    let k = n.kind
+    var name = n.text
+    if k == NodeKind.Const || k == NodeKind.Var
+      name = n.kids[0].text
+    if k == NodeKind.Fn || k == NodeKind.Macro || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface || k == NodeKind.Enum || k == NodeKind.Const || k == NodeKind.Var
+      c.paths.set(name, c.module + "." + name)
+      if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface
+        for i in 1..(n.kids.len as int)
+          var m = n.kids[i]
+          if m.kind == NodeKind.Annotated
+            m = m.kids[(m.kids.len as int) - 1]
+          if m.kind == NodeKind.FieldDecl || m.kind == NodeKind.Fn
+            c.paths.set(name + "." + m.text, c.module + "." + name + "." + m.text)
+      if k == NodeKind.Enum
+        for v in n.kids
+          c.paths.set(name + "." + v.text, c.module + "." + name + "." + v.text)
+
+# the documentation of one source file
+fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
+  let toks = lex(src)?
+  let tree = parse_module(src)?
+  let name = base_name(file).ends_with(".texel") ? base_name(file).slice(0, base_name(file).length() - 6) : base_name(file)
+  let c = Ctx.new(src: src, file: file, module: name, blocks: find_blocks(src, toks))
+  scope_names(c, tree.kids)
+  let m = doc.Item.new(kind: "module", name: name, path: name)
+  m.at = doc.Span(file: file, line: 1, col: 1, end_line: line_of(src, src.length() > 0 ? src.length() - 1 : 0))
+  # the block before the first token is the module's doc when a blank line follows it or the first token is an import
+  if c.blocks.len > 0 && toks.len > 0
+    let b = c.blocks[0]
+    let first_line = line_of(src, toks[0].lo)
+    if b.last < first_line && (toks[0].text == "import" || b.last + 1 < first_line)
+      m.doc = read_doc(c, b.text)
+      m.has_doc = true
+      c.blocks.remove_at(0)
+  for s in tree.kids
+    var n = s
+    var tags: array[str] = []
+    if n.kind == NodeKind.Annotated
+      let last = (n.kids.len as int) - 1
+      for j in 0..last
+        tags.push(n.kids[j].text)
+      n = n.kids[last]
+    let k = n.kind
+    if k == NodeKind.Import
+      m.imports.push(n.text)
+    else if k == NodeKind.ImportC
+      m.imports.push("c " + n.text)
+    else if k == NodeKind.Fn
+      m.children.push(fn_item(c, s, n, tags, name + ".", ""))
+    else if k == NodeKind.Macro
+      let it = new_item(c, "macro", n.text, name + "." + n.text, s, n, tags)
+      let head = ast.Node.new(kind: NodeKind.Fn, text: n.text, kids: [n.kids[0], empty_node(n.lo), empty_node(n.lo)], lo: n.lo, hi: n.hi)
+      it.sig = "macro" + print_node(head).tail(2)
+      it.params = params_of(c, n.kids[0], "", it.doc, it.has_doc)
+      m.children.push(it)
+    else if k == NodeKind.Const || k == NodeKind.Var
+      let nm = n.kids[0].text
+      let it = new_item(c, k == NodeKind.Const ? "const" : "var", nm, name + "." + nm, s, n, tags)
+      it.sig = print_node(head_of(n))
+      it.type = text_of(n.kids[1])
+      it.value = text_of(n.kids[2])
+      m.children.push(it)
+    else if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface || k == NodeKind.Enum
+      let kind = k == NodeKind.Struct ? "struct" : (k == NodeKind.Class ? "class" : (k == NodeKind.Interface ? "interface" : "enum"))
+      let it = new_item(c, kind, n.text, name + "." + n.text, s, n, tags)
+      it.sig = print_node(head_of(n))
+      if k != NodeKind.Enum
+        let sup = n.kids[0]
+        if sup.kind == NodeKind.Tuple
+          for b in sup.kids
+            it.implements.push(b.text)
+        else if sup.kind != NodeKind.Empty
+          it.implements.push(sup.text)
+      it.children = member_items(c, n, name + "." + n.text + ".", n.text)
+      m.children.push(it)
+  return ok(m)
+
+# `texelc doc [--json] FILE...`: the documentation of the files, as JSON (the model of docs/DOCGEN.md)
+fn doc_main(files: array[str]): int
+  var mods: array[doc.Item] = []
+  for f in files
+    match read_file(f)
+      | err(e) =>
+        eprint("texelc: cannot read #{f}: #{e}")
+        return 1
+      | ok(src) =>
+        match doc_module(src, f)
+          | err(e) =>
+            eprint(render(f, src, e))
+            return 1
+          | ok(m) => mods.push(m)
+  print(doc.to_json(mods))
+  return 0

@@ -7,7 +7,7 @@
       "at": {"file": "geometry.texel", "line": 1, "col": 1, "end_line": 115},
       "doc": {
         "summary": "Plane shapes and their areas.",
-        "body": "Every shape is a variant of [Shape]. [area] and [perimeter] work on any of them, and [Polygon] keeps a list of corners. All lengths are in one unit, whatever the caller chooses.",
+        "body": "Every shape is a variant of [Shape]. [area] and [perimeter] work on any of them, and [Polygon]\nkeeps a list of corners. All lengths are in one unit, whatever the caller chooses.",
         "sections": [{"title": "Examples", "body": "```texel\nimport geometry\nfn main()\n  print(geometry.area(geometry.Shape.Circle(r: 1.0)))\n# expect: 3.14159\n```"}],
         "examples": [{"lang": "texel", "code": "import geometry\nfn main()\n  print(geometry.area(geometry.Shape.Circle(r: 1.0)))", "expect": ["3.14159"]}],
         "links": [{"text": "Shape", "to": "geometry.Shape"}, {"text": "area", "to": "geometry.area"}, {"text": "perimeter", "to": "geometry.perimeter"}, {"text": "Polygon", "to": "geometry.Polygon"}]

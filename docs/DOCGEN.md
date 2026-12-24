@@ -4,7 +4,8 @@ What other generators do, with sources: [DOCGEN_STUDY.md](DOCGEN_STUDY.md).
 
 **Status (2026-12-24):** built and tested: `std/markdown` (CommonMark 0.31.2 + GFM tables, strikethrough, task lists: all 652 + 12 spec examples), and its writers `std/markdown/html`, `md`
 (canonical Markdown, round trip checked), `tex` (all examples compile with pdflatex), `man` (all examples read clean with groff -ww) and `text` (terminal, optional styles from `std/terminal`).
-Next: `##` in the lexer and parser, `std/doc`'s renderers over the writers (checked against `docs/doc_example/expected/`), `std/colors`, `docutils/highlight`, `texelc doc`, `doc.gen` and the LSP.
+`texelc doc FILE...` reads the `##` comments (from the gaps between tokens, tied to the declaration on the next line, so the lexer, parser and AST did not change) and prints the model as JSON; it matches
+`docs/doc_example/expected/geometry.json` as data (`tests/doc_model.sh`). Next: `std/doc`'s renderers over the writers (checked against `docs/doc_example/expected/`), `std/colors`, `docutils/highlight`, `texelc doc`, `doc.gen` and the LSP.
 
 Goal: write the docs in the code (`##` comments), and get from one model of the program: terminal help in the REPL, Markdown, HTML, man pages,
 LaTeX, and the data an editor needs (hover text, parameters, go to definition). The tool lives in the standard library, written in texel.

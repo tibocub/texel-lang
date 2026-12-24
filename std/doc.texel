@@ -13,14 +13,22 @@
 ##   print(doc.param_doc(d, "a"))
 ## ```
 import std/str
+import std/json
 
 # the version of the model; a tool that reads the JSON form checks it
 var MODEL_VERSION: int = 1
 
-## A fenced code block of a doc comment. `lang` is the word after the opening fence (`texel`, `texel,ignore`, ...).
+## A fenced code block of a doc comment. `lang` is the word after the opening fence (`texel`, `texel,ignore`, ...). `code` is the block without its
+## `# expect:` lines; `expect` has what those lines say, one entry per line.
 struct Example
   lang: str = ""
   code: str = ""
+  expect: array[str] = []
+
+## A `[name]` of a doc comment. `to` is the path of what it names, or empty when nothing of that name is in scope.
+struct Link
+  text: str = ""
+  to: str = ""
 
 ## A `# Title` heading of a doc comment and the text under it.
 struct Section
@@ -33,6 +41,7 @@ struct DocText
   body: str = ""
   sections: array[Section] = []
   examples: array[Example] = []
+  links: array[Link] = []
 
 ## One parameter of a function or macro, as written in the source.
 struct Param
@@ -40,12 +49,15 @@ struct Param
   ty: str = ""
   default: str = ""
   mode: str = ""
+  doc: str = ""     # what the `Params` section of the doc comment says about it
+  to: str = ""      # the path of the item its type names, when that is in the same module
 
 ## Where an item is written.
 struct Span
   file: str = ""
   line: int = 0
   col: int = 0
+  end_line: int = 0
 
 ## One documented thing. `kind` is fn, macro, struct, class, enum, interface, const, var, alias, field, variant or module.
 ## `sig` is the declaration's head as written (`fn add(a: int, b: int): int`). Private items start with `_` (see `vis`).
@@ -59,8 +71,16 @@ class Item
   params: array[Param] = []
   result: str = ""
   doc: DocText = DocText()
+  has_doc: bool = false
   at: Span = Span()
   children: array[Item] = []
+  type: str = ""            # const, var and field: the written type
+  value: str = ""           # const and var: the written value
+  default: str = ""         # field: the written default
+  deprecated: str = ""      # the text of a `# Deprecated` section
+  method: bool = false      # a function of a class, struct or interface
+  implements: array[str] = []   # class: the interfaces it names
+  imports: array[str] = []      # module: what it imports
 
 ## Reads the text of a doc comment (the `##` and one space already taken off each line).
 fn parse_doc(text: str): DocText
@@ -79,7 +99,14 @@ fn parse_doc(text: str): DocText
     let t = line.trim_start()
     if in_fence
       if t.starts_with("```")
-        d.examples.push(Example(lang: fence_lang, code: fence.join("\n")))
+        var code: array[str] = []
+        var expect: array[str] = []
+        for f in fence
+          if f.trim_start().starts_with("# expect:")
+            expect.push(f.trim_start().tail(9).trim())
+          else
+            code.push(f)
+        d.examples.push(Example(lang: fence_lang, code: code.join("\n"), expect: expect))
         in_fence = false
       else
         fence.push(line)
@@ -124,13 +151,16 @@ fn section(d: DocText, title: str): str
       return s.body
   return ""
 
-## What the `Params` section says about `name`: a line `- `name`: text`.
+## What the `Params` section says about `name`: a line `- name: text`.
 fn param_doc(d: DocText, name: str): str
   for line in section(d, "Params").split("\n")
     let t = line.trim()
-    let head = "- `" + name + "`:"
+    let head = "- " + name + ":"
     if t.starts_with(head)
       return t.tail(head.length()).trim()
+    let quoted = "- `" + name + "`:"
+    if t.starts_with(quoted)
+      return t.tail(quoted.length()).trim()
   return ""
 
 ## An item as terminal text: the head, then its summary and body, the sections, then what it contains.
@@ -168,3 +198,122 @@ fn indent(text: str, pad: str): str
   for line in text.split("\n")
     out.push(line.length() > 0 ? pad + line : line)
   return out.join("\n")
+
+# ---- the model as JSON (`texelc doc --json`; an editor or another tool reads this)
+
+fn _str(x: str): json.Json = json.Json.Str(x)
+
+fn _num(x: int): json.Json = json.Json.Num(x as f64)
+
+fn _opt(x: str): json.Json = x == "" ? json.Json.Null : json.Json.Str(x)
+
+fn _obj(): json.Json = json.Json.Obj(keys: [], vals: [])
+
+fn _strs(xs: array[str]): json.Json
+  var out: array[json.Json] = []
+  for x in xs
+    out.push(_str(x))
+  return json.Json.Arr(out)
+
+fn _at_json(a: Span): json.Json
+  let o = _obj()
+  json.put(o, "file", _str(a.file))
+  json.put(o, "line", _num(a.line))
+  json.put(o, "col", _num(a.col))
+  json.put(o, "end_line", _num(a.end_line))
+  return o
+
+fn _doc_json(d: DocText): json.Json
+  let o = _obj()
+  json.put(o, "summary", _str(d.summary))
+  json.put(o, "body", _str(d.body))
+  var secs: array[json.Json] = []
+  for s in d.sections
+    let so = _obj()
+    json.put(so, "title", _str(s.title))
+    json.put(so, "body", _str(s.body))
+    secs.push(so)
+  json.put(o, "sections", json.Json.Arr(secs))
+  var exs: array[json.Json] = []
+  for e in d.examples
+    let eo = _obj()
+    json.put(eo, "lang", _str(e.lang))
+    json.put(eo, "code", _str(e.code))
+    json.put(eo, "expect", _strs(e.expect))
+    exs.push(eo)
+  json.put(o, "examples", json.Json.Arr(exs))
+  var links: array[json.Json] = []
+  for l in d.links
+    let lo = _obj()
+    json.put(lo, "text", _str(l.text))
+    json.put(lo, "to", _opt(l.to))
+    links.push(lo)
+  json.put(o, "links", json.Json.Arr(links))
+  return o
+
+fn _param_json(p: Param): json.Json
+  let o = _obj()
+  json.put(o, "name", _str(p.name))
+  json.put(o, "type", _str(p.ty))
+  json.put(o, "default", _opt(p.default))
+  json.put(o, "mode", _str(p.mode))
+  if p.doc != ""
+    json.put(o, "doc", _str(p.doc))
+  if p.to != ""
+    json.put(o, "to", _str(p.to))
+  return o
+
+## One item (and what it contains) as JSON. The keys that an item has depend on its kind; see docs/DOCGEN.md.
+fn item_json(it: Item): json.Json
+  let o = _obj()
+  let k = it.kind
+  json.put(o, "kind", _str(k))
+  json.put(o, "name", _str(it.name))
+  json.put(o, "path", _str(it.path))
+  if k == "module"
+    json.put(o, "at", _at_json(it.at))
+    json.put(o, "doc", it.has_doc ? _doc_json(it.doc) : json.Json.Null)
+    json.put(o, "imports", _strs(it.imports))
+  else
+    json.put(o, "vis", _str(it.vis))
+    if k != "field" && k != "variant"
+      json.put(o, "tags", _strs(it.tags))
+    if it.method
+      json.put(o, "method", json.Json.Bool(true))
+    json.put(o, "sig", _str(it.sig))
+    if k == "const" || k == "var" || k == "field"
+      json.put(o, "type", _str(it.type))
+    if k == "const" || k == "var"
+      json.put(o, "value", _str(it.value))
+    if k == "field" && it.default != ""
+      json.put(o, "default", _str(it.default))
+    if k == "fn" || k == "macro" || k == "variant"
+      var ps: array[json.Json] = []
+      for p in it.params
+        ps.push(_param_json(p))
+      json.put(o, "params", json.Json.Arr(ps))
+    if k == "fn" || k == "macro"
+      json.put(o, "result", _str(it.result))
+    if k == "class"
+      json.put(o, "implements", _strs(it.implements))
+    if it.deprecated != ""
+      json.put(o, "deprecated", _str(it.deprecated))
+    json.put(o, "at", _at_json(it.at))
+    json.put(o, "doc", it.has_doc ? _doc_json(it.doc) : json.Json.Null)
+  if it.children.len > 0
+    var kids: array[json.Json] = []
+    for c in it.children
+      kids.push(item_json(c))
+    json.put(o, "children", json.Json.Arr(kids))
+  return o
+
+## The documentation of some modules as one JSON text: `{"model": 1, "generator": "texelc doc", "modules": [...]}`.
+fn to_json(modules: array[Item]): str
+  let o = _obj()
+  json.put(o, "model", _num(MODEL_VERSION))
+  json.put(o, "generator", _str("texelc doc"))
+  var ms: array[json.Json] = []
+  for m in modules
+    ms.push(item_json(m))
+  json.put(o, "modules", json.Json.Arr(ms))
+  return json.pretty(o)

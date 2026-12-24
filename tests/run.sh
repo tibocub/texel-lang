@@ -81,6 +81,7 @@ step fs_python tests/fs_python.sh
 step commonmark tests/commonmark.sh
 step latex tests/latex.sh
 step man tests/man.sh
+step doc_model tests/doc_model.sh
 step verify tests/verify.sh
 step compiler_leaks tests/compiler_leaks.sh
 [ -n "$QUICK" ] || step scaling tests/scaling.sh
