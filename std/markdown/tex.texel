@@ -1,0 +1,198 @@
+## A Markdown tree written as LaTeX. `import std/markdown/tex`.
+##
+## `to_tex(doc)` gives the body: what goes between `\begin{document}` and `\end{document}`, or inside a section of a bigger file. It uses only the base
+## `article` class, plus [PREAMBLE]: `hyperref` for links and a small `\txstrike` for strikethrough (no `ulem`, so a struck phrase does not break across lines). Characters that mean something to LaTeX are escaped, and the angle brackets
+## and the bar in running text are written as text symbols, because the default font encoding prints them wrong there (inside `\texttt` they are fine), the straight quote mark in running text is set in typewriter type, and the dollar sign is written by its character code (`\$` needs a font a small TeX installation lacks). The bullets of a list are redefined
+## in [PREAMBLE], because the default one needs a font that a small TeX installation does not have.
+##
+## `to_tex_with(doc, opts)` also takes the heading level to start at and the labels that `[name]` references point to, so a doc tool can link its pages.
+##
+## Limits: a raw HTML block or span is dropped (LaTeX cannot show it), a code block that contains `\end{verbatim}` ends early, and a long unbreakable code line
+## runs into the margin.
+##
+## # Examples
+## ```texel
+## import std/markdown
+## import std/markdown/tex
+## fn main()
+##   print(tex.to_tex(markdown.parse("Use `a < b` and **care** if x < 1.")).trim())
+## # expect: Use \texttt{a < b} and \textbf{care} if x \textless{} 1.
+## ```
+import std/str
+import std/markdown
+
+## The lines a document needs in its preamble for everything this writer can produce.
+const PREAMBLE: str = "\\usepackage[hidelinks]{hyperref}\n\\renewcommand{\\labelitemi}{$\\bullet$}\\renewcommand{\\labelitemii}{$\\circ$}\\renewcommand{\\labelitemiii}{$\\ast$}\\renewcommand{\\labelitemiv}{$\\cdot$}\n\\newcommand{\\txstrike}[1]{\\setbox0\\hbox{#1}\\leavevmode\\rlap{\\rule[0.45ex]{\\wd0}{0.4pt}}\\box0}\n"
+
+## What `to_tex_with` can be told. `base` is the sectioning level of a `#` heading: 0 is `\section`, 1 is `\subsection` and so on (deeper than `\subparagraph` stays there).
+## `refs` maps the name of a `[name]` reference (see `markdown.parse(text, refs: true)`) to a LaTeX label; a name that is not in it is written as the text `[name]`.
+class Opts
+  base: int = 0
+  refs: Map[str, str] = Map.new()
+
+# ---- text
+
+# `code`: the text goes in \texttt, where a quote mark can be written as it is
+fn _esc(s: str, code: bool = false): str
+  let sb = StringBuilder.new()
+  for i in 0..s.length()
+    let c = s[i]
+    if code && (c == '\\' || c == '{' || c == '}' || c == '^' || c == '~' || c == '_')
+      # the typewriter font has them at their ASCII codes; the usual commands would need a math font
+      sb.add("\\char#{c as int}{}")
+    else if c == '\\'
+      sb.add("\\textbackslash{}")
+    else if c == '$'
+      sb.add("{\\char36}")
+    else if c == '{' || c == '}' || c == '&' || c == '#' || c == '_' || c == '%'
+      sb.add_byte(92)
+      sb.add_byte(c)
+    else if c == '^'
+      sb.add("\\textasciicircum{}")
+    else if c == '~'
+      sb.add("\\textasciitilde{}")
+    else if c == '<' && !code
+      sb.add("\\textless{}")
+    else if c == '>' && !code
+      sb.add("\\textgreater{}")
+    else if c == '|' && !code
+      sb.add("\\textbar{}")
+    else if c == '"'
+      sb.add(code ? "\"" : "\\texttt{\"}")
+    else if c == '`'
+      sb.add("\\textquoteleft{}")
+    else
+      sb.add_byte(c)
+  return sb.to_str()
+
+# the address of a link: inside \href only `%` and `#` need a backslash
+fn _url(s: str): str = s.replace("%", "\\%").replace("#", "\\#")
+
+# ---- inlines
+
+fn _inlines(kids: array[Node], o: Opts): str
+  let sb = StringBuilder.new()
+  for k in kids
+    sb.add(_inline(k, o))
+  return sb.to_str()
+
+fn _inline(n: Node, o: Opts): str
+  match n.kind
+    Kind.Text => return _esc(n.text)
+    Kind.Code => return "\\texttt{" + _esc(n.text, true) + "}"
+    Kind.Emph => return "\\emph{" + _inlines(n.kids, o) + "}"
+    Kind.Strong => return "\\textbf{" + _inlines(n.kids, o) + "}"
+    Kind.Strike => return "\\txstrike{" + _inlines(n.kids, o) + "}"
+    Kind.Link =>
+      if n.ref != ""
+        if o.refs.has(n.ref)
+          return "\\hyperref[" + o.refs.get(n.ref).value_or("") + "]{" + _inlines(n.kids, o) + "}"
+        return "[" + _inlines(n.kids, o) + "]"
+      return "\\href{" + _url(n.dest) + "}{" + _inlines(n.kids, o) + "}"
+    Kind.Image => return "\\textit{[image: " + _esc(markdown.plain(n)) + "]}"
+    Kind.SoftBreak => return "\n"
+    Kind.HardBreak => return "\\\\\n"
+    Kind.TaskBox => return n.level == 2 ? "\\texttt{[x]}" : "\\texttt{[ ]}"
+    Kind.HtmlInline => return ""
+    Kind.Doc => return ""
+    Kind.Quote => return ""
+    Kind.List => return ""
+    Kind.Item => return ""
+    Kind.Paragraph => return ""
+    Kind.Heading => return ""
+    Kind.ThematicBreak => return ""
+    Kind.CodeBlock => return ""
+    Kind.HtmlBlock => return ""
+    Kind.Table => return ""
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+# ---- blocks
+
+fn _section(level: int, base: int): str
+  let names = ["section", "subsection", "subsubsection", "paragraph", "subparagraph"]
+  var i = level - 1 + base
+  if i > 4
+    i = 4
+  if i < 0
+    i = 0
+  return names[i]
+
+fn _table(n: Node, o: Opts): str
+  var cols = StringBuilder.new()
+  for c in n.kids[0].kids
+    cols.add(c.info == "right" ? "r" : (c.info == "center" ? "c" : "l"))
+  let sb = StringBuilder.new()
+  sb.add("\\begin{tabular}{" + cols.to_str() + "}\n\\hline\n")
+  var first = true
+  for r in n.kids
+    var cells: array[str] = []
+    for c in r.kids
+      cells.push(first ? "\\textbf{" + _inlines(c.kids, o) + "}" : _inlines(c.kids, o))
+    sb.add(cells.join(" & ") + " \\\\\n")
+    if first
+      sb.add("\\hline\n")
+    first = false
+  sb.add("\\hline\n\\end{tabular}")
+  return sb.to_str()
+
+# `deep`: inside a quote or a list item, where LaTeX does not allow \section: a heading is then a bold line
+fn _block(n: Node, o: Opts, deep: bool): str
+  match n.kind
+    Kind.Paragraph => return _inlines(n.kids, o)
+    Kind.Heading =>
+      if deep
+        return "\\textbf{" + _inlines(n.kids, o) + "}\\par"
+      return "\\" + _section(n.level, o.base) + "{" + _inlines(n.kids, o) + "}"
+    Kind.ThematicBreak => return "\\par\\noindent\\rule{\\linewidth}{0.4pt}\\par"
+    Kind.CodeBlock =>
+      var body = n.text
+      if body.ends_with("\n")
+        body = body.slice(0, body.length() - 1)
+      return "\\begin{verbatim}\n" + (n.text == "" ? "" : body + "\n") + "\\end{verbatim}"
+    Kind.HtmlBlock => return ""
+    Kind.Quote => return "\\begin{quote}\n" + _blocks(n.kids, o, true) + "\n\\end{quote}"
+    Kind.List =>
+      let env = n.ordered ? "enumerate" : "itemize"
+      let sb = StringBuilder.new()
+      sb.add("\\begin{" + env + "}\n")
+      if n.ordered && n.start != 1
+        sb.add("\\setcounter{enumi}{#{n.start - 1}}\n")
+      for it in n.kids
+        let body = _blocks(it.kids, o, true)
+        sb.add("\\item " + body + "\n")
+      sb.add("\\end{" + env + "}")
+      return sb.to_str()
+    Kind.Table => return _table(n, o)
+    Kind.Doc => return _blocks(n.kids, o, deep)
+    Kind.Item => return _blocks(n.kids, o, true)
+    Kind.Text => return _inline(n, o)
+    Kind.Code => return _inline(n, o)
+    Kind.Emph => return _inline(n, o)
+    Kind.Strong => return _inline(n, o)
+    Kind.Strike => return _inline(n, o)
+    Kind.Link => return _inline(n, o)
+    Kind.Image => return _inline(n, o)
+    Kind.SoftBreak => return ""
+    Kind.HardBreak => return ""
+    Kind.HtmlInline => return ""
+    Kind.TaskBox => return _inline(n, o)
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+fn _blocks(kids: array[Node], o: Opts, deep: bool): str
+  var parts: array[str] = []
+  for k in kids
+    let t = _block(k, o, deep)
+    if t != ""
+      parts.push(t)
+  return parts.join("\n\n")
+
+## The tree as the body of a LaTeX document, ending with a newline.
+fn to_tex(doc: Node): str
+  return to_tex_with(doc, Opts.new())
+
+## The same with options: where headings start and what the references point to.
+fn to_tex_with(doc: Node, opts: Opts): str
+  let t = _blocks(doc.kids, opts, false)
+  return t == "" ? "" : t + "\n"

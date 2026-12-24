@@ -79,6 +79,7 @@ step threads tests/threads.sh
 step tools tests/tools.sh
 step fs_python tests/fs_python.sh
 step commonmark tests/commonmark.sh
+step latex tests/latex.sh
 step verify tests/verify.sh
 step compiler_leaks tests/compiler_leaks.sh
 [ -n "$QUICK" ] || step scaling tests/scaling.sh

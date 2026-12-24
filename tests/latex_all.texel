@@ -1,0 +1,40 @@
+# Writes every example of a spec JSON file (see tests/commonmark.texel) as LaTeX, one after the other, separated by a rule: tests/latex.sh compiles the result.
+#   latex_all SPEC.json
+import std/os
+import std/str
+import std/json
+import std/markdown
+import std/markdown/tex
+
+fn main()
+  var text = ""
+  match read_file(arg(1))
+    | err(e) =>
+      print("latex_all: #{e}")
+      exit(2)
+    | ok(t) =>
+      text = t
+  var doc = json.Json.Null
+  match json.parse(text)
+    | err(e) =>
+      print("latex_all: #{e}")
+      exit(2)
+    | ok(d) =>
+      doc = d
+  var n = 0
+  while true
+    var item = json.Json.Null
+    match json.at(doc, n)
+      | none => break
+      | some(x) => item = x
+    n += 1
+    var src = ""
+    match json.get(item, "markdown")
+      | some(x) =>
+        match json.as_str(x)
+          | some(s) => src = s
+          | none => src = ""
+      | none => src = ""
+    print("% example #{n}")
+    print(tex.to_tex(markdown.parse(src)))
+    print("\\bigskip\\hrule\\bigskip")

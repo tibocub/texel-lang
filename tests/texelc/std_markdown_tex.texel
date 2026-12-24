@@ -1,0 +1,36 @@
+# expect: \section{Title}
+# expect:
+# expect: Some \emph{text} \& \texttt{a < b \char92{} c} 50\% \textless{} \texttt{"}q\texttt{"} \{x\} {\char36}1 \txstrike{gone} \href{http://x.org/a_b\#top}{a link}.
+# expect: Next\\
+# expect: line
+# expect:
+# expect: \begin{itemize}
+# expect: \item a
+# expect:
+# expect: \begin{enumerate}
+# expect: \setcounter{enumi}{2}
+# expect: \item three
+# expect: \end{enumerate}
+# expect: \end{itemize}
+# expect:
+# expect: \begin{quote}
+# expect: \textbf{in a quote}\par
+# expect: \end{quote}
+# expect:
+# expect: \begin{verbatim}
+# expect: let x = 1
+# expect: \end{verbatim}
+# expect: \subsection{Sub}
+# expect:
+# expect: \hyperref[geometry.Shape]{Shape} and [other]
+# expect:
+# expect: \subsubsection{Deeper}
+import std/markdown
+import std/markdown/tex
+
+fn main()
+  let src = "# Title\n\nSome *text* & `a < b \\ c` 50% < \"q\" {x} $1 ~~gone~~ [a link](http://x.org/a_b#top).\nNext  \nline\n\n- a\n\n    3. three\n\n> # in a quote\n\n```\nlet x = 1\n```\n"
+  print(tex.to_tex(markdown.parse(src)).trim())
+  let o = tex.Opts.new(base: 1)
+  o.refs.set("Shape", "geometry.Shape")
+  print(tex.to_tex_with(markdown.parse("# Sub\n\n[Shape] and [other]\n\n## Deeper\n", refs: true), o).trim())
