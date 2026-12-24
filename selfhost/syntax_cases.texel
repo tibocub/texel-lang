@@ -65,7 +65,7 @@ fn cases(): array[(str, str)]
   ("x = \"\#{f(\"s\")}\"\n", ""),
   ("x = c\"raw\"\n", ""),
   # layout
-  ("\tx = 1\n", "tabs"),
+  ("\tx = 1\n", "a tab cannot indent a line"),
   ("fn f()\n  x = 1\n    y = 2\n", "unexpected indent"),
   ("fn f()\nx = 1\n", "has no body"),
   ("  x = 1\n", "unexpected"),
