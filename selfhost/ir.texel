@@ -177,6 +177,8 @@ class Ty
   bits: int = 0          # Int: 8/16/32/64; Float: 32/64
   signed: bool = false
   size_t: bool = false   # spelled `size_t`; bits = Target.ptr_bits
+  never: bool = false    # `noreturn`: a void that is never reached; only a function's result type
+  isize: bool = false    # spelled `ptrdiff_t` in C, `isize` in texel: a signed size_t; bits = Target.ptr_bits
   sname: str = ""        # Struct, Class, Enum: the type's name (a C identifier)
   shown: str = ""        # how error messages spell it, when that differs from `sname`
   variants: array[Variant] = []
@@ -245,6 +247,7 @@ class IFunc
   body: array[IStmt] = []
   loc: Loc = Loc()
   abstract: bool = false # an interface method: a signature only
+  never: bool = false    # it never returns (`noreturn`): C gets `_Noreturn`
   pcalls: int64_t = 0    # the interpreter's profile (texelc run --interp --stats): calls, own time, time with callees (both in ns), nodes run,
   pself: int64_t = 0     # and how many calls of it are running now (so a recursive call's time is counted once)
   ptotal: int64_t = 0
@@ -277,6 +280,7 @@ class IProgram
 
 # the types every program uses
 fn t_void(): Ty = Ty.new(kind: TyKind.Void)
+fn t_never(): Ty = Ty.new(kind: TyKind.Void, never: true)
 fn t_bool(): Ty = Ty.new(kind: TyKind.Bool)
 fn t_str(): Ty = Ty.new(kind: TyKind.Str)
 fn t_f64(): Ty = Ty.new(kind: TyKind.Float, bits: 64)
@@ -284,6 +288,7 @@ fn t_f32(): Ty = Ty.new(kind: TyKind.Float, bits: 32)
 
 fn int_ty(bits: int, signed: bool): Ty = Ty.new(kind: TyKind.Int, bits: bits, signed: signed)
 fn size_ty(t: Target): Ty = Ty.new(kind: TyKind.Int, bits: t.ptr_bits, signed: false, size_t: true)
+fn isize_ty(t: Target): Ty = Ty.new(kind: TyKind.Int, bits: t.ptr_bits, signed: true, isize: true)
 
 fn elem_of(t: Ty): Ty = t.elem as Ty
 
@@ -321,7 +326,7 @@ fn ty_eq(a: Ty, b: Ty): bool
     if a.params.len != b.params.len || a.variadic != b.variadic || !ty_eq_n(a.ret, b.ret)
       return false
     return tys_equal(a.params, b.params)
-  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.cname == b.cname && a.chr == b.chr
+  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.isize == b.isize && a.cname == b.cname && a.chr == b.chr
 
 # how error messages spell a type
 fn ty_name(t: Ty): str
@@ -385,6 +390,8 @@ fn ty_name(t: Ty): str
     return "c." + n
   if t.size_t
     return "size_t"
+  if t.isize
+    return "ptrdiff_t"
   return (t.signed ? "int" : "uint") + "#{t.bits}_t"
 
 fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)
@@ -560,7 +567,7 @@ fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
   let aty = a.ty as Ty
   if ty.kind == TyKind.Ptr && elem_of(ty).kind == TyKind.Void && aty.kind == TyKind.Ptr
     # a copy of the void pointer type that remembers what it pointed to
-    t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, sname: ty.sname, shown: ty.shown,
+    t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, isize: ty.isize, sname: ty.sname, shown: ty.shown,
                variants: ty.variants, gname: ty.gname, targs: ty.targs, fields: ty.fields, elem: ty.elem,
                cname: ty.cname, chr: ty.chr, opaque: ty.opaque, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
                ifaces: ty.ifaces, params: ty.params, ret: ty.ret, variadic: ty.variadic, pspell: ty.pspell)

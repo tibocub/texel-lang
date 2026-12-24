@@ -519,7 +519,7 @@ fn align_of_t(t: Ty): int
   let a = layout_of(t).align
   return a > 1 ? a : 1
 fn int_size(t: Ty): int
-  if t.size_t
+  if t.size_t || t.isize
     return 8
   let b = t.bits / 8
   return b > 1 ? b : 1

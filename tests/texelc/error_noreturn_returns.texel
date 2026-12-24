@@ -1,0 +1,7 @@
+# expect-error: returns `noreturn`
+fn stop(n: int): noreturn
+  if n > 0
+    panic("big")
+
+fn main()
+  stop(1)

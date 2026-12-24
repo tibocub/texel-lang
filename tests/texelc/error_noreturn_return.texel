@@ -1,0 +1,6 @@
+# expect-error: must not `return`
+fn stop(): noreturn
+  return
+
+fn main()
+  stop()

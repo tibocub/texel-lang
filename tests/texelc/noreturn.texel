@@ -1,0 +1,25 @@
+# noreturn: a function that never returns (it ends in `panic` or in another noreturn function). A caller may end with such a call instead of a value,
+# and the C output marks it `_Noreturn`.
+#
+# expect: 7 -1 bye
+# expect-exit: 101
+# expect-stderr: bad!
+fn die(msg: str): noreturn
+  panic(msg)
+
+fn fail_with(msg: str): noreturn
+  die(msg + "!")
+
+fn pick(n: int): int
+  if n > 0
+    return n
+  fail_with("bad")
+
+fn check(n: int): int
+  match n
+    0 => fail_with("zero")
+    _ => return n + 1
+
+fn main()
+  print("#{pick(7)} #{check(-2)} bye")
+  pick(0)

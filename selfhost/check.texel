@@ -776,6 +776,10 @@ class Checker
       return ok(int_ty(64, false))
     if t == "size_t" || t == "usize"
       return ok(size_ty(self.target))
+    if t == "ptrdiff_t" || t == "isize"
+      return ok(isize_ty(self.target))
+    if t == "noreturn"
+      return ok(t_never())
     if t == "bool"
       return ok(t_bool())
     if t == "double" || t == "f64"
@@ -813,6 +817,8 @@ class Checker
       ty = int_ty(64, false)
     else if p.suffix == "usize"
       ty = size_ty(self.target)
+    else if p.suffix == "isize"
+      ty = isize_ty(self.target)
     else if (p.suffix[0] == 'u' || p.suffix[0] == 'i') && in_list(p.suffix.tail(1), ["8", "16", "32", "64"])
       ty = int_ty(parse_int_text(p.suffix.tail(1)).val as int, p.suffix[0] == 'i')
     else
@@ -3719,6 +3725,8 @@ class Checker
       return ok(true)
     if k == NodeKind.Return
       let v = n.kids[0]
+      if self.ret_ty.never
+        return err(bad(n, "this function returns `noreturn`, so it must not `return`", "end it with a call that never returns (`panic`, or another `noreturn` function)"))
       if self.ret_ty.kind == TyKind.Void
         if v.kind != NodeKind.Empty
           return err(bad(v, "this function returns nothing"))
@@ -3824,6 +3832,8 @@ class Checker
         sig.params.push(Param(name: p.text, ty: pty))
     if n.kids[1].kind != NodeKind.Empty
       sig.ret = self.type_of(n.kids[1])?
+      if sig.ret.never && !sig.is_method
+        never_fns.set(n.text, true)           # known before any body is checked, so a caller defined earlier sees it
     if n.has(FL_GEN)
       # `gen fn f(...): T` is called like any function and gives a `Gen[T]`; its body is lowered by lower_gen
       if self_ty != NULL
@@ -4494,6 +4504,10 @@ class Checker
       else
         let e = self.expr_raw(body, NULL)?
         self.keep_effect(e)
+      if rt.never
+        if !divergent(body)
+          return err(bad(n, "function `#{n.text}` returns `noreturn` but its end can be reached",
+                         "end every path with `panic(...)` or a call to another `noreturn` function"))
     else
       var v = void_expr()
       if body.kind == NodeKind.Block
@@ -4516,7 +4530,7 @@ class Checker
       if sig.task_unit
         stmts.push(stmt(StmtKind.Return, self.loc_of(n)))      # falling off the end gives `Unit()`; the lowering fills it in
       return self.lower_gen(item, sig, n, stmts)
-    return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, loc: self.loc_of(n)))
+    return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, never: sig.ret.never, loc: self.loc_of(n)))
 
   # A generator becomes three things: a frame class (the parameters, the locals that live across a yield, and a `tx_state`), a
   # `resume` function that runs the body up to the next `yield` (see coro.texel), and the function itself, which builds the frame and
@@ -4681,8 +4695,12 @@ fn variant_names(t: Ty): str
 fn is_stmt_kind(k: NodeKind): bool
   return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Assign || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer || k == NodeKind.Yield
 
+var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a local function that shadows one of these could be taken for `noreturn`
+
 fn divergent(n: Node): bool
   if n.kind == NodeKind.Return
+    return true
+  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && (n.kids[0].text == "panic" || never_fns.has(n.kids[0].text))
     return true
   if n.kind == NodeKind.Block
     return n.kids.len > 0 && divergent(n.kids[(n.kids.len as int) - 1])
@@ -4751,7 +4769,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
   return c
 
 fn type_names(): array[str]
-  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "double", "float", "void", "str", "array", "char", "rune"]
+  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "ptrdiff_t", "noreturn", "f32", "f64", "bool", "double", "float", "void", "str", "array", "char", "rune"]
 fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 

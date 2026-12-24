@@ -1,0 +1,18 @@
+# isize: a signed integer as wide as a pointer (C's ptrdiff_t), the signed twin of usize. It is its own type: mixing it with i64 or usize needs `as`.
+#
+# expect: 8 8 true
+# expect: -5 5 -2
+# expect: 9223372036854775807
+# expect: 3 -3
+fn width(): isize
+  return 40
+
+fn main()
+  let a: isize = -5
+  let b = 5isize
+  print("#{sizeof(isize)} #{sizeof(usize)} #{sizeof(isize) == sizeof(usize)}")
+  print("#{a} #{b} #{a / 2}")
+  var m: isize = 9223372036854775807
+  print("#{m}")
+  let d = (width() as i64) - 37
+  print("#{d as isize} #{-(d as isize)}")

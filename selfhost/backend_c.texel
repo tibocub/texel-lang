@@ -237,8 +237,8 @@ fn int_literal(e: IExpr): str
     r = "INT" + b + "_C(#{v})"
   else
     r = "UINT" + b + "_C(#{v as uint64_t})"
-  if t.size_t
-    r = "((size_t)" + r + ")"
+  if t.size_t || t.isize
+    r = "((" + (t.size_t ? "size_t" : "ptrdiff_t") + ")" + r + ")"
   return r
 
 fn float_literal(e: IExpr): str
@@ -254,6 +254,8 @@ fn via_fn(name: str, t: Ty, a: str, b: str, loc: str): str
   let k = key(t)
   if t.size_t
     return "((size_t)tx_" + name + "_" + k + "((uint64_t)(" + a + "), (uint64_t)(" + b + "), " + loc + "))"
+  if t.isize
+    return "((ptrdiff_t)tx_" + name + "_" + k + "((int64_t)(" + a + "), (int64_t)(" + b + "), " + loc + "))"
   return "tx_" + name + "_" + k + "(" + a + ", " + b + ", " + loc + ")"
 
 fn arith(e: IExpr): str
@@ -318,6 +320,8 @@ fn arith(e: IExpr): str
     let k = key(t)
     if t.size_t
       return "((size_t)tx_" + nm + "_" + k + "((uint64_t)(" + a + "), " + cnt + ", " + loc + "))"
+    if t.isize
+      return "((ptrdiff_t)tx_" + nm + "_" + k + "((int64_t)(" + a + "), " + cnt + ", " + loc + "))"
     return "tx_" + nm + "_" + k + "(" + a + ", " + cnt + ", " + loc + ")"
   return "/* bad op */"
 
@@ -377,7 +381,7 @@ fn ex(e: IExpr): str
     if ty_of(a).kind == TyKind.Float && ty_of(e).kind == TyKind.Int
       let inner = ty_of(a).bits == 32 ? "(double)" + ex(a) : ex(a)
       let call = "tx_f2i_" + key(ty_of(e)) + "(" + inner + ", " + loc_str(e.loc) + ")"
-      return ty_of(e).size_t ? "((size_t)" + call + ")" : call
+      return ty_of(e).size_t ? "((size_t)" + call + ")" : (ty_of(e).isize ? "((ptrdiff_t)" + call + ")" : call)
     return "((" + c_type(ty_of(e)) + ")" + ex(a) + ")"
   if k == ExprKind.Call
     var parts = ex_list(e.args)
@@ -716,7 +720,7 @@ fn fn_sig(f: IFunc): str
   var ps: array[str] = []
   for p in f.params
     ps.push(c_type(p.ty) + " " + c_name(p.name))
-  return (f.cname.length() > 0 ? "TX_EXPORT " : "") + c_type(f.ret) + " " + (f.cname.length() > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
+  return (f.cname.length() > 0 ? "TX_EXPORT " : "") + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.length() > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
 
 # the call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it
 fn vc_call_of(impl: str, m: str, rest: array[str]): str
