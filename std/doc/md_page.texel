@@ -28,10 +28,10 @@ fn _target(d: doc.DocText, name: str): str
       return l.to
   return ""
 
-# every `[name]` of the text: a link to the heading it names, or plain code when nothing of that name is in scope
-fn _fix(n: markdown.Node, d: doc.DocText)
+## Turns every `[name]` of a parsed doc comment (`markdown.parse(text, refs: true)`) into a link to the heading it names, written as code, or into plain code when nothing of that name is in scope. `d` is the comment's `DocText`, which knows what each name means.
+fn resolve_links(n: markdown.Node, d: doc.DocText)
   for k in n.kids
-    _fix(k, d)
+    resolve_links(k, d)
   if n.kind == markdown.Kind.Link && n.ref != ""
     let to = _target(d, n.ref)
     let name = n.ref
@@ -48,7 +48,7 @@ fn _fix(n: markdown.Node, d: doc.DocText)
 # a piece of doc text, links resolved, written as Markdown
 fn _text(text: str, d: doc.DocText): str
   let tree = markdown.parse(text, refs: true)
-  _fix(tree, d)
+  resolve_links(tree, d)
   return md.to_md(tree).trim_end()
 
 # the same for a table cell: one line, pipes escaped

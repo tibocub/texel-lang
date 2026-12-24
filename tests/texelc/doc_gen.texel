@@ -42,11 +42,12 @@
 # expect: [source](lib/docgen_geo.texel#L7)
 # expect: ----
 # expect: fn here(): int
-# expect:   doc_gen.texel:55
+# expect:   doc_gen.texel:56
 # expect:
 # expect:   The function of this very module.
 # expect: ----
 # expect: true true
+# expect: <section class="tx-item tx-fn tx-deprecated" id="add">
 import lib/docgen_geo as geo
 
 # `doc.gen(x)` is an ordinary call: the text of the documentation is known when compiling and kept in the program as a string.
@@ -68,3 +69,4 @@ fn main()
   print("----")
   let json = doc.gen(geo.add, format: "json")
   print("#{json.length() > 100} #{json.contains("\"deprecated\": \"Use [Pt].\"")}")
+  print(doc.gen(geo.add, format: "html").split("\n")[0])

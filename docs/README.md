@@ -41,7 +41,7 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
     build/texelc check --unsafe-report FILE                # every `unsafe` block, to audit
     build/texelc check FILE                                # errors only, one line each (file:line:col: error: ...), silent when fine
     build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
-    build/texelc doc FILE [--format text|md|json]          # the documentation written in the `##` comments (docs/DOCGEN.md); doc.gen(x) prints it from a program
+    build/texelc doc FILE [--format text|md|html|json]        # the documentation written in the `##` comments (docs/DOCGEN.md); doc.gen(x) prints it from a program
     build/texelc test --doc FILE...                        # run the examples of those comments, compiled and interpreted, and check their `# expect:` lines
     build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
     build/texelc build --target wasm FILE -o app.html      # or app.js (+ app.wasm) for node and browsers

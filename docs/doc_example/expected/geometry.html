@@ -4,17 +4,14 @@
 <meta charset="utf-8">
 <title>geometry - texel</title>
 <link rel="stylesheet" href="texel-doc.css">
-<script src="search-index.js" defer></script>   <!-- the page is complete without scripts; the script only adds the search box -->
 </head>
 <body>
 <nav class="tx-sidebar">
-  <input type="search" id="tx-search" placeholder="Search" aria-label="Search the documentation">
   <h2>geometry</h2>
   <h3>Types</h3>
   <ul><li><a href="#shape">Shape</a></li><li><a href="#point">Point</a></li><li><a href="#polygon">Polygon</a></li></ul>
   <h3>Functions</h3>
-  <ul><li><a href="#area">area</a></li><li><a href="#perimeter">perimeter</a></li><li><a href="#parse_shape">parse_shape</a></li>
-      <li class="tx-deprecated"><a href="#surface">surface</a></li><li><a href="#cache_dir">cache_dir</a></li></ul>
+  <ul><li><a href="#area">area</a></li><li><a href="#perimeter">perimeter</a></li><li><a href="#parse_shape">parse_shape</a></li><li class="tx-deprecated"><a href="#surface">surface</a></li><li><a href="#cache_dir">cache_dir</a></li></ul>
   <h3>Constants</h3>
   <ul><li><a href="#pi">PI</a></li></ul>
 </nav>
@@ -22,8 +19,8 @@
 <h1>Module <code>geometry</code></h1>
 <p class="tx-source"><a href="geometry.texel">geometry.texel</a></p>
 <p>Plane shapes and their areas.</p>
-<p>Every shape is a variant of <a href="#shape"><code>Shape</code></a>. <a href="#area"><code>area</code></a> and <a href="#perimeter"><code>perimeter</code></a>
-work on any of them, and <a href="#polygon"><code>Polygon</code></a> keeps a list of corners. All lengths are in one unit, whatever the caller chooses.</p>
+<p>Every shape is a variant of <a href="#shape"><code>Shape</code></a>. <a href="#area"><code>area</code></a> and <a href="#perimeter"><code>perimeter</code></a> work on any of them, and <a href="#polygon"><code>Polygon</code></a>
+keeps a list of corners. All lengths are in one unit, whatever the caller chooses.</p>
 <h4>Examples</h4>
 <pre class="texel"><code>import geometry
 fn main()
@@ -35,25 +32,29 @@ fn main()
 <h3><code><span class="kw">enum</span> <span class="name">Shape</span></code> <a class="tx-src" href="geometry.texel#L19">source</a></h3>
 <p>A plane shape. Lengths are not checked: a negative radius gives a negative area.</p>
 <dl class="tx-children">
-<dt id="shape.Circle"><code>Circle(r: <span class="ty">f64</span>)</code></dt><dd>A circle of radius r.</dd>
-<dt id="shape.Rect"><code>Rect(w: <span class="ty">f64</span>, h: <span class="ty">f64</span>)</code></dt><dd>A rectangle of w by h.</dd>
+<dt id="shape-circle"><code>Circle(r: <span class="ty">f64</span>)</code></dt><dd>A circle of radius r.</dd>
+<dt id="shape-rect"><code>Rect(w: <span class="ty">f64</span>, h: <span class="ty">f64</span>)</code></dt><dd>A rectangle of w by h.</dd>
 </dl>
 </section>
 <section class="tx-item tx-struct" id="point">
 <h3><code><span class="kw">struct</span> <span class="name">Point</span></code> <a class="tx-src" href="geometry.texel#L26">source</a></h3>
 <p>A point of the plane.</p>
 <dl class="tx-children">
-<dt id="point.x"><code>x: <span class="ty">f64</span></code></dt><dd>Distance to the right of the origin.</dd>
-<dt id="point.y"><code>y: <span class="ty">f64</span></code></dt><dd>Distance above the origin.</dd>
+<dt id="point-x"><code>x: <span class="ty">f64</span></code></dt><dd>Distance to the right of the origin.</dd>
+<dt id="point-y"><code>y: <span class="ty">f64</span></code></dt><dd>Distance above the origin.</dd>
 </dl>
 </section>
 <section class="tx-item tx-class" id="polygon">
 <h3><code><span class="kw">class</span> <span class="name">Polygon</span></code> <a class="tx-src" href="geometry.texel#L63">source</a></h3>
 <p>A closed shape made of straight sides, given by its corners in order.</p>
 <h4>Fields</h4>
-<dl class="tx-children"><dt id="polygon.corners"><code>corners: <span class="ty">array</span>[<a class="ty" href="#point">Point</a>]</code></dt><dd>The corners, in order. At least three make a polygon.</dd></dl>
+<dl class="tx-children">
+<dt id="polygon-corners"><code>corners: <span class="ty">array</span>[<a class="ty" href="#point">Point</a>]</code></dt><dd>The corners, in order. At least three make a polygon.</dd>
+</dl>
 <h4>Methods</h4>
-<dl class="tx-children"><dt id="polygon.sides"><code><span class="kw">fn</span> <span class="name">sides</span>(self): <span class="ty">int</span></code></dt><dd>The number of sides, which is the number of corners.</dd></dl>
+<dl class="tx-children">
+<dt id="polygon-sides"><code><span class="kw">fn</span> <span class="name">sides</span>(self): <span class="ty">int</span></code></dt><dd>The number of sides, which is the number of corners.</dd>
+</dl>
 </section>
 
 <h2>Functions</h2>
@@ -84,7 +85,7 @@ fn main()
 <h4>Errors</h4>
 <p>An err with a message when the text is not one of those two forms.</p>
 <h4>Examples</h4>
-<pre class="texel"><code>print(parse_shape("rect 2 3").is_ok())
+<pre class="texel"><code>print(parse_shape(&quot;rect 2 3&quot;).is_ok())
 # expect: true</code></pre>
 </section>
 <section class="tx-item tx-fn tx-deprecated" id="surface">

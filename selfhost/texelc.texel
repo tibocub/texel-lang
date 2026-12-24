@@ -19,6 +19,7 @@ import fmt
 import docs
 import doctest
 import std/doc
+import std/doc/html_page
 import std/doc/md_page
 import std/doc/term
 import vm
@@ -559,6 +560,13 @@ fn fmt_main(path: str, o: Opts): int
   return status
 
 # `texelc doc [--format json|md] FILE...`: the documentation of the files (the model of docs/DOCGEN.md) as JSON, or as one Markdown page per file
+fn write_or_die(path: str, text: str)
+  match write_file(path, text)
+    | err(e) =>
+      die("texelc: cannot write #{path}: #{e}")
+    | ok(w) =>
+      return
+
 fn doc_main(o: Opts): int
   var mods: array[doc.Item] = []
   for f in o.rest
@@ -589,8 +597,18 @@ fn doc_main(o: Opts): int
   else if o.format == "text"
     for m in mods
       print(term.render(m, o.all_files))
+  else if o.format == "html" && o.output != ""
+    # a folder: one page per module and the stylesheet the pages ask for
+    if os.run("mkdir -p '#{o.output}'") != 0
+      die("texelc: cannot create #{o.output}")
+    for m in mods
+      write_or_die(o.output + "/" + m.name + ".html", html_page.render(m))
+    write_or_die(o.output + "/texel-doc.css", html_page.CSS)
+  else if o.format == "html"
+    for m in mods
+      print(html_page.render(m).trim_end())
   else
-    die("unknown --format #{o.format} (json, md or text)")
+    die("unknown --format #{o.format} (json, md, html or text)")
   return 0
 
 fn main()

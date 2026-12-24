@@ -30,6 +30,26 @@ PYEOF
 # the Markdown page of the same module is the hand-written one, character for character
 (cd docs/doc_example && ../../build/texelc doc --format md geometry.texel) > build/doc_page.md || exit 1
 diff -u docs/doc_example/expected/geometry.md build/doc_page.md > build/doc_page.diff && echo "doc model: markdown page ok" || { head -30 build/doc_page.diff; exit 1; }
+# the HTML page is the file in expected/ (generated, then read by hand: docs/DOCGEN.md), and its tags are balanced
+(cd docs/doc_example && ../../build/texelc doc --format html geometry.texel) > build/doc_page.html || exit 1
+diff -u docs/doc_example/expected/geometry.html build/doc_page.html > build/doc_page_html.diff && echo "doc model: html page ok" || { head -30 build/doc_page_html.diff; exit 1; }
+python3 -I - build/doc_page.html <<'PYEOF2' || exit 1
+import sys
+from html.parser import HTMLParser
+class P(HTMLParser):
+    def __init__(s): super().__init__(); s.st=[]; s.err=[]
+    def handle_starttag(s,t,a):
+        if t not in ('meta','link','input','br','hr','img'): s.st.append(t)
+    def handle_endtag(s,t):
+        if s.st and s.st[-1]==t: s.st.pop()
+        else: s.err.append((t,s.getpos()))
+p=P(); p.feed(open(sys.argv[1],encoding='utf-8').read())
+if p.err or p.st: print('doc model: html tags not balanced', p.err[:3], p.st); sys.exit(1)
+print('doc model: html tags balanced')
+PYEOF2
+# `-o DIR` writes the page and the stylesheet it asks for
+rm -rf build/doc_site && (cd docs/doc_example && ../../build/texelc doc --format html -o ../../build/doc_site geometry.texel) || exit 1
+cmp -s build/doc_site/geometry.html build/doc_page.html && grep -q ':root' build/doc_site/texel-doc.css && grep -q 'href="texel-doc.css"' build/doc_site/geometry.html && echo "doc model: html folder ok" || { echo "doc model: -o DIR did not write the page and the stylesheet"; exit 1; }
 python3 -I tests/doc_repl.py || exit 1
 for f in std/markdown.texel std/doc.texel std/terminal.texel std/markdown/man.texel; do ./build/texelc doc $f > /dev/null || { echo "doc model: texelc doc failed on $f"; exit 1; }; done
 echo "doc model: std files read"

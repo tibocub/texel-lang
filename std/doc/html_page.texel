@@ -1,0 +1,229 @@
+## The documentation of a module as one HTML page. `import std/doc/html_page`.
+##
+## `render(module)` takes the module item that `texelc doc` builds and writes a page that is complete without scripts: a sidebar with every public name, the module's text, then its
+## types, functions and constants, each in a `<section>` whose `id` is its anchor (the same anchors as `std/doc/md_page`: `geometry.Polygon.sides` is `#polygon-sides`). Signatures are
+## written with `kw`, `name` and `ty` spans, and a type of the module links to its section, so a stylesheet can colour them. Private items (a name that starts with `_`) are left out.
+##
+## The page asks for a stylesheet called `texel-doc.css`; `CSS` is one, and `texelc doc --format html -o DIR` writes both. The text of every doc comment is read by `std/markdown`
+## and written by `std/markdown/html`, so a `[name]` is a link and a code example is `<pre class="texel">`.
+import std/str
+import std/doc
+import std/doc/md_page
+import std/markdown
+import std/markdown/html
+
+const _KEYWORDS = ["fn", "enum", "struct", "class", "interface", "const", "var", "macro"]
+const _PLATFORMS = ["posix", "windows", "linux", "macos", "bsd", "android", "ios", "wasm", "embedded"]
+
+## A small stylesheet for the page: a sidebar and one column of text, readable in light and dark.
+const CSS = """
+:root { color-scheme: light dark; --kw: #8250df; --ty: #0a7d78; --name: #0b5cad; --line: #8884; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; display: flex; }
+.tx-sidebar { width: 16rem; padding: 1rem; position: sticky; top: 0; height: 100vh; overflow: auto; box-sizing: border-box; border-right: 1px solid var(--line); }
+.tx-sidebar ul { list-style: none; padding: 0; margin: 0 0 1rem; }
+.tx-sidebar h2, .tx-sidebar h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }
+main { max-width: 52rem; padding: 1rem 2rem; }
+code, pre { font: 0.9em ui-monospace, monospace; }
+pre { padding: 0.75rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }
+.kw { color: var(--kw); } .name { color: var(--name); } .ty { color: var(--ty); }
+.tx-item { margin: 2rem 0; padding-top: 0.5rem; border-top: 1px solid var(--line); }
+.tx-src { font-size: 0.8em; margin-left: 0.5rem; }
+.tx-badge { font-size: 0.75em; padding: 0 0.4em; border: 1px solid var(--line); border-radius: 3px; }
+.tx-deprecated > h3 code, li.tx-deprecated a { text-decoration: line-through; }
+.tx-note { border-left: 3px solid var(--line); padding-left: 0.75rem; }
+.tx-children dt { margin-top: 0.5rem; } .tx-children dd { margin-left: 1.5rem; }
+"""
+
+fn _is_word(c: u8): bool = is_alnum(c) || c == '_'
+
+# a signature as HTML: the leading keyword and the name after it, and the types (after a `:` and inside `[ ]`), which link to the module's own types
+fn _sig(sig: str, types: Map[str, str]): str
+  let sb = StringBuilder.new()
+  let n = sig.length()
+  var i = 0
+  var depth = 0
+  var in_ty = false
+  var plain_rest = false
+  var first = true
+  var after_kw = false
+  while i < n
+    let c = sig[i]
+    if _is_word(c) && !(c >= '0' && c <= '9')
+      var j = i
+      while j < n && _is_word(sig[j])
+        j += 1
+      let w = sig.slice(i, j)
+      if first && _KEYWORDS.index_of(w) >= 0
+        sb.add("<span class=\"kw\">" + w + "</span>")
+        after_kw = true
+      else if after_kw
+        sb.add("<span class=\"name\">" + w + "</span>")
+        after_kw = false
+      else if in_ty && !plain_rest
+        if types.has(w)
+          sb.add("<a class=\"ty\" href=\"#" + md_page.anchor(types.at(w)) + "\">" + w + "</a>")
+        else
+          sb.add("<span class=\"ty\">" + w + "</span>")
+      else
+        sb.add(w)
+      first = false
+      i = j
+      continue
+    first = false
+    if !plain_rest
+      if c == ':'
+        in_ty = true
+      else if c == '['
+        depth += 1
+      else if c == ']'
+        depth -= 1
+      else if (c == ',' || c == ')') && depth <= 0
+        in_ty = false
+      else if c == '='
+        plain_rest = true
+    sb.add(html.esc(char_str(c)))
+    i += 1
+  return sb.to_str()
+
+# a doc text as HTML blocks, its `[name]` resolved
+fn _blocks(text: str, d: doc.DocText): str
+  let tree = markdown.parse(text, refs: true)
+  md_page.resolve_links(tree, d)
+  var s = html.to_html(tree).trim_end()
+  s = s.replace("<pre><code class=\"language-texel\">", "<pre class=\"texel\"><code>")
+  return s.replace("\n</code></pre>", "</code></pre>")
+
+# the same for a text that is one paragraph, without the `<p>`
+fn _inline(text: str, d: doc.DocText): str
+  let s = _blocks(text, d)
+  if s.starts_with("<p>") && s.ends_with("</p>") && s.find("<p>", 3) < 0
+    return s.slice(3, s.length() - 4)
+  return s
+
+fn _public(kids: array[doc.Item], kind: str): array[doc.Item]
+  var out: array[doc.Item] = []
+  for k in kids
+    if k.kind == kind && k.vis == "public"
+      out.push(k)
+  return out
+
+fn _summary(it: doc.Item): str = it.has_doc ? _inline(it.doc.summary, it.doc) : ""
+
+# what the members of one kind of an item are: one `<dt>` and `<dd>` each
+fn _dl(entries: array[array[str]]): str
+  var lines: array[str] = ["<dl class=\"tx-children\">"]
+  for e in entries
+    lines.push("<dt id=\"" + e[0] + "\"><code>" + e[1] + "</code></dt><dd>" + e[2] + "</dd>")
+  lines.push("</dl>")
+  return lines.join("\n")
+
+# the doc comment: its first paragraph, the rest, then each section under a heading
+fn _doc_parts(it: doc.Item): array[str]
+  var parts: array[str] = []
+  if !it.has_doc
+    return parts
+  let d = it.doc
+  if d.summary != ""
+    parts.push(_blocks(d.summary, d))
+  if d.body != ""
+    parts.push(_blocks(d.body, d))
+  for sec in d.sections
+    if sec.title == "Deprecated"
+      continue
+    parts.push("<h4>" + html.esc(sec.title) + "</h4>")
+    if sec.title == "Params"
+      var items = ""
+      for p in it.params
+        if p.doc != ""
+          items += "<li><code>" + html.esc(p.name) + "</code>: " + _inline(p.doc, d) + "</li>"
+      if items != ""
+        parts.push("<ul>" + items + "</ul>")
+        continue
+    parts.push(_blocks(sec.body, d))
+  return parts
+
+fn _item(it: doc.Item, types: Map[str, str]): array[str]
+  var cls = "tx-item tx-" + it.kind
+  if it.deprecated != ""
+    cls += " tx-deprecated"
+  var head = "<h3><code>" + _sig(it.sig, types) + "</code>"
+  if it.deprecated != ""
+    head += " <span class=\"tx-badge\">deprecated</span>"
+  for t in it.tags
+    head += " <span class=\"tx-badge\">" + html.esc(t) + "</span>"
+  head += " <a class=\"tx-src\" href=\"" + html.esc(it.at.file) + "#L#{it.at.line}\">source</a></h3>"
+  var parts: array[str] = ["<section class=\"" + cls + "\" id=\"" + md_page.anchor(it.path) + "\">", head]
+  if it.deprecated != ""
+    let note = _blocks(it.deprecated, it.doc)
+    parts.push(note.starts_with("<p>") ? "<p class=\"tx-note\">" + note.tail(3) : note)
+  for p in _doc_parts(it)
+    parts.push(p)
+  var groups: array[array[str]] = []        # heading, then the `<dl>`
+  var rows: array[array[str]] = []
+  for v in _public(it.children, "variant")
+    rows.push([md_page.anchor(v.path), _sig(v.sig, types), _summary(v)])
+  if rows.len > 0
+    groups.push(["Variants", _dl(rows)])
+  rows = []
+  for f in _public(it.children, "field")
+    rows.push([md_page.anchor(f.path), _sig(f.name + ": " + f.type, types), _summary(f)])
+  if rows.len > 0
+    groups.push(["Fields", _dl(rows)])
+  rows = []
+  for m in _public(it.children, "fn")
+    rows.push([md_page.anchor(m.path), _sig(m.sig, types), _summary(m)])
+  if rows.len > 0
+    groups.push(["Methods", _dl(rows)])
+  for g in groups
+    if groups.len > 1
+      parts.push("<h4>" + g[0] + "</h4>")
+    parts.push(g[1])
+  parts.push("</section>")
+  return parts
+
+## The part of the page for one item that is not a module: its section, with no newline at the end. A type of the same module is not a link, since the module is not known here.
+fn render_item(it: doc.Item): str = _item(it, Map[str, str].new()).join("\n")
+
+fn _members(m: doc.Item, kinds: array[str]): array[doc.Item]
+  var out: array[doc.Item] = []
+  for c in m.children
+    if c.vis == "public" && kinds.index_of(c.kind) >= 0
+      out.push(c)
+  return out
+
+## The page for a module item, ending with a newline.
+fn render(m: doc.Item): str
+  let types = Map[str, str].new()
+  let groups = [["Types", "struct,class,enum,interface"], ["Functions", "fn,macro"], ["Constants", "const,var"]]
+  for c in _members(m, ["struct", "class", "enum", "interface"])
+    types.set(c.name, c.path)
+  var out: array[str] = ["<!DOCTYPE html>", "<html lang=\"en\">", "<head>", "<meta charset=\"utf-8\">", "<title>" + html.esc(m.name) + " - texel</title>",
+                         "<link rel=\"stylesheet\" href=\"texel-doc.css\">", "</head>", "<body>", "<nav class=\"tx-sidebar\">", "  <h2>" + html.esc(m.name) + "</h2>"]
+  for g in groups
+    let items = _members(m, g[1].split(","))
+    if items.len == 0
+      continue
+    var lis = ""
+    for c in items
+      lis += "<li" + (c.deprecated != "" ? " class=\"tx-deprecated\"" : "") + "><a href=\"#" + md_page.anchor(c.path) + "\">" + html.esc(c.name) + "</a></li>"
+    out.push("  <h3>" + g[0] + "</h3>")
+    out.push("  <ul>" + lis + "</ul>")
+  out.push("</nav>")
+  out.push("<main>")
+  out.push("<h1>Module <code>" + html.esc(m.name) + "</code></h1>")
+  out.push("<p class=\"tx-source\"><a href=\"" + html.esc(m.at.file) + "\">" + html.esc(m.at.file) + "</a></p>")
+  for p in _doc_parts(m)
+    out.push(p)
+  for g in groups
+    let items = _members(m, g[1].split(","))
+    if items.len == 0
+      continue
+    out.push("")
+    out.push("<h2>" + g[0] + "</h2>")
+    for c in items
+      for l in _item(c, types)
+        out.push(l)
+  out.push("</main>")
+  out.push("</body>")
+  out.push("</html>")
+  return out.join("\n") + "\n"

@@ -1,4 +1,4 @@
-# expect-error: the format `html` is not available (text, md or json)
+# expect-error: the format `pdf` is not available (text, md, html or json)
 import lib/docgen_geo as geo
 fn main()
-  print(doc.gen(geo, format: "html"))
+  print(doc.gen(geo, format: "pdf"))
