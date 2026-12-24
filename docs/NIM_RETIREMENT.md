@@ -56,6 +56,15 @@ The Nim compiler is only useful as a reference **for the corpus we have today** 
   same way they did when the port was verified.
 - **C. Keep Nim installable as an optional reference** (`tests/run.sh --with-nim`). Keeps the dependency alive in everyone's head: not recommended.
 
+## Done so far
+
+- **2026-12-24, D1 = A (frozen hashes).** With every `*_same` comparison passing on the tree of the commit tagged `nim-last` (lexer 374 files, parser 401, printer, modules 328,
+  check 182, backend 182, macros 7, repl 6, debug 8: 0 differ), `tests/golden.py --update` recorded 2,200 SHA-256 results in `tests/golden/*.txt`, and
+  `python3 tests/golden.py` checks them (4 minutes: it rebuilds the dump programs and runs each of them per file). The recorded set is a little larger than what
+  Nim agreed with: it also holds the outputs for files the Nim compiler rejected or does not know (error samples, new std modules), which only say "texelc still
+  prints this". `macros_same` has no golden: those 7 programs carry `# expect:` lines that the program matrix checks on every configuration.
+- Not yet wired into `tests/run.sh` (it still runs the `*_same` scripts): that happens with step 4 of the order below.
+
 ## Order
 
 1. D1 decided. Run the Nim compiler **one last time** to record the hashes (A) from the current tree, and keep a git tag `nim-last` on that commit.

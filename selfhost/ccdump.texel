@@ -1,4 +1,5 @@
-# Prints the C that `texel emit-c FILE` prints, using the front end and backend written in texel.
+# Prints the C that `texel emit-c FILE` prints, using the front end and backend written in texel. A second argument `--no-line` leaves out the
+# `#line` directives (tests/golden.py hashes that form: it does not change when a line of std/prelude.texel moves).
 # "UNSUPPORTED ..." means the texel checker does not handle that program yet.
 import std/str
 import std/os
@@ -29,4 +30,4 @@ fn main()
           else
             print("ERROR #{e.msg}")
         | ok(prog) =>
-          print(emit_c(prog, true, false, false, false))
+          print(emit_c(prog, !(arg_count() > 2 && arg(2) == "--no-line"), false, false, false))

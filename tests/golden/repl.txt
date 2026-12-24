@@ -1,0 +1,7 @@
+# sha256 of the repl output of each file, see tests/golden.py
+18a6ee06cf41d963194b9f411d8ed1f6d0fc6527904b74c6854c5ccda781b5bd  tests/repl/abort.txt
+813546b40080ead4da900137606555a251bd29f9768eaeb15964fc1034f18378  tests/repl/basic.txt
+33277cab475d84c9771387b393049ce020432edb317eabb2ac1e44a0d92b2627  tests/repl/calls.txt
+e0ae4146eb7f7b79df4bc8b673cabe5ce7bc4c31b737c3bc32ea3d3b425cb1bf  tests/repl/errors.txt
+3cb12395fca4c2af5c11a2381e81ca18af1f64388e0eae81d7aade580f70d9f4  tests/repl/macros.txt
+0bb3ca9852dbe333f7e476d4654014dbcf8553a5f2bb8e42f6d170225b4ed85c  tests/repl/types.txt
