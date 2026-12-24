@@ -150,8 +150,8 @@ fn c_type(t: Ty): str
   if k == TyKind.Int
     if t.chr.length() > 0
       return t.bits == 8 ? "uint8_t" : "uint32_t"
-    return t.cname.length() > 0 ? t.cname : ty_name(t)
-  return ty_name(t)
+    return t.cname.length() > 0 ? t.cname : ty_cname(t)
+  return ty_cname(t)
 
 # C text that counts one more reference to every reference the value `e` owns, and yields it.
 fn retain_text(t: Ty, e: str): str

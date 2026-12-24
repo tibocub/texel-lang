@@ -1,4 +1,4 @@
-# expect-error: argument 1 of `labs`: expected c.long, found int64_t
+# expect-error: argument 1 of `labs`: expected c.long, found i64
 import c "stdlib.h" as libc
 fn main()
   let x: int64_t = 1

@@ -1,4 +1,4 @@
-# expect-error: expected int32_t, found double
+# expect-error: expected i32, found f64
 fn bump(var n: int)
   n += 1
 fn main()

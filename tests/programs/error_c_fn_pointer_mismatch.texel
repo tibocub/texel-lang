@@ -1,4 +1,4 @@
-# expect-error: argument 1 of `apply`: expected fnptr(c.long): c.long, found fnptr(int64_t): int64_t
+# expect-error: argument 1 of `apply`: expected fnptr(c.long): c.long, found fnptr(i64): i64
 # c.long differs between targets, so a function on int64_t is not a callback on long
 fn wrong(a: int64_t): int64_t = a
 fn apply(f: fnptr(c.long): c.long, x: c.long): c.long = f(x)

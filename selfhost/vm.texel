@@ -769,7 +769,7 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
   var key = "#{kind as int}/"
   if ty != NULL
     let t = ty as Ty
-    key += "#{t.sname}/#{t.kind as int}/#{ty_name(t)}"
+    key += "#{t.sname}/#{t.kind as int}/#{ty_cname(t)}"
   if drop_by_key.has(key)
     return drop_by_key.at(key)
   drop_infos.push(DropInfo.new(kind: kind, ty: ty))
@@ -1363,7 +1363,7 @@ fn ffi_of(t: Ty): uint64_t
   if t.kind == TyKind.Enum
     return ffi_base(6)
   if t.kind == TyKind.Struct
-    let key = "#{t.sname}/#{ty_name(t)}"
+    let key = "#{t.sname}/#{ty_cname(t)}"
     if ffi_structs.has(key)
       return ffi_structs.at(key)
     var ms: array[uint64_t] = []
@@ -1409,7 +1409,7 @@ fn trampoline(ret: void*, args: void**, user: void*)
   sp = sp0
 
 fn callback_for(name: str, t: Ty, l: Loc): uint64_t
-  let key = "#{name}/#{ty_name(t)}"
+  let key = "#{name}/#{ty_cname(t)}"
   if cb_cache.has(key)
     return cb_cache.at(key)
   if !s_funcs.has(name)

@@ -2124,7 +2124,7 @@ class Checker
   # The name of a generated function that prints an array of this type as `[a, b, c]`.
   fn array_writer(self, ty: Ty, n: Node): Result[str, TexelError]
     var m = ""
-    let tn = ty_name(ty)
+    let tn = ty_cname(ty)             # C's spelling: it is part of a C function name
     for ci in 0..tn.length()
       let ch = tn[ci]
       m = m + ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ? char_str(ch) : "_")
@@ -2959,7 +2959,7 @@ class Checker
       let h = self.expr(n.kids[1], NULL)?
       let hk = (h.ty as Ty).kind
       if !(is_int(h.ty as Ty) || hk == TyKind.Bool || hk == TyKind.Str)
-        return err(bad(n.kids[1], "a #{ty_name(h.ty as Ty)} cannot be hashed", "integers, bool and str can"))
+        return err(bad(n.kids[1], "`#{ty_name(h.ty as Ty)}` cannot be hashed", "integers, bool and str can"))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Hash, ty: int_ty(64, false), args: [h], loc: l))
     if callee.text == "panic" && !self.funcs.has("panic")
       if n.kids.len != 2
@@ -2977,7 +2977,7 @@ class Checker
       let p = self.expr(n.kids[1], NULL)?
       let pt = p.ty as Ty
       if !(pt.kind == TyKind.Ptr && (pt.elem as Ty).kind == TyKind.Int && (pt.elem as Ty).bits == 8 && !(pt.elem as Ty).signed)
-        return err(bad(n.kids[1], "`str_from` needs a `uint8_t*`, found #{ty_name(pt)}"))
+        return err(bad(n.kids[1], "`str_from` needs a `u8*`, found #{ty_name(pt)}"))
       let cnt = self.expr(n.kids[2], size_ty(self.target))?
       let cc = self.coerce(cnt, size_ty(self.target))
       if cc == NULL
@@ -3058,7 +3058,7 @@ class Checker
     if callee.text == "alloc" && !self.funcs.has("alloc")
       self.need_unsafe(callee, "`alloc`")?
       if n.kids.len != 3
-        return err(bad(n, "`alloc` takes a type and a count", "alloc(int32_t, 100)"))
+        return err(bad(n, "`alloc` takes a type and a count", "alloc(i32, 100)"))
       let at = self.type_of(to_type_node(n.kids[1]))?
       if at.kind == TyKind.Void
         return err(bad(n.kids[1], "cannot allocate void"))
@@ -4643,7 +4643,7 @@ fn respan(n: Node, lo: int, hi: int)
 
 fn mangle_ty(t: Ty): str
   var m = ""
-  let tn = ty_name(t)
+  let tn = ty_cname(t)               # C's spelling: the mangled name ends up in C identifiers
   for i in 0..tn.length()
     let ch = tn[i]
     if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
