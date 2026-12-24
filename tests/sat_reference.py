@@ -2,7 +2,7 @@
 """Check `+| -| *|` on every integer width against Python's big integers (the differential fuzzer only
 compares the two backends with each other). Usage: tests/sat_reference.py"""
 import os, subprocess, sys, tempfile
-texel = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "texel")
+texel = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "texelc")
 types = {"int8_t": (8, True), "int16_t": (16, True), "int32_t": (32, True), "int64_t": (64, True),
          "uint8_t": (8, False), "uint16_t": (16, False), "uint32_t": (32, False), "uint64_t": (64, False)}
 lines, want = ["fn main()"], []

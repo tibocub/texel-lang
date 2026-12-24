@@ -2,13 +2,13 @@
 """Differential fuzzing of the two backends on integer and float arithmetic.
 
 Writes N random programs (each a list of single operations on edge-biased values, printed one per line)
-and runs every one with `texel same`: compiled by C and run by the interpreter, which must agree on
+and runs every one with `texelc same`: compiled by C and run by the interpreter, which must agree on
 stdout, exit status and the abort message. Usage: tests/fuzz_arith.py [N] [SEED]"""
 import os, random, subprocess, sys, tempfile
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 20
 SEED = int(sys.argv[2]) if len(sys.argv) > 2 else 1
-texel = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "texel")
+texel = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "texelc")
 random.seed(SEED)
 
 INTS = {"int8_t": (8, True), "int16_t": (16, True), "int32_t": (32, True), "int64_t": (64, True),
