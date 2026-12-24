@@ -82,6 +82,8 @@ Skip: lifetimes, traits, borrow checking.
 
 ## 4. Syntax freeze checklist
 
+> **Superseded in part:** the final decisions are in `docs/SYNTAX_NEXT.md`. Where that file and this table differ (blocks and `;`, `when` kept as tags, `?.` dropped, `assert`/`test`/`distinct` as library), the file wins.
+
 `keep` means no change proposed. `decided` is already settled with you. `DECIDE` means we need your answer before the parser is touched again.
 `add` means an addition: wait, but the shape is suggested.
 
