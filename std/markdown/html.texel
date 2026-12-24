@@ -1,0 +1,171 @@
+## A Markdown tree as HTML. `import std/markdown/html`.
+##
+## `to_html(doc)` writes what the CommonMark spec shows for each construct (`<p>`, `<ul>` with a tight list's `<li>text</li>`, `<pre><code class="language-x">`...),
+## so the spec's own examples are the test. Text is escaped; raw HTML of the document is kept as it is (a program that renders text it does not trust must remove
+## `HtmlBlock` and `HtmlInline` nodes first, and should check the `dest` of links). An undefined `[name]` that the caller did not resolve is written as `[name]`.
+##
+## # Examples
+## ```texel
+## import std/markdown
+## import std/markdown/html
+## fn main()
+##   print(html.to_html(markdown.parse("a *b*")))
+## # expect: <p>a <em>b</em></p>
+## ```
+import std/str
+import std/markdown
+
+class _W
+  sb: StringBuilder
+  last: int = 10
+
+  fn lit(self, s: str)
+    if s.length() > 0
+      self.sb.add(s)
+      self.last = s[s.length() - 1] as int
+
+  # a line ends here, if one does not already
+  fn cr(self)
+    if self.last != 10
+      self.lit("\n")
+
+fn esc(s: str): str
+  if !s.contains("&") && !s.contains("<") && !s.contains(">") && !s.contains("\"")
+    return s
+  let sb = StringBuilder.new()
+  for i in 0..s.length()
+    let c = s[i]
+    if c == '&'
+      sb.add("&amp;")
+    else if c == '<'
+      sb.add("&lt;")
+    else if c == '>'
+      sb.add("&gt;")
+    else if c == '"'
+      sb.add("&quot;")
+    else
+      sb.add_byte(c)
+  return sb.to_str()
+
+# the text of an image's description: no tags, a line break stays a line break
+fn _alt(n: markdown.Node): str
+  if n.kind == markdown.Kind.Text || n.kind == markdown.Kind.Code
+    return n.text
+  if n.kind == markdown.Kind.SoftBreak || n.kind == markdown.Kind.HardBreak
+    return "\n"
+  let sb = StringBuilder.new()
+  for k in n.kids
+    sb.add(_alt(k))
+  return sb.to_str()
+
+fn _kids(w: _W, n: markdown.Node, tight: bool)
+  for k in n.kids
+    _node(w, k, tight)
+
+# `tight` is true for the children of an item of a tight list: their paragraphs have no `<p>`
+fn _node(w: _W, n: markdown.Node, tight: bool)
+  match n.kind
+    markdown.Kind.Doc =>
+      _kids(w, n, false)
+    markdown.Kind.Quote =>
+      w.cr()
+      w.lit("<blockquote>")
+      w.cr()
+      _kids(w, n, false)
+      w.cr()
+      w.lit("</blockquote>")
+      w.cr()
+    markdown.Kind.List =>
+      let tag = n.ordered ? "ol" : "ul"
+      w.cr()
+      if n.ordered && n.start != 1
+        w.lit("<ol start=\"#{n.start}\">")
+      else
+        w.lit("<#{tag}>")
+      w.cr()
+      _kids(w, n, n.tight)
+      w.cr()
+      w.lit("</#{tag}>")
+      w.cr()
+    markdown.Kind.Item =>
+      w.lit("<li>")
+      _kids(w, n, tight)
+      w.lit("</li>")
+      w.cr()
+    markdown.Kind.Paragraph =>
+      if tight
+        _kids(w, n, false)
+      else
+        w.cr()
+        w.lit("<p>")
+        _kids(w, n, false)
+        w.lit("</p>")
+        w.cr()
+    markdown.Kind.Heading =>
+      w.cr()
+      w.lit("<h#{n.level}>")
+      _kids(w, n, false)
+      w.lit("</h#{n.level}>")
+      w.cr()
+    markdown.Kind.ThematicBreak =>
+      w.cr()
+      w.lit("<hr />")
+      w.cr()
+    markdown.Kind.CodeBlock =>
+      w.cr()
+      var cls = ""
+      let words = n.info.split(" ")
+      if words.len > 0 && words[0].length() > 0
+        cls = " class=\"language-#{esc(words[0])}\""
+      w.lit("<pre><code#{cls}>")
+      w.lit(esc(n.text))
+      w.lit("</code></pre>")
+      w.cr()
+    markdown.Kind.HtmlBlock =>
+      w.cr()
+      w.lit(n.text)
+      w.cr()
+    markdown.Kind.Text =>
+      w.lit(esc(n.text))
+    markdown.Kind.Code =>
+      w.lit("<code>")
+      w.lit(esc(n.text))
+      w.lit("</code>")
+    markdown.Kind.Emph =>
+      w.lit("<em>")
+      _kids(w, n, false)
+      w.lit("</em>")
+    markdown.Kind.Strong =>
+      w.lit("<strong>")
+      _kids(w, n, false)
+      w.lit("</strong>")
+    markdown.Kind.Link =>
+      if n.ref != ""
+        w.lit("[")
+        _kids(w, n, false)
+        w.lit("]")
+      else
+        var attrs = " href=\"#{esc(n.dest)}\""
+        if n.title != ""
+          attrs = attrs + " title=\"#{esc(n.title)}\""
+        w.lit("<a#{attrs}>")
+        _kids(w, n, false)
+        w.lit("</a>")
+    markdown.Kind.Image =>
+      var t = ""
+      if n.title != ""
+        t = " title=\"#{esc(n.title)}\""
+      w.lit("<img src=\"#{esc(n.dest)}\" alt=\"#{esc(_alt(n))}\"#{t} />")
+    markdown.Kind.SoftBreak =>
+      w.lit("\n")
+    markdown.Kind.HardBreak =>
+      w.lit("<br />")
+      w.cr()
+    markdown.Kind.HtmlInline =>
+      w.lit(n.text)
+
+## The tree as HTML (a fragment: no `<html>` or `<body>`).
+fn to_html(doc: markdown.Node): str
+  let w = _W.new(sb: StringBuilder.new())
+  _node(w, doc, false)
+  return w.sb.to_str()

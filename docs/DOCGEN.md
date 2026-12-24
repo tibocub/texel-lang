@@ -1,6 +1,9 @@
-# Doc generator (design, 2026-12-24; nothing built yet)
+# Doc generator (design, 2026-12-24; `std/markdown` and the HTML writer are built: see the status line below)
 
 What other generators do, with sources: [DOCGEN_STUDY.md](DOCGEN_STUDY.md).
+
+**Status:** `std/markdown` (parser) and `std/markdown/html` are built and pass all 652 CommonMark spec examples (`tests/commonmark.sh`). Next: the Markdown, LaTeX, man and text
+writers, then `##` in the lexer, then `std/doc`'s renderers.
 
 Goal: write the docs in the code (`##` comments), and get from one model of the program: terminal help in the REPL, Markdown, HTML, man pages,
 LaTeX, and the data an editor needs (hover text, parameters, go to definition). The tool lives in the standard library, written in texel.
@@ -134,8 +137,9 @@ std/html                escape, a small element builder (what pages and template
 std/json                exists
 std/colors              colour values (RGB, hex, names, conversions); knows nothing about any output format
 std/terminal            ANSI escapes, is-a-terminal, width; takes std/colors values
-std/highlight           only the neutral part: a TokenClass enum, Span(kind, text), and tokenizers by language name (texel, c, json, sh);
-                        it returns classes, never colours. Each writer styles them: html writes class names, tex a macro per class, text asks std/terminal
+docutils/highlight      NOT in the core std (decided 2026-12-24, as Nim keeps `highlite` in its `docutils` package): a TokenClass enum, Span(kind, text) and tokenizers
+                        by language name (texel, c, json, sh); it returns classes, never colours. Each writer styles them: html writes class names, tex a macro
+                        per class, text asks std/terminal. It ships with the doc tools and is not embedded in every binary.
 ```
 
 - **`std/markdown` does not import `std/highlight`.** A writer takes an optional `highlight: fn(lang: str, code: str): array[Span]`; the doc tool passes the real one. So a program that only

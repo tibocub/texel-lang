@@ -1,0 +1,23 @@
+# expect: <p>see [area] and <a href="u">x</a> and <a href="/d">y</a></p>
+# expect: area
+# expect: Paragraph Link Text
+# expect: a b c
+# expect: 3 true
+# expect: <ol start="3">
+# expect: <li>x</li>
+# expect: </ol>
+import std/markdown
+import std/markdown/html
+
+fn main()
+  # a `[name]` that no definition explains stays text, unless `refs: true` asks for a Link node that says which name it was
+  let src = "see [area] and [x](u) and [y]\n\n[y]: /d\n"
+  print(html.to_html(markdown.parse(src, refs: true)).trim())
+  let d = markdown.parse("see [area] now", refs: true)
+  let link = d.kids[0].kids[1]
+  print(link.ref)
+  print("#{markdown.name(d.kids[0].kind)} #{markdown.name(link.kind)} #{markdown.name(link.kids[0].kind)}")
+  print(markdown.plain(markdown.parse("*a* `b` [c](u)")))
+  let l = markdown.parse("3. x\n")
+  print("#{l.kids[0].start} #{l.kids[0].tight}")
+  print(html.to_html(l).trim())

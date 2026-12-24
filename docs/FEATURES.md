@@ -389,6 +389,13 @@ a closure through it; there is no helper for that yet.
   JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
 - `std/date`: a UTC calendar in plain arithmetic, so the same everywhere (checked against Python's `datetime` on 2,398 timestamps, years 1 to 9999):
   `from_unix`/`to_unix`, `weekday`, `day_of_year`, `format(d, "%Y-%m-%d %H:%M:%S %a %b ...")`, `iso`, `parse_iso` (an `Option`), `unix_now`. No time zones yet.
+- `std/markdown` and `std/markdown/html`: CommonMark 0.31.2 read into a tree (`markdown.parse(text)`: `Node` with `kind: Kind`, `text`, `kids`, `level`,
+  `dest`... for Doc, Quote, List, Item, Paragraph, Heading, CodeBlock, HtmlBlock, Link, Image, Emph, Strong, Code, breaks and raw HTML) and written as HTML
+  (`html.to_html(doc)`). **All 652 examples of the spec give the specified HTML** (`tests/commonmark.sh`: the examples are downloaded, not kept in the repository, as the
+  spec's text is CC BY-SA), compiled with the sanitizers and the leak check and interpreted. `parse(text, refs: true)` is for doc comments: a `[name]` that no definition
+  explains becomes a `Link` with `ref: "name"` instead of plain text. Not yet: GitHub's tables, strikethrough, task lists and bare-URL links; named entities are a table
+  of about 100 (the others stay as written); case folding of link labels covers Latin, Greek and Cyrillic. Writers for Markdown, LaTeX, man pages and terminal text come
+  next (`docs/DOCGEN.md`).
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
   `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 - `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),

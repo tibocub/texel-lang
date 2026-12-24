@@ -1,0 +1,1792 @@
+## Markdown: reading it into a tree. `import std/markdown`.
+##
+## `parse(text)` reads CommonMark (the spec at spec.commonmark.org, version 0.31.2) and returns a `Node` tree. Writers for HTML, Markdown, LaTeX,
+## a man page and terminal text are in `std/markdown/html` and its neighbours; a program can also walk the tree itself.
+## `parse(text, refs: true)` is for doc comments: a `[name]` that is not a link of the document becomes a `Link` node with `ref: "name"` and
+## no destination, so the caller can resolve it (the spec says such a text is plain text).
+##
+## Not read yet (the tree has no node for them): GitHub's tables, strikethrough, task lists and bare-URL links. Named entities: the common
+## ones only; any other `&name;` stays as written.
+##
+## # Examples
+## ```texel
+## import std/markdown
+## fn main()
+##   let doc = markdown.parse("# Title\n\nSome *text*.\n")
+##   print(doc.kids.len)
+##   print(doc.kids[0].level)
+## # expect: 2
+## # expect: 1
+## ```
+import std/str
+
+## What a node is. Blocks first (`Doc` is the root), then the inlines that fill a `Paragraph` or a `Heading`.
+enum Kind
+  Doc
+  Quote
+  List
+  Item
+  Paragraph
+  Heading
+  ThematicBreak
+  CodeBlock
+  HtmlBlock
+  Text
+  Code
+  Emph
+  Strong
+  Link
+  Image
+  SoftBreak
+  HardBreak
+  HtmlInline
+
+## One node of the tree. Which fields mean something depends on `kind`:
+## `Text`, `Code`, `HtmlInline`, `HtmlBlock`: `text` is the content. `CodeBlock`: `text` is the code, `info` the word after the fence.
+## `Heading`: `level` (1 to 6). `List`: `ordered`, `start` (the number of the first item), `tight`. `Link`, `Image`: `dest`, `title`, and the
+## label as `kids`; `ref` is set for a `[name]` reference (with `refs: true`) that is not defined. `line` is the line where the block starts.
+class Node
+  kind: Kind
+  text: str = ""
+  info: str = ""
+  dest: str = ""
+  title: str = ""
+  ref: str = ""
+  level: int = 0
+  start: int = 1
+  ordered: bool = false
+  tight: bool = true
+  line: int = 0
+  kids: array[Node] = []
+  _id: int = 0
+
+## The name of a kind, as written in the source (`"Paragraph"`).
+fn name(k: Kind): str
+  match k
+    Kind.Doc => return "Doc"
+    Kind.Quote => return "Quote"
+    Kind.List => return "List"
+    Kind.Item => return "Item"
+    Kind.Paragraph => return "Paragraph"
+    Kind.Heading => return "Heading"
+    Kind.ThematicBreak => return "ThematicBreak"
+    Kind.CodeBlock => return "CodeBlock"
+    Kind.HtmlBlock => return "HtmlBlock"
+    Kind.Text => return "Text"
+    Kind.Code => return "Code"
+    Kind.Emph => return "Emph"
+    Kind.Strong => return "Strong"
+    Kind.Link => return "Link"
+    Kind.Image => return "Image"
+    Kind.SoftBreak => return "SoftBreak"
+    Kind.HardBreak => return "HardBreak"
+    Kind.HtmlInline => return "HtmlInline"
+
+## The text of a node and everything under it, without any markup (what a heading or a link label says).
+fn plain(n: Node): str
+  if n.kind == Kind.Text || n.kind == Kind.Code
+    return n.text
+  if n.kind == Kind.SoftBreak || n.kind == Kind.HardBreak
+    return " "
+  let sb = StringBuilder.new()
+  for k in n.kids
+    sb.add(plain(k))
+  return sb.to_str()
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# characters
+
+const _SP = 32
+const _TAB = 9
+const _NL = 10
+const _BANG = 33
+const _DQUOTE = 34
+const _HASH = 35
+const _AMP = 38
+const _SQUOTE = 39
+const _LPAREN = 40
+const _RPAREN = 41
+const _STAR = 42
+const _PLUS = 43
+const _DASH = 45
+const _DOT = 46
+const _SLASH = 47
+const _COLON = 58
+const _LT = 60
+const _EQ = 61
+const _GT = 62
+const _QUESTION = 63
+const _LBRACKET = 91
+const _BSLASH = 92
+const _RBRACKET = 93
+const _UNDERSCORE = 95
+const _BACKTICK = 96
+const _TILDE = 126
+
+fn _is_sp(c: int): bool = c == 32 || c == 9
+fn _is_ws(c: int): bool = c == 32 || c == 9 || c == 10 || c == 12 || c == 13
+fn _is_digit(c: int): bool = c >= 48 && c <= 57
+fn _is_alpha(c: int): bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+fn _is_alnum(c: int): bool = _is_alpha(c) || _is_digit(c)
+fn _is_hex(c: int): bool = _is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+fn _lower(c: int): int = (c >= 65 && c <= 90) ? c + 32 : c
+
+fn _is_ascii_punct(c: int): bool
+  return (c >= 33 && c <= 47) || (c >= 58 && c <= 64) || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+
+# the Unicode whitespace characters (category Zs, and the ASCII ones)
+fn _cp_is_space(c: int): bool
+  return c == 32 || c == 9 || c == 10 || c == 12 || c == 13 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8239 || c == 8287 || c == 12288
+
+# punctuation and symbols (categories P and S): the ASCII ones exactly, the others by the main blocks
+fn _cp_is_punct(c: int): bool
+  if c < 128
+    return _is_ascii_punct(c)
+  if c >= 161 && c <= 191
+    return c != 170 && c != 181 && c != 186
+  if c == 215 || c == 247
+    return true
+  if c >= 8208 && c <= 8231
+    return true
+  if c >= 8240 && c <= 8286
+    return true
+  if c >= 8352 && c <= 8399
+    return true
+  if c >= 8448 && c <= 8527
+    return c != 8450 && c != 8455
+  if c >= 8592 && c <= 11263
+    return true
+  if c >= 12289 && c <= 12291
+    return true
+  if c >= 12296 && c <= 12320
+    return true
+  if c >= 65281 && c <= 65295
+    return true
+  return false
+
+# the code point that starts at byte i (10 past the end)
+fn _cp_at(s: str, i: int): int
+  let n = s.length()
+  if i >= n || i < 0
+    return 10
+  let b = s[i] as int
+  if b < 128
+    return b
+  if b >= 240 && i + 3 < n
+    return ((b & 7) << 18) | (((s[i + 1] as int) & 63) << 12) | (((s[i + 2] as int) & 63) << 6) | ((s[i + 3] as int) & 63)
+  if b >= 224 && i + 2 < n
+    return ((b & 15) << 12) | (((s[i + 1] as int) & 63) << 6) | ((s[i + 2] as int) & 63)
+  if b >= 192 && i + 1 < n
+    return ((b & 31) << 6) | ((s[i + 1] as int) & 63)
+  return b
+
+# the code point that ends just before byte i (10 at the start)
+fn _cp_before(s: str, i: int): int
+  if i <= 0
+    return 10
+  var j = i - 1
+  while j > 0 && ((s[j] as int) & 192) == 128
+    j -= 1
+  return _cp_at(s, j)
+
+fn _utf8(cp: int): str
+  let sb = StringBuilder.new()
+  if cp < 128
+    sb.add_byte(cp as u8)
+  else if cp < 2048
+    sb.add_byte((192 | (cp >> 6)) as u8)
+    sb.add_byte((128 | (cp & 63)) as u8)
+  else if cp < 65536
+    sb.add_byte((224 | (cp >> 12)) as u8)
+    sb.add_byte((128 | ((cp >> 6) & 63)) as u8)
+    sb.add_byte((128 | (cp & 63)) as u8)
+  else
+    sb.add_byte((240 | (cp >> 18)) as u8)
+    sb.add_byte((128 | ((cp >> 12) & 63)) as u8)
+    sb.add_byte((128 | ((cp >> 6) & 63)) as u8)
+    sb.add_byte((128 | (cp & 63)) as u8)
+  return sb.to_str()
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# entities, escapes, links addresses
+
+# name:code point, for the entities that turn up in real texts (the HTML standard has 2,231)
+const _ENTITIES = "amp:38 lt:60 gt:62 quot:34 apos:39 nbsp:160 iexcl:161 cent:162 pound:163 curren:164 yen:165 brvbar:166 sect:167 uml:168 copy:169 ordf:170 laquo:171 not:172 shy:173 reg:174 macr:175 deg:176 plusmn:177 sup2:178 sup3:179 acute:180 micro:181 para:182 middot:183 cedil:184 sup1:185 ordm:186 raquo:187 frac14:188 frac12:189 frac34:190 iquest:191 times:215 divide:247 AElig:198 Dcaron:270 dcaron:271 ouml:246 Ouml:214 auml:228 Auml:196 uuml:252 Uuml:220 eacute:233 Eacute:201 egrave:232 agrave:224 ccedil:231 szlig:223 ntilde:241 ndash:8211 mdash:8212 lsquo:8216 rsquo:8217 ldquo:8220 rdquo:8221 bull:8226 hellip:8230 euro:8364 trade:8482 larr:8592 rarr:8594 uarr:8593 darr:8595 hearts:9829 HilbertSpace:8459 DifferentialD:8518 ClockwiseContourIntegral:8754 ngE:8807+824 le:8804 ge:8805 ne:8800 infin:8734 sum:8721 radic:8730 alpha:945 beta:946 gamma:947 pi:960 lambda:955 mu:956 Omega:937"
+
+var _ent_map: Map[str, str] = Map[str, str].new()
+
+# the text of a named entity, "" when it is not in the table
+fn _entity_text(name: str): str
+  if _ent_map.count == 0
+    for pair in _ENTITIES.split(" ")
+      let at = pair.find(":")
+      var text = ""
+      for cp in pair.tail(at + 1).split("+")
+        text = text + _utf8(cp.parse_int().value_or(0 as i64) as int)
+      _ent_map.set(pair.slice(0, at), text)
+  match _ent_map.get(name)
+    | some(v) => return v
+    | none => return ""
+
+# the entity or numeric reference that starts at s[i] (`&` is at i): the text it stands for and where it ends, or "" and i when it is none
+class _Ent
+  text: str = ""
+  end: int = 0
+
+fn _read_entity(s: str, i: int): _Ent
+  let n = s.length()
+  var j = i + 1
+  if j < n && s[j] == '#'
+    j += 1
+    var hex = false
+    if j < n && (s[j] == 'x' || s[j] == 'X')
+      hex = true
+      j += 1
+    var cp = 0
+    var digits = 0
+    while j < n
+      let c = s[j] as int
+      if hex && _is_hex(c)
+        cp = cp * 16 + (_is_digit(c) ? c - 48 : _lower(c) - 97 + 10)
+      else if !hex && _is_digit(c)
+        cp = cp * 10 + (c - 48)
+      else
+        break
+      digits += 1
+      j += 1
+      if digits > 8
+        break
+    if digits >= 1 && digits <= (hex ? 6 : 7) && j < n && s[j] == ';'
+      if cp == 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343)
+        cp = 65533
+      return _Ent.new(text: _utf8(cp), end: j + 1)
+    return _Ent.new(text: "", end: i)
+  while j < n && _is_alnum(s[j] as int)
+    j += 1
+  if j < n && s[j] == ';' && j > i + 1
+    let t = _entity_text(s.slice(i + 1, j))
+    if t != ""
+      return _Ent.new(text: t, end: j + 1)
+  return _Ent.new(text: "", end: i)
+
+# backslash escapes and entities of a link address, a title or an info string
+fn _unescape(s: str): str
+  if !s.contains("\\") && !s.contains("&")
+    return s
+  let sb = StringBuilder.new()
+  var i = 0
+  let n = s.length()
+  while i < n
+    let c = s[i] as int
+    if c == _BSLASH && i + 1 < n && _is_ascii_punct(s[i + 1] as int)
+      sb.add_byte(s[i + 1])
+      i += 2
+    else if c == _AMP
+      let e = _read_entity(s, i)
+      if e.end > i
+        sb.add(e.text)
+        i = e.end
+      else
+        sb.add_byte(s[i])
+        i += 1
+    else
+      sb.add_byte(s[i])
+      i += 1
+  return sb.to_str()
+
+const _HEXD = "0123456789ABCDEF"
+
+# a link address with what is not allowed in one written as %XX (`%` that already starts an escape is kept)
+fn _normalize_uri(s: str): str
+  let sb = StringBuilder.new()
+  let n = s.length()
+  var i = 0
+  while i < n
+    let c = s[i] as int
+    var keep = _is_alnum(c) || c == 59 || c == 47 || c == 63 || c == 58 || c == 64 || c == 38 || c == 61 || c == 43 || c == 36 || c == 44
+    keep = keep || c == 45 || c == 95 || c == 46 || c == 33 || c == 126 || c == 42 || c == 39 || c == 40 || c == 41 || c == 35
+    if c == 37 && i + 2 < n && _is_hex(s[i + 1] as int) && _is_hex(s[i + 2] as int)
+      keep = true
+    if keep
+      sb.add_byte(s[i])
+    else
+      sb.add_byte(37)
+      sb.add_byte(_HEXD[c >> 4])
+      sb.add_byte(_HEXD[c & 15])
+    i += 1
+  return sb.to_str()
+
+# the label of a reference, as it is compared: no outer brackets, spaces collapsed, case folded
+fn _normalize_label(raw: str): str
+  let inner = raw.slice(1, raw.length() - 1)
+  let sb = StringBuilder.new()
+  var space = false
+  var started = false
+  var i = 0
+  while i < inner.length()
+    let c = _cp_at(inner, i)
+    let b = inner[i] as int
+    i += b < 128 ? 1 : (b >= 240 ? 4 : (b >= 224 ? 3 : 2))
+    if _is_ws(c)
+      space = started
+    else
+      if space
+        sb.add_byte(32)
+        space = false
+      sb.add(_fold(c))
+      started = true
+  return sb.to_str()
+
+# the case-folded form of a code point (the common scripts; the full Unicode table is not here)
+fn _fold(c: int): str
+  if c < 128
+    return _utf8(_lower(c))
+  if c == 223 || c == 7838
+    return "ss"
+  if c >= 192 && c <= 222 && c != 215
+    return _utf8(c + 32)
+  if (c >= 913 && c <= 929) || (c >= 931 && c <= 939)
+    return _utf8(c + 32)
+  if c == 962
+    return _utf8(963)
+  if c >= 1040 && c <= 1071
+    return _utf8(c + 32)
+  if c >= 1024 && c <= 1039
+    return _utf8(c + 80)
+  if (c >= 256 && c <= 311) || (c >= 330 && c <= 375)
+    return _utf8(c % 2 == 0 ? c + 1 : c)
+  if (c >= 313 && c <= 328) || (c >= 377 && c <= 382)
+    return _utf8(c % 2 == 1 ? c + 1 : c)
+  return _utf8(c)
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# HTML tags (for raw HTML in blocks and inside text)
+
+fn _is_tag_name_char(c: int): bool = _is_alnum(c) || c == _DASH
+
+# where the tag name that starts at i ends (i when there is none)
+fn _tag_name_end(s: str, i: int): int
+  if i >= s.length() || !_is_alpha(s[i] as int)
+    return i
+  var j = i + 1
+  while j < s.length() && _is_tag_name_char(s[j] as int)
+    j += 1
+  return j
+
+fn _skip_ws(s: str, i: int): int
+  var j = i
+  while j < s.length() && _is_ws(s[j] as int)
+    j += 1
+  return j
+
+# `<name attr="v" ...>` or `<name/>` at i: the position after it, or -1
+fn _open_tag_end(s: str, i: int): int
+  let n = s.length()
+  if i >= n || s[i] != '<'
+    return -1
+  var j = _tag_name_end(s, i + 1)
+  if j == i + 1
+    return -1
+  while true
+    let k = _skip_ws(s, j)
+    if k >= n
+      return -1
+    let c = s[k] as int
+    if c == _GT
+      return k + 1
+    if c == _SLASH
+      if k + 1 < n && s[k + 1] == '>'
+        return k + 2
+      return -1
+    if k == j
+      return -1
+    # an attribute name
+    if !(_is_alpha(c) || c == _UNDERSCORE || c == _COLON)
+      return -1
+    var a = k + 1
+    while a < n && (_is_alnum(s[a] as int) || s[a] == '_' || s[a] == '.' || s[a] == ':' || s[a] == '-')
+      a += 1
+    j = a
+    # an optional value
+    let e = _skip_ws(s, a)
+    if e < n && s[e] == '='
+      var v = _skip_ws(s, e + 1)
+      if v >= n
+        return -1
+      let q = s[v] as int
+      if q == _DQUOTE || q == _SQUOTE
+        var w = v + 1
+        while w < n && (s[w] as int) != q
+          w += 1
+        if w >= n
+          return -1
+        j = w + 1
+      else
+        var w = v
+        while w < n && !_is_ws(s[w] as int) && s[w] != '"' && s[w] != '\'' && s[w] != '=' && s[w] != '<' && s[w] != '>' && s[w] != '`'
+          w += 1
+        if w == v
+          return -1
+        j = w
+  return -1
+
+# `</name >` at i: the position after it, or -1
+fn _close_tag_end(s: str, i: int): int
+  let n = s.length()
+  if i + 1 >= n || s[i] != '<' || s[i + 1] != '/'
+    return -1
+  let j = _tag_name_end(s, i + 2)
+  if j == i + 2
+    return -1
+  let k = _skip_ws(s, j)
+  if k < n && s[k] == '>'
+    return k + 1
+  return -1
+
+# the raw HTML at i that can stand inside a text (a tag, a comment, `<? ?>`, `<! >`, CDATA): the position after it, or -1
+fn _inline_html_end(s: str, i: int): int
+  let n = s.length()
+  if i + 1 >= n || s[i] != '<'
+    return -1
+  let a = _open_tag_end(s, i)
+  if a > 0
+    return a
+  let b = _close_tag_end(s, i)
+  if b > 0
+    return b
+  if s.has_at("<!--", i)
+    if s.has_at("<!-->", i)
+      return i + 5
+    if s.has_at("<!--->", i)
+      return i + 6
+    let e = s.find("-->", i + 4)
+    if e >= 0
+      return e + 3
+    return -1
+  if s.has_at("<?", i)
+    let e = s.find("?>", i + 2)
+    if e >= 0
+      return e + 2
+    return -1
+  if s.has_at("<![CDATA[", i)
+    let e = s.find("]]>", i + 9)
+    if e >= 0
+      return e + 3
+    return -1
+  if s.has_at("<!", i) && i + 2 < n && _is_alpha(s[i + 2] as int)
+    let e = s.find(">", i + 2)
+    if e >= 0
+      return e + 1
+    return -1
+  return -1
+
+const _BLOCK_TAGS = ",address,article,aside,base,basefont,blockquote,body,caption,center,col,colgroup,dd,details,dialog,dir,div,dl,dt,fieldset,figcaption,figure,footer,form,frame,frameset,h1,h2,h3,h4,h5,h6,head,header,hr,html,iframe,legend,li,link,main,menu,menuitem,nav,noframes,ol,optgroup,option,p,param,search,section,summary,table,tbody,td,tfoot,th,thead,title,tr,track,ul,"
+
+# which kind of HTML block starts at s[i] (the spec's types 1 to 7), or 0; `can7` says whether type 7 may start here
+fn _html_block_type(s: str, i: int, can7: bool): int
+  let n = s.length()
+  if i >= n || s[i] != '<'
+    return 0
+  let rest = s.tail(i)
+  let low = rest.to_lower()
+  for t in ["script", "pre", "style", "textarea"]
+    if low.has_at("<" + t, 0)
+      let after = 1 + t.length()
+      if after >= low.length() || _is_ws(low[after] as int) || low[after] == '>'
+        return 1
+  if rest.has_at("<!--", 0)
+    return 2
+  if rest.has_at("<?", 0)
+    return 3
+  if rest.has_at("<![CDATA[", 0)
+    return 5
+  if rest.has_at("<!", 0) && rest.length() > 2 && _is_alpha(rest[2] as int)
+    return 4
+  # type 6: a known block tag name
+  var k = 1
+  if rest.length() > 1 && rest[1] == '/'
+    k = 2
+  let e = _tag_name_end(rest, k)
+  if e > k
+    let name = low.slice(k, e)
+    if _BLOCK_TAGS.contains("," + name + ",")
+      if e >= rest.length() || _is_ws(rest[e] as int) || rest[e] == '>' || (rest[e] == '/' && e + 1 < rest.length() && rest[e + 1] == '>')
+        return 6
+  if can7
+    var end = _open_tag_end(rest, 0)
+    if end < 0
+      end = _close_tag_end(rest, 0)
+    if end > 0 && _skip_ws(rest, end) >= rest.length()
+      return 7
+  return 0
+
+# does this line end an HTML block of type 1 to 5?
+fn _html_block_ends(t: int, line: str): bool
+  if t == 1
+    let low = line.to_lower()
+    return low.contains("</script>") || low.contains("</pre>") || low.contains("</style>") || low.contains("</textarea>")
+  if t == 2
+    return line.contains("-->")
+  if t == 3
+    return line.contains("?>")
+  if t == 4
+    return line.contains(">")
+  if t == 5
+    return line.contains("]]>")
+  return false
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# link reference definitions and the pieces of links (shared by the block and the inline parser)
+
+class _Ref
+  dest: str = ""
+  title: str = ""
+
+class _Br
+  node_id: int = 0
+  prev_delim: int = -1
+  index: int = 0
+  image: bool = false
+  active: bool = true
+  bracket_after: bool = false
+
+class _Delim
+  cc: int = 0
+  num: int = 0
+  orig: int = 0
+  node_id: int = 0
+  can_open: bool = false
+  can_close: bool = false
+  removed: bool = false
+
+class _Scan
+  num: int = 0
+  can_open: bool = false
+  can_close: bool = false
+
+class _I
+  s: str
+  refs: Map[str, _Ref]
+  want_refs: bool = false
+  pos: int = 0
+  items: array[Node] = []
+  ds: array[_Delim] = []
+  brs: array[_Br] = []
+  next_id: int = 1
+
+  fn peek(self): int
+    if self.pos < self.s.length()
+      return self.s[self.pos] as int
+    return -1
+
+  fn at(self, i: int): int
+    if i >= 0 && i < self.s.length()
+      return self.s[i] as int
+    return -1
+
+  fn new_node(self, kind: Kind, text: str): Node
+    let n = Node.new(kind: kind, text: text, _id: self.next_id)
+    self.next_id += 1
+    return n
+
+  fn add_text(self, text: str): Node
+    let n = self.new_node(Kind.Text, text)
+    self.items.push(n)
+    return n
+
+  fn index_of(self, id: int): int
+    var i = (self.items.len as int) - 1
+    while i >= 0
+      if self.items[i]._id == id
+        return i
+      i -= 1
+    return -1
+
+  # ---- pieces of links
+
+  # spaces and at most one line ending
+  fn spnl(self)
+    while self.peek() == _SP || self.peek() == _TAB
+      self.pos += 1
+    if self.peek() == _NL
+      self.pos += 1
+      while self.peek() == _SP || self.peek() == _TAB
+        self.pos += 1
+
+  # `[label]` at pos: its length with the brackets, or 0
+  fn parse_link_label(self): int
+    if self.peek() != _LBRACKET
+      return 0
+    var j = self.pos + 1
+    let n = self.s.length()
+    while j < n
+      let c = self.s[j] as int
+      if c == _BSLASH && j + 1 < n
+        j += 2
+      else if c == _RBRACKET
+        let len = j + 1 - self.pos
+        if len > 1001
+          return 0
+        self.pos += len
+        return len
+      else if c == _LBRACKET
+        return 0
+      else
+        j += 1
+    return 0
+
+  # the address of a link, or "" with ok false
+  fn parse_link_dest(self, ok: _Flag): str
+    ok.v = false
+    let n = self.s.length()
+    if self.peek() == _LT
+      var j = self.pos + 1
+      while j < n
+        let c = self.s[j] as int
+        if c == _BSLASH && j + 1 < n
+          j += 2
+        else if c == _GT
+          let raw = self.s.slice(self.pos + 1, j)
+          self.pos = j + 1
+          ok.v = true
+          return _normalize_uri(_unescape(raw))
+        else if c == _LT || c == _NL || c == 0
+          return ""
+        else
+          j += 1
+      return ""
+    let save = self.pos
+    var open = 0
+    while self.pos < n
+      let c = self.s[self.pos] as int
+      if c == _BSLASH && self.pos + 1 < n && _is_ascii_punct(self.s[self.pos + 1] as int)
+        self.pos += 2
+      else if c == _LPAREN
+        self.pos += 1
+        open += 1
+      else if c == _RPAREN
+        if open < 1
+          break
+        self.pos += 1
+        open -= 1
+      else if c <= 32 || c == 127
+        break
+      else
+        self.pos += 1
+    if self.pos == save && self.peek() != _RPAREN
+      return ""
+    if open != 0
+      self.pos = save
+      return ""
+    ok.v = true
+    return _normalize_uri(_unescape(self.s.slice(save, self.pos)))
+
+  # a title in "", '' or (): its text, with ok false when there is none at pos
+  fn parse_link_title(self, ok: _Flag): str
+    ok.v = false
+    let n = self.s.length()
+    let open = self.peek()
+    var close = 0
+    if open == _DQUOTE
+      close = _DQUOTE
+    else if open == _SQUOTE
+      close = _SQUOTE
+    else if open == _LPAREN
+      close = _RPAREN
+    else
+      return ""
+    var j = self.pos + 1
+    while j < n
+      let c = self.s[j] as int
+      if c == _BSLASH && j + 1 < n
+        j += 2
+      else if c == close
+        let raw = self.s.slice(self.pos + 1, j)
+        self.pos = j + 1
+        ok.v = true
+        return _unescape(raw)
+      else if open == _LPAREN && c == _LPAREN
+        return ""
+      else
+        j += 1
+    return ""
+
+  # a link reference definition at the start of s: how many bytes it takes, or 0
+  fn parse_reference(self): int
+    let start = 0
+    self.pos = 0
+    let n = self.parse_link_label()
+    if n == 0
+      return 0
+    let raw = self.s.slice(0, n)
+    if self.peek() != _COLON
+      return 0
+    self.pos += 1
+    self.spnl()
+    let f = _Flag.new()
+    let dest = self.parse_link_dest(f)
+    if !f.v
+      return 0
+    let before = self.pos
+    self.spnl()
+    var title = ""
+    var have = false
+    if self.pos != before
+      let g = _Flag.new()
+      title = self.parse_link_title(g)
+      have = g.v
+    if !have
+      title = ""
+      self.pos = before
+    var at_end = self.line_end_after(self.pos)
+    if !at_end
+      if !have
+        return 0
+      title = ""
+      self.pos = before
+      at_end = self.line_end_after(self.pos)
+      if !at_end
+        return 0
+    # skip the spaces and the line end
+    while self.peek() == _SP || self.peek() == _TAB
+      self.pos += 1
+    if self.peek() == _NL
+      self.pos += 1
+    let label = _normalize_label(raw)
+    if label == ""
+      return 0
+    if !self.refs.has(label)
+      self.refs.set(label, _Ref.new(dest: dest, title: title))
+    return self.pos - start
+
+  # only spaces up to the end of the line (or of the text) from i
+  fn line_end_after(self, i: int): bool
+    var j = i
+    while j < self.s.length() && (self.s[j] == ' ' || self.s[j] == '\t')
+      j += 1
+    return j >= self.s.length() || self.s[j] == '\n'
+
+  # ---- inlines
+
+  fn parse_newline(self)
+    self.pos += 1
+    var last = (self.items.len as int) - 1
+    if last >= 0 && self.items[last].kind == Kind.Text && self.items[last].text.ends_with(" ")
+      let t = self.items[last].text
+      let hard = t.ends_with("  ")
+      var e = t.length()
+      while e > 0 && t[e - 1] == ' '
+        e -= 1
+      self.items[last].text = t.slice(0, e)
+      self.items.push(self.new_node(hard ? Kind.HardBreak : Kind.SoftBreak, ""))
+    else
+      self.items.push(self.new_node(Kind.SoftBreak, ""))
+    while self.peek() == _SP || self.peek() == _TAB
+      self.pos += 1
+
+  fn parse_backslash(self)
+    self.pos += 1
+    let c = self.peek()
+    if c == _NL
+      self.pos += 1
+      self.items.push(self.new_node(Kind.HardBreak, ""))
+      while self.peek() == _SP || self.peek() == _TAB
+        self.pos += 1
+    else if c >= 0 && _is_ascii_punct(c)
+      self.add_text(char_str(c as u8))
+      self.pos += 1
+    else
+      self.add_text("\\")
+
+  fn parse_backticks(self)
+    let start = self.pos
+    var n = 0
+    while self.peek() == _BACKTICK
+      self.pos += 1
+      n += 1
+    let after = self.pos
+    let len = self.s.length()
+    var j = after
+    while j < len
+      if self.s[j] == '`'
+        var m = 0
+        while j + m < len && self.s[j + m] == '`'
+          m += 1
+        if m == n
+          var lit = self.s.slice(after, j).replace("\n", " ")
+          if lit.length() > 0 && lit.trim().length() > 0 && lit[0] == ' ' && lit[lit.length() - 1] == ' '
+            lit = lit.slice(1, lit.length() - 1)
+          self.items.push(self.new_node(Kind.Code, lit))
+          self.pos = j + m
+          return
+        j += m
+      else
+        j += 1
+    self.pos = after
+    self.add_text(self.s.slice(start, after))
+
+  fn scan_delims(self, cc: int): _Scan
+    let start = self.pos
+    var j = start
+    while j < self.s.length() && (self.s[j] as int) == cc
+      j += 1
+    let num = j - start
+    let before = _cp_before(self.s, start)
+    let after = _cp_at(self.s, j)
+    let after_ws = _cp_is_space(after)
+    let after_p = _cp_is_punct(after)
+    let before_ws = _cp_is_space(before)
+    let before_p = _cp_is_punct(before)
+    let left = !after_ws && (!after_p || before_ws || before_p)
+    let right = !before_ws && (!before_p || after_ws || after_p)
+    var can_open = left
+    var can_close = right
+    if cc == _UNDERSCORE
+      can_open = left && (!right || before_p)
+      can_close = right && (!left || after_p)
+    return _Scan.new(num: num, can_open: can_open, can_close: can_close)
+
+  fn handle_delim(self, cc: int)
+    let sc = self.scan_delims(cc)
+    let start = self.pos
+    self.pos += sc.num
+    let node = self.add_text(self.s.slice(start, self.pos))
+    self.ds.push(_Delim.new(cc: cc, num: sc.num, orig: sc.num, node_id: node._id, can_open: sc.can_open, can_close: sc.can_close))
+
+  fn add_bracket(self, node: Node, index: int, image: bool)
+    if self.brs.len > 0
+      self.brs[(self.brs.len as int) - 1].bracket_after = true
+    self.brs.push(_Br.new(node_id: node._id, prev_delim: (self.ds.len as int) - 1, index: index, image: image))
+
+  fn parse_open_bracket(self)
+    let start = self.pos
+    self.pos += 1
+    let node = self.add_text("[")
+    self.add_bracket(node, start, false)
+
+  fn parse_bang(self)
+    let start = self.pos
+    self.pos += 1
+    if self.peek() == _LBRACKET
+      self.pos += 1
+      let node = self.add_text("![")
+      self.add_bracket(node, start + 1, true)
+    else
+      self.add_text("!")
+
+  fn parse_close_bracket(self)
+    self.pos += 1
+    let start = self.pos
+    if self.brs.len == 0
+      self.add_text("]")
+      return
+    let top = (self.brs.len as int) - 1
+    let opener = self.brs[top]
+    if !opener.active
+      self.add_text("]")
+      self.brs.pop()
+      return
+    let is_image = opener.image
+    var dest = ""
+    var title = ""
+    var matched = false
+    let save = self.pos
+    # an inline link
+    if self.peek() == _LPAREN
+      self.pos += 1
+      self.spnl()
+      let f = _Flag.new()
+      let d = self.parse_link_dest(f)
+      if f.v
+        let after_dest = self.pos
+        self.spnl()
+        var t = ""
+        var have_title = false
+        if self.pos != after_dest
+          let g = _Flag.new()
+          t = self.parse_link_title(g)
+          have_title = g.v
+        self.spnl()
+        if self.peek() == _RPAREN
+          self.pos += 1
+          matched = true
+          dest = d
+          title = have_title ? t : ""
+      if !matched
+        self.pos = save
+    var unresolved = ""
+    if !matched
+      # a reference: [text][label], [text][] or [text]
+      let before_label = self.pos
+      let n = self.parse_link_label()
+      var label = ""
+      if n > 2
+        label = self.s.slice(before_label, before_label + n)
+      else if !opener.bracket_after
+        label = self.s.slice(opener.index, start)
+      if n == 0
+        self.pos = save
+      if label != ""
+        let key = _normalize_label(label)
+        match self.refs.get(key)
+          | some(r) =>
+            dest = r.dest
+            title = r.title
+            matched = true
+          | none =>
+            if self.want_refs && n == 0 && !opener.image
+              unresolved = self.s.slice(opener.index + 1, start - 1)
+              matched = true
+    if matched
+      let node = self.new_node(is_image ? Kind.Image : Kind.Link, "")
+      node.dest = dest
+      node.title = title
+      node.ref = unresolved
+      # emphasis inside the label is settled while its nodes are still in `items`, then they move into the link
+      self.process_emphasis(opener.prev_delim)
+      let oi = self.index_of(opener.node_id)
+      var k = oi + 1
+      while k < (self.items.len as int)
+        node.kids.push(self.items[k])
+        k += 1
+      while (self.items.len as int) > oi
+        self.items.pop()
+      self.items.push(node)
+      self.brs.pop()
+      if !is_image
+        for b in self.brs
+          if !b.image
+            b.active = false
+    else
+      self.brs.pop()
+      self.pos = start
+      self.add_text("]")
+
+  fn process_emphasis(self, bottom: int)
+    var ob: array[int] = []
+    for i in 0..12
+      ob.push(bottom)
+    var closer = bottom + 1
+    while closer < (self.ds.len as int)
+      let c = self.ds[closer]
+      if c.removed || !c.can_close
+        closer += 1
+        continue
+      let key = (c.cc == _UNDERSCORE ? 6 : 0) + (c.can_open ? 3 : 0) + (c.orig % 3)
+      var opener = closer - 1
+      var found = false
+      while opener > bottom && opener > ob[key]
+        let o = self.ds[opener]
+        if !o.removed
+          let odd = (c.can_open || o.can_close) && c.orig % 3 != 0 && (o.orig + c.orig) % 3 == 0
+          if o.cc == c.cc && o.can_open && !odd
+            found = true
+            break
+        opener -= 1
+      if !found
+        ob[key] = closer - 1
+        if !c.can_open
+          c.removed = true
+        closer += 1
+        continue
+      let o = self.ds[opener]
+      let use = (c.num >= 2 && o.num >= 2) ? 2 : 1
+      let oi = self.index_of(o.node_id)
+      let ci = self.index_of(c.node_id)
+      o.num -= use
+      c.num -= use
+      let onode = self.items[oi]
+      let cnode = self.items[ci]
+      onode.text = onode.text.slice(0, onode.text.length() - use)
+      cnode.text = cnode.text.slice(0, cnode.text.length() - use)
+      let em = self.new_node(use == 1 ? Kind.Emph : Kind.Strong, "")
+      var k = oi + 1
+      while k < ci
+        em.kids.push(self.items[k])
+        k += 1
+      # the nodes between the two delimiters leave `items`, the emphasis takes their place
+      var rest: array[Node] = []
+      for x in 0..(oi + 1)
+        rest.push(self.items[x])
+      rest.push(em)
+      for x in ci..(self.items.len as int)
+        rest.push(self.items[x])
+      self.items = rest
+      for x in (opener + 1)..closer
+        self.ds[x].removed = true
+      if o.num == 0
+        let at = self.index_of(o.node_id)
+        self.items.remove_at(at)
+        o.removed = true
+      if c.num == 0
+        let at = self.index_of(c.node_id)
+        self.items.remove_at(at)
+        c.removed = true
+        closer += 1
+    while (self.ds.len as int) > bottom + 1
+      self.ds.pop()
+
+  # `<scheme:...>` or `<name@host>`
+  fn parse_autolink(self): bool
+    let n = self.s.length()
+    let j = self.pos + 1
+    # a URI: a scheme of 2 to 32 characters, a colon, and no spaces or angle brackets
+    if j < n && _is_alpha(self.s[j] as int)
+      var k = j + 1
+      while k < n && (_is_alnum(self.s[k] as int) || self.s[k] == '+' || self.s[k] == '.' || self.s[k] == '-')
+        k += 1
+      if k - j >= 2 && k - j <= 32 && k < n && self.s[k] == ':'
+        var m = k + 1
+        while m < n && (self.s[m] as int) > 32 && self.s[m] != '<' && self.s[m] != '>'
+          m += 1
+        if m < n && self.s[m] == '>'
+          let addr = self.s.slice(self.pos + 1, m)
+          let link = self.new_node(Kind.Link, "")
+          link.dest = _normalize_uri(addr)
+          link.kids.push(self.new_node(Kind.Text, addr))
+          self.items.push(link)
+          self.pos = m + 1
+          return true
+    # an email address
+    var m = j
+    while m < n && (_is_alnum(self.s[m] as int) || ".!#$%&'*+/=?^_`{|}~-".contains(char_str(self.s[m])))
+      m += 1
+    if m > j && m < n && self.s[m] == '@'
+      var h = m + 1
+      var labels = 0
+      var ok = true
+      while ok
+        let ls = h
+        while h < n && (_is_alnum(self.s[h] as int) || self.s[h] == '-')
+          h += 1
+        let len = h - ls
+        if len < 1 || len > 63 || self.s[ls] == '-' || self.s[h - 1] == '-'
+          ok = false
+          break
+        labels += 1
+        if h < n && self.s[h] == '.'
+          h += 1
+        else
+          break
+      if ok && labels >= 1 && h < n && self.s[h] == '>'
+        let addr = self.s.slice(self.pos + 1, h)
+        let link = self.new_node(Kind.Link, "")
+        link.dest = "mailto:" + _normalize_uri(addr)
+        link.kids.push(self.new_node(Kind.Text, addr))
+        self.items.push(link)
+        self.pos = h + 1
+        return true
+    return false
+
+  fn parse_html_tag(self): bool
+    let e = _inline_html_end(self.s, self.pos)
+    if e < 0
+      return false
+    self.items.push(self.new_node(Kind.HtmlInline, self.s.slice(self.pos, e)))
+    self.pos = e
+    return true
+
+  fn parse_entity(self): bool
+    let e = _read_entity(self.s, self.pos)
+    if e.end > self.pos
+      self.add_text(e.text)
+      self.pos = e.end
+      return true
+    return false
+
+  # a run of characters that cannot start anything
+  fn parse_string(self): bool
+    let start = self.pos
+    var j = start
+    let n = self.s.length()
+    while j < n
+      let c = self.s[j] as int
+      if c == _NL || c == _BACKTICK || c == _LBRACKET || c == _RBRACKET || c == _BSLASH || c == _BANG || c == _LT || c == _AMP || c == _STAR || c == _UNDERSCORE
+        break
+      j += 1
+    if j == start
+      return false
+    self.pos = j
+    self.add_text(self.s.slice(start, j))
+    return true
+
+  fn parse_one(self)
+    let c = self.peek()
+    if c == _NL
+      self.parse_newline()
+    else if c == _BSLASH
+      self.parse_backslash()
+    else if c == _BACKTICK
+      self.parse_backticks()
+    else if c == _STAR || c == _UNDERSCORE
+      self.handle_delim(c)
+    else if c == _LBRACKET
+      self.parse_open_bracket()
+    else if c == _BANG
+      self.parse_bang()
+    else if c == _RBRACKET
+      self.parse_close_bracket()
+    else if c == _LT
+      if !self.parse_autolink() && !self.parse_html_tag()
+        self.pos += 1
+        self.add_text("<")
+    else if c == _AMP
+      if !self.parse_entity()
+        self.pos += 1
+        self.add_text("&")
+    else
+      if !self.parse_string()
+        self.pos += 1
+        self.add_text(char_str(c as u8))
+
+  fn run(self): array[Node]
+    while self.pos < self.s.length()
+      self.parse_one()
+    self.process_emphasis(-1)
+    return _merge_text(self.items)
+
+class _Flag
+  v: bool = false
+
+# neighbouring `Text` nodes become one, at every level
+fn _merge_text(items: array[Node]): array[Node]
+  var out: array[Node] = []
+  for n in items
+    if n.kind == Kind.Text && out.len > 0 && out[(out.len as int) - 1].kind == Kind.Text
+      out[(out.len as int) - 1].text = out[(out.len as int) - 1].text + n.text
+    else
+      if n.kids.len > 0
+        n.kids = _merge_text(n.kids)
+      out.push(n)
+  var keep: array[Node] = []
+  for n in out
+    if !(n.kind == Kind.Text && n.text == "")
+      keep.push(n)
+  return keep
+
+fn _parse_inlines(text: str, refs: Map[str, _Ref], want_refs: bool): array[Node]
+  let p = _I.new(s: text.trim(), refs: refs, want_refs: want_refs)
+  return p.run()
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# blocks
+
+class _Block
+  kind: Kind
+  content: StringBuilder
+  open: bool = true
+  kids: array[_Block] = []
+  last_blank: bool = false
+  line: int = 0
+  # a list or an item
+  ordered: bool = false
+  bullet: int = 0
+  delim: int = 0
+  start: int = 1
+  tight: bool = true
+  marker_offset: int = 0
+  padding: int = 0
+  # a code block
+  fenced: bool = false
+  fence_char: int = 0
+  fence_len: int = 0
+  fence_offset: int = 0
+  info: str = ""
+  literal: str = ""
+  level: int = 0
+  html_type: int = 0
+
+fn _new_block(kind: Kind, line: int): _Block = _Block.new(kind: kind, content: StringBuilder.new(), line: line)
+
+fn _accepts_lines(k: Kind): bool = k == Kind.Paragraph || k == Kind.CodeBlock || k == Kind.HtmlBlock
+
+fn _can_contain(parent: Kind, child: Kind): bool
+  if parent == Kind.Doc || parent == Kind.Quote || parent == Kind.Item
+    return child != Kind.Item
+  if parent == Kind.List
+    return child == Kind.Item
+  return false
+
+fn _ends_with_blank(b: _Block): bool
+  var cur = b
+  while true
+    if cur.last_blank
+      return true
+    if (cur.kind == Kind.List || cur.kind == Kind.Item) && cur.kids.len > 0
+      cur = cur.kids[(cur.kids.len as int) - 1]
+    else
+      break
+  return false
+
+# where the text ends when its last lines that hold only spaces are left out (the spaces at the end of the last line with text stay)
+fn _without_blank_tail(text: str): int
+  var e = text.length()
+  while e > 0
+    var j = e
+    while j > 0 && text[j - 1] == ' '
+      j -= 1
+    if j == 0
+      return 0
+    if text[j - 1] == '\n'
+      e = j - 1
+    else
+      break
+  return e
+
+class _P
+  chain: array[_Block]
+  refs: Map[str, _Ref]
+  want_refs: bool = false
+  line: str = ""
+  line_no: int = 0
+  offset: int = 0
+  column: int = 0
+  nns: int = 0                 # the first byte that is not a space or a tab, from offset
+  nns_col: int = 0
+  indent: int = 0
+  indented: bool = false
+  blank: bool = false
+  tab_left: bool = false       # a tab was only partly used up
+  all_closed: bool = true
+  last_matched: int = 0
+  # what the last list marker read said
+  ld: _Block
+
+  fn top(self): int = (self.chain.len as int) - 1
+
+  fn tip(self): _Block = self.chain[(self.chain.len as int) - 1]
+
+  fn ch(self, i: int): int
+    if i >= 0 && i < self.line.length()
+      return self.line[i] as int
+    return -1
+
+  fn find_next_nonspace(self)
+    var i = self.offset
+    var cols = self.column
+    var c = self.ch(i)
+    while c == _SP || c == _TAB
+      if c == _SP
+        i += 1
+        cols += 1
+      else
+        i += 1
+        cols += 4 - (cols % 4)
+      c = self.ch(i)
+    self.blank = c == -1 || c == 10 || c == 13
+    self.nns = i
+    self.nns_col = cols
+    self.indent = cols - self.column
+    self.indented = self.indent >= 4
+
+  fn advance_next_nonspace(self)
+    self.offset = self.nns
+    self.column = self.nns_col
+    self.tab_left = false
+
+  fn advance_offset(self, count: int, columns: bool)
+    var left = count
+    var c = self.ch(self.offset)
+    while left > 0 && c != -1
+      if c == _TAB
+        let to_tab = 4 - (self.column % 4)
+        if columns
+          self.tab_left = to_tab > left
+          let adv = to_tab > left ? left : to_tab
+          self.column += adv
+          if !self.tab_left
+            self.offset += 1
+          left -= adv
+        else
+          self.tab_left = false
+          self.column += to_tab
+          self.offset += 1
+          left -= 1
+      else
+        self.tab_left = false
+        self.offset += 1
+        self.column += 1
+        left -= 1
+      c = self.ch(self.offset)
+
+  fn add_line(self)
+    let t = self.tip()
+    if self.tab_left
+      self.offset += 1
+      let to_tab = 4 - (self.column % 4)
+      t.content.add(" ".repeat(to_tab))
+    t.content.add(self.line.tail(self.offset))
+    t.content.add("\n")
+
+  # end the tip: the block it was is done
+  fn finalize(self)
+    let b = self.chain.pop()
+    b.open = false
+    let parent = self.chain.len > 0 ? self.chain[(self.chain.len as int) - 1] : b
+    if b.kind == Kind.Paragraph
+      var text = b.content.to_str()
+      while text.length() > 0 && text[0] == '['
+        let p = _I.new(s: text, refs: self.refs)
+        let used = p.parse_reference()
+        if used == 0
+          break
+        text = text.tail(used)
+      if text.trim().length() == 0
+        parent.kids.pop()
+      else
+        b.content = StringBuilder.new()
+        b.content.add(text)
+    else if b.kind == Kind.CodeBlock
+      let text = b.content.to_str()
+      if b.fenced
+        let nl = text.find("\n")
+        if nl < 0
+          b.info = _unescape(text.trim())
+          b.literal = ""
+        else
+          b.info = _unescape(text.slice(0, nl).trim())
+          b.literal = text.tail(nl + 1)
+      else
+        b.literal = text.slice(0, _without_blank_tail(text)) + "\n"
+    else if b.kind == Kind.HtmlBlock
+      let text = b.content.to_str()
+      b.literal = text.slice(0, _without_blank_tail(text))
+    else if b.kind == Kind.List
+      b.tight = true
+      var i = 0
+      let n = b.kids.len as int
+      while i < n
+        let item = b.kids[i]
+        if _ends_with_blank(item) && i < n - 1
+          b.tight = false
+          break
+        var j = 0
+        let m = item.kids.len as int
+        var stop = false
+        while j < m
+          let sub = item.kids[j]
+          if _ends_with_blank(sub) && (i < n - 1 || j < m - 1)
+            b.tight = false
+            stop = true
+            break
+          j += 1
+        if stop
+          break
+        i += 1
+
+  fn close_unmatched(self)
+    if !self.all_closed
+      while self.top() > self.last_matched
+        self.finalize()
+      self.all_closed = true
+
+  fn add_child(self, kind: Kind): _Block
+    while !_can_contain(self.tip().kind, kind)
+      self.finalize()
+    let b = _new_block(kind, self.line_no)
+    self.tip().kids.push(b)
+    self.chain.push(b)
+    return b
+
+  # does the open block `b` go on with this line? 0 yes, 1 no, 2 the line is used up
+  fn continues(self, b: _Block): int
+    let k = b.kind
+    if k == Kind.Doc || k == Kind.List
+      return 0
+    if k == Kind.Quote
+      if !self.indented && self.ch(self.nns) == _GT
+        self.advance_next_nonspace()
+        self.advance_offset(1, false)
+        if _is_sp(self.ch(self.offset))
+          self.advance_offset(1, true)
+        return 0
+      return 1
+    if k == Kind.Item
+      if self.blank
+        if b.kids.len == 0
+          return 1
+        self.advance_next_nonspace()
+      else if self.indent >= b.marker_offset + b.padding
+        self.advance_offset(b.marker_offset + b.padding, true)
+      else
+        return 1
+      return 0
+    if k == Kind.Heading || k == Kind.ThematicBreak
+      return 1
+    if k == Kind.CodeBlock
+      if b.fenced
+        if self.indent <= 3 && self.ch(self.nns) == b.fence_char
+          var j = self.nns
+          while self.ch(j) == b.fence_char
+            j += 1
+          let run = j - self.nns
+          var rest = j
+          while _is_sp(self.ch(rest))
+            rest += 1
+          if run >= b.fence_len && (self.ch(rest) == -1 || self.ch(rest) == 10 || self.ch(rest) == 13)
+            self.finalize()
+            return 2
+        var i = b.fence_offset
+        while i > 0 && _is_sp(self.ch(self.offset))
+          self.advance_offset(1, true)
+          i -= 1
+      else
+        if self.indent >= 4
+          self.advance_offset(4, true)
+        else if self.blank
+          self.advance_next_nonspace()
+        else
+          return 1
+      return 0
+    if k == Kind.HtmlBlock
+      if self.blank && (b.html_type == 6 || b.html_type == 7)
+        return 1
+      return 0
+    if k == Kind.Paragraph
+      return self.blank ? 1 : 0
+    return 1
+
+  # `# `, up to six: the length of the marker with the spaces after it (0 when there is none), and the level in `self.level`
+  fn atx_marker(self, lv: _Flag2): int
+    var n = 0
+    while self.ch(self.nns + n) == _HASH
+      n += 1
+    if n < 1 || n > 6
+      return 0
+    let c = self.ch(self.nns + n)
+    if c == -1
+      lv.v = n
+      return n
+    if c == _SP || c == _TAB
+      var m = n
+      while _is_sp(self.ch(self.nns + m))
+        m += 1
+      lv.v = n
+      return m
+    return 0
+
+  fn thematic_break_here(self): bool
+    let c = self.ch(self.nns)
+    if c != _STAR && c != _DASH && c != _UNDERSCORE
+      return false
+    var count = 0
+    var i = self.nns
+    while self.ch(i) != -1
+      let d = self.ch(i)
+      if d == c
+        count += 1
+      else if !_is_sp(d)
+        return false
+      i += 1
+    return count >= 3
+
+  # a list marker at nns: fills `self.ld` and moves past the marker and its spaces; false when there is none
+  fn parse_list_marker(self, container: _Block): bool
+    if self.indent >= 4
+      return false
+    let ld = _new_block(Kind.List, self.line_no)
+    ld.marker_offset = self.indent
+    var mlen = 0
+    let c = self.ch(self.nns)
+    if c == _STAR || c == _PLUS || c == _DASH
+      ld.ordered = false
+      ld.bullet = c
+      mlen = 1
+    else if _is_digit(c)
+      var n = 0
+      var num = 0
+      while _is_digit(self.ch(self.nns + n)) && n < 10
+        num = num * 10 + (self.ch(self.nns + n) - 48)
+        n += 1
+      let d = self.ch(self.nns + n)
+      if n > 9 || (d != _DOT && d != _RPAREN)
+        return false
+      if container.kind == Kind.Paragraph && num != 1
+        return false
+      ld.ordered = true
+      ld.start = num
+      ld.delim = d
+      mlen = n + 1
+    else
+      return false
+    let nextc = self.ch(self.nns + mlen)
+    if !(nextc == -1 || nextc == _TAB || nextc == _SP)
+      return false
+    if container.kind == Kind.Paragraph
+      var j = self.nns + mlen
+      while _is_sp(self.ch(j))
+        j += 1
+      if self.ch(j) == -1
+        return false
+    self.advance_next_nonspace()
+    self.advance_offset(mlen, true)
+    let sp_col = self.column
+    let sp_off = self.offset
+    var nc = 0
+    while true
+      self.advance_offset(1, true)
+      nc = self.ch(self.offset)
+      if !(self.column - sp_col < 5 && _is_sp(nc))
+        break
+    let blank_item = self.ch(self.offset) == -1
+    let after = self.column - sp_col
+    if after >= 5 || after < 1 || blank_item
+      ld.padding = mlen + 1
+      self.column = sp_col
+      self.offset = sp_off
+      if _is_sp(self.ch(self.offset))
+        self.advance_offset(1, true)
+    else
+      ld.padding = mlen + after
+    self.ld = ld
+    return true
+
+  fn lists_match(self, list: _Block, item: _Block): bool
+    return list.ordered == item.ordered && list.delim == item.delim && list.bullet == item.bullet
+
+  # try to open a new block at the first non-space; 0 nothing, 1 a container (go on), 2 a leaf (the line is done)
+  fn try_start(self, container: _Block): int
+    # block quote
+    if !self.indented && self.ch(self.nns) == _GT
+      self.advance_next_nonspace()
+      self.advance_offset(1, false)
+      if _is_sp(self.ch(self.offset))
+        self.advance_offset(1, true)
+      self.close_unmatched()
+      self.add_child(Kind.Quote)
+      return 1
+    # ATX heading
+    if !self.indented
+      let lv = _Flag2.new()
+      let m = self.atx_marker(lv)
+      if m > 0
+        self.advance_next_nonspace()
+        self.advance_offset(m, false)
+        self.close_unmatched()
+        let h = self.add_child(Kind.Heading)
+        h.level = lv.v
+        let rest = self.line.tail(self.offset)
+        h.content.add(_atx_clean(rest))
+        self.advance_offset(self.line.length() - self.offset, false)
+        return 2
+    # fenced code
+    if !self.indented
+      let c = self.ch(self.nns)
+      if c == _BACKTICK || c == _TILDE
+        var n = 0
+        while self.ch(self.nns + n) == c
+          n += 1
+        var okf = n >= 3
+        if okf && c == _BACKTICK
+          var j = self.nns + n
+          while self.ch(j) != -1
+            if self.ch(j) == _BACKTICK
+              okf = false
+            j += 1
+        if okf
+          self.close_unmatched()
+          let b = self.add_child(Kind.CodeBlock)
+          b.fenced = true
+          b.fence_len = n
+          b.fence_char = c
+          b.fence_offset = self.indent
+          self.advance_next_nonspace()
+          self.advance_offset(n, false)
+          return 2
+    # HTML block
+    if !self.indented && self.ch(self.nns) == _LT
+      let can7 = container.kind != Kind.Paragraph && !(!self.all_closed && !self.blank && self.tip().kind == Kind.Paragraph)
+      let t = _html_block_type(self.line, self.nns, can7)
+      if t > 0
+        self.close_unmatched()
+        let b = self.add_child(Kind.HtmlBlock)
+        b.html_type = t
+        return 2
+    # setext heading underline
+    if !self.indented && container.kind == Kind.Paragraph
+      let c = self.ch(self.nns)
+      if c == _EQ || c == _DASH
+        var j = self.nns
+        while self.ch(j) == c
+          j += 1
+        var rest = j
+        while _is_sp(self.ch(rest))
+          rest += 1
+        if self.ch(rest) == -1
+          self.close_unmatched()
+          # the definitions at the start of the paragraph are not part of the heading
+          var text = container.content.to_str()
+          while text.length() > 0 && text[0] == '['
+            let p = _I.new(s: text, refs: self.refs)
+            let used = p.parse_reference()
+            if used == 0
+              break
+            text = text.tail(used)
+          if text.length() > 0
+            let h = _new_block(Kind.Heading, container.line)
+            h.level = c == _EQ ? 1 : 2
+            h.content.add(text)
+            let parent = self.chain[(self.chain.len as int) - 2]
+            parent.kids.pop()
+            parent.kids.push(h)
+            self.chain.pop()
+            self.chain.push(h)
+            self.advance_offset(self.line.length() - self.offset, false)
+            return 2
+    # thematic break
+    if !self.indented && self.thematic_break_here()
+      self.close_unmatched()
+      self.add_child(Kind.ThematicBreak)
+      self.advance_offset(self.line.length() - self.offset, false)
+      return 2
+    # list item
+    if !self.indented || container.kind == Kind.List
+      if self.parse_list_marker(container)
+        self.close_unmatched()
+        if self.tip().kind != Kind.List || !self.lists_match(container, self.ld)
+          let l = self.add_child(Kind.List)
+          copy_list_data(l, self.ld)
+        let it = self.add_child(Kind.Item)
+        copy_list_data(it, self.ld)
+        return 1
+    # indented code
+    if self.indented && self.tip().kind != Kind.Paragraph && !self.blank
+      self.advance_offset(4, true)
+      self.close_unmatched()
+      self.add_child(Kind.CodeBlock)
+      return 2
+    return 0
+
+  fn add_one_line(self, ln: str)
+    self.line = ln
+    self.line_no += 1
+    self.offset = 0
+    self.column = 0
+    self.blank = false
+    self.tab_left = false
+    let old_top = self.top()
+    var k = 0
+    while k + 1 < (self.chain.len as int)
+      let cand = self.chain[k + 1]
+      self.find_next_nonspace()
+      let r = self.continues(cand)
+      if r == 0
+        k += 1
+      else if r == 1
+        break
+      else
+        return
+    self.all_closed = (k == old_top)
+    self.last_matched = k
+    var container = self.chain[k]
+    var cidx = k
+    var matched_leaf = container.kind != Kind.Paragraph && _accepts_lines(container.kind)
+    while !matched_leaf
+      self.find_next_nonspace()
+      let r = self.try_start(container)
+      if r == 1
+        container = self.tip()
+        cidx = self.top()
+      else if r == 2
+        container = self.tip()
+        cidx = self.top()
+        matched_leaf = true
+      else
+        self.advance_next_nonspace()
+        break
+    if !self.all_closed && !self.blank && self.tip().kind == Kind.Paragraph
+      # a line that goes on with the paragraph without its container marks (lazy continuation)
+      self.add_line()
+    else
+      self.close_unmatched()
+      if self.blank && container.kids.len > 0
+        container.kids[(container.kids.len as int) - 1].last_blank = true
+      let t = container.kind
+      let last_blank = self.blank && !(t == Kind.Quote || (t == Kind.CodeBlock && container.fenced) || (t == Kind.Item && container.kids.len == 0 && container.line == self.line_no))
+      # the flag goes to the container and everything above it
+      var j = 0
+      while j <= cidx && j < (self.chain.len as int)
+        self.chain[j].last_blank = last_blank
+        j += 1
+      if _accepts_lines(t)
+        self.add_line()
+        if t == Kind.HtmlBlock && container.html_type >= 1 && container.html_type <= 5
+          if _html_block_ends(container.html_type, self.line.tail(self.offset))
+            self.finalize()
+      else if self.offset < self.line.length() && !self.blank
+        self.add_child(Kind.Paragraph)
+        self.advance_next_nonspace()
+        self.add_line()
+
+class _Flag2
+  v: int = 0
+
+fn copy_list_data(to: _Block, from: _Block)
+  to.ordered = from.ordered
+  to.bullet = from.bullet
+  to.delim = from.delim
+  to.start = from.start
+  to.marker_offset = from.marker_offset
+  to.padding = from.padding
+
+# the text of an ATX heading without its closing `#`s
+fn _atx_clean(s: str): str
+  var e = s.length()
+  while e > 0 && _is_sp(s[e - 1] as int)
+    e -= 1
+  var t = e
+  while t > 0 && s[t - 1] == '#'
+    t -= 1
+  if t == e
+    return s.slice(0, e)
+  # the closing run
+  var only_space = true
+  for i in 0..t
+    if !_is_sp(s[i] as int)
+      only_space = false
+  if t == 0 || only_space
+    return ""
+  if _is_sp(s[t - 1] as int)
+    var u = t - 1
+    while u > 0 && _is_sp(s[u - 1] as int)
+      u -= 1
+    return s.slice(0, u)
+  return s.slice(0, e)
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# from the blocks to the tree
+
+fn _convert(b: _Block, refs: Map[str, _Ref], want_refs: bool): Node
+  let n = Node.new(kind: b.kind, line: b.line)
+  if b.kind == Kind.Paragraph || b.kind == Kind.Heading
+    n.level = b.level
+    n.kids = _parse_inlines(b.content.to_str(), refs, want_refs)
+    return n
+  if b.kind == Kind.CodeBlock
+    n.text = b.literal
+    n.info = b.info
+    return n
+  if b.kind == Kind.HtmlBlock
+    n.text = b.literal
+    return n
+  if b.kind == Kind.List
+    n.ordered = b.ordered
+    n.start = b.start
+    n.tight = b.tight
+  for k in b.kids
+    n.kids.push(_convert(k, refs, want_refs))
+  return n
+
+## Reads Markdown. `refs: true` makes an undefined `[name]` a `Link` with `ref: "name"` (see the top of this file).
+fn parse(text: str, refs: bool = false): Node
+  let doc = _new_block(Kind.Doc, 1)
+  let p = _P.new(chain: [doc], refs: Map[str, _Ref].new(), want_refs: refs, ld: doc)
+  var src = text.replace("\r\n", "\n").replace("\r", "\n")
+  if src.length() > 0 && src[src.length() - 1] == '\n'
+    src = src.slice(0, src.length() - 1)
+  if text.length() > 0
+    for ln in src.split("\n")
+      p.add_one_line(ln)
+  while p.chain.len > 0
+    p.finalize()
+  return _convert(doc, p.refs, refs)
