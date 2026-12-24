@@ -22,7 +22,7 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
    file, followed by a blank line, is the module's doc. Same for fields, methods, enum variants and interface members. `#` stays an ordinary comment.
    In the lexer they become a token attribute; in the AST a `doc: str` on declaration nodes (empty when there is none); the printer writes them back.
 2. **Markup: CommonMark.** First paragraph = the summary line. Headings `# Params`, `# Returns`, `# Errors`, `# Panics`, `# Examples`, `# Deprecated` are
-   conventions the renderers know (`- \`name\`: text` under Params). `[name]` or `[mod.name]` links to a symbol.
+   conventions the renderers know (``- `name`: text`` under Params). `[name]` or `[mod.name]` links to a symbol.
 3. **Examples are tests.** A fenced block marked `texel` is a program; lines `# expect: ...` inside it are checked, as in `tests/programs`. `texelc test --doc`
    runs them in every configuration the test matrix has. A block marked `texel,ignore` is shown only.
 4. **The model** (versioned, `std/doc`): modules, items (fn, macro, struct, class, enum, interface, const, var, alias, import), each with: kind, name and path,
@@ -43,6 +43,78 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 9. **Later:** docs of imported C declarations (libclang hands out the Doxygen comment of each declaration), source links (`file#L42`) so a page can point at a
    line of the compiler, the static site builder (README TODO) reading the JSON.
 
+## What it looks like
+
+`docs/doc_example/geometry.texel` is a real module (it compiles, and its examples print what the docs say) written with `##` comments. Next to it,
+`docs/doc_example/expected/` has what each output must be, written by hand before the generator exists; they become golden tests when it does:
+
+| File | What it is |
+|---|---|
+| `expected/repl.txt` | a REPL session: `doc.gen` of a module, a function, a type, a class (with and without `private`), a deprecated function, an error |
+| `expected/geometry.md` | Markdown, one page, links by anchor, a "source" link with the line |
+| `expected/geometry.html` | one self-contained page (works without scripts), sidebar, anchors, type names that link, a badge for `deprecated` and for a tag such as `posix` |
+| `expected/geometry.3texel` | a man page (section 3, "library"); renders cleanly with `groff -man` |
+| `expected/geometry.tex` | LaTeX (`hyperref`, `fancyvrb`, characters escaped); `--standalone` or only the body |
+| `expected/geometry.json` | the model itself (version 1): what editors, site builders and other tools read |
+
+## Doc comment syntax (the rules the example shows)
+
+- A line starting with `##` is a doc line: the `##` and one space are removed; a bare `##` is an empty line. Inside a fenced block the indentation is kept.
+  A line starting with a single `#` is an ordinary comment and is never documented (see `_square` in the example).
+- A block of doc lines **attaches to the declaration right below it**: no blank line between, and a tag line (`@posix`) or an attribute between them is fine.
+  It works for `fn`, `macro`, `struct`, `class`, `enum`, `interface`, `const`, `var`, `type`, and for the fields, methods, enum variants and interface members inside them.
+- The first doc block of a file, if a blank line follows it, is the **module's** doc.
+- The text is CommonMark. The first paragraph is the summary (what lists and the REPL show next to a name). A line break in the source is a space.
+- Headings the tools know: `Params`, `Returns`, `Errors`, `Panics`, `Safety` (for `unsafe` code), `Examples`, `See also`, `Deprecated`. Any other `# Title` is kept as a section.
+  Under `Params` a list of `- `name`: text` documents the parameters; a name that is not a parameter is a warning, so is a parameter that is missing when the section exists.
+  `Deprecated` marks the item (badge, strike in editors, a warning where it is used, later).
+- `[name]` is a link. It is looked up in the module (`[area]`), as a member (`[Shape.Circle]`), then in the imports (`[std/str.trim]`, `[geo.area]`). A link that finds
+  nothing is a warning of `texelc doc`, not an error.
+- A fenced block marked `texel` is an example: a program fragment whose `# expect:` lines say what it prints. `texelc test --doc` runs them compiled and interpreted;
+  a block marked `texel,ignore` is shown and not run; any other language is only shown. A fragment that has no `fn main` is run inside one, with the module imported.
+- Private things (a name starting with `_`) are left out of every output unless `private: true` / `--private`; the JSON always has them, with `"vis": "private"`.
+- What is documented is read from the source, not from the compiled program: signatures are shown as written (`fn area(s: Shape): f64`), with defaults, `var`/`ref`/`own`
+  and tags, so nothing is lost to type inference.
+
+## The REPL API (`import std/doc`; in the REPL it is already imported)
+
+```
+doc.gen(x)                        # text for the terminal: x is a module, type, function, method, field, variant or constant
+doc.gen(x, format: "md")          # "text" (default), "md", "html", "man", "tex", "json"
+doc.gen(x, private: true, width: 100)
+doc.source(x)                     # the declaration's source text, with its file and line (what "go to definition" shows)
+doc.items(x)                      # the model as values (array[doc.Item]) for a program that builds its own output
+doc.find(x, "shape")              # the items of x whose name or summary contains the text
+```
+`doc.gen` and the others are macros: the argument is a name, and the expansion carries the source text and parses it when run (see "REPL and compile time" above), so
+a compiled program that never mentions `doc` pays nothing, and the REPL, the interpreter, the JIT and a compiled program behave the same.
+`:doc x` in the REPL is a shortcut for `print(doc.gen(x))`, and `x?` shows the same for the thing under the cursor of a line editor that supports it.
+
+## Editors and IDEs
+
+The goal is that an editor learns everything from the same model, so nothing is written twice.
+
+- **A language server written in texel** (`texelc lsp`), built on `std/syntax` (parser) and `std/doc` (model and Markdown), so it needs no other program. What it answers,
+  and where each answer comes from:
+
+| Editor feature (LSP) | Comes from |
+|---|---|
+| hover | the item's doc, as Markdown (`MarkupContent` is CommonMark, which is why the doc markup is CommonMark) |
+| signature help (the parameters while you type a call) | `params`, with each parameter's text from the `Params` section |
+| go to definition, peek, find declaration | `at` (file, line, column) of the item the name resolves to |
+| document symbols, outline, breadcrumbs, workspace symbols | the model's tree (`kind`, `name`, `children`, `at`) |
+| completion, with the summary as its detail | the items in scope, `sig` and `doc.summary` |
+| diagnostics | parse and check errors as they are today; doc warnings (dead `[link]`, a `Params` name that is not a parameter, a public item without a doc when asked) |
+| semantic highlighting, deprecated strike-through | `kind`, `deprecated`, `vis` |
+| code lens "Run example" and "Run test" | the `texel` fenced blocks and, later, `test` blocks |
+| formatting | `texelc fmt` (it keeps `##` comments: it only touches whitespace) |
+| rename, find references | later: it needs the checker's name resolution, not only the parser |
+
+- **Clients are thin.** `editors/vscode/` (a TextMate grammar and `language-configuration.json` today) gets a few lines that start `texelc lsp`; Neovim, Helix, Emacs (`eglot`),
+  Zed and JetBrains (LSP4IJ) use the same server with a few lines of their own configuration. A tree-sitter grammar for highlighting and folding in editors that use it is a
+  separate small project and does not block anything.
+- **Other tools** (a site generator, a search index, a plugin in a language that cannot call texel code) read `texelc doc --json`; the model is versioned (`"model": 1`).
+
 ## Order of work
 
 1. `##` in the lexer, parser, AST and printer (+ tests; the golden hashes change on purpose).
@@ -50,7 +122,11 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 3. `std/doc`: model, parser of the doc Markdown, `text` and `md` renderers; `texelc doc`. Document `std/` itself as the first user.
 4. The `doc.gen` macro and the REPL shortcut.
 5. Doc tests; `html`, `man`, `tex`, `json`.
-6. Symbols, references, LSP; C header docs; the site builder.
+6. `texelc lsp` (hover, definition, outline, completion, signature help) and the VS Code client; symbols and references from the checker; C header docs; the site builder;
+   a tree-sitter grammar.
+
+The files in `docs/doc_example/expected/` are the acceptance test of steps 3 to 5: each renderer must produce its file byte for byte (HTML and LaTeX included), and `geometry.texel`'s
+examples must pass `texelc test --doc`.
 
 ## Decisions (taken 2026-12-24)
 

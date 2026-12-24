@@ -1,0 +1,97 @@
+% hand-written target for `texelc doc --format tex geometry.texel` (see docs/DOCGEN.md)
+% A fragment-or-document: with --standalone it is this whole file, without it only what is between \begin{document} and \end{document}.
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{fancyvrb}   % Verbatim, so code keeps its spaces and needs no escaping
+\newcommand{\txdep}[1]{\textbf{Deprecated.} #1}
+\begin{document}
+
+\section{Module \texttt{geometry}}\label{geometry}
+Source: \texttt{geometry.texel}
+
+Plane shapes and their areas.
+
+Every shape is a variant of \hyperref[geometry.Shape]{\texttt{Shape}}. \hyperref[geometry.area]{\texttt{area}} and
+\hyperref[geometry.perimeter]{\texttt{perimeter}} work on any of them, and \hyperref[geometry.Polygon]{\texttt{Polygon}} keeps a list of
+corners. All lengths are in one unit, whatever the caller chooses.
+
+\paragraph{Examples}
+\begin{Verbatim}
+import geometry
+fn main()
+  print(geometry.area(geometry.Shape.Circle(r: 1.0)))
+# expect: 3.14159
+\end{Verbatim}
+
+\subsection{Types}
+
+\subsubsection{\texttt{enum Shape}}\label{geometry.Shape}
+A plane shape. Lengths are not checked: a negative radius gives a negative area.
+\begin{description}
+\item[\texttt{Circle(r: f64)}] A circle of radius \texttt{r}.
+\item[\texttt{Rect(w: f64, h: f64)}] A rectangle of \texttt{w} by \texttt{h}.
+\end{description}
+
+\subsubsection{\texttt{struct Point}}\label{geometry.Point}
+A point of the plane.
+\begin{description}
+\item[\texttt{x: f64}] Distance to the right of the origin.
+\item[\texttt{y: f64}] Distance above the origin.
+\end{description}
+
+\subsubsection{\texttt{class Polygon}}\label{geometry.Polygon}
+A closed shape made of straight sides, given by its corners in order.
+\begin{description}
+\item[\texttt{corners: array[Point]}] The corners, in order. At least three make a polygon.
+\item[\texttt{fn sides(self): int}] The number of sides, which is the number of corners.
+\end{description}
+
+\subsection{Functions}
+
+\subsubsection{\texttt{fn area(s: Shape): f64}}\label{geometry.area}
+The area of \texttt{s}.
+\paragraph{Params}
+\begin{description}\item[\texttt{s}] the shape\end{description}
+\paragraph{Returns}
+The area, in the square of the unit of the lengths.
+\paragraph{Examples}
+\begin{Verbatim}
+print(area(Shape.Rect(w: 2.0, h: 3.0)))
+# expect: 6
+\end{Verbatim}
+
+\subsubsection{\texttt{fn perimeter(s: Shape): f64}}\label{geometry.perimeter}
+The length of the outline of \texttt{s}.
+\paragraph{Params}
+\begin{description}\item[\texttt{s}] the shape\end{description}
+\paragraph{See also}
+\hyperref[geometry.area]{\texttt{area}}
+
+\subsubsection{\texttt{fn parse\_shape(text: str): Result[Shape, str]}}\label{geometry.parse_shape}
+Reads a shape written as \texttt{circle R} or \texttt{rect W H}, with whole numbers.
+\paragraph{Params}
+\begin{description}\item[\texttt{text}] the text to read\end{description}
+\paragraph{Errors}
+\texttt{err} with a message when \texttt{text} is not one of those two forms.
+\paragraph{Examples}
+\begin{Verbatim}
+print(parse_shape("rect 2 3").is_ok())
+# expect: true
+\end{Verbatim}
+
+\subsubsection{\texttt{fn surface(s: Shape): f64}}\label{geometry.surface}
+\txdep{Use \hyperref[geometry.area]{\texttt{area}}. Removed in the next release.}
+
+Old name of \hyperref[geometry.area]{\texttt{area}}.
+
+\subsubsection{\texttt{fn cache\_dir(): str}}\label{geometry.cache_dir}
+Only on: posix.
+
+The folder where parsed shapes are cached.
+
+\subsection{Constants}
+
+\subsubsection{\texttt{const PI: f64}}\label{geometry.PI}
+
+\end{document}

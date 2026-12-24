@@ -1,0 +1,113 @@
+.\" hand-written target for `texelc doc --format man geometry.texel` (see docs/DOCGEN.md)
+.TH GEOMETRY 3texel "2026-12-24" "texel" "texel library"
+.SH NAME
+geometry \- plane shapes and their areas
+.SH SYNOPSIS
+.nf
+\fBimport\fR geometry
+.sp
+\fBenum Shape\fR
+\fBstruct Point\fR
+\fBclass Polygon\fR
+.sp
+\fBfn area\fR(s: Shape): f64
+\fBfn perimeter\fR(s: Shape): f64
+\fBfn parse_shape\fR(text: str): Result[Shape, str]
+\fBfn surface\fR(s: Shape): f64
+\fBfn cache_dir\fR(): str
+\fBconst PI\fR: f64
+.fi
+.SH DESCRIPTION
+Plane shapes and their areas.
+.PP
+Every shape is a variant of
+.BR Shape .
+.BR area
+and
+.BR perimeter
+work on any of them, and
+.BR Polygon
+keeps a list of corners. All lengths are in one unit, whatever the caller chooses.
+.SS Examples
+.nf
+import geometry
+fn main()
+  print(geometry.area(geometry.Shape.Circle(r: 1.0)))
+# expect: 3.14159
+.fi
+.SH TYPES
+.SS "enum Shape"
+A plane shape. Lengths are not checked: a negative radius gives a negative area.
+.TP
+.B Circle(r: f64)
+A circle of radius \fIr\fR.
+.TP
+.B Rect(w: f64, h: f64)
+A rectangle of \fIw\fR by \fIh\fR.
+.SS "struct Point"
+A point of the plane.
+.TP
+.B x: f64
+Distance to the right of the origin.
+.TP
+.B y: f64
+Distance above the origin.
+.SS "class Polygon"
+A closed shape made of straight sides, given by its corners in order.
+.TP
+.B corners: array[Point]
+The corners, in order. At least three make a polygon.
+.TP
+.B fn sides(self): int
+The number of sides, which is the number of corners.
+.SH FUNCTIONS
+.SS "fn area(s: Shape): f64"
+The area of \fIs\fR.
+.TP
+.B s
+the shape
+.PP
+Returns: the area, in the square of the unit of the lengths.
+.PP
+Example:
+.nf
+print(area(Shape.Rect(w: 2.0, h: 3.0)))
+# expect: 6
+.fi
+.SS "fn perimeter(s: Shape): f64"
+The length of the outline of \fIs\fR.
+.TP
+.B s
+the shape
+.PP
+See also
+.BR area (3texel).
+.SS "fn parse_shape(text: str): Result[Shape, str]"
+Reads a shape written as \fBcircle R\fR or \fBrect W H\fR, with whole numbers.
+.TP
+.B text
+the text to read
+.PP
+Errors:
+.B err
+with a message when
+.I text
+is not one of those two forms.
+.SS "fn surface(s: Shape): f64"
+.B Deprecated.
+Use
+.BR area .
+Removed in the next release.
+.PP
+Old name of
+.BR area .
+.SS "fn cache_dir(): str"
+Only on: posix.
+.PP
+The folder where parsed shapes are cached.
+.SH CONSTANTS
+.SS "const PI: f64"
+.SH FILES
+.I geometry.texel
+.SH SEE ALSO
+.BR texel (1)

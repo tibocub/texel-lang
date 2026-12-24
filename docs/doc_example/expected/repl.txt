@@ -1,0 +1,105 @@
+# What the REPL shows (hand-written target; becomes a golden test when the generator exists).
+# `doc.gen(x)` returns text, so `print` shows it. x is a module, a type, a function, a method, a field, a variant or a constant.
+# Layout rules: the head is the declaration as written; the source line is under it; text is reflowed to 80 columns (a line break in a
+# comment is a space); a heading of the comment (`# Params`) is a title; `[area]` shows as `area`; code spans keep their backticks.
+
+texel> import geometry as geo
+texel> print(doc.gen(geo))
+module geometry
+  geometry.texel
+
+  Plane shapes and their areas.
+
+  Every shape is a variant of Shape. area and perimeter work on any of them, and Polygon
+  keeps a list of corners. All lengths are in one unit, whatever the caller chooses.
+
+  Examples
+    import geometry
+    fn main()
+      print(geometry.area(geometry.Shape.Circle(r: 1.0)))
+    # expect: 3.14159
+
+  Types
+    enum Shape       A plane shape. Lengths are not checked: a negative radius gives a negative area.
+    struct Point     A point of the plane.
+    class Polygon    A closed shape made of straight sides, given by its corners in order.
+
+  Functions
+    fn area(s: Shape): f64                          The area of `s`.
+    fn perimeter(s: Shape): f64                     The length of the outline of `s`.
+    fn parse_shape(text: str): Result[Shape, str]   Reads a shape written as `circle R` or `rect W H`, with whole numbers.
+    fn surface(s: Shape): f64                       Deprecated. Old name of area.
+    fn cache_dir(): str                             The folder where parsed shapes are cached.  [posix]
+
+  Constants
+    const PI: f64
+
+texel> print(doc.gen(geo.area))
+fn area(s: Shape): f64
+  geometry.texel:45
+
+  The area of `s`.
+
+  Params
+    s    the shape
+
+  Returns
+    The area, in the square of the unit of the lengths.
+
+  Examples
+    print(area(Shape.Rect(w: 2.0, h: 3.0)))
+    # expect: 6
+
+texel> print(doc.gen(geo.Shape))
+enum Shape
+  geometry.texel:19
+
+  A plane shape. Lengths are not checked: a negative radius gives a negative area.
+
+  Variants
+    Circle(r: f64)          A circle of radius `r`.
+    Rect(w: f64, h: f64)    A rectangle of `w` by `h`.
+
+texel> print(doc.gen(geo.Polygon))
+class Polygon
+  geometry.texel:63
+
+  A closed shape made of straight sides, given by its corners in order.
+
+  Fields
+    corners: array[Point]   The corners, in order. At least three make a polygon.
+
+  Methods
+    fn sides(self): int     The number of sides, which is the number of corners.
+
+texel> print(doc.gen(geo.surface))
+fn surface(s: Shape): f64
+  geometry.texel:105
+
+  DEPRECATED: Use area. Removed in the next release.
+
+  Old name of area.
+
+texel> print(doc.gen(geo.Polygon, private: true))      # private items (a name starting with `_`) are left out unless asked for
+class Polygon
+  geometry.texel:63
+
+  A closed shape made of straight sides, given by its corners in order.
+
+  Fields
+    corners: array[Point]   The corners, in order. At least three make a polygon.
+    _label: str             A name for messages; empty when it has none.  [private]
+
+  Methods
+    fn sides(self): int     The number of sides, which is the number of corners.
+
+texel> print(doc.gen(geo.area, format: "md"))          # the same item in another format: text md html man tex json
+### `fn area(s: Shape): f64`
+...                                                    (see geometry.md)
+
+texel> print(doc.gen(geo.nothing))
+error: `geo` has no `nothing`
+ --> <repl>:1:15
+  |
+1 | print(doc.gen(geo.nothing))
+  |               ^^^^^^^^^^^ a documented thing: a module, type, function, method, field, variant or constant

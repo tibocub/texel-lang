@@ -1,0 +1,130 @@
+{
+  "model": 1,
+  "generator": "texelc doc",
+  "modules": [
+    {
+      "kind": "module", "name": "geometry", "path": "geometry",
+      "at": {"file": "geometry.texel", "line": 1, "col": 1, "end_line": 115},
+      "doc": {
+        "summary": "Plane shapes and their areas.",
+        "body": "Every shape is a variant of [Shape]. [area] and [perimeter] work on any of them, and [Polygon] keeps a list of corners. All lengths are in one unit, whatever the caller chooses.",
+        "sections": [{"title": "Examples", "body": "```texel\nimport geometry\nfn main()\n  print(geometry.area(geometry.Shape.Circle(r: 1.0)))\n# expect: 3.14159\n```"}],
+        "examples": [{"lang": "texel", "code": "import geometry\nfn main()\n  print(geometry.area(geometry.Shape.Circle(r: 1.0)))", "expect": ["3.14159"]}],
+        "links": [{"text": "Shape", "to": "geometry.Shape"}, {"text": "area", "to": "geometry.area"}, {"text": "perimeter", "to": "geometry.perimeter"}, {"text": "Polygon", "to": "geometry.Polygon"}]
+      },
+      "imports": ["std/str"],
+      "children": [
+        {
+          "kind": "const", "name": "PI", "path": "geometry.PI", "vis": "public", "tags": [],
+          "sig": "const PI: f64", "type": "f64", "value": "3.14159",
+          "at": {"file": "geometry.texel", "line": 16, "col": 1, "end_line": 16},
+          "doc": null
+        },
+        {
+          "kind": "enum", "name": "Shape", "path": "geometry.Shape", "vis": "public", "tags": [],
+          "sig": "enum Shape",
+          "at": {"file": "geometry.texel", "line": 19, "col": 1, "end_line": 23},
+          "doc": {"summary": "A plane shape. Lengths are not checked: a negative radius gives a negative area.", "body": "", "sections": [], "examples": [], "links": []},
+          "children": [
+            {"kind": "variant", "name": "Circle", "path": "geometry.Shape.Circle", "vis": "public", "sig": "Circle(r: f64)",
+             "params": [{"name": "r", "type": "f64", "default": null, "mode": ""}],
+             "at": {"file": "geometry.texel", "line": 21, "col": 3, "end_line": 21},
+             "doc": {"summary": "A circle of radius `r`.", "body": "", "sections": [], "examples": [], "links": []}},
+            {"kind": "variant", "name": "Rect", "path": "geometry.Shape.Rect", "vis": "public", "sig": "Rect(w: f64, h: f64)",
+             "params": [{"name": "w", "type": "f64", "default": null, "mode": ""}, {"name": "h", "type": "f64", "default": null, "mode": ""}],
+             "at": {"file": "geometry.texel", "line": 23, "col": 3, "end_line": 23},
+             "doc": {"summary": "A rectangle of `w` by `h`.", "body": "", "sections": [], "examples": [], "links": []}}
+          ]
+        },
+        {
+          "kind": "struct", "name": "Point", "path": "geometry.Point", "vis": "public", "tags": [],
+          "sig": "struct Point",
+          "at": {"file": "geometry.texel", "line": 26, "col": 1, "end_line": 30},
+          "doc": {"summary": "A point of the plane.", "body": "", "sections": [], "examples": [], "links": []},
+          "children": [
+            {"kind": "field", "name": "x", "path": "geometry.Point.x", "vis": "public", "sig": "x: f64", "type": "f64",
+             "at": {"file": "geometry.texel", "line": 28, "col": 3, "end_line": 28},
+             "doc": {"summary": "Distance to the right of the origin.", "body": "", "sections": [], "examples": [], "links": []}},
+            {"kind": "field", "name": "y", "path": "geometry.Point.y", "vis": "public", "sig": "y: f64", "type": "f64",
+             "at": {"file": "geometry.texel", "line": 30, "col": 3, "end_line": 30},
+             "doc": {"summary": "Distance above the origin.", "body": "", "sections": [], "examples": [], "links": []}}
+          ]
+        },
+        {
+          "kind": "fn", "name": "area", "path": "geometry.area", "vis": "public", "tags": [],
+          "sig": "fn area(s: Shape): f64",
+          "params": [{"name": "s", "type": "Shape", "default": null, "mode": "", "doc": "the shape", "to": "geometry.Shape"}],
+          "result": "f64",
+          "at": {"file": "geometry.texel", "line": 45, "col": 1, "end_line": 48},
+          "doc": {"summary": "The area of `s`.", "body": "",
+                  "sections": [{"title": "Params", "body": "- `s`: the shape"}, {"title": "Returns", "body": "The area, in the square of the unit of the lengths."},
+                               {"title": "Examples", "body": "```texel\nprint(area(Shape.Rect(w: 2.0, h: 3.0)))\n# expect: 6\n```"}],
+                  "examples": [{"lang": "texel", "code": "print(area(Shape.Rect(w: 2.0, h: 3.0)))", "expect": ["6"]}],
+                  "links": []}
+        },
+        {
+          "kind": "fn", "name": "perimeter", "path": "geometry.perimeter", "vis": "public", "tags": [],
+          "sig": "fn perimeter(s: Shape): f64",
+          "params": [{"name": "s", "type": "Shape", "default": null, "mode": "", "doc": "the shape", "to": "geometry.Shape"}],
+          "result": "f64",
+          "at": {"file": "geometry.texel", "line": 57, "col": 1, "end_line": 60},
+          "doc": {"summary": "The length of the outline of `s`.", "body": "",
+                  "sections": [{"title": "Params", "body": "- `s`: the shape"}, {"title": "See also", "body": "[area]"}],
+                  "examples": [], "links": [{"text": "area", "to": "geometry.area"}]}
+        },
+        {
+          "kind": "class", "name": "Polygon", "path": "geometry.Polygon", "vis": "public", "tags": [],
+          "sig": "class Polygon", "implements": [],
+          "at": {"file": "geometry.texel", "line": 63, "col": 1, "end_line": 71},
+          "doc": {"summary": "A closed shape made of straight sides, given by its corners in order.", "body": "", "sections": [], "examples": [], "links": []},
+          "children": [
+            {"kind": "field", "name": "corners", "path": "geometry.Polygon.corners", "vis": "public", "sig": "corners: array[Point] = []", "type": "array[Point]", "default": "[]",
+             "at": {"file": "geometry.texel", "line": 65, "col": 3, "end_line": 65},
+             "doc": {"summary": "The corners, in order. At least three make a polygon.", "body": "", "sections": [], "examples": [], "links": []}},
+            {"kind": "field", "name": "_label", "path": "geometry.Polygon._label", "vis": "private", "sig": "_label: str = \"\"", "type": "str", "default": "\"\"",
+             "at": {"file": "geometry.texel", "line": 67, "col": 3, "end_line": 67},
+             "doc": {"summary": "A name for messages; empty when it has none.", "body": "", "sections": [], "examples": [], "links": []}},
+            {"kind": "fn", "name": "sides", "path": "geometry.Polygon.sides", "vis": "public", "tags": [], "method": true,
+             "sig": "fn sides(self): int", "params": [{"name": "self", "type": "Polygon", "default": null, "mode": ""}], "result": "int",
+             "at": {"file": "geometry.texel", "line": 70, "col": 3, "end_line": 71},
+             "doc": {"summary": "The number of sides, which is the number of corners.", "body": "", "sections": [], "examples": [], "links": []}}
+          ]
+        },
+        {
+          "kind": "fn", "name": "parse_shape", "path": "geometry.parse_shape", "vis": "public", "tags": [],
+          "sig": "fn parse_shape(text: str): Result[Shape, str]",
+          "params": [{"name": "text", "type": "str", "default": null, "mode": "", "doc": "the text to read"}],
+          "result": "Result[Shape, str]",
+          "at": {"file": "geometry.texel", "line": 86, "col": 1, "end_line": 99},
+          "doc": {"summary": "Reads a shape written as `circle R` or `rect W H`, with whole numbers.", "body": "",
+                  "sections": [{"title": "Params", "body": "- `text`: the text to read"}, {"title": "Errors", "body": "`err` with a message when `text` is not one of those two forms."},
+                               {"title": "Examples", "body": "```texel\nprint(parse_shape(\"rect 2 3\").is_ok())\n# expect: true\n```"}],
+                  "examples": [{"lang": "texel", "code": "print(parse_shape(\"rect 2 3\").is_ok())", "expect": ["true"]}],
+                  "links": []}
+        },
+        {
+          "kind": "fn", "name": "surface", "path": "geometry.surface", "vis": "public", "tags": [],
+          "sig": "fn surface(s: Shape): f64",
+          "params": [{"name": "s", "type": "Shape", "default": null, "mode": "", "to": "geometry.Shape"}], "result": "f64",
+          "deprecated": "Use [area]. Removed in the next release.",
+          "at": {"file": "geometry.texel", "line": 105, "col": 1, "end_line": 106},
+          "doc": {"summary": "Old name of [area].", "body": "",
+                  "sections": [{"title": "Deprecated", "body": "Use [area]. Removed in the next release."}],
+                  "examples": [], "links": [{"text": "area", "to": "geometry.area"}]}
+        },
+        {
+          "kind": "fn", "name": "cache_dir", "path": "geometry.cache_dir", "vis": "public", "tags": ["posix"],
+          "sig": "fn cache_dir(): str", "params": [], "result": "str",
+          "at": {"file": "geometry.texel", "line": 110, "col": 1, "end_line": 111},
+          "doc": {"summary": "The folder where parsed shapes are cached.", "body": "", "sections": [], "examples": [], "links": []}
+        },
+        {
+          "kind": "fn", "name": "_square", "path": "geometry._square", "vis": "private", "tags": [],
+          "sig": "fn _square(x: f64): f64", "params": [{"name": "x", "type": "f64", "default": null, "mode": ""}], "result": "f64",
+          "at": {"file": "geometry.texel", "line": 114, "col": 1, "end_line": 115},
+          "doc": null
+        }
+      ]
+    }
+  ]
+}
