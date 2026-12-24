@@ -1,7 +1,7 @@
 # expect: .SH "TITLE"
 # expect: .PP
 # expect: Some \fIem\fP and \fBstrong\fP and \fB\-\-flag a\eb\fP.
-# expect: \&.dot and \&'quote
+# expect: \&.dot and 'quote
 # expect: next
 # expect: .br
 # expect: hard a (\fIhttp://x.org/a-b\fP) \fIhttp://y.org\fP [image: pic]
