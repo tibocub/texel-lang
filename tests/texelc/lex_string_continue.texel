@@ -1,0 +1,22 @@
+# A `\` at the end of a line inside a string skips the newline and the next line's indentation.
+#
+# expect: one two three
+# expect: ab c!
+# expect: 7 x
+# expect: 11
+import std/str
+
+fn main()
+  let s = "one two \
+           three"
+  print(s)
+  let t = "a" +
+    "b \
+     c"
+  print(t + "!")
+  let n = 7
+  print("#{n} \
+          x")
+  let u = "xx\
+yy" + "z"
+  print("#{u.length() + 6}")
