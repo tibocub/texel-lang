@@ -64,7 +64,7 @@ g'
 check ":vars and :reset" 'let q = 1
 :vars
 :reset
-:vars' 'q: int32_t  (let)'
+:vars' 'q: i32  (let)'
 # a C source file imported into a session is compiled in memory (TinyCC) and recompiled when it changes
 if ./build/texelc jit-available; then
   T=$PWD/build/texelc; D=$(mktemp -d)
