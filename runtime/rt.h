@@ -877,6 +877,15 @@ static inline tx_str tx_str_slice(tx_str s, int64_t lo, int64_t hi, const char *
   if (lo < 0 || hi < lo || (uint64_t)hi > s.n) tx_panic("string slice out of bounds", loc);
   return tx_str_new(s.p + lo, (size_t)(hi - lo), loc);
 }
+/* a slice range lo..hi against a length: panics with the three numbers, and gives hi back so it can sit inside a call */
+static inline int64_t tx_range_ck(int64_t len, int64_t lo, int64_t hi, const char *loc) {
+  if (lo < 0 || hi < lo || hi > len) {
+    char msg[112];
+    snprintf(msg, sizeof msg, "slice range %lld..%lld out of bounds (length %lld)", (long long)lo, (long long)hi, (long long)len);
+    tx_panic(msg, loc);
+  }
+  return hi;
+}
 static inline void *tx_nn(void *p, const char *loc) {
   if (!p) tx_panic("null reference", loc);
   return p;

@@ -312,7 +312,8 @@ fn demo()
 #  - `sum(a)` is an error for a slice parameter: write `sum(a[..])` (explicit, no hidden conversion).
 #  - a slice holds a counted reference to its array plus offset and length, so it can never point at freed memory.
 #    If the array shrinks below the slice's end, the next access aborts with a clear message.
-#  - `slice_from(ptr, len)` inside `unsafe` makes a slice of raw C memory; it owns nothing.
+#  - `slice_from(ptr, len)` inside `unsafe` makes a slice of raw C memory; it owns nothing.   NOT BUILT: a slice's base is a counted texel array (so it survives the array growing),
+#    and a raw view would need a second form of slice or a borrowed array; waiting for a decision.
 
 ################################################################################
 # PART 9. ASKED FOR, BUT NOT ADDED AS SYNTAX (kept in the library, as you said)

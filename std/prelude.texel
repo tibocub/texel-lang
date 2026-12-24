@@ -49,18 +49,27 @@ fn value_or[T](o: Option[T], fallback: T): T
     | none => fallback
 
 # `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any
-# slice of it does) and shares its elements: `s[i] = v` changes the array. It is checked against the slice's own length, not the array's.
-# The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
+# slice of it does) and shares its elements: `s[i] = v` changes the array. A range is checked against the slice's own length when it is made (by the
+# compiler, at the line of the range); an element is checked against that length and against the array as it is now, so a slice whose array has shrunk stops
+# at the line that reads past the end. The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
 struct Slice[T]
   base: array[T]
   off: usize
   len: usize
 
-  # the position in `base` of the slice's element `i`, or a panic when `i` is outside the slice
+  # the position in `base` of the slice's element `i`. When `i` is outside the slice (or the array has shrunk below it) the position is one past the end of
+  # the array, so that `base[...]` stops with the array's own message at the line that indexed the slice, and not at a line of this library.
   fn pos(self, i: i64): usize
-    if i < 0 || i >= (self.len as i64)
-      panic("slice index out of range")
+    if i < 0 || i >= (self.len as i64) || self.off + (i as usize) >= self.base.len
+      return self.base.len
     return self.off + (i as usize)
+
+  # a copy of the elements, as an array of their own
+  fn to_array(self): array[T]
+    var out: array[T] = []
+    for i in 0..(self.len as int)
+      out.push(self.base[self.off + (i as usize)])
+    return out
 
   # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements
   fn sub(self, lo: i64, hi: i64): Slice[T]
@@ -70,6 +79,15 @@ struct Slice[T]
 
   fn sub_tail(self, lo: i64): Slice[T]
     return self.sub(lo, self.len as i64)
+
+# `a == b` for two slices of the same type: the same elements in the same order
+fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
+  if a.len != b.len
+    return false
+  for i in 0..(a.len as int)
+    if a.base[a.off + (i as usize)] != b.base[b.off + (i as usize)]
+      return false
+  return true
 
 # `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)
 fn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]

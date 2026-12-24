@@ -1957,6 +1957,13 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
     if i < 0 || i >= (s_args.len as i64)
       vpanic("argument number out of range", e.loc)
     set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].length(), 0)
+  else if b == Builtin.RangeCk
+    let len = wi(eval_w(f, ea(e, 0)))
+    let lo = wi(eval_w(f, ea(e, 1)))
+    let hi = wi(eval_w(f, ea(e, 2)))
+    if lo < 0 || hi < lo || hi > len
+      vpanic("slice range #{lo}..#{hi} out of bounds (length #{len})", e.loc)
+    store_w(dst, ety(e), iw(hi))
   else if b == Builtin.Hash
     let a = ea(e, 0)
     if ety(a).kind == TyKind.Str

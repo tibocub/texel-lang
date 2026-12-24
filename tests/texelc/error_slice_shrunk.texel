@@ -1,0 +1,12 @@
+# expect-exit: 101
+# expect: 2
+# expect-stderr: index out of bounds at
+# expect-stderr: error_slice_shrunk.texel:12
+# A slice keeps its array alive but not its length: after the array shrank, reading past the end stops at the line that read.
+fn main()
+  let a = [1, 2, 3, 4]
+  let s = a[1..4]
+  a.pop()
+  a.pop()
+  print("#{s[0]}")
+  print("#{s[2]}")

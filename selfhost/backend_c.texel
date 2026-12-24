@@ -532,6 +532,8 @@ fn ex_builtin(e: IExpr): str
     return "tx_str_cmp(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ")"
   if b == Builtin.StrSlice
     return "tx_str_slice(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + ex(arg_of(e, 2)) + ", " + loc_str(e.loc) + ")"
+  if b == Builtin.RangeCk
+    return "tx_range_ck(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + ex(arg_of(e, 2)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.StrFrom
     return "tx_str_new((const char *)(" + ex(arg_of(e, 0)) + "), " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.StrLen

@@ -1184,6 +1184,11 @@ class Checker
         let eq = self.user_op(n, "==", a0, b0)?
         if eq != NULL
           return ok(unary(UnOp.Not, t_bool(), eq as IExpr, l))
+    if (op == "==" || op == "!=") && is_slice(a0.ty as Ty) && ty_eq(a0.ty as Ty, b0.ty as Ty)      # the same elements, as for arrays
+      let sa = self.park_name(a0, n.lo, n.hi)
+      let sb = self.park_name(b0, n.lo, n.hi)
+      let same = self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_eq__"), sa, sb]), NULL)?
+      return ok(op == "==" ? same : unary(UnOp.Not, t_bool(), same, l))
     if (a0.ty as Ty).kind == TyKind.Array || (b0.ty as Ty).kind == TyKind.Array
       let ar = self.array_op(n, op, a0, b0)?
       if ar != NULL
@@ -1876,13 +1881,14 @@ class Checker
       if !has_hi
         hi = new_node(NodeKind.Field, rg.lo, rg.hi, "len", [nm])
       return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "str_slice"), nm, cast_node(lo, "int64_t"), cast_node(hi, "int64_t")]), NULL)
+    # the bounds are evaluated once, in order, then checked against the length at this line (a panic names the line of the range, not the library)
+    let plo = self.park_name(self.expr(cast_node(lo, "int64_t"), NULL)?, lo.lo, lo.hi)
+    let len_node = cast_node(new_node(NodeKind.Field, n.lo, n.hi, "len", [nm]), "int64_t")
+    let phi = has_hi ? self.park_name(self.expr(cast_node(hi, "int64_t"), NULL)?, hi.lo, hi.hi) : len_node
+    let checked = new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "range_ck__"), len_node, plo, phi])
     if is_slice(bt)
-      if has_hi
-        return self.expr_raw(method_node(nm, "sub", [cast_node(lo, "int64_t"), cast_node(hi, "int64_t")], n), NULL)
-      return self.expr_raw(method_node(nm, "sub_tail", [cast_node(lo, "int64_t")], n), NULL)
-    if has_hi
-      return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_of__"), nm, cast_node(lo, "int64_t"), cast_node(hi, "int64_t")]), NULL)
-    return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_tail__"), nm, cast_node(lo, "int64_t")]), NULL)
+      return self.expr_raw(method_node(nm, "sub", [plo, checked], n), NULL)
+    return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_of__"), nm, plo, checked]), NULL)
 
   # Could one object belong to both classes/interfaces (closed world: some class derives from or conforms to both)?
   fn related_classes(self, a: Ty, b: Ty): bool
@@ -2119,6 +2125,11 @@ class Checker
     if t.kind == TyKind.Array
       let name = self.array_writer(t, n)?
       return ok(call(name, t_void(), [e], l))
+    if is_slice(t)                     # a slice prints as the array of its elements: `[2, 3]`
+      let sn = self.park_name(e, n.lo, n.hi)
+      let copy = self.expr_raw(method_node(sn, "to_array", [], n), NULL)?
+      let held = self.park_name(copy, n.lo, n.hi)            # a local of this scope, so the copy is released with it
+      return self.write_call(self.expr(held, NULL)?, spec, n)
     return err(bad(n, "a #{ty_name(t)} cannot be printed yet"))
 
   # The name of a generated function that prints an array of this type as `[a, b, c]`.
@@ -2953,6 +2964,13 @@ class Checker
           return err(mismatch(n.kids[k], "a position of `str_slice`", int_ty(64, true), v.ty as Ty))
         pos.push(v)
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrSlice, ty: t_str(), args: [sv, pos[0], pos[1]], loc: l, owned: true))
+    if callee.text == "range_ck__" && !self.funcs.has("range_ck__")
+      # the check of a slice range, written by the compiler: (length, lo, hi), all i64; panics at the line of the range and gives hi back
+      var ck: array[IExpr] = []
+      for k in 1..4
+        let v = self.expr(n.kids[k], int_ty(64, true))?
+        ck.push(ty_eq(v.ty as Ty, int_ty(64, true)) ? v : cast_to(int_ty(64, true), v, v.loc))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.RangeCk, ty: int_ty(64, true), args: [ck[0], ck[1], ck[2]], loc: l))
     if callee.text == "hash" && !self.funcs.has("hash")
       if n.kids.len != 2
         return err(bad(n, "`hash` takes one value"))

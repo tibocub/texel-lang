@@ -54,11 +54,14 @@ Three rings of types, from everyday to raw:
   any slice of it does. `s[i]` reads and writes the array's element (`s[i] = v`, `s[i] += 1`, `s[i].x = 1` and `&s[i]` all work), `s.len` is its length, `for x in s` and
   `for i, x in s` walk it, and `s[lo..hi]` makes a smaller view. A slice is a struct: copying it copies the view, not the elements.
 - Indexes are checked against **the slice's own length**, not the array's (`s[2]` on a 2-element slice aborts even if the array is longer), and so are `lo` and `hi`
-  (`lo <= hi <= len`, else "slice range out of bounds"). The message names `std/prelude.texel` as the place, because that is where the check is written.
+  (`0 <= lo <= hi <= len`). A bad range stops at the line of the range with its numbers (`slice range 2..4 out of bounds (length 3)`, from the compiler's own check, which also
+  evaluates `lo` and `hi` once, left to right); a bad index stops at the line of the index with the array's message (`index out of bounds`). A slice does not keep the array's length:
+  if the array shrank under it, a read past the array's end stops there too.
+- `print("#{s}")` writes `[2, 3]` like an array; `s == t` and `s != t` compare the elements (two slices of the same type); `s.to_array()` is a copy of the elements as an array of their own.
 - An array does **not** convert to a slice by itself: pass `a[..]`. Spelling `slice[T]` in a signature infers `T` for a generic function like `array[T]` does.
 - `"text"[i..j]` is a `str` (a copy of that part, as `str_slice` always was); `t[..]`, `t[i..]`, `t[..j]` work too.
 - C meaning: `struct { array* base; size_t off; size_t len; }` and `base->data[off + i]` after a check. No new C feature is used.
-- Not built: `slice_from(ptr, len)` (a view of raw C memory that owns nothing); a slice's base is always a texel array.
+- Not built: `slice_from(ptr, len)` (a view of raw C memory that owns nothing); a slice's base is always a texel array. Open question: see docs/SYNTAX_NEXT.md, Part 8.
 
 ### Writing numbers and text
 

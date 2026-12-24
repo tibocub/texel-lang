@@ -1,0 +1,23 @@
+# expect: [1, 2, 3, 4] [] [3, 4] true
+# expect: [3, 4] [] [3, 4] true
+# expect: [2, 3, 4] [] [3, 4] true
+# expect: [1, 2, 3, 4] [] [3, 4] true
+# expect: 36001
+# Printing and comparing slices in a loop and in functions that return early: no copy is left behind (the leak check runs with every test).
+import std/str
+fn show(a: array[int], k: int): str
+  if k == 0
+    return "#{a[..k]}"
+  let s = a[k..]
+  return "#{s} #{a[..] == a[..]}"
+
+fn main()
+  let a = [1, 2, 3, 4]
+  var total = 0
+  for i in 0..2000
+    let s = a[i % 3..]
+    let t = "#{s}"
+    total += t.length() as int + show(a, i % 3).length() as int
+    if i % 500 == 0
+      print("#{s} #{show(a, 0)} #{show(a, 2)}")
+  print("#{total}")

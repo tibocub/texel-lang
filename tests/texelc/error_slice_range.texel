@@ -1,5 +1,6 @@
 # expect-exit: 101
-# expect-stderr: slice range out of bounds
+# expect-stderr: slice range 1..7 out of bounds (length 4)
+# expect-stderr: error_slice_range.texel:7
 fn main()
   let a = [1, 2, 3, 4]
   let n = 7

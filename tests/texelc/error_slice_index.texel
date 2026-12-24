@@ -1,5 +1,6 @@
 # expect-exit: 101
-# expect-stderr: slice index out of range
+# expect-stderr: index out of bounds at
+# expect-stderr: error_slice_index.texel:7
 fn main()
   let a = [1, 2, 3, 4]
   let s = a[1..3]
