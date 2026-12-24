@@ -752,29 +752,30 @@ class Checker
       return err(bad(n, "`#{t}` needs type arguments", "write #{t}[#{self.generics.at(t).tparams.join(", ")}] with real types"))
     if self.structs.has(t)
       return ok(self.structs.at(t))
-    if t == "int" || t == "int32_t"
+    # the short names are the same types as the stdint ones (`u8` is `uint8_t`), so both spellings mix freely
+    if t == "int" || t == "int32_t" || t == "i32"
       return ok(int_ty(32, true))
-    if t == "int8_t"
+    if t == "int8_t" || t == "i8"
       return ok(int_ty(8, true))
-    if t == "int16_t"
+    if t == "int16_t" || t == "i16"
       return ok(int_ty(16, true))
-    if t == "int64_t"
+    if t == "int64_t" || t == "i64"
       return ok(int_ty(64, true))
-    if t == "uint8_t"
+    if t == "uint8_t" || t == "u8"
       return ok(int_ty(8, false))
-    if t == "uint16_t"
+    if t == "uint16_t" || t == "u16"
       return ok(int_ty(16, false))
-    if t == "uint32_t"
+    if t == "uint32_t" || t == "u32"
       return ok(int_ty(32, false))
-    if t == "uint64_t"
+    if t == "uint64_t" || t == "u64"
       return ok(int_ty(64, false))
-    if t == "size_t"
+    if t == "size_t" || t == "usize"
       return ok(size_ty(self.target))
     if t == "bool"
       return ok(t_bool())
-    if t == "double"
+    if t == "double" || t == "f64"
       return ok(t_f64())
-    if t == "float"
+    if t == "float" || t == "f32"
       return ok(t_f32())
     if t == "void"
       return ok(t_void())
@@ -786,7 +787,7 @@ class Checker
       return ok(rune_ty())
     if t == "long" || t == "ulong" || t == "short" || t == "ushort" || t == "uint" || t == "unsigned" || t == "uchar" || t == "schar" || t == "longlong" || t == "ulonglong" || t == "wchar_t"
       return err(bad(n, "texel has no C-style `#{t}`: its integers have fixed sizes",
-                     "write int8_t ... int64_t / uint8_t ... uint64_t, or `c.#{t == "unsigned" ? "uint" : t}` for exactly C's own type"))
+                     "write i8 ... i64 / u8 ... u64 (or int8_t ... uint64_t), or `c.#{t == "unsigned" ? "uint" : t}` for exactly C's own type"))
     return err(unsupported(n, "the type `#{t}`"))
 
   fn int_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
@@ -805,8 +806,12 @@ class Checker
       ty = int_ty(64, true)
     else if p.suffix == "ull" || p.suffix == "llu"
       ty = int_ty(64, false)
+    else if p.suffix == "usize"
+      ty = size_ty(self.target)
+    else if (p.suffix[0] == 'u' || p.suffix[0] == 'i') && in_list(p.suffix.tail(1), ["8", "16", "32", "64"])
+      ty = int_ty(parse_int_text(p.suffix.tail(1)).val as int, p.suffix[0] == 'i')
     else
-      return err(bad(n, "unknown number suffix `#{p.suffix}`", "texel uses C's: u, ll, ull, f"))
+      return err(bad(n, "unknown number suffix `#{p.suffix}`", "write a type name (`255u8`, `5i64`, `1.5f32`) or C's: u, ll, ull, f"))
     if !fits(p.val, neg, ty)
       var hint2 = ""
       if p.suffix == "" && ty.bits == 32
@@ -820,7 +825,13 @@ class Checker
   fn float_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
     var text = n.text
     var ty = t_f64()
-    if text.ends_with("f") || text.ends_with("F")
+    if text.ends_with("f32")
+      text = text.slice(0, text.length() - 3)
+      ty = t_f32()
+    else if text.ends_with("f64")
+      text = text.slice(0, text.length() - 3)
+      ty = t_f64()
+    else if text.ends_with("f") || text.ends_with("F")
       text = text.slice(0, text.length() - 1)
       ty = t_f32()
     else if hint != NULL && is_float(hint as Ty)
@@ -4667,7 +4678,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
   return c
 
 fn type_names(): array[str]
-  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "bool", "double", "float", "void", "str", "array", "char", "rune"]
+  return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f32", "f64", "bool", "double", "float", "void", "str", "array", "char", "rune"]
 fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 

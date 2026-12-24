@@ -1,0 +1,3 @@
+# expect-error: unknown number suffix `u7`
+fn main()
+  print("#{5u7}")

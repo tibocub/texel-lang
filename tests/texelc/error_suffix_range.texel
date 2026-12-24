@@ -1,0 +1,3 @@
+# expect-error: does not fit in
+fn main()
+  print("#{256u8}")

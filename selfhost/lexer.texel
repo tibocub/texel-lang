@@ -446,7 +446,7 @@ class Lexer
         while self.i < text.length() && is_ident_char(text[self.i])    # suffix: u, ll, ull, f ...
           self.i += 1
         let suffix = text.slice(digits_end, self.i)
-        if suffix == "f" || suffix == "F"
+        if suffix == "f" || suffix == "F" || suffix == "f32" || suffix == "f64"
           is_float = true
         self.add(is_float ? TokKind.Float : TokKind.Int, text.slice(start, digits_end).replace("_", "") + suffix, start, self.i, no_parts, false)
       else

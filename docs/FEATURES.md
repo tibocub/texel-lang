@@ -7,8 +7,11 @@ the compiler author's guess, not a decision (see `DESIGN.md`).
 ## Values and types
 
 Three rings of types, from everyday to raw:
-1. **Everyday code:** `int` (`int32_t`), the stdint types, `size_t`, `float`, `double`, `bool`, `char`, `rune`, `str`, `array`, structs, classes. Same
-   size and same behaviour on every target; each is one C type (or a plain C struct).
+1. **Everyday code:** `int` (`int32_t`), the fixed-size integers `i8 i16 i32 i64 u8 u16 u32 u64`, `usize`, the floats `f32 f64`, `bool`, `char`, `rune`, `str`, `array`,
+   structs, classes. Same size and same behaviour on every target; each is one C type (or a plain C struct). The short names are the stdint and C names under another
+   spelling, the same types (`u8` is `uint8_t`, `usize` is `size_t`, `f64` is `double`), so both spellings mix freely and `emit-c` writes the C names. There are
+   no other widths (no `i7`, no `u128`): the types are the ones C has everywhere. Literals take the type name as a suffix: `255u8`, `5i64`, `1.5f32`, `3usize`
+   (C's `u`, `ll`, `ull` and `f` still work). Not yet: `isize` (a signed type as wide as a pointer, like `size_t` but signed) and `noreturn`.
 2. **Raw control:** `T*`, `alloc`/`free`, `unsafe`, `c.void*`, casts, `fnptr`, `+%`: C's machine model, for when you want to tune.
 3. **C's platform-dependent types:** `c.long`, `c.ulong`, `c.longlong`, `c.ulonglong`, `c.char`, `c.wchar_t`. They differ between targets (`long` is 32 bits on
    Windows and 64 on Linux, `int64_t` is `long` on Linux and `long long` on Windows and macOS, `char` is signed on x86 and unsigned on ARM Linux), so they
@@ -19,7 +22,7 @@ Three rings of types, from everyday to raw:
 
 | texel                                   | What it is                                                                                                                                                                                                                             | In C terms                                                                                                           |
 |-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------|
-| `int`, `uint8_t`, `double`, `size_t`... | `int` is `int32_t`; the stdint names are the real names                                                                                                                                                                                | the same types; `c.int`, `c.long`, `c.char` name C's platform-dependent ones                                         |
+| `int`, `u8`, `f64`, `usize`...         | `int` is `i32` (`int32_t`); `u8` = `uint8_t`, `f64` = `double`, `usize` = `size_t`; both spellings work                                                                                                                                                                                | the same types; `c.int`, `c.long`, `c.char` name C's platform-dependent ones                                         |
 | `char`, `rune`                          | `char`: an unsigned byte that prints as a character (`'a'`); `rune`: a 32-bit code point that prints as UTF-8 (`U'é'`). In C: `uint8_t`, `uint32_t`
 | `str`                                   | immutable bytes plus length, UTF-8, counted when it owns a buffer                                                                                                                                                                      | `struct { const char *p; size_t n; obj *own; }` (always NUL-terminated, so `c_str(s)` is free)                       |
 | `array[T]`                              | growable array, a shared reference like a class                                                                                                                                                                                        | a counted struct `{ len, cap, T *data }` generated per element type                                                  |
