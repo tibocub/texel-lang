@@ -20,6 +20,7 @@ import docs
 import doctest
 import std/doc
 import std/doc/html_page
+import std/doc/man_page
 import std/doc/md_page
 import std/doc/term
 import vm
@@ -607,8 +608,11 @@ fn doc_main(o: Opts): int
   else if o.format == "html"
     for m in mods
       print(html_page.render(m).trim_end())
+  else if o.format == "man"
+    for m in mods
+      print(man_page.render(m).trim_end())
   else
-    die("unknown --format #{o.format} (json, md, html or text)")
+    die("unknown --format #{o.format} (json, md, html, man or text)")
   return 0
 
 fn main()

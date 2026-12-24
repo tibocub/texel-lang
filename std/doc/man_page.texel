@@ -1,0 +1,154 @@
+## The documentation of a module as one manual page, section 3 (library). `import std/doc/man_page`.
+##
+## `render(module)` takes the module item that `texelc doc` builds and writes the page: NAME, SYNOPSIS (the import line and every public signature, in one block), DESCRIPTION (the module's text),
+## TYPES, FUNCTIONS and CONSTANTS (each item a subsection with its text, its parameters and what it holds) and FILES. The text of every comment goes through `std/markdown/man`, so it uses only the
+## macros every `man` has, and the page reads the same with groff, mandoc and the BSD tools. A `[name]` is set in bold. Private items (a name that starts with `_`) are left out.
+##
+## The title line has no date, so the same source always gives the same page. FILES names the source and SEE ALSO points to `texel(1)`.
+import std/str
+import std/doc
+import std/markdown
+import std/markdown/man
+
+const _PLATFORMS = ["posix", "windows", "linux", "macos", "bsd", "android", "ios", "wasm", "embedded"]
+
+# text in roff: a backslash and a hyphen written so they come out as themselves
+fn _r(s: str): str = s.replace("\\", "\\e").replace("-", "\\-")
+
+fn _quoted(s: str): str = "\"" + _r(s).replace("\"", "\\(dq") + "\""
+
+# a one-line description for NAME: the summary without its last full stop, starting in lower case unless it starts with an acronym
+fn _name_line(summary: str): str
+  var s = summary.replace("\n", " ").trim()
+  if s.ends_with(".")
+    s = s.slice(0, s.length() - 1)
+  if s.length() > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')
+    s = char_str(s[0] + 32) + s.tail(1)
+  return _r(s)
+
+# a doc text as the body of a page; a first `.PP` is dropped, since what comes before it is a heading or an item
+fn _body(text: str, d: doc.DocText): str
+  let refs = Map[str, str].new()
+  for l in d.links
+    if l.to != ""
+      refs.set(l.text, l.to)
+  let t = man.to_man_with(markdown.parse(text, refs: true), man.Opts.new(base: 1, refs: refs)).trim_end()
+  return t.starts_with(".PP\n") ? t.tail(4) : t
+
+fn _public(kids: array[doc.Item], kinds: array[str]): array[doc.Item]
+  var out: array[doc.Item] = []
+  for k in kids
+    if k.vis == "public" && kinds.index_of(k.kind) >= 0
+      out.push(k)
+  return out
+
+# `fn area(s: Shape): f64` with the keyword and the name in bold
+fn _synopsis_line(sig: str): str
+  let words = sig.split(" ")
+  if words.len < 2
+    return _r(sig)
+  var name_end = words[0].length() + 1
+  while name_end < sig.length() && (is_alnum(sig[name_end]) || sig[name_end] == '_')
+    name_end += 1
+  return "\\fB" + _r(sig.slice(0, name_end)) + "\\fR" + _r(sig.tail(name_end))
+
+# the doc comment of an item: its text, then every section other than Params and Deprecated under a bold title
+fn _doc_parts(it: doc.Item): array[str]
+  var parts: array[str] = []
+  if !it.has_doc
+    return parts
+  let d = it.doc
+  if d.summary != ""
+    parts.push(_body(d.summary, d))
+  if d.body != ""
+    parts.push(".PP\n" + _body(d.body, d))
+  for p in it.params
+    if p.doc != ""
+      parts.push(".TP\n.B " + _r(p.name) + "\n" + _body(p.doc, d))
+  for s in d.sections
+    if s.title == "Params" || s.title == "Deprecated"
+      continue
+    parts.push(".PP\n.B " + _r(s.title) + "\n" + _body(s.body, d))
+  return parts
+
+fn _members(it: doc.Item, kinds: array[str], label: fn(doc.Item): str): array[str]
+  var parts: array[str] = []
+  for c in _public(it.children, kinds)
+    parts.push(".TP\n.B " + _r(label(c)))
+    if c.has_doc && c.doc.summary != ""
+      parts.push(_body(c.doc.summary, c.doc))
+  return parts
+
+fn _label_sig(c: doc.Item): str = c.sig
+fn _label_field(c: doc.Item): str = c.name + ": " + c.type
+
+fn _item(it: doc.Item): array[str]
+  var parts: array[str] = [".SS " + _quoted(it.sig)]
+  if it.deprecated != ""
+    parts.push(".B Deprecated.\n" + _body(it.deprecated, it.doc))
+  var platforms: array[str] = []
+  for t in it.tags
+    if _PLATFORMS.index_of(t) >= 0
+      platforms.push(t)
+  if platforms.len > 0
+    parts.push("Only on: " + platforms.join(", ") + ".")
+  let lead = parts.len > 1                   # something (a note) comes before the text: it needs a paragraph break
+  var first = true
+  for p in _doc_parts(it)
+    parts.push(first && lead ? ".PP\n" + p : p)
+    first = false
+  for p in _members(it, ["variant"], _label_sig)
+    parts.push(p)
+  for p in _members(it, ["field"], _label_field)
+    parts.push(p)
+  for p in _members(it, ["fn"], _label_sig)
+    parts.push(p)
+  return parts
+
+## The part of the page for one item that is not a module: its subsection, with no newline at the end.
+fn render_item(it: doc.Item): str = _item(it).join("\n")
+
+fn _group(m: doc.Item, title: str, kinds: array[str]): array[str]
+  var parts: array[str] = []
+  for c in _public(m.children, kinds)
+    if parts.len == 0
+      parts.push(".SH " + title)
+    for p in _item(c)
+      parts.push(p)
+  return parts
+
+## The page for a module item, ending with a newline.
+fn render(m: doc.Item): str
+  let types = _public(m.children, ["struct", "class", "enum", "interface"])
+  let funcs = _public(m.children, ["fn", "macro"])
+  let consts = _public(m.children, ["const", "var"])
+  var parts: array[str] = [".\\\" generated by `texelc doc --format man`", ".TH " + to_upper(_r(m.name)) + " 3texel \"\" \"texel\" \"texel library\"", ".SH NAME"]
+  parts.push(_r(m.name) + " \\- " + (m.has_doc ? _name_line(m.doc.summary) : "a texel module"))
+  parts.push(".SH SYNOPSIS\n.nf\n\\fBimport\\fR " + _r(m.name))
+  var type_lines: array[str] = []
+  for c in types
+    type_lines.push(_synopsis_line(c.sig))
+  var code_lines: array[str] = []
+  for c in funcs
+    code_lines.push(_synopsis_line(c.sig))
+  for c in consts
+    code_lines.push(_synopsis_line(c.sig))
+  for lines in [type_lines, code_lines]
+    if lines.len > 0
+      parts.push(".sp\n" + lines.join("\n"))
+  parts.push(".fi")
+  parts.push(".SH DESCRIPTION")
+  if m.has_doc
+    let d = m.doc
+    if d.summary != ""
+      parts.push(_body(d.summary, d))
+    if d.body != ""
+      parts.push(".PP\n" + _body(d.body, d))
+    for s in d.sections
+      parts.push(".SS " + _quoted(s.title) + "\n" + _body(s.body, d))
+  for g in [_group(m, "TYPES", ["struct", "class", "enum", "interface"]), _group(m, "FUNCTIONS", ["fn", "macro"]), _group(m, "CONSTANTS", ["const", "var"])]
+    for p in g
+      parts.push(p)
+  parts.push(".SH FILES\n.I " + _r(m.at.file))
+  parts.push(".SH SEE ALSO\n.BR texel (1)")
+  return parts.join("\n") + "\n"

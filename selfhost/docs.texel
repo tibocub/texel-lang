@@ -8,6 +8,7 @@
 import std/str
 import std/doc
 import std/doc/html_page
+import std/doc/man_page
 import std/doc/md_page
 import std/doc/term
 import std/json
@@ -319,6 +320,8 @@ fn render_item(it: doc.Item, format: str, private: bool): Result[str, str]
     return ok(it.kind == "module" ? md_page.render(it).trim_end() : md_page.render_item(it))
   if format == "html"
     return ok(it.kind == "module" ? html_page.render(it).trim_end() : html_page.render_item(it))
+  if format == "man"
+    return ok(it.kind == "module" ? man_page.render(it).trim_end() : man_page.render_item(it))
   if format == "json"
     return ok(json.pretty(doc.item_json(it)))
-  return err("the format `#{format}` is not available (text, md, html or json)")
+  return err("the format `#{format}` is not available (text, md, html, man or json)")

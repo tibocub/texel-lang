@@ -47,6 +47,12 @@ p=P(); p.feed(open(sys.argv[1],encoding='utf-8').read())
 if p.err or p.st: print('doc model: html tags not balanced', p.err[:3], p.st); sys.exit(1)
 print('doc model: html tags balanced')
 PYEOF2
+# the man page is the file in expected/, and groff reads it with every warning on and says nothing (skipped without groff)
+(cd docs/doc_example && ../../build/texelc doc --format man geometry.texel) > build/doc_page.3texel || exit 1
+diff -u docs/doc_example/expected/geometry.3texel build/doc_page.3texel > build/doc_page_man.diff && echo "doc model: man page ok" || { head -30 build/doc_page_man.diff; exit 1; }
+if command -v groff >/dev/null 2>&1; then
+  groff -Kutf8 -t -man -Tutf8 -ww -z build/doc_page.3texel > build/doc_page_man.log 2>&1 && [ ! -s build/doc_page_man.log ] && echo "doc model: man page reads cleanly" || { head -10 build/doc_page_man.log; exit 1; }
+fi
 # `-o DIR` writes the page and the stylesheet it asks for
 rm -rf build/doc_site && (cd docs/doc_example && ../../build/texelc doc --format html -o ../../build/doc_site geometry.texel) || exit 1
 cmp -s build/doc_site/geometry.html build/doc_page.html && grep -q ':root' build/doc_site/texel-doc.css && grep -q 'href="texel-doc.css"' build/doc_site/geometry.html && echo "doc model: html folder ok" || { echo "doc model: -o DIR did not write the page and the stylesheet"; exit 1; }
