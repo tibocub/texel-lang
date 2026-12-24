@@ -1,3 +1,4 @@
+# needs: posix
 # expect: open failed: 2
 # expect: not a directory: 20
 # expect: ok

@@ -4766,8 +4766,10 @@ fn method_node(obj: Node, meth: str, args: array[Node], at: Node): Node
 
 fn map_fld(nm: Node, it: Node, f: str): Node = new_node(NodeKind.Field, it.lo, it.hi, f, [nm])
 
+var target_llp64: bool = false        # set by the driver when the C compiler is a Windows one: C's `long` is 32 bits there (so `c.long` is too)
+
 fn new_checker(sm: SourceMap, file: str): Checker
-  let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64))
+  let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64, llp64: target_llp64))
   let names = ["+", "-", "*", "/", "%", "+%", "-%", "*%", "+|", "-|", "*|", "<<", ">>", "&", "|", "^", "==", "!=", "<", "<=", ">", ">="]
   let ops = [Op.Add, Op.Sub, Op.Mul, Op.Div, Op.Mod, Op.WAdd, Op.WSub, Op.WMul, Op.SAdd, Op.SSub, Op.SMul, Op.Shl, Op.Shr,
              Op.And, Op.Or, Op.Xor, Op.Eq, Op.Ne, Op.Lt, Op.Le, Op.Gt, Op.Ge]

@@ -17,7 +17,7 @@ import std/testing
 
 class Config
   name: str
-  kind: str            # gcc | interp | jit | clang | mingw | wasm: what --only selects, and what the skip rules look at
+  kind: str            # gcc | interp | jit | clang | mingw | emcc: what --only selects, and what the skip rules look at
   mode: str            # cc (compile with `cc`, run) | interp | jit
   cc: str = ""
   flags: array[str] = []
@@ -123,7 +123,7 @@ fn main()
   if jit_there
     configs.push(Config.new(name: "tcc jit +leakcheck", kind: "jit", mode: "jit", flags: leak))
   if on_path("clang")
-    configs.push(Config.new(name: "clang -O1 +ubsan/asan", kind: "clang", mode: "cc", cc: "clang", flags: ["-O", "1", "--sanitize", "--werror"]))
+    configs.push(Config.new(name: "clang -O1 +ubsan/asan +leakcheck", kind: "clang", mode: "cc", cc: "clang", flags: ["-O", "1", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"]))
 
   var files: array[str] = []
   var quick = false
@@ -198,5 +198,7 @@ fn main()
           bad += "\n  stderr lacks \"#{e}\"; it is: #{r.err.trim()}"
       if r.code == 3 || r.err.contains("internal error")
         bad += "\n  " + r.err.trim()
+      if bad.length() > 0 && r.err.length() > 0 && !bad.contains(r.err.trim())
+        bad += "\n  stderr: " + (r.err.length() > 700 ? r.err.slice(0, 700) + "..." : r.err.trim())     # a failure without its message is a blind one
       t.check("#{shown} [#{cfg.name}]", bad.length() == 0, bad)
   exit(t.finish())

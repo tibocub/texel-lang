@@ -343,8 +343,11 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   var cmd = quote_shell(o.cc) + " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + quote_shell(dir) + " " + quote_shell(cfile) + " -o " + quote_shell(exe)
   if o.sanitize
     cmd += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
-  if csrc.contains("#define TX_THREADS") && !(o.cc.contains("mingw") || o.cc.ends_with(".exe"))
-    cmd += " -pthread"                 # a program that starts threads (std/thread); mingw has them in its own library
+  if csrc.contains("#define TX_THREADS")
+    if o.cc.contains("mingw") || o.cc.ends_with(".exe")
+      cmd += " -static"                # rt.h uses Windows threads, but mingw's thread-local storage (gcc's emutls) needs libwinpthread-1.dll next to the .exe: link it in
+    else
+      cmd += " -pthread"               # a program that starts threads (std/thread)
   if o.debug_info
     cmd += " -g -fno-omit-frame-pointer"
   if o.lib
@@ -543,6 +546,7 @@ fn main()
   host_interp = o.interp
   host_jit = o.jit
   host_cc = o.cc
+  target_llp64 = o.cc.contains("mingw")
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]

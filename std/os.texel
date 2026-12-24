@@ -58,7 +58,7 @@ fn _exit_status(raw: int): int = raw
 # runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.
 fn run(cmd: str): int
   unsafe
-    io.fflush(io.stdout)
+    io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant
     _exit_status(libc.system(c_str(cmd)) as int)
 
 # runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture.tmp in the current
