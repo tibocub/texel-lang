@@ -30,6 +30,9 @@ fn describe(t: Token): str
 
 fn fail_at(t: Token, msg: str, hint: str = ""): TexelError = new_err(msg, t.lo, t.hi, hint)
 
+fn is_assign_op(s: str): bool
+  return in_list(s, ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="])
+
 fn is_infix_only(s: str): bool
   in_list(s, ["|>", ".", "->", "&&", "||", "??", "?:", "==", "!=", "<=", ">=", "<", ">", "<<", ">>", "/", "%", "^", "|", "..", "..=",
               "+%", "-%", "*%", "+|", "-|", "*|"])
@@ -369,7 +372,16 @@ class Parser
       return self.parse_block()
     if self.tk().first_on_line && self.tk().col > self.toks[self.pos - 1].indent
       return self.parse_block()
-    return self.parse_expr()
+    let e = self.parse_expr()?
+    # an arm like `ok(v) => n = v` or `err(e) => return err(e)` is a statement: it becomes a block of one statement, as if it were written on its own lines
+    if self.tk().kind == TokKind.Op && !self.tk().first_on_line && is_assign_op(self.tk().text)
+      let op = self.advance()
+      let rhs = self.parse_value()?
+      let a = self.mk(NodeKind.Assign, e.lo, op.text, [e, rhs])
+      return ok(new_node(NodeKind.Block, a.lo, a.hi, "", [a]))
+    if e.kind == NodeKind.Return || e.kind == NodeKind.Break || e.kind == NodeKind.Continue
+      return ok(new_node(NodeKind.Block, e.lo, e.hi, "", [e]))
+    return ok(e)
 
   fn parse_args(self, callee: Node): Result[Node, TexelError]
     self.advance()  # (
@@ -1066,7 +1078,7 @@ class Parser
       e = self.mk(NodeKind.Call, name.lo, "", kids)
     else
       e = self.parse_expr()?
-    if self.tk().kind == TokKind.Op && !self.tk().first_on_line && in_list(self.tk().text, ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="])
+    if self.tk().kind == TokKind.Op && !self.tk().first_on_line && is_assign_op(self.tk().text)
       let op = self.advance()
       let rhs = self.parse_value()?
       e = self.mk(NodeKind.Assign, e.lo, op.text, [e, rhs])

@@ -120,6 +120,10 @@ C expands to the same blocks, statements and expressions; only how they are writ
   does not count as covering its variant, so the `match` still needs an unguarded arm for it (or `_`). A plain number or text has no name to bind:
   write `_ if n < 0 => ...`. A bare `|` inside a pattern is an error (it would mean bit-or): write the comma.
   C meaning: the arm is chosen first, in a variable, by a chain of `if`s; then a `switch`-like chain runs on that number.
+- A one-line arm may be a statement: `ok(v) => n = v`, `err(e) => return err(e)`, `_ => break`, `_ => continue`. It is a block of one statement, as if it
+  were written on its own lines, so a `match` where every arm returns ends the function.
+- The prelude has small helpers for the two enums (plain functions, like the array ones): `is_ok(r)`, `is_err(r)`, `unwrap_or(r, fallback)`,
+  `map_err(r, f)` for `Result`, and `is_some(o)`, `is_none(o)`, `value_or(o, fallback)` for `Option`.
 - `if let some(v) = o ... else ...` (also `else if let`) is a `match` on `o` with that pattern and a `_` arm for the `else`.
 - A function written inline may name its result type, `fn(a: int): int a * 2`, and a block body may use `return` once that type is known (written, or
   given by where the function is passed or stored); without it a `return` with a value is an error that says so. An inline function works on a copy of what it

@@ -9,6 +9,45 @@ enum Option[T]
   some(value: T)
   none
 
+# Small helpers for the two enums above, so a program does not write them again.
+fn is_ok[T, E](r: Result[T, E]): bool
+  return match r
+    | ok(_) => true
+    | err(_) => false
+
+fn is_err[T, E](r: Result[T, E]): bool
+  return match r
+    | ok(_) => false
+    | err(_) => true
+
+# the value of an `ok`, or `fallback` for an `err`
+fn unwrap_or[T, E](r: Result[T, E], fallback: T): T
+  return match r
+    | ok(v) => v
+    | err(_) => fallback
+
+# the same result with the error changed by `f` (an `ok` is left alone)
+fn map_err[T, E, F](r: Result[T, E], f: fn(E): F): Result[T, F]
+  return match r
+    | ok(v) => ok(v)
+    | err(e) => err(f(e))
+
+fn is_some[T](o: Option[T]): bool
+  return match o
+    | some(_) => true
+    | none => false
+
+fn is_none[T](o: Option[T]): bool
+  return match o
+    | some(_) => false
+    | none => true
+
+# the value of a `some`, or `fallback` for `none`
+fn value_or[T](o: Option[T], fallback: T): T
+  return match o
+    | some(v) => v
+    | none => fallback
+
 # What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
 # `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
 class Gen[T]

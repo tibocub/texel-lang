@@ -4625,6 +4625,11 @@ fn divergent(n: Node): bool
     return n.kids.len > 0 && divergent(n.kids[(n.kids.len as int) - 1])
   if n.kind == NodeKind.If
     return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
+  if n.kind == NodeKind.Match
+    for i in 1..(n.kids.len as int)
+      if !divergent(n.kids[i].kids[2])
+        return false
+    return n.kids.len > 1               # every arm ends in `return`: nothing follows the match
   return false
 
 # Does the body contain `return value` (not counting the functions written inside it)?

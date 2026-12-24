@@ -7,8 +7,8 @@ done. This is where the design decisions come from: a problem that shows up twic
 
 | What happened | Cost | Status |
 |---|---|---|
-| A `match` arm must be one expression: no assignment, no `return` in a one-line arm. | Rewrote about a dozen arms as blocks or `return match ...`. | Open. Probably right for `return`, doubtful for assignment. |
-| No `Result` helpers in the prelude (no `unwrap_or`, `is_ok`, `map`). Every test file wrote the same `failed`/`why`/`must` helpers. | ~20 lines per test. | Open: a small set (`is_ok`, `unwrap_or`, `map_err`) would remove them. |
+| A `match` arm must be one expression: no assignment, no `return` in a one-line arm. | Rewrote about a dozen arms as blocks or `return match ...`. | Fixed (2026-12-24): a one-line arm may assign, `return`, `break` or `continue`. |
+| No `Result` helpers in the prelude (no `unwrap_or`, `is_ok`, `map`). Every test file wrote the same `failed`/`why`/`must` helpers. | ~20 lines per test. | Fixed: `is_ok`, `is_err`, `unwrap_or`, `map_err` (and `is_some`, `is_none`, `value_or`) are in the prelude. |
 | `T?` is for classes only: `FileInfo?` does not exist, so an optional error inside a loop needed a helper function. | One helper (`_fill`). | Open, by design for now. |
 | A `match open(...)` keeps the result (and so the file) alive until the end of the enclosing block, not of the match. | On Windows a file that is still open cannot be deleted: `remove_all` failed in the test. | Documented in `FEATURES.md` (`close()` it). Worth thinking about: release the scrutinee at the end of the match. |
 | An `unsafe` block's value is its last expression; an `if/else` where only one branch calls a value-returning C function is an error. | Assign the call's result to a variable. | Open; the message is clear, the rule is surprising. |

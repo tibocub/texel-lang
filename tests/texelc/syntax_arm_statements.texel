@@ -1,0 +1,47 @@
+# A one-line match arm may be a statement: an assignment, `return`, `break` or `continue`. Each is a block of one statement, as if written on its own lines.
+#
+# expect: 4 bad
+# expect: 3
+# expect: 12 0
+# expect: 2 true false
+# expect: some 7 7 9
+fn load(r: Result[int, str]): Result[int, str]
+  var n = 0
+  match r
+    ok(v) => n = v
+    err(e) => return err(e)
+  return ok(n)
+
+fn first_ok(rs: array[Result[int, str]]): int
+  for r in rs
+    match r
+      ok(v) => return v
+      err(_) => continue
+  return -1
+
+fn sum_until_err(rs: array[Result[int, str]]): int
+  var t = 0
+  for r in rs
+    match r
+      ok(v) => t += v
+      err(_) => break
+  return t
+
+fn pick(r: Result[int, str]): int
+  match r
+    ok(v) => return v
+    err(_) => return 0
+
+fn main()
+  match load(ok(4))
+    ok(v) => print("#{v} bad")
+    err(e) => print(e)
+  print("#{first_ok([err("x"), err("y"), ok(3), ok(9)])}")
+  print("#{sum_until_err([ok(5), ok(7), err("stop"), ok(100)])} #{pick(err("z"))}")
+  let a: Result[int, str] = ok(2)
+  let b: Result[int, str] = err("no")
+  print("#{unwrap_or(a, 0)} #{is_ok(a)} #{is_ok(b)}")
+  let mapped = map_err(b, fn(e: str) e.len)
+  let o: Option[int] = some(7)
+  let n: Option[int] = none
+  print("#{is_some(o) ? "some" : "none"} #{value_or(o, 0)} #{value_or(n, 1) + 6} #{is_err(mapped) ? 9 : 0}")
