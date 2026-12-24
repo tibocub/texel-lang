@@ -107,7 +107,7 @@ Skip: lifetimes, traits, borrow checking.
 | 18 | Cleanup on error | `defer` | `errdefer` (Zig), `scope(failure)` (D) | add `errdefer` |
 | 19 | Distinct types | none | Nim, Odin `distinct` | add |
 | 20 | `select` on channels/mailboxes | none | Go | add; shape needed for the concurrency story |
-| 21 | C layout for interop | structs by value, imported C structs | Zig `extern`/`packed`, C bit-fields and unions | check what C import needs: `packed`, bit-fields, unions |
+| 21 | C layout for interop | structs by value, imported C structs | Zig `extern`/`packed`, C bit-fields and unions | **tested**: `packed` structs import fine; a struct with a **bit-field** or an anonymous **union** member imports with no fields at all (opaque); a union type cannot be declared or read. Importer work, no new texel syntax |
 | 22 | `goto` | none | C, Go, D | later: only for the C to texel translator, `unsafe` only |
 | 23 | Generics brackets | `[T]` | `<T>` (C++, Rust, Java), `(T)` (Crystal) | keep: `<` is ambiguous in expressions |
 | 24 | Lambdas | `fn(x) x * x` | `\|x\| x*x`, `x => x*x` | keep |
