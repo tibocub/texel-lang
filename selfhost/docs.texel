@@ -6,7 +6,6 @@
 # next line, or of the `@tag` lines right above it; a blank line or a plain `#` comment in between ties it to nothing. The block before the first token is the
 # module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
 import std/str
-import std/os
 import std/doc
 import std/markdown
 import lexer
@@ -297,20 +296,3 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
       it.children = member_items(c, n, name + "." + n.text + ".", n.text)
       m.children.push(it)
   return ok(m)
-
-# `texelc doc [--json] FILE...`: the documentation of the files, as JSON (the model of docs/DOCGEN.md)
-fn doc_main(files: array[str]): int
-  var mods: array[doc.Item] = []
-  for f in files
-    match read_file(f)
-      | err(e) =>
-        eprint("texelc: cannot read #{f}: #{e}")
-        return 1
-      | ok(src) =>
-        match doc_module(src, f)
-          | err(e) =>
-            eprint(render(f, src, e))
-            return 1
-          | ok(m) => mods.push(m)
-  print(doc.to_json(mods))
-  return 0

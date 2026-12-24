@@ -1,0 +1,153 @@
+## The documentation of a module as one Markdown page. `import std/doc/md_page`.
+##
+## `render(module)` takes the module item that `texelc doc` builds and writes what a reader of a repository or a static site wants: the module's text, then its types, functions and
+## constants, each with a heading that carries an anchor, its doc comment, a table of what it holds (variants, fields, methods) and a link to its source line. Private items (a name that
+## starts with `_`) are left out.
+##
+## A `[name]` in a doc comment becomes a link to the heading of what it names, written as code (`[area]` gives [`area`](#area)); a name that
+## is not in scope is shown as code without a link. The text of every comment is read and written again by `std/markdown/md`, so it comes out in that one style.
+##
+## The anchor of an item is its path without the module name, in lower case, with `-` for the dots: `geometry.Polygon.sides` is `#polygon-sides`.
+import std/str
+import std/doc
+import std/markdown
+import std/markdown/md
+
+# the tags that say where code is available, as opposed to what it is (`nogc`, `export`...)
+const _PLATFORMS = ["posix", "windows", "linux", "macos", "bsd", "android", "ios", "wasm", "embedded"]
+
+## The anchor of a path.
+fn anchor(path: str): str
+  let i = path.find(".")
+  let rest = i < 0 ? path : path.tail(i + 1)
+  return to_lower(rest).replace(".", "-")
+
+fn _target(d: doc.DocText, name: str): str
+  for l in d.links
+    if l.text == name
+      return l.to
+  return ""
+
+# every `[name]` of the text: a link to the heading it names, or plain code when nothing of that name is in scope
+fn _fix(n: markdown.Node, d: doc.DocText)
+  for k in n.kids
+    _fix(k, d)
+  if n.kind == markdown.Kind.Link && n.ref != ""
+    let to = _target(d, n.ref)
+    let name = n.ref
+    if to != ""
+      n.dest = "#" + anchor(to)
+      n.ref = ""
+      n.kids = [markdown.Node.new(kind: markdown.Kind.Code, text: name)]
+    else
+      n.kind = markdown.Kind.Code
+      n.text = name
+      n.ref = ""
+      n.kids = []
+
+# a piece of doc text, links resolved, written as Markdown
+fn _text(text: str, d: doc.DocText): str
+  let tree = markdown.parse(text, refs: true)
+  _fix(tree, d)
+  return md.to_md(tree).trim_end()
+
+# the same for a table cell: one line, pipes escaped
+fn _cell(text: str, d: doc.DocText): str
+  return _text(text, d).replace("\n", " ").replace("|", "\\|")
+
+fn _code(s: str): str = "`" + s.replace("|", "\\|") + "`"
+
+fn _table(head: str, rows: array[array[str]]): str
+  var lines: array[str] = ["| " + head + " | |", "|---|---|"]
+  for r in rows
+    lines.push("| " + r[0] + " | " + r[1] + " |")
+  return lines.join("\n")
+
+fn _public(kids: array[doc.Item], kind: str): array[doc.Item]
+  var out: array[doc.Item] = []
+  for k in kids
+    if k.kind == kind && k.vis == "public"
+      out.push(k)
+  return out
+
+fn _summary(it: doc.Item): str = it.has_doc ? _cell(it.doc.summary, it.doc) : ""
+
+# the doc comment: its first paragraph, the rest, then each section under a heading
+fn _doc_parts(it: doc.Item): array[str]
+  var parts: array[str] = []
+  if !it.has_doc
+    return parts
+  let d = it.doc
+  if d.summary != ""
+    parts.push(_text(d.summary, d))
+  if d.body != ""
+    parts.push(_text(d.body, d))
+  for s in d.sections
+    if s.title == "Deprecated"
+      continue
+    parts.push("#### " + s.title)
+    if s.title == "Params"
+      var lines: array[str] = []
+      for p in it.params
+        if p.doc != ""
+          lines.push("- `" + p.name + "`: " + _text(p.doc, d))
+      if lines.len > 0
+        parts.push(lines.join("\n"))
+        continue
+    parts.push(_text(s.body, d))
+  return parts
+
+fn _item(it: doc.Item): array[str]
+  var parts: array[str] = ["### `" + it.sig + "` {#" + anchor(it.path) + "}"]
+  if it.deprecated != ""
+    parts.push("> **Deprecated.** " + _text(it.deprecated, it.doc))
+  var platforms: array[str] = []
+  var other: array[str] = []
+  for t in it.tags
+    if _PLATFORMS.index_of(t) >= 0
+      platforms.push(t)
+    else
+      other.push(t)
+  if platforms.len > 0
+    parts.push("*Only on: " + platforms.join(", ") + ".*")
+  if other.len > 0
+    parts.push("*Tags: " + other.join(", ") + ".*")
+  for p in _doc_parts(it)
+    parts.push(p)
+  var rows: array[array[str]] = []
+  for v in _public(it.children, "variant")
+    rows.push([_code(v.sig), _summary(v)])
+  if rows.len > 0
+    parts.push(_table("Variant", rows))
+  rows = []
+  for f in _public(it.children, "field")
+    rows.push([_code(f.name + ": " + f.type), _summary(f)])
+  if rows.len > 0
+    parts.push(_table("Field", rows))
+  rows = []
+  for m in _public(it.children, "fn")
+    rows.push([_code(m.sig), _summary(m)])
+  if rows.len > 0
+    parts.push(_table("Method", rows))
+  parts.push("[source](" + it.at.file + "#L" + "#{it.at.line})")
+  return parts
+
+fn _group(m: doc.Item, title: str, kinds: array[str]): array[str]
+  var parts: array[str] = []
+  for c in m.children
+    if c.vis == "public" && kinds.index_of(c.kind) >= 0
+      if parts.len == 0
+        parts.push("## " + title)
+      for p in _item(c)
+        parts.push(p)
+  return parts
+
+## The page for a module item, ending with a newline.
+fn render(m: doc.Item): str
+  var parts: array[str] = ["# Module `" + m.name + "`", "*Source: [" + m.at.file + "](" + m.at.file + ")*"]
+  for p in _doc_parts(m)
+    parts.push(p)
+  for g in [_group(m, "Types", ["struct", "class", "enum", "interface"]), _group(m, "Functions", ["fn", "macro"]), _group(m, "Constants", ["const", "var"])]
+    for p in g
+      parts.push(p)
+  return parts.join("\n\n") + "\n"

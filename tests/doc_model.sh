@@ -27,5 +27,8 @@ for line in bad[:20]: print('doc model:', line)
 print('doc model:', 'ok' if not bad else f'{len(bad)} differences')
 sys.exit(1 if bad else 0)
 PYEOF
+# the Markdown page of the same module is the hand-written one, character for character
+(cd docs/doc_example && ../../build/texelc doc --format md geometry.texel) > build/doc_page.md || exit 1
+diff -u docs/doc_example/expected/geometry.md build/doc_page.md > build/doc_page.diff && echo "doc model: markdown page ok" || { head -30 build/doc_page.diff; exit 1; }
 for f in std/markdown.texel std/doc.texel std/terminal.texel std/markdown/man.texel; do ./build/texelc doc $f > /dev/null || { echo "doc model: texelc doc failed on $f"; exit 1; }; done
 echo "doc model: std files read"

@@ -17,6 +17,8 @@ import macros
 import errout
 import fmt
 import docs
+import std/doc
+import std/doc/md_page
 import vm
 import repl
 import tcc
@@ -29,6 +31,7 @@ class Opts
   keep_c: bool = false
   no_line: bool = false
   werror: bool = false
+  format: str = "json"        # doc: the output, `json` (the model) or `md`
   check_only: bool = false      # fmt: change nothing, say which files would change
   no_cycles: bool = false       # --no-cycles: no cycle collector (the C is then what the Nim compiler wrote)
   safe: bool = false            # --safe: the checks of docs/SAFETY.md in one switch
@@ -99,7 +102,7 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--runner" || a == "--target"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--format" || a == "--runner" || a == "--target"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
@@ -108,6 +111,8 @@ fn parse_opts(first: int): Opts
         o.cc = v
       else if a == "--runner"
         o.runner = v
+      else if a == "--format"
+        o.format = v
       else if a == "--target"
         apply_target(o, v)
       else if a == "-O"
@@ -545,6 +550,29 @@ fn fmt_main(path: str, o: Opts): int
                 print("reformatted #{f}")
   return status
 
+# `texelc doc [--format json|md] FILE...`: the documentation of the files (the model of docs/DOCGEN.md) as JSON, or as one Markdown page per file
+fn doc_main(o: Opts): int
+  var mods: array[doc.Item] = []
+  for f in o.rest
+    match read_file(f)
+      | err(e) =>
+        eprint("texelc: cannot read #{f}: #{e}")
+        return 1
+      | ok(src) =>
+        match doc_module(src, f)
+          | err(e) =>
+            eprint(diag.render(f, src, e))
+            return 1
+          | ok(m) => mods.push(m)
+  if o.format == "json"
+    print(doc.to_json(mods))
+  else if o.format == "md"
+    for m in mods
+      print(md_page.render(m).trim_end())
+  else
+    die("unknown --format #{o.format} (json or md)")
+  return 0
+
 fn main()
   if arg_count() >= 2 && arg(1) == "repl"       # arg_count counts the program name
     repl_main()
@@ -581,7 +609,7 @@ fn main()
   if cmd == "fmt"
     exit(fmt_main(path, o))
   if cmd == "doc"
-    exit(doc_main(o.rest))
+    exit(doc_main(o))
   if cmd == "check" && o.unsafe_report
     exit(unsafe_report_main(path, o))
   if cmd == "check"
