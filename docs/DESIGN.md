@@ -382,7 +382,7 @@ rule for user-defined continuations (`catch`, ...); open.
 ## Milestone 1 notes (what building the C backend settled)
 
 - **Core/backend split** is enforced: see docs/ARCHITECTURE.md. The IR's semantics live in
-  `compiler/ir.nim`; `tests/programs/` is the cross-backend comparison.
+  `selfhost/ir.texel`; `tests/programs/` is the cross-backend comparison.
 - **Aborts:** `texel: <what> at <file>:<line>` on stderr, exit status 101, stdout kept.
   Checked: signed `+ - *`, `/` and `%` (also by zero, and `MIN / -1`), negation of the minimum,
   shift counts, negative or overflowing left shifts, float-to-integer casts.
@@ -596,13 +596,13 @@ be the answer for hot paths that today need raw pointers. Not started.
    codegen for one class.
 5. Interpreter once the IR is stable.
 
-- **Modules (PROVISIONAL, implemented in `compiler/modules.nim`):** `import a/b` reads `a/b.texel`
+- **Modules (PROVISIONAL, implemented in `selfhost/modules.texel`):** `import a/b` reads `a/b.texel`
   relative to the importing file; `import std/x` reads texel's own library from `std/`, which is
-  embedded in the compiler (add a file to `std/` and to the table in `modules.nim`). Each module is
+  embedded in the compiler (add a file to `std/` and to the table in `modules.texel`). Each module is
   parsed once, imports first, and the declarations are merged for the checker (since modules v2/v3 each module keeps its own names:
   `import x as y`, `y.name`, `_private`, and a clash is renamed `module__name`; see "Modules, v2" below and `FEATURES.md`). Your own declaration silently replaces one from `std/prelude`, which every
   program imports implicitly (Result, Option, map, filter, fold, sum, take...). Import cycles are
-  an error. All positions are global offsets in one `SourceMap` (`diag.nim`), so errors, `#line`
+  an error. All positions are global offsets in one `SourceMap` (`diag.texel`), so errors, `#line`
   directives and abort messages name the right file. `@export` works in any module, so a library
   can span files. `std/math` wraps libm through a C import, so it needs libclang at build time.
   Open: qualified access and privacy (a leading `_`?), top-level `const`, `link "lib"` so a module
@@ -638,7 +638,7 @@ be the answer for hot paths that today need raw pointers. Not started.
   entries leave a hole until the next growth. New builtins: `hash(x)` and `panic("literal")`.
 - **Parser fix:** an `if` on the line after `else` is a nested statement, not `else if`.
 
-- **Macros (SPIKE, `compiler/macros.nim`, `std/ast.texel`):** a macro is ordinary texel code over an
+- **Macros (SPIKE, `selfhost/macros.texel`, `std/ast.texel`):** a macro is ordinary texel code over an
   `Ast` class (kind, text, kids, source span). Each expansion round the compiler writes a small
   texel program (the macros as functions, plus a `main` that builds every invocation's arguments
   as `Ast` values, calls the macro and prints the result), compiles it with the normal pipeline,
@@ -701,7 +701,7 @@ be the answer for hot paths that today need raw pointers. Not started.
 
 ## @nogc, class `drop`, arenas, `x.f()` for any function (implemented)
 
-- **`@nogc`** (on a top-level `fn`): a check over the typed IR (`compiler/nogc.nim`). The function must not copy
+- **`@nogc`** (on a top-level `fn`): a check over the typed IR (`selfhost/nogc.texel`). The function must not copy
   (retain), create, drop or return a counted reference (class, str, array, closure, weak), build a string, grow an
   array, create a closure, or call a closure. It may read the objects it is given, use raw pointers, `alloc`/`free`,
   and call C. Whether a *callee* counts references is inferred (fixpoint over the call graph, virtual calls

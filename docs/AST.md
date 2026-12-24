@@ -1,7 +1,7 @@
 # texel syntax tree (draft 1)
 
 The per-kind reference (what each node holds, in which order) is the doc comments in
-`compiler/ast.nim`; this page records the conventions and rules around it.
+`selfhost/ast.texel`; this page records the conventions and rules around it.
 
 ## Shape
 
@@ -54,7 +54,7 @@ A bare mix that C reads differently from most people is an error until parenthes
 | `&&` with `\|\|`            | `a && b \|\| c` |
 | `??` with `&&` / `\|\|`     | `a ?? b \|\| c` |
 
-`ambiguousMix` in `compiler/parser.nim` is the single definition; the printer uses it to
+`ambiguousMix` in `selfhost/parser.texel` is the single definition; the printer uses it to
 re-insert parentheses, so any tree prints to code that parses back to the same tree.
 
 ## Not decided yet

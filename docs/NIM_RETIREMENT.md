@@ -85,9 +85,12 @@ What porting found (real gaps, now fixed in `selfhost/`, none of them in the Nim
 
 Still to do: delete `compiler/`, `tests/*.nim`, `tests/*_same.*`, the `bench/` Nim column stays. See the order below.
 
-## Order (steps 1 to 4 are done; what is left)
+## Order (all steps but the last are done)
 
-5. Full `tests/run.sh` (not `--quick`), then one Windows round (`TEXEL_WINDOWS=1`), both with no Nim installed. **Only then** delete `compiler/`, `tests/*.nim` and the
-   `*_same.*` scripts (the tag `nim-last` keeps them reachable).
-6. After deletion: rename the roughly 900 old type spellings in `std/`, `selfhost/` and the tests, make error messages print `u8` instead of `uint8_t`, regenerate the
-   seed (and the golden results that change with the renames), update the docs (8).
+5. **Done (2026-12-24).** The full `tests/run.sh` with Windows under wine, with a fake `nim` that fails when called: 1,651 matrix checks pass, the golden check,
+   bootstrap fixpoint, leak, thread and tool tests pass. Then `compiler/`, `tests/*.nim` and the `*_same.*` scripts were deleted (the tag `nim-last` has them).
+   Windows found real bugs the Nim runner never saw: mingw's `c.long` is 32 bits, a thread program needs libwinpthread linked statically, `std/time` had no
+   Windows clock, `std/os` flushed through a macro that is a function call in mingw's headers.
+6. **Left:** rename the roughly 900 old type spellings (`int64_t`, `uint8_t`) in `std/`, `selfhost/` and the tests, make error messages print `u8` instead of
+   `uint8_t`, and re-record the golden results (they change with the renames) and the seed. Comments in `selfhost/` that say "a port of compiler/x.nim" stay as
+   history.

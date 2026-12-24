@@ -1,3 +1,5 @@
+> **History.** The Nim compiler this plan ports was deleted on 2026-12-24 (see `docs/NIM_RETIREMENT.md`); the `compiler/*.nim`, `tests/*.nim` and `*_same` names below are at the git tag `nim-last`.
+
 # Self-hosting: what is missing
 
 Goal: the compiler and the interpreter written in texel, built once by the Nim bootstrap compiler, then rebuilt by

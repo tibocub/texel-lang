@@ -8,7 +8,7 @@
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
 #   # flags: ...            more options for the compiler
-# Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc] FILE...   (texel version of tests/programs.nim, built by tests/run.sh)
+# Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc] FILE...   (built by tests/run.sh)
 # Configurations: gcc -O0 with the sanitizers (and again with the IR optimizer), gcc -O2 portable, the interpreter (and with the optimizer), the TinyCC JIT
 # when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node. --quick runs the first one only.
 import std/os
