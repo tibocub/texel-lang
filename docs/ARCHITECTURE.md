@@ -39,17 +39,16 @@ of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{`
 - The checker lowers a `match` with guards in two phases (`match_select`, then the usual chain on the arm number held in a temporary): see `match_expr` in `check.texel`.
 - Names and field privacy are one pass over the merged tree (`modules.texel`, `walk_names`): the same rule for a `_name` and a `_field`.
 
-## The Nim compiler is frozen, and will be deleted (2026-12-22)
+## The Nim compiler is frozen, no test uses it, and it will be deleted (2026-12-22, 2026-12-24)
 
-`compiler/` (Nim) is the old bootstrap stage and the reference the `*_same` tests compare against. **Nobody edits it any more, not even for bug
-fixes**: a fix goes into `selfhost/` alone. The plan is to delete it, step by step, once nothing of ours is written in Nim: the compiler,
-but also the test runners `tests/programs.nim`, `tests/roundtrip.nim` and `tests/syntax_cases.nim`. Until then the `*_same` tests keep running
-while they pass; when an intentional change in `selfhost/` makes a program differ from the Nim compiler's output, move that program to
-`tests/texelc/` (texelc only) instead of changing Nim. (Older text: a new language feature is
+`compiler/` (Nim) was the bootstrap stage and the reference the `*_same` tests compared against. **Nobody edits it, not even for bug fixes.** Since
+2026-12-24 nothing runs it: `tests/run.sh` builds the compiler from the seed, the test runners are texel programs, and the Nim compiler's verdicts are
+frozen as hashes in `tests/golden/` (recorded at the commit tagged `nim-last`; `docs/NIM_RETIREMENT.md` has the whole story). `compiler/`, `tests/*.nim` and
+the `*_same.sh` scripts stay in the tree until that plan's last step deletes them. (Older text, kept until then: a new language feature is
 built in `selfhost/` (the compiler written in texel) alone, with its tests in `tests/texelc/`: `tests/run.sh` runs those programs only in the
 configurations driven by `texelc` (compiled, interpreter, JIT), and the comparison scripts never see them because they read `tests/programs/`.
-Rules that follow: `selfhost/` and `std/` must not use a feature the Nim compiler lacks (stage 1 has to parse and compile them) until the seed is
-regenerated and the Nim stage is retired; the runtime (`runtime/rt.h`) and the standard library are shared and may change freely.
+Rules that follow: `selfhost/` and `std/` may use a feature only once the committed seed has it (the seed compiler has to parse and compile them: run
+`make seed`, see `tests/seed.sh`); the runtime (`runtime/rt.h`) and the standard library are shared and may change freely.
 
 Known, left alone because the Nim stage only bootstraps: its source-position lookup (`lineCol`) rescans the file for every node, so it type-checks the
 compiler's own source in 9.3 s where `texelc` takes 0.9 s since `SourceMap` keeps each file's line starts (found with `texelc prof`, see `BENCHMARKS.md`).

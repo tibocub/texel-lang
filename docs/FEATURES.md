@@ -371,7 +371,7 @@ a closure through it; there is no helper for that yet.
 
 ## Building
 
-- `build.texel` is a texel program using `std/build`; `texel build [step]` runs it. No make/cmake language.
+- `build.texel` is a texel program using `std/build`; `texelc build [step]` runs it (with no file named, in the directory that has one). No make/cmake language.
 
 ## Programs made of several files
 
@@ -391,6 +391,9 @@ a closure through it; there is no helper for that yet.
   `from_unix`/`to_unix`, `weekday`, `day_of_year`, `format(d, "%Y-%m-%d %H:%M:%S %a %b ...")`, `iso`, `parse_iso` (an `Option`), `unix_now`. No time zones yet.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
   `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
+- `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),
+  `shell_quote`, `with_env`, and `Suite` (`check(name, ok, detail)`, `finish()` prints "all N checks pass" or the failures and gives the exit status). The runners in
+  `tests/` and `selfhost/` are written with it.
 - `std/path`: file names as text, nothing touched on disk, the same on every backend. `join_path`, `clean_path` (lexical: `a/./b/../c` is `a/c`),
   `parent_dir`, `file_name`, `extension`, `file_stem`, `with_extension`, `path_parts`, `is_absolute`. The separator is `/`; a trailing one is ignored.
   On Windows a drive (`C:/x`, `C:x`) or share (`//srv/share/x`) starts a path and is not an element, and `\` is read as `/`.

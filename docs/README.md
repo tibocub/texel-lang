@@ -13,8 +13,10 @@ The last one is only to compile: libclang itself is loaded when a program import
     make test                  # the quick test suite (about 20 minutes)
 
 `bootstrap/texelc.c` is generated: it is the compiler's own C. `make seed` writes a new one with the compiler you just built, and
-`tests/seed.sh` checks that it is current. The Nim compiler in `compiler/` is the frozen first stage and the reference that the `*_same` tests compare
-against (`nim c -o:build/texel compiler/texel.nim`, then `build/texel build -l ffi selfhost/texelc.texel -o build/texelc`).
+`tests/seed.sh` checks that it is current. **No test needs Nim any more** (see `NIM_RETIREMENT.md`): `tests/run.sh` builds the compiler from the seed, the test
+runners are written in texel (`tests/programs.texel`, `selfhost/roundtrip.texel`, `selfhost/syntax_cases.texel`, on `std/testing`), and the results the Nim
+compiler used to be the reference for are frozen as hashes in `tests/golden/` (`python3 tests/golden.py`). The Nim compiler in `compiler/` and the old
+`*_same.sh` scripts are still in the tree, unused, until the last step of that plan.
 
 ## Try it
 
