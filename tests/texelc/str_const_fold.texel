@@ -1,0 +1,10 @@
+# Two string literals joined with `+` become one literal while compiling (no run-time concatenation, no allocation).
+#
+# expect: abcd
+# expect: ab-1
+# expect: 0
+fn main()
+  print("ab" + "cd")
+  let n = 1
+  print("ab" + "-" + "#{n}")
+  print("#{"x" + "y" == "xy" ? 0 : 1}")

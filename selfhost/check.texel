@@ -1175,6 +1175,8 @@ class Checker
         let eq = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrEq, ty: t_bool(), args: [a, b], loc: l)
         return ok(o == Op.Eq ? eq : unary(UnOp.Not, t_bool(), eq, l))
       if o == Op.Add
+        if a.kind == ExprKind.Str && b.kind == ExprKind.Str
+          return ok(str_lit(a.sval + b.sval, l))          # two literals: joined now, no run-time work
         return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrCat, ty: t_str(), args: [a, b], loc: l, owned: true))
       if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
         # byte order, like strcmp

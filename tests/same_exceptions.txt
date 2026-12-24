@@ -3,3 +3,8 @@
 # be identical, so an accidental difference is still caught. When the Nim compiler is deleted, delete this file with the *_same tests.
 tests/programs/void_arm_calls.texel  # a `match` arm that ends in a call returning nothing ran it AFTER releasing the arm's temporaries (2026-12-22)
 selfhost/texelc.texel                # the compiler's own source has such arms
+tests/programs/arrays.texel          # `"p" + "q"` of two literals is one literal now: the Nim compiler still calls bStrCat (2026-12-24)
+tests/programs/closures.texel        # same: `"hello" + " world"`
+tests/programs/enums_match.texel     # same: `"x" + "y"`
+tests/programs/fnptr_owned_arg.texel # same: `"a" + "b"`
+tests/programs/strings.texel         # same: `"[" + "abc" + "]"`
