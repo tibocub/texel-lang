@@ -129,12 +129,17 @@ std/markdown/html       to_html(doc, opts): str   the same HTML the CommonMark s
 std/markdown/md         to_md(doc, opts): str     a canonical re-writer (what a future `texel fmt` of doc comments uses)
 std/markdown/tex        to_tex(doc, opts): str    LaTeX body, characters escaped
 std/markdown/man        to_man(doc, opts): str    roff
-std/markdown/text       to_text(doc, opts): str   terminal text: wrapped at a width, indented, optional ANSI colour
+std/markdown/text       to_text(doc, opts): str   terminal text: wrapped at a width, indented; styles come from std/terminal
 std/html                escape, a small element builder (what pages and templates are made of)
 std/json                exists
-std/highlight           a token stream of a code block -> coloured spans for html / tex / ANSI; texel code reuses the compiler's own lexer
+std/colors              colour values (RGB, hex, names, conversions); knows nothing about any output format
+std/terminal            ANSI escapes, is-a-terminal, width; takes std/colors values
+std/highlight           only the neutral part: a TokenClass enum, Span(kind, text), and tokenizers by language name (texel, c, json, sh);
+                        it returns classes, never colours. Each writer styles them: html writes class names, tex a macro per class, text asks std/terminal
 ```
 
+- **`std/markdown` does not import `std/highlight`.** A writer takes an optional `highlight: fn(lang: str, code: str): array[Span]`; the doc tool passes the real one. So a program that only
+  renders Markdown does not pull in the lexer. Nim splits it the same way: `highlite` (in its `docutils` package, not in the core library) only tokenizes, and the HTML and LaTeX styling is in `rstgen`.
 - **One tree, not an event stream.** The tree is a `Node` enum (`Doc`, `Heading(level, ...)`, `Paragraph`, `List`, `Item`, `CodeBlock(info, text)`, `Quote`, `Table`, and inlines `Text`,
   `Code`, `Emph`, `Strong`, `Link(dest, ...)`, `Image`, `SoftBreak`, `HardBreak`, plus `Custom(kind, attrs, children)` for what a tool adds). A tree is easy to *change*: the doc tool finds
   the `# Params` heading and takes its list, resolves links, builds a table of contents, or cuts the first paragraph as the summary. (pulldown-cmark, from memory, uses an event stream
