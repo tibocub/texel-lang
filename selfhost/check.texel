@@ -651,7 +651,7 @@ class Checker
       if m.kind == NodeKind.FieldDecl
         if m.kids[0].kind == NodeKind.Empty
           return err(bad(m, "field `#{m.text}` needs a type"))
-        for f in st.fields
+        for f in field_list(st)           # the inherited fields too
           if f.name == m.text
             return err(bad(m, "field `#{m.text}` is declared twice (or already in the base class)"))
         let ft = self.type_of(m.kids[0])?
@@ -1201,6 +1201,8 @@ class Checker
       var hint = ""
       if is_numeric(t) && is_numeric(bt)
         hint = "texel does no implicit conversions; use `as`"
+      else if is_user_ty(t) || is_user_ty(bt)
+        hint = "define it with `fn #{op}(a: #{ty_name(t)}, b: #{ty_name(bt)}): ...`"
       return err(bad(n, "mismatched types for `#{op}`: #{ty_name(t)} and #{ty_name(bt)}", hint))
     if t.kind == TyKind.Str
       if o == Op.Eq || o == Op.Ne
@@ -1228,7 +1230,8 @@ class Checker
     else if o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
       ok_types = is_numeric(t)
     if !ok_types
-      return err(bad(n, "the operator `#{op}` cannot be applied to #{ty_name(t)}" + (is_shift ? " and #{ty_name(bt)}" : "")))
+      return err(bad(n, "the operator `#{op}` cannot be applied to #{ty_name(t)}" + (is_shift ? " and #{ty_name(bt)}" : ""),
+                     is_user_ty(t) ? "define it with `fn #{op}(a: #{ty_name(t)}, b: #{ty_name(bt)}): ...`" : ""))
     let is_cmp = o == Op.Eq || o == Op.Ne || o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
     return ok(binary(o, is_cmp ? t_bool() : t, a, b, l))
 
@@ -2861,6 +2864,10 @@ class Checker
     return n.kind == NodeKind.Index && n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
 
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    for i in 1..(n.kids.len as int)
+      let sp = n.kids[i]
+      if sp.kind == NodeKind.Unary && sp.text == "..." && !(n.kids[0].kind == NodeKind.Name && self.structs.has(n.kids[0].text))
+        return err(bad(sp, "a call cannot take a spread", "arrays have no fixed length, so they cannot become a fixed list of arguments; `...` works in array and struct literals"))
     let callee = n.kids[0]
     let l = self.loc_of(n)
     if self.is_generic_ref(callee)             # Pair[int, str](first: 1, ...)

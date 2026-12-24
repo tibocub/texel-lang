@@ -1,4 +1,4 @@
-# expect-error: cannot assign to `n`, which is not mutable
+# expect-error: cannot assign to `n`: a closure works on a copy of what it captures
 fn main()
   var n = 0
   let f = fn()
