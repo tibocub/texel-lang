@@ -99,7 +99,7 @@ def results_of(name, update):
     if name == "repl":
         return {f: (sha(run([TEXELC, "repl"], open(f, encoding="utf-8").read())), sha_file(f)) for f in files("tests/repl/*.txt")}
     # a debugger script depends on its commands and on the program it debugs
-    return {k: (sha(run([TEXELC, *cmd], inp)), sha(inp + " ".join(cmd) + "".join(open(f, encoding="utf-8").read() for f in glob.glob("tests/debug/*.texel"))))
+    return {k: (sha(run([TEXELC, *cmd], inp)), sha(inp + " ".join(cmd) + "".join(open(f, encoding="utf-8").read() for f in sorted(glob.glob("tests/debug/*.texel")))))
             for k, (cmd, inp) in DEBUG.items()}
 
 def main():
