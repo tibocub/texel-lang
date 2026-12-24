@@ -101,7 +101,7 @@ Skip: lifetimes, traits, borrow checking.
 | 12 | Labeled `break`/`continue` | none | Go, Zig, Rust | add: `outer: for ...` |
 | 13 | Unwrapping | `match`, `?`, `??` | `if let`, `guard`, `?.` | add: `if let some(v) = o`, `a?.b`; choose the spelling now |
 | 14 | Attributes | `@export`, `@nogc` | keyword modifiers (`export fn`), `#[...]`, `@(...)` | **DECIDE** with #6 (`@` needs AltGr on AZERTY and QWERTZ) |
-| 15 | Visibility | `_name` is private by convention | `pub`, `private`, capital letter | **DECIDE**: enforce the `_` rule between modules? |
+| 15 | Visibility | `_name` is private to its file, **already enforced** for functions, types, constants and variables (not fields) | `pub`, `private`, capital letter | **decided**: keep; also enforce for fields (docs/SPEC.md §3) |
 | 16 | Doc comments | none | `///`, `##`, `/** */` | proposal: `##` |
 | 17 | Tests and asserts | `# expect:` lines; no `assert`; `macro test` as an example | Zig/D `test` blocks, `assert` | add: `assert`, `test "name"` blocks, `texel test` |
 | 18 | Cleanup on error | `defer` | `errdefer` (Zig), `scope(failure)` (D) | add `errdefer` |
@@ -116,6 +116,14 @@ Skip: lifetimes, traits, borrow checking.
 | 27 | Long strings | none (`"a" +` on two lines works but joins at run time) | `"ab" "cd"` (C, Python), `\`-newline (Rust), `"""` blocks (Python, Swift, Kotlin, Java) | **DECIDE** (5.6) |
 
 ## 5. The decisions that need you
+
+**Answers so far (24 December):**
+- 5.6: a newline inside a parameter list or named-argument list makes the comma optional; commas stay legal on every line.
+- 5.1: **accepted** (optional leading `|`, comma for "one of several", `if` guards, bare `|` in a pattern is an error).
+- 5.3: **accepted** (`slice[T]`).
+- 5.5: accepted, and found to be built already (see below).
+- 5.2 (`$` interpolation) and 5.4 (`when`) wait for the explanations below.
+- New file `docs/SPEC.md` starts the written specification (names, scope, visibility, closures) and lists three small decisions at its end.
 
 **5.1 Match arms and patterns (row 5).** Today `|` starts an arm and also means bit-or inside a pattern, so `| 1 | 2 =>` silently means 3. My proposal:
 - a leading `|` on an arm is optional (vertical `match` keeps it, `texel fmt` writes it; a one-line `match { A => 1; B => 2 }` leaves it out);
@@ -133,7 +141,7 @@ would otherwise be written for `array[T]` and need two versions later.
 
 **5.4 Tags and attributes (rows 6 and 14).** `when` blocks with `else`, plus a signature check across the variants. Attributes: keep `@` or use keyword modifiers.
 
-**5.5 Visibility (row 15).** Make a leading `_` private to its module, with a compile error from outside. Texel's own code already follows the habit.
+**5.5 Visibility (row 15).** Correction: this already works. A leading `_` makes a function, type, constant or variable private to its file and a use from outside is a compile error. Only **fields** are not covered (`p._secret` works from another module); closing that gap is the remaining work.
 
 **5.6 Long lines, lists and strings (rows 25 to 27).** Tested today: a multi-line parameter list or call works **with commas** (a trailing comma too, `)` on its own line, then the
 indented body); without commas it is an error; `1 +` at the end of a line continues, `+ 2` at the start of the next does not (only operators with no unary form, like `&&`, `==`, `|>`,
