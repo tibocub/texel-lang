@@ -328,8 +328,14 @@ fn ty_eq(a: Ty, b: Ty): bool
     return tys_equal(a.params, b.params)
   return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.isize == b.isize && a.cname == b.cname && a.chr == b.chr
 
-# how error messages spell a type
-fn ty_name(t: Ty): str
+# How messages, the IR dump and the debugger spell a type: the short names (`i32`, `u8`, `usize`, `f64`).
+fn ty_name(t: Ty): str = ty_text(t, true)
+
+# The same type spelled as C spells it (`int32_t`, `size_t`, `double`): what the C backend writes, and what names derived from a type
+# (generic instances, array printers, keys) are made of, so they do not change when the messages do.
+fn ty_cname(t: Ty): str = ty_text(t, false)
+
+fn ty_text(t: Ty, short: bool): str
   let k = t.kind
   if k == TyKind.Void
     return "void"
@@ -338,36 +344,36 @@ fn ty_name(t: Ty): str
   if k == TyKind.Str
     return "str"
   if k == TyKind.Float
-    return t.bits == 64 ? "double" : "float"
+    return short ? (t.bits == 64 ? "f64" : "f32") : (t.bits == 64 ? "double" : "float")
   if k == TyKind.Struct
     if t.gname == "Slice" && t.targs.len == 1
-      return "slice[" + ty_name(t.targs[0]) + "]"      # spelled as the program spells it (the C name is built from `sname`)
+      return "slice[" + ty_text(t.targs[0], short) + "]"      # spelled as the program spells it (the C name is built from `sname`)
     return t.cname.length() > 0 ? "c." + t.sname : t.sname
   if k == TyKind.Class
     return t.sname + (t.nullable ? "?" : "")
   if k == TyKind.Ptr
-    return ty_name(elem_of(t)) + "*"
+    return ty_text(elem_of(t), short) + "*"
   if k == TyKind.Enum
     return t.shown.length() > 0 ? t.shown : t.sname
   if k == TyKind.Array
-    return "array[" + ty_name(elem_of(t)) + "]"
+    return "array[" + ty_text(elem_of(t), short) + "]"
   if k == TyKind.Weak
-    return "weak[" + ty_name(elem_of(t)) + "]"
+    return "weak[" + ty_text(elem_of(t), short) + "]"
   if k == TyKind.Own
-    return "own[" + ty_name(elem_of(t)) + "]"
+    return "own[" + ty_text(elem_of(t), short) + "]"
   if k == TyKind.Closure
     var ps: array[str] = []
     for p in t.params
-      ps.push(ty_name(p))
+      ps.push(ty_text(p, short))
     let r = t.ret as Ty
-    return "fn(" + ps.join(", ") + ")" + (r.kind == TyKind.Void ? "" : ": " + ty_name(r))
+    return "fn(" + ps.join(", ") + ")" + (r.kind == TyKind.Void ? "" : ": " + ty_text(r, short))
   if k == TyKind.Fn
     var ps: array[str] = []
     for p in t.params
-      ps.push(ty_name(p))
+      ps.push(ty_text(p, short))
     if t.variadic
       ps.push("...")
-    return "fnptr(" + ps.join(", ") + "): " + ty_name(t.ret as Ty)
+    return "fnptr(" + ps.join(", ") + "): " + ty_text(t.ret as Ty, short)
   # Int
   if t.chr.length() > 0
     return t.chr
@@ -389,9 +395,11 @@ fn ty_name(t: Ty): str
       n = "ulonglong"
     return "c." + n
   if t.size_t
-    return "size_t"
+    return short ? "usize" : "size_t"
   if t.isize
-    return "ptrdiff_t"
+    return short ? "isize" : "ptrdiff_t"
+  if short
+    return (t.signed ? "i" : "u") + "#{t.bits}"
   return (t.signed ? "int" : "uint") + "#{t.bits}_t"
 
 fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)

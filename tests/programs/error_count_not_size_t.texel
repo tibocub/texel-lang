@@ -1,4 +1,4 @@
-# expect-error: the count of `alloc`: expected size_t, found int32_t
+# expect-error: the count of `alloc`: expected usize, found i32
 struct P
   x: int
   y: int

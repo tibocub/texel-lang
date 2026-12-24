@@ -1,4 +1,4 @@
-# expect-error: does not fit in int16_t
+# expect-error: does not fit in i16
 # c.short is int16_t
 fn main()
   let x: c.short = 70000

@@ -1,4 +1,4 @@
-# expect-error: must end with a value of type int32_t
+# expect-error: must end with a value of type i32
 fn f(): int32_t
   let x = 1
 

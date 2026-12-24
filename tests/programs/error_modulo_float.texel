@@ -1,4 +1,4 @@
-# expect-error: cannot be applied to double
+# expect-error: cannot be applied to f64
 fn main()
   let x = 1.5
   print("#{x % 2.0}")
