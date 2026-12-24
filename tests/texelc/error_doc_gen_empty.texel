@@ -1,0 +1,3 @@
+# expect-error: `doc.gen` needs what to document
+fn main()
+  print(doc.gen())

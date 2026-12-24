@@ -1,0 +1,15 @@
+# expect: fn parse_doc(text: str): DocText
+# expect: module doc
+# expect: class Item
+# expect: true
+# `doc.gen` is spelled with whatever name `std/doc` is imported as, and with `doc` when it is not imported at all.
+import std/doc as d
+
+fn first_line(text: str): str
+  return text.split("\n")[0]
+
+fn main()
+  print(first_line(d.gen(d.parse_doc)))
+  print(first_line(d.gen(d)))
+  print(first_line(d.gen(d.Item)))
+  print("#{d.gen(d.Item, format: "md").starts_with("### `class Item`")}")

@@ -212,6 +212,32 @@ fn rename_in(n: Node, from0: str, to: str)
     rename_in(k, from0, to)
 
 # Names this module uses as variables: parameters, and any name that is not just `name.something`.
+# every name inside a pattern (`ok(v)`, `a, b`, `Rect(w: w)`): the ones it binds, plus the constructors, which do no harm in this use
+fn pattern_bound(n: Node, into: Map[str, bool])
+  if n.kind == NodeKind.Name
+    into.set(n.text, true)
+  for k in n.kids
+    pattern_bound(k, into)
+
+# the names a module declares as variables: `let`/`var`, parameters, loop variables and the names patterns bind (not every name it mentions)
+fn bound_names(n: Node, into: Map[str, bool])
+  if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
+    return
+  if n.kind == NodeKind.Param
+    into.set(n.text, true)
+  if n.kind == NodeKind.Arm && n.kids.len > 0
+    pattern_bound(n.kids[0], into)
+  if (n.kind == NodeKind.Let || n.kind == NodeKind.Var || n.kind == NodeKind.For) && n.kids.len > 0
+    let pat = n.kids[0]
+    if pat.kind == NodeKind.Name
+      into.set(pat.text, true)
+    else if pat.kind == NodeKind.Tuple
+      for p in pat.kids
+        if p.kind == NodeKind.Name
+          into.set(p.text, true)
+  for k in n.kids
+    bound_names(k, into)
+
 fn variable_names(n: Node, object_of_field: bool, into: Map[str, bool])
   if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
     return
@@ -241,7 +267,7 @@ class Loader
   declared: Map[str, Map[str, bool]] = Map[str, Map[str, bool]].new()   # module key -> its top-level names
   srcs: Map[str, str] = Map[str, str].new()                  # module key -> its source text, for `doc.gen`
   docs_of: Map[str, doc.Item] = Map[str, doc.Item].new()     # module key -> its documentation, read when a `doc.gen` needs it
-  cur_vars: Map[str, bool] = Map[str, bool].new()            # the variables of the module being resolved: a variable named `doc` is not the `doc.gen` form
+  cur_vars: Map[str, bool] = Map[str, bool].new()            # the variables the module being resolved declares: a variable named `doc` is not the `doc.gen` form
 
   # ---- tags
 
@@ -427,6 +453,14 @@ class Loader
 
   # `doc.gen(x)`: the documentation of what `x` names, as text, known when compiling and kept in the program as a string literal (like `embed`)
   #   x: an imported module (`geo`), something in it (`geo.area`, `geo.Polygon.sides`), or a name of this module; options: `private: true`, `format: "text"|"md"|"json"`
+  # is `NAME.gen(...)` the documentation form? `doc` without an import of that name, or any alias of `std/doc`; a variable or a declaration of that name takes the name back
+  fn is_doc_form(self, name: str, imported: Map[str, str], mine: Map[str, bool]): bool
+    if self.cur_vars.has(name) || mine.has(name)
+      return false
+    if imported.has(name)
+      return imported.at(name) == "std:doc"
+    return name == "doc"
+
   fn doc_gen(self, key: str, aliases: Map[str, str], n: Node): Result[str, TexelError]
     var target: Node? = NULL
     var format = "text"
@@ -462,7 +496,7 @@ class Loader
       mod_key = aliases.at(chain[0])
       rest = chain.sub(1, chain.len as int)
     else if !self.declared.at(key).has(chain[0])
-      return err(new_err("`#{chain[0]}` is not a module imported here or a name of this module", cur.lo, cur.hi))
+      return err(new_err("`#{chain[0]}` is not a module imported here or a name of this module", cur.lo, cur.hi, "import the module first: `import std/doc` or `import path/to/module`"))
     if !self.docs_of.has(mod_key)
       match doc_module(self.srcs.at(mod_key), self.shown_as.at(mod_key))
         | err(e) => return err(new_err(e.msg, arg.lo, arg.hi))
@@ -483,7 +517,7 @@ class Loader
   fn walk_names(self, key: str, aliases: Map[str, str], imported: Map[str, str], private_owner: Map[str, str],
                 clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
-    if n.kind == NodeKind.Call && n.kids.len >= 2 && n.kids[0].kind == NodeKind.Field && n.kids[0].text == "gen" && n.kids[0].kids.len == 1 && n.kids[0].kids[0].kind == NodeKind.Name && n.kids[0].kids[0].text == "doc" && !imported.has("doc") && !self.cur_vars.has("doc") && !mine.has("doc")
+    if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Field && n.kids[0].text == "gen" && n.kids[0].kids.len == 1 && n.kids[0].kids[0].kind == NodeKind.Name && self.is_doc_form(n.kids[0].kids[0].text, imported, mine)
       let text = self.doc_gen(key, imported, n)?
       n.kind = NodeKind.Str
       n.text = text
@@ -569,10 +603,12 @@ class Loader
       let aliases = Map[str, str].new()
       let vars = Map[str, bool].new()
       variable_names(m.tree, false, vars)
+      let bound = Map[str, bool].new()
+      bound_names(m.tree, bound)
       for a, target in m.aliases
         if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
-      self.cur_vars = vars
+      self.cur_vars = bound
       self.walk_names(m.key, aliases, m.aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
 

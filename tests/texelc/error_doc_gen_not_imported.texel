@@ -1,0 +1,3 @@
+# expect-error: `geo` is not a module imported here or a name of this module
+fn main()
+  print(doc.gen(geo.area))

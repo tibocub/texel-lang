@@ -1,11 +1,38 @@
 # expect: mine 1
 # expect: 3
-# A variable called `doc` is not the documentation form: `doc.gen(x)` is then a method call on it, and the module's own `doc` wins over the form.
+# expect: G1
+# expect: G2
+# expect: G3
+# expect: G4
+# expect: G5
+# A name called `doc` that the program declares is not the documentation form: `doc.gen(x)` is then an ordinary method call.
+# Every way of declaring it is covered: let, parameter, loop variable, lambda parameter, match arm and `if let`.
 class Mine
   fn gen(self, x: int): str
     return "mine #{x}"
+
+class G
+  fn gen(self, x: int): str
+    return "G#{x}"
+
+fn from_result(): Result[G, str]
+  return ok(G.new())
+
+fn from_param(doc: G)
+  print(doc.gen(2))
 
 fn main()
   let doc = Mine.new()
   print(doc.gen(1))
   print(1 + 2)
+  match from_result()
+    ok(doc) => print(doc.gen(1))
+    err(e) => print(e)
+  from_param(G.new())
+  let f = fn(doc: G) doc.gen(3)
+  print(f(G.new()))
+  for doc in [G.new()]
+    print(doc.gen(4))
+  let o: Option[G] = some(G.new())
+  if let some(doc) = o
+    print(doc.gen(5))
