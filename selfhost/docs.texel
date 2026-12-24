@@ -229,7 +229,7 @@ fn scope_names(c: Ctx, stmts: array[ast.Node])
     var name = n.text
     if k == NodeKind.Const || k == NodeKind.Var
       name = n.kids[0].text
-    if k == NodeKind.Fn || k == NodeKind.Macro || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface || k == NodeKind.Enum || k == NodeKind.Const || k == NodeKind.Var
+    if k == NodeKind.Fn || k == NodeKind.Macro || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface || k == NodeKind.Enum || k == NodeKind.Const || k == NodeKind.Var || k == NodeKind.Alias
       c.paths.set(name, c.module + "." + name)
       if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface
         for i in 1..(n.kids.len as int)
@@ -279,6 +279,11 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
       let head = ast.Node.new(kind: NodeKind.Fn, text: n.text, kids: [n.kids[0], empty_node(n.lo), empty_node(n.lo)], lo: n.lo, hi: n.hi)
       it.sig = "macro" + print_node(head).tail(2)
       it.params = params_of(c, n.kids[0], "", it.doc, it.has_doc)
+      m.children.push(it)
+    else if k == NodeKind.Alias
+      let it = new_item(c, "alias", n.text, name + "." + n.text, s, n, tags)
+      it.sig = "type " + n.text + " = " + text_of(n.kids[0])
+      it.type = text_of(n.kids[0])
       m.children.push(it)
     else if k == NodeKind.Const || k == NodeKind.Var
       let nm = n.kids[0].text

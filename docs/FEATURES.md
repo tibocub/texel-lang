@@ -46,6 +46,7 @@ Three rings of types, from everyday to raw:
 | `T*`                                    | raw pointer, only inside `unsafe`                                                                                                                                                                                                      | the same                                                                                                             |
 | `fn(A): R`                              | closure: code plus the variables it captured (copies)                                                                                                                                                                                  | a counted struct `{ fn pointer, captured values }` called as `f->fn(f, args)`                                        |
 | `fnptr(A): R`                           | a plain C function pointer, nothing captured                                                                                                                                                                                           | `R (*)(A)`                                                                                                           |
+| `type Name = T`                         | another name for a type, as C's `typedef`: the same type, so `Meters` and `f64` mix freely; top level only, no type parameters                                                                                                         |
 | generics `[T]`                          | one copy of the code per concrete type                                                                                                                                                                                                 | what C macros or templates would produce                                                                             |
 
 ### Slices
@@ -318,6 +319,12 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
+- **Type aliases:** `type Meters = f64` (C: `typedef double Meters;`) gives a type another name. It is the **same** type, not a new one (a distinct type would not mix: that is a different
+  feature), so error messages and `sizeof` see the target. The target can be anything that can be written as a type: `array[str]`, `fn(int): int`, `u8*`, `Box[int]`, another alias.
+  An alias of a struct, class or enum also builds values and reaches variants: `type Pt = Point` then `Pt(x: 1)`, `Pt.new()`, `Dir.North` through `type D = Dir; D.North`; a variable of the same name
+  still wins, as it does over a type. Aliases are visible across modules as `mod.Name`, private with a leading `_`, and shown by `doc.gen` and `texelc doc` as items of kind `alias`. Not built: an alias with
+  type parameters (`type List[T] = ...`), an alias inside a function, and the alias of a nominal type in a `match` pattern (write the type's own name there). A value that *is* a type (Zig's `type`,
+  `comptime T: type`) is not built: generics `[T]`, `sizeof(T)` and macros cover what it is for, and docs/SURVEY.md chose to skip a second language of compile-time evaluation.
 - **Pointer arithmetic**, in `unsafe`, counted in elements of the pointed type as in C: `p + n` and `n + p` (the same as `&p[n]`), `p - n`, `p - q` (an `isize`, both pointers of one type)
   and `p < q`, `p <= q`, `p > q`, `p >= q`. `p == q` was always allowed. A `void*` has no unit: cast it to a pointer of what it holds first. `p[n]` is the element, `p + n` is its address.
 - **`array_from(p, n)`**, in `unsafe`: a new `array[T]` holding a copy of the `n` elements at `p` (`T*` where `T` is a number, a pointer or a plain C struct; not a `str`, class or array, which texel counts).

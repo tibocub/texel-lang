@@ -194,8 +194,8 @@ fn _members(m: doc.Item, kinds: array[str]): array[doc.Item]
 ## The page for a module item, ending with a newline.
 fn render(m: doc.Item): str
   let types = Map[str, str].new()
-  let groups = [["Types", "struct,class,enum,interface"], ["Functions", "fn,macro"], ["Constants", "const,var"]]
-  for c in _members(m, ["struct", "class", "enum", "interface"])
+  let groups = [["Types", "struct,class,enum,interface,alias"], ["Functions", "fn,macro"], ["Constants", "const,var"]]
+  for c in _members(m, ["struct", "class", "enum", "interface", "alias"])
     types.set(c.name, c.path)
   var out: array[str] = ["<!DOCTYPE html>", "<html lang=\"en\">", "<head>", "<meta charset=\"utf-8\">", "<title>" + html.esc(m.name) + " - texel</title>",
                          "<link rel=\"stylesheet\" href=\"texel-doc.css\">", "</head>", "<body>", "<nav class=\"tx-sidebar\">", "  <h2>" + html.esc(m.name) + "</h2>"]

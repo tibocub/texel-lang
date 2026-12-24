@@ -1,0 +1,5 @@
+# expect-error: the name `A` is already defined
+type A = int
+type A = i64
+fn main()
+  print("x")

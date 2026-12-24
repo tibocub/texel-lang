@@ -1,0 +1,5 @@
+# expect-error: `_Hidden` is private to module
+import lib/alias_units
+fn main()
+  let h: alias_units._Hidden = 1
+  print("x")

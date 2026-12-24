@@ -330,6 +330,9 @@ fn p_stmt(w: W, n: Node)
     if n.kids[2].kind != NodeKind.Empty
       w.put(" = ")
       p_expr(w, n.kids[2])
+  else if k == NodeKind.Alias
+    w.put("type " + n.text + " = ")
+    p_expr(w, n.kids[0])
   else if k == NodeKind.While
     w.put("while ")
     p_expr(w, n.kids[0])

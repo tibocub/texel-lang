@@ -1,0 +1,10 @@
+## A distance in metres.
+type Meters = f64
+## A function from a number to a number.
+type Fn1 = fn(f64): f64
+type _Hidden = i32
+struct Seg
+  len: Meters
+
+fn total(a: Seg, b: Seg): Meters
+  return a.len + b.len

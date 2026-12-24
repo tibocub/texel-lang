@@ -71,6 +71,7 @@ enum NodeKind
   ImportC
   Yield
   Await
+  Alias
 
 # the flags of a node (bits of `Node.flags`)
 const FL_GROUPED = 1     # written inside parentheses (matters for the operator-mix check)
@@ -106,7 +107,7 @@ fn clone_node(n: Node): Node
 
 fn empty_node(at: int): Node = new_node(NodeKind.Empty, at, at)
 
-var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "Char", "Bool", "Null", "Interp", "Fmt", "Binary", "Unary", "Assign", "Ternary", "Cast", "Is", "Range", "Propagate", "Call", "NamedArg", "Index", "Field", "Arrow", "Array", "Map", "Pair", "Tuple", "Lambda", "Quote", "Unquote", "TyPtr", "TyNullable", "TyFn", "TyGeneric", "Block", "Let", "Var", "Const", "If", "While", "For", "Match", "Arm", "Return", "Break", "Continue", "Defer", "Unsafe", "Comp", "Fn", "Params", "Param", "Struct", "Class", "Interface", "Enum", "Variant", "FieldDecl", "Macro", "Annotated", "Attr", "Import", "ImportC", "Yield", "Await"]
+var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "Char", "Bool", "Null", "Interp", "Fmt", "Binary", "Unary", "Assign", "Ternary", "Cast", "Is", "Range", "Propagate", "Call", "NamedArg", "Index", "Field", "Arrow", "Array", "Map", "Pair", "Tuple", "Lambda", "Quote", "Unquote", "TyPtr", "TyNullable", "TyFn", "TyGeneric", "Block", "Let", "Var", "Const", "If", "While", "For", "Match", "Arm", "Return", "Break", "Continue", "Defer", "Unsafe", "Comp", "Fn", "Params", "Param", "Struct", "Class", "Interface", "Enum", "Variant", "FieldDecl", "Macro", "Annotated", "Attr", "Import", "ImportC", "Yield", "Await", "Alias"]
 
 fn kind_name(k: NodeKind): str = kind_names[k as int]
 

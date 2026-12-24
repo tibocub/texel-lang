@@ -260,6 +260,9 @@ class Checker
   tmp_n: int = 0
   loops: int = 0
   param_scope: int = 0                          # index of the scope that holds the current function's parameters
+  aliases: Map[str, Node] = Map[str, Node].new()         # `type Name = T`: a name for a type
+  alias_done: Map[str, Ty] = Map[str, Ty].new()          # the type an alias stands for, once worked out
+  alias_busy: Map[str, bool] = Map[str, bool].new()      # aliases being worked out (an alias that names itself is an error)
   consts: Map[str, Node] = Map[str, Node].new()          # top-level constants: their value is written out at each use
   const_depth: int = 0
   unsafe_depth: int = 0
@@ -573,6 +576,44 @@ class Checker
       if ty.kind == TyKind.Ptr
         self.unify(decl.kids[0], ty.elem as Ty, binding, tps)
 
+  # The type `type Name = T` stands for. It is the same type, not a new one: `Meters` and `f64` mix freely, as a typedef's do in C.
+  fn alias_target(self, name: str, at: Node): Result[Ty, TexelError]
+    if self.alias_done.has(name)
+      return ok(self.alias_done.at(name))
+    if self.alias_busy.has(name)
+      return err(bad(at, "the alias `#{name}` is defined in terms of itself"))
+    self.alias_busy.set(name, true)
+    let saved = self.tp
+    self.tp = Map[str, Ty].new()                 # an alias has no type parameters: a `T` in scope where it is used is not its `T`
+    let target = self.type_of(self.aliases.at(name).kids[0])?
+    self.tp = saved
+    self.alias_busy.remove(name)
+    self.alias_done.set(name, target)
+    return ok(target)
+
+  # The struct, class or enum an alias stands for, as the name node the rest of the checker knows (`type Pt = Point`, then `Pt(x: 1)`, `Pt.new()`, `Dir.North`).
+  # NULL when `n` is not such a name: a variable of that name wins, as it does over a type.
+  fn alias_nominal(self, n: Node): Node?
+    if n.kind != NodeKind.Name || !self.aliases.has(n.text) || self.lookup(n.text) != NULL
+      return NULL
+    match self.alias_target(n.text, n)
+      | err(e) =>
+        return NULL                          # reported where the alias is used as a type
+      | ok(t) =>
+        if (t.kind == TyKind.Struct || t.kind == TyKind.Class || t.kind == TyKind.Enum) && t.sname != "" && self.structs.has(t.sname)
+          return new_node(NodeKind.Name, n.lo, n.hi, t.sname)
+        return NULL
+
+  # `n` with its first child replaced
+  fn with_head(self, n: Node, head: Node): Node
+    var kids: array[Node] = [head]
+    for i in 1..(n.kids.len as int)
+      kids.push(n.kids[i])
+    let r = new_node(n.kind, n.lo, n.hi, n.text, kids)
+    r.flags = n.flags
+    r.tparams = n.tparams
+    return r
+
   fn ensure_resolved(self, name: str): Result[bool, TexelError]
     if self.done.has(name)
       return ok(true)
@@ -756,6 +797,8 @@ class Checker
     let t = n.text
     if self.tp.has(t)
       return ok(self.tp.at(t))
+    if self.aliases.has(t)
+      return self.alias_target(t, n)
     if self.generics.has(t)
       return err(bad(n, "`#{t}` needs type arguments", "write #{t}[#{self.generics.at(t).tparams.join(", ")}] with real types"))
     if self.structs.has(t)
@@ -1777,6 +1820,9 @@ class Checker
 
   fn field_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
+    let aliased = self.alias_nominal(n.kids[0])
+    if aliased != NULL
+      return self.field_expr(self.with_head(n, aliased as Node))
     if n.kind == NodeKind.Field && n.kids[0].kind == NodeKind.Name && self.flag_sets.has(n.kids[0].text) && self.structs.has(n.kids[0].text) && !self.is_shadowed(n.kids[0].text)
       # `Perm.Read`: the flag's bit as a value of the flag type
       let fnames = self.flag_sets.at(n.kids[0].text)
@@ -2888,6 +2934,9 @@ class Checker
         return err(bad(sp, "a call cannot take a spread", "arrays have no fixed length, so they cannot become a fixed list of arguments; `...` works in array and struct literals"))
     let callee = n.kids[0]
     let l = self.loc_of(n)
+    let aliased = callee.kind == NodeKind.Field ? self.alias_nominal(callee.kids[0]) : self.alias_nominal(callee)
+    if aliased != NULL
+      return self.call_expr(self.with_head(n, callee.kind == NodeKind.Field ? self.with_head(callee, aliased as Node) : (aliased as Node)), hint)
     if self.is_generic_ref(callee)             # Pair[int, str](first: 1, ...)
       let t = self.type_of(to_type_node(callee))?
       if t.kind == TyKind.Struct
@@ -3802,7 +3851,7 @@ class Checker
       return ok(true)
     if k == NodeKind.Fn
       return err(unsupported(n, "a nested function"))
-    if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Annotated
+    if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Annotated || k == NodeKind.Alias
       return err(bad(n, "declarations of this kind are only allowed at the top level"))
     if k == NodeKind.Defer
       return err(unsupported(n, "`defer`"))
@@ -5146,7 +5195,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   for n in tree.kids
     if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface
       reserved(n, n.text)?
-      if type_names().has(n.text) || c.struct_nodes.has(n.text)
+      if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.aliases.has(n.text)
         return err(bad(n, "the type name `#{n.text}` is already taken"))
       if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
         return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
@@ -5164,13 +5213,18 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
         kind = TyKind.Enum
       c.struct_nodes.set(n.text, n)
       c.structs.set(n.text, Ty.new(kind: kind, sname: n.text, iface: n.kind == NodeKind.Interface))
+    else if n.kind == NodeKind.Alias
+      reserved(n, n.text)?
+      if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.generics.has(n.text) || c.consts.has(n.text) || c.aliases.has(n.text)
+        return err(bad(n, "the name `#{n.text}` is already defined"))
+      c.aliases.set(n.text, n)
     else if n.kind == NodeKind.Fn
       if n.tparams.len > 0
         c.generic_fns.set(n.text, n)
     else if n.kind == NodeKind.Const
       let cn = n.kids[0].text
       reserved(n, cn)?
-      if c.consts.has(cn) || c.struct_nodes.has(cn) || c.generics.has(cn)
+      if c.consts.has(cn) || c.struct_nodes.has(cn) || c.generics.has(cn) || c.aliases.has(cn)
         return err(bad(n, "the name `#{cn}` is already defined"))
       c.consts.set(cn, n)
     else if n.kind == NodeKind.Var
@@ -5180,7 +5234,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
       for g in c.global_decls
         if g.kids[0].text == vn
           dup = true
-      if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || dup
+      if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || c.aliases.has(vn) || dup
         return err(bad(n, "the name `#{vn}` is already defined"))
       c.global_decls.push(n)
     else if n.kind == NodeKind.ImportC
@@ -5209,6 +5263,8 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   for n in tree.kids
     if (n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface) && n.tparams.len == 0
       c.ensure_resolved(n.text)?
+  for aname, anode in c.aliases
+    c.alias_target(aname, anode)?                # a bad alias is an error even when nothing uses it yet
   # top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values
   var init_body: array[Node] = []
   for n in c.global_decls

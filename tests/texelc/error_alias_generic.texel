@@ -1,0 +1,4 @@
+# expect-error: an alias takes no type parameters
+type L[T] = array[T]
+fn main()
+  print("x")

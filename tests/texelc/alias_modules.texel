@@ -1,0 +1,11 @@
+# expect: 5 7 3
+# An alias from another module is `mod.Name` in types; a local alias of the same name does not clash.
+import lib/alias_units
+type Meters = i64
+
+fn main()
+  let s = alias_units.Seg(len: 2.5)
+  let t: alias_units.Meters = alias_units.total(s, s)
+  let m: Meters = 7
+  let f: alias_units.Fn1 = fn(x: f64) x * 2.0
+  print("#{t} #{m} #{f(1.5)}")

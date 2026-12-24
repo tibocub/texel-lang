@@ -138,7 +138,7 @@ fn render(it: doc.Item, private: bool = false): str
   for p in _doc_parts(it)
     parts.push(p)
   if it.kind == "module"
-    for g in [_group(it, "Types", ["struct", "class", "enum", "interface"], private), _group(it, "Functions", ["fn", "macro"], private), _group(it, "Constants", ["const", "var"], private)]
+    for g in [_group(it, "Types", ["struct", "class", "enum", "interface", "alias"], private), _group(it, "Functions", ["fn", "macro"], private), _group(it, "Constants", ["const", "var"], private)]
       for p in g
         parts.push(p)
   else

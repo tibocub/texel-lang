@@ -69,7 +69,7 @@ fn repl_runner(driver: str, what: str): str
   return ""
 
 fn is_decl_kind(k: NodeKind): bool
-  return k == NodeKind.Fn || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Enum || k == NodeKind.Interface || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Const || k == NodeKind.Annotated
+  return k == NodeKind.Fn || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Enum || k == NodeKind.Interface || k == NodeKind.Alias || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Const || k == NodeKind.Annotated
 
 fn is_quiet_kind(k: NodeKind): bool
   return k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const || k == NodeKind.Assign || k == NodeKind.While || k == NodeKind.For || k == NodeKind.Return || k == NodeKind.Break || k == NodeKind.Continue || k == NodeKind.Defer || k == NodeKind.Unsafe || k == NodeKind.If || k == NodeKind.Match || k == NodeKind.Block

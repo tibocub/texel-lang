@@ -146,7 +146,7 @@ fn render(m: doc.Item): str
       parts.push(".PP\n" + _body(d.body, d))
     for s in d.sections
       parts.push(".SS " + _quoted(s.title) + "\n" + _body(s.body, d))
-  for g in [_group(m, "TYPES", ["struct", "class", "enum", "interface"]), _group(m, "FUNCTIONS", ["fn", "macro"]), _group(m, "CONSTANTS", ["const", "var"])]
+  for g in [_group(m, "TYPES", ["struct", "class", "enum", "interface", "alias"]), _group(m, "FUNCTIONS", ["fn", "macro"]), _group(m, "CONSTANTS", ["const", "var"])]
     for p in g
       parts.push(p)
   parts.push(".SH FILES\n.I " + _r(m.at.file))

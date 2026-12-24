@@ -1,0 +1,4 @@
+# expect-error: Nope
+type A = Nope
+fn main()
+  print("x")

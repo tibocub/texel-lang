@@ -150,7 +150,7 @@ fn render(m: doc.Item): str
   var parts: array[str] = ["# Module `" + m.name + "`", "*Source: [" + m.at.file + "](" + m.at.file + ")*"]
   for p in _doc_parts(m)
     parts.push(p)
-  for g in [_group(m, "Types", ["struct", "class", "enum", "interface"]), _group(m, "Functions", ["fn", "macro"]), _group(m, "Constants", ["const", "var"])]
+  for g in [_group(m, "Types", ["struct", "class", "enum", "interface", "alias"]), _group(m, "Functions", ["fn", "macro"]), _group(m, "Constants", ["const", "var"])]
     for p in g
       parts.push(p)
   return parts.join("\n\n") + "\n"

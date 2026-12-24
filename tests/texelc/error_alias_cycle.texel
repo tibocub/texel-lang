@@ -1,0 +1,5 @@
+# expect-error: the alias `A` is defined in terms of itself
+type A = B
+type B = A
+fn main()
+  print("x")

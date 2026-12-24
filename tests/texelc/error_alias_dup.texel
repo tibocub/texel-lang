@@ -1,0 +1,6 @@
+# expect-error: the name `P` is already defined
+struct P
+  x: int
+type P = int
+fn main()
+  print("x")

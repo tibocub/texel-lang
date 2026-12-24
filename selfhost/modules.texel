@@ -203,7 +203,7 @@ fn shift(n: Node, by: int)
     shift(k, by)
 
 fn decl_name(n: Node): str
-  if n.kind == NodeKind.Fn || n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface
+  if n.kind == NodeKind.Fn || n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface || n.kind == NodeKind.Alias
     return n.text
   if n.kind == NodeKind.Const || n.kind == NodeKind.Var
     return n.kids[0].text

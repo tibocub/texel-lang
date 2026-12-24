@@ -1,0 +1,4 @@
+# expect-error: the alias `A` is defined in terms of itself
+type A = array[A]
+fn main()
+  print("x")

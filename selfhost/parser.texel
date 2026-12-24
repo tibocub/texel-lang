@@ -1115,6 +1115,15 @@ class Parser
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)
+    # `type Name = T` gives a type another name (C's typedef). `type` is a word only here, so a variable or a field called `type` is still fine.
+    if t.kind == TokKind.Ident && t.text == "type" && self.peek().kind == TokKind.Ident && (self.peek(2).is_op("=") || (self.peek(2).is_op("[") && !self.peek(2).space_before))
+      self.advance()
+      let name = self.expect_ident("a name for the type")?
+      if self.tk().is_op("[")
+        return err(fail_at(self.tk(), "an alias takes no type parameters", "write `type IntList = List[int]` with real types"))
+      self.expect_op("=")?
+      let target = self.parse_type()?
+      return ok(self.mk(NodeKind.Alias, t.lo, name.text, [target]))
     # `gen fn name(...)` is a generator, `async fn name(...)` a task; `gen` and `async` are words only before `fn`
     if t.kind == TokKind.Ident && (t.text == "gen" || t.text == "async") && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
       self.advance()
