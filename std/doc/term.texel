@@ -1,0 +1,147 @@
+## The documentation of a module or of one item as text for a terminal. `import std/doc/term`. It is what `doc.gen(x)` prints in the REPL.
+##
+## `render(item)` writes the head (the declaration, then the file and line), the doc comment reflowed to 80 columns, each section under its title, and what the item holds
+## (types, functions and constants of a module; variants, fields and methods of a type), one line each with its summary. A `[name]` is shown as the name, a code span keeps
+## its backticks. A deprecated item has a `DEPRECATED:` line, and the tags of an item (`[posix]`) and `[private]` follow its summary in a table. Private items (a name that
+## starts with `_`) are left out unless `private: true`.
+##
+## # Examples
+## ```texel
+## import std/doc
+## import std/doc/term
+## fn main()
+##   let it = doc.Item.new(kind: "fn", name: "add", sig: "fn add(a: int): int", at: doc.Span(file: "m.texel", line: 3))
+##   print(term.render(it))
+## # expect: fn add(a: int): int
+## # expect:   m.texel:3
+## ```
+import std/str
+import std/doc
+import std/markdown
+import std/markdown/text
+
+fn _wrap(src: str, indent: int, code_indent: int): str
+  let tree = markdown.parse(src, refs: true)
+  return text.to_text_with(tree, text.Opts.new(width: 80, indent: indent, code_indent: code_indent)).trim_end()
+
+# a doc text on one line: for a summary in a table
+fn _one(src: str): str
+  let tree = markdown.parse(src, refs: true)
+  return text.to_text_with(tree, text.Opts.new(width: 100000)).trim()
+
+# rows of two columns, the second one starting 3 columns after the widest first one; every line is indented by `pad`
+fn _rows(rows: array[array[str]], pad: int): str
+  var wide = 0
+  for r in rows
+    if r[0].length() > wide
+      wide = r[0].length()
+  var lines: array[str] = []
+  for r in rows
+    lines.push(" ".repeat(pad) + (r[1] == "" ? r[0] : r[0] + " ".repeat(wide + 3 - r[0].length()) + r[1]))
+  return lines.join("\n")
+
+fn _flags(it: doc.Item): str
+  var parts: array[str] = []
+  for t in it.tags
+    parts.push("[" + t + "]")
+  if it.vis == "private"
+    parts.push("[private]")
+  return parts.join(" ")
+
+# the line a child has in a table: its head and its first paragraph
+fn _row(c: doc.Item, head: str): array[str]
+  var summary = ""
+  if c.has_doc
+    summary = _one(c.doc.summary)
+  if c.deprecated != ""
+    summary = "Deprecated. " + summary
+  let f = _flags(c)
+  if f != ""
+    summary = summary == "" ? f : summary + "  " + f
+  return [head, summary]
+
+fn _kids(it: doc.Item, kind: str, private: bool): array[doc.Item]
+  var out: array[doc.Item] = []
+  for k in it.children
+    if k.kind == kind && (private || k.vis == "public")
+      out.push(k)
+  return out
+
+# a titled table of children: "Fields" and the lines of their heads and summaries
+fn _section(title: str, rows: array[array[str]]): str
+  return "  " + title + "\n" + _rows(rows, 4)
+
+fn _children(it: doc.Item, private: bool): array[str]
+  var parts: array[str] = []
+  var rows: array[array[str]] = []
+  for v in _kids(it, "variant", private)
+    rows.push(_row(v, v.sig))
+  if rows.len > 0
+    parts.push(_section("Variants", rows))
+  rows = []
+  for f in _kids(it, "field", private)
+    rows.push(_row(f, f.name + ": " + f.type))
+  if rows.len > 0
+    parts.push(_section("Fields", rows))
+  rows = []
+  for m in _kids(it, "fn", private)
+    rows.push(_row(m, m.sig))
+  if rows.len > 0
+    parts.push(_section("Methods", rows))
+  return parts
+
+# what a module holds, in three groups
+fn _group(m: doc.Item, title: str, kinds: array[str], private: bool): array[str]
+  var rows: array[array[str]] = []
+  for c in m.children
+    if kinds.index_of(c.kind) >= 0 && (private || c.vis == "public")
+      rows.push(_row(c, c.sig))
+  if rows.len == 0
+    return []
+  return [_section(title, rows)]
+
+# the doc comment: first paragraph, the rest, then each section under its title
+fn _doc_parts(it: doc.Item): array[str]
+  var parts: array[str] = []
+  if it.deprecated != ""
+    parts.push("  DEPRECATED: " + _one(it.deprecated))
+  if !it.has_doc
+    return parts
+  let d = it.doc
+  if d.summary != ""
+    parts.push(_wrap(d.summary, 2, 2))
+  if d.body != ""
+    parts.push(_wrap(d.body, 2, 2))
+  for s in d.sections
+    if s.title == "Deprecated"
+      continue
+    var body = ""
+    if s.title == "Params"
+      var rows: array[array[str]] = []
+      for p in it.params
+        if p.doc != ""
+          rows.push([p.name, _one(p.doc)])
+      if rows.len > 0
+        body = _rows(rows, 4)
+    if body == ""
+      body = _wrap(s.body, 4, 0)
+    parts.push("  " + s.title + "\n" + body)
+  return parts
+
+## The text for a module item or one item of it. `private: true` also shows the private children.
+fn render(it: doc.Item, private: bool = false): str
+  var parts: array[str] = []
+  if it.kind == "module"
+    parts.push("module " + it.name + "\n  " + it.at.file)
+  else
+    parts.push(it.sig + "\n  " + it.at.file + ":" + "#{it.at.line}")
+  for p in _doc_parts(it)
+    parts.push(p)
+  if it.kind == "module"
+    for g in [_group(it, "Types", ["struct", "class", "enum", "interface"], private), _group(it, "Functions", ["fn", "macro"], private), _group(it, "Constants", ["const", "var"], private)]
+      for p in g
+        parts.push(p)
+  else
+    for p in _children(it, private)
+      parts.push(p)
+  return parts.join("\n\n")

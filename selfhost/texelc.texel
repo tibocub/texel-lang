@@ -19,6 +19,7 @@ import fmt
 import docs
 import std/doc
 import std/doc/md_page
+import std/doc/term
 import vm
 import repl
 import tcc
@@ -31,6 +32,7 @@ class Opts
   keep_c: bool = false
   no_line: bool = false
   werror: bool = false
+  item: str = ""               # doc: only the item with this path, `geometry.Polygon.sides`
   format: str = "json"        # doc: the output, `json` (the model) or `md`
   check_only: bool = false      # fmt: change nothing, say which files would change
   no_cycles: bool = false       # --no-cycles: no cycle collector (the C is then what the Nim compiler wrote)
@@ -102,7 +104,7 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--format" || a == "--runner" || a == "--target"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--format" || a == "--item" || a == "--runner" || a == "--target"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
@@ -113,6 +115,8 @@ fn parse_opts(first: int): Opts
         o.runner = v
       else if a == "--format"
         o.format = v
+      else if a == "--item"
+        o.item = v
       else if a == "--target"
         apply_target(o, v)
       else if a == "-O"
@@ -563,14 +567,26 @@ fn doc_main(o: Opts): int
           | err(e) =>
             eprint(diag.render(f, src, e))
             return 1
-          | ok(m) => mods.push(m)
+          | ok(m) =>
+            if o.item == ""
+              mods.push(m)
+            else
+              match find_item(m, o.item)
+                | some(x) => mods.push(x)
+                | none =>
+                  if m.path == o.item.slice(0, m.path.length()) && o.item != m.path
+                    eprint("texelc: `#{m.name}` has no `#{o.item.tail(m.path.length() + 1)}`")
+                    return 1
   if o.format == "json"
     print(doc.to_json(mods))
   else if o.format == "md"
     for m in mods
       print(md_page.render(m).trim_end())
+  else if o.format == "text"
+    for m in mods
+      print(term.render(m, o.all_files))
   else
-    die("unknown --format #{o.format} (json or md)")
+    die("unknown --format #{o.format} (json, md or text)")
   return 0
 
 fn main()

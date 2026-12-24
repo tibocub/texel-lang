@@ -1,7 +1,8 @@
-# What the REPL shows (hand-written target; becomes a golden test when the generator exists).
+# What the REPL shows. Checked by tests/doc_repl.py against `texelc doc --format text` (python3 -I tests/doc_repl.py --update rewrites the blocks after an intended change).
 # `doc.gen(x)` returns text, so `print` shows it. x is a module, a type, a function, a method, a field, a variant or a constant.
 # Layout rules: the head is the declaration as written; the source line is under it; text is reflowed to 80 columns (a line break in a
-# comment is a space); a heading of the comment (`# Params`) is a title; `[area]` shows as `area`; code spans keep their backticks.
+# comment is a space); a heading of the comment (`# Params`) is a title; `[area]` shows as `area`; code spans keep their backticks;
+# in a table the second column starts 3 spaces after the widest first one.
 
 texel> import geometry as geo
 texel> print(doc.gen(geo))
@@ -10,8 +11,9 @@ module geometry
 
   Plane shapes and their areas.
 
-  Every shape is a variant of Shape. area and perimeter work on any of them, and Polygon
-  keeps a list of corners. All lengths are in one unit, whatever the caller chooses.
+  Every shape is a variant of Shape. area and perimeter work on any of them, and
+  Polygon keeps a list of corners. All lengths are in one unit, whatever the
+  caller chooses.
 
   Examples
     import geometry
@@ -20,9 +22,9 @@ module geometry
     # expect: 3.14159
 
   Types
-    enum Shape       A plane shape. Lengths are not checked: a negative radius gives a negative area.
-    struct Point     A point of the plane.
-    class Polygon    A closed shape made of straight sides, given by its corners in order.
+    enum Shape      A plane shape. Lengths are not checked: a negative radius gives a negative area.
+    struct Point    A point of the plane.
+    class Polygon   A closed shape made of straight sides, given by its corners in order.
 
   Functions
     fn area(s: Shape): f64                          The area of the shape.
@@ -41,7 +43,7 @@ fn area(s: Shape): f64
   The area of the shape.
 
   Params
-    s    the shape
+    s   the shape
 
   Returns
     The area, in the square of the unit of the lengths.
@@ -54,11 +56,12 @@ texel> print(doc.gen(geo.Shape))
 enum Shape
   geometry.texel:19
 
-  A plane shape. Lengths are not checked: a negative radius gives a negative area.
+  A plane shape. Lengths are not checked: a negative radius gives a negative
+  area.
 
   Variants
-    Circle(r: f64)          A circle of radius r.
-    Rect(w: f64, h: f64)    A rectangle of w by h.
+    Circle(r: f64)         A circle of radius r.
+    Rect(w: f64, h: f64)   A rectangle of w by h.
 
 texel> print(doc.gen(geo.Polygon))
 class Polygon
@@ -70,7 +73,7 @@ class Polygon
     corners: array[Point]   The corners, in order. At least three make a polygon.
 
   Methods
-    fn sides(self): int     The number of sides, which is the number of corners.
+    fn sides(self): int   The number of sides, which is the number of corners.
 
 texel> print(doc.gen(geo.surface))
 fn surface(s: Shape): f64
@@ -91,7 +94,7 @@ class Polygon
     _label: str             A name for messages; empty when it has none.  [private]
 
   Methods
-    fn sides(self): int     The number of sides, which is the number of corners.
+    fn sides(self): int   The number of sides, which is the number of corners.
 
 texel> print(doc.gen(geo.area, format: "md"))          # the same item in another format: text md html man tex json
 ### `fn area(s: Shape): f64`

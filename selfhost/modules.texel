@@ -9,7 +9,7 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "doc/md_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "doc/md_page", "doc/term"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -121,6 +121,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/terminal.texel"))
   if name == "doc/md_page"
     return ok(embed("../std/doc/md_page.texel"))
+  if name == "doc/term"
+    return ok(embed("../std/doc/term.texel"))
   return err("no standard library module `#{name}`")
 
 fn edit_distance(a: str, b: str): int

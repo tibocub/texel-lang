@@ -296,3 +296,13 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
       it.children = member_items(c, n, name + "." + n.text + ".", n.text)
       m.children.push(it)
   return ok(m)
+
+# the item with this path (`geometry.Polygon.sides`) in a module, or none
+fn find_item(it: doc.Item, path: str): Option[doc.Item]
+  if it.path == path
+    return some(it)
+  for c in it.children
+    match find_item(c, path)
+      | some(f) => return some(f)
+      | none => continue
+  return none

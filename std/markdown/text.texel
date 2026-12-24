@@ -25,11 +25,13 @@ import std/str
 import std/terminal
 import std/markdown
 
-## What `to_text_with` can be told: the number of columns, the left margin (it counts in the width), and whether to write styles.
+## What `to_text_with` can be told: the number of columns, the left margin (it counts in the width), whether to write styles, and how far a code block is
+## indented from the margin (4 by default, as in Markdown).
 class Opts
   width: int = 80
   indent: int = 0
   color: bool = false
+  code_indent: int = 4
 
 # a hard line break inside a paragraph is carried through the wrapper as this byte
 fn _hard(): str = char_str(1)
@@ -170,7 +172,7 @@ fn _block(n: Node, o: Opts, width: int): array[str]
         body = body.slice(0, body.length() - 1)
       if n.text == ""
         return []
-      return _prefixed(body.split("\n"), "    ", "    ")
+      return _prefixed(body.split("\n"), " ".repeat(o.code_indent), " ".repeat(o.code_indent))
     Kind.HtmlBlock => return []
     Kind.Quote =>
       let bar = o.color ? terminal.dim(">") + " " : "> "

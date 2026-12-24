@@ -1,0 +1,55 @@
+# expect: ### `fn add(a: int, b: int): int` {#add}
+# expect:
+# expect: > **Deprecated.** Use [`sum`](#sum).
+# expect:
+# expect: *Only on: posix.*
+# expect:
+# expect: Adds two numbers, see [`sum`](#sum).
+# expect:
+# expect: #### Params
+# expect:
+# expect: - `a`: the first
+# expect:
+# expect: [source](m.texel#L3)
+# expect: ----
+# expect: fn add(a: int, b: int): int
+# expect:   m.texel:3
+# expect:
+# expect:   DEPRECATED: Use sum.
+# expect:
+# expect:   Adds two numbers, see sum.
+# expect:
+# expect:   Params
+# expect:     a   the first
+# expect: ----
+# expect: module m
+# expect:   m.texel
+# expect:
+# expect:   Functions
+# expect:     fn add(a: int, b: int): int   Deprecated. Adds two numbers, see sum.  [posix]
+import std/doc
+import std/doc/md_page
+import std/doc/term
+
+# One function rendered as the Markdown page and as terminal text: links, tags, the deprecated notice, parameter docs, and the module table.
+fn main()
+  let d = doc.parse_doc("Adds two numbers, see [sum].\n\n# Params\n- a: the first\n\n# Deprecated\nUse [sum].\n")
+  d.links.push(doc.Link(text: "sum", to: "m.sum"))
+  let f = doc.Item.new(kind: "fn", name: "add", path: "m.add", sig: "fn add(a: int, b: int): int", tags: ["posix"], doc: d, has_doc: true, deprecated: "Use [sum].",
+                      at: doc.Span(file: "m.texel", line: 3, col: 1, end_line: 4))
+  f.params.push(doc.Param(name: "a", ty: "int", doc: "the first"))
+  let m = doc.Item.new(kind: "module", name: "m", path: "m", at: doc.Span(file: "m.texel", line: 1, col: 1, end_line: 4))
+  m.children.push(f)
+  let page = md_page.render(m).split("\n")
+  # the item part of the page: from its heading to its source link
+  var from = 0
+  for i in 0..(page.len as int)
+    if page[i].starts_with("### ")
+      from = i
+  for i in from..(page.len as int)
+    if page[i] != "" || i < (page.len as int) - 1
+      print(page[i])
+  print("----")
+  print(term.render(f))
+  print("----")
+  print(term.render(m))
