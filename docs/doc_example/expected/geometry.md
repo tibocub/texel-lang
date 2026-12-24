@@ -24,8 +24,8 @@ A plane shape. Lengths are not checked: a negative radius gives a negative area.
 
 | Variant | |
 |---|---|
-| `Circle(r: f64)` | A circle of radius `r`. |
-| `Rect(w: f64, h: f64)` | A rectangle of `w` by `h`. |
+| `Circle(r: f64)` | A circle of radius r. |
+| `Rect(w: f64, h: f64)` | A rectangle of w by h. |
 
 [source](geometry.texel#L19)
 
@@ -58,7 +58,7 @@ A closed shape made of straight sides, given by its corners in order.
 
 ### `fn area(s: Shape): f64` {#area}
 
-The area of `s`.
+The area of the shape.
 
 #### Params
 
@@ -79,7 +79,7 @@ print(area(Shape.Rect(w: 2.0, h: 3.0)))
 
 ### `fn perimeter(s: Shape): f64` {#perimeter}
 
-The length of the outline of `s`.
+The length of the outline of the shape.
 
 #### Params
 
@@ -101,7 +101,7 @@ Reads a shape written as `circle R` or `rect W H`, with whole numbers.
 
 #### Errors
 
-`err` with a message when `text` is not one of those two forms.
+An err with a message when the text is not one of those two forms.
 
 #### Examples
 

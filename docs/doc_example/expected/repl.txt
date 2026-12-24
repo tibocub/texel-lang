@@ -25,8 +25,8 @@ module geometry
     class Polygon    A closed shape made of straight sides, given by its corners in order.
 
   Functions
-    fn area(s: Shape): f64                          The area of `s`.
-    fn perimeter(s: Shape): f64                     The length of the outline of `s`.
+    fn area(s: Shape): f64                          The area of the shape.
+    fn perimeter(s: Shape): f64                     The length of the outline of the shape.
     fn parse_shape(text: str): Result[Shape, str]   Reads a shape written as `circle R` or `rect W H`, with whole numbers.
     fn surface(s: Shape): f64                       Deprecated. Old name of area.
     fn cache_dir(): str                             The folder where parsed shapes are cached.  [posix]
@@ -38,7 +38,7 @@ texel> print(doc.gen(geo.area))
 fn area(s: Shape): f64
   geometry.texel:45
 
-  The area of `s`.
+  The area of the shape.
 
   Params
     s    the shape
@@ -57,8 +57,8 @@ enum Shape
   A plane shape. Lengths are not checked: a negative radius gives a negative area.
 
   Variants
-    Circle(r: f64)          A circle of radius `r`.
-    Rect(w: f64, h: f64)    A rectangle of `w` by `h`.
+    Circle(r: f64)          A circle of radius r.
+    Rect(w: f64, h: f64)    A rectangle of w by h.
 
 texel> print(doc.gen(geo.Polygon))
 class Polygon

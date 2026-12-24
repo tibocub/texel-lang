@@ -17,9 +17,9 @@ const PI: f64 = 3.14159
 
 ## A plane shape. Lengths are not checked: a negative radius gives a negative area.
 enum Shape
-  ## A circle of radius `r`.
+  ## A circle of radius r.
   Circle(r: f64)
-  ## A rectangle of `w` by `h`.
+  ## A rectangle of w by h.
   Rect(w: f64, h: f64)
 
 ## A point of the plane.
@@ -29,10 +29,10 @@ struct Point
   ## Distance above the origin.
   y: f64
 
-## The area of `s`.
+## The area of the shape.
 ##
 ## # Params
-## - `s`: the shape
+## - s: the shape
 ##
 ## # Returns
 ## The area, in the square of the unit of the lengths.
@@ -47,10 +47,10 @@ fn area(s: Shape): f64
     Circle(r) => return PI * r * r
     Rect(w, h) => return w * h
 
-## The length of the outline of `s`.
+## The length of the outline of the shape.
 ##
 ## # Params
-## - `s`: the shape
+## - s: the shape
 ##
 ## # See also
 ## [area]
@@ -73,10 +73,10 @@ class Polygon
 ## Reads a shape written as `circle R` or `rect W H`, with whole numbers.
 ##
 ## # Params
-## - `text`: the text to read
+## - text: the text to read
 ##
 ## # Errors
-## `err` with a message when `text` is not one of those two forms.
+## An err with a message when the text is not one of those two forms.
 ##
 ## # Examples
 ## ```texel

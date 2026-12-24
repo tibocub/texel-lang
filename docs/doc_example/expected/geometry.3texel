@@ -40,10 +40,10 @@ fn main()
 A plane shape. Lengths are not checked: a negative radius gives a negative area.
 .TP
 .B Circle(r: f64)
-A circle of radius \fIr\fR.
+A circle of radius r.
 .TP
 .B Rect(w: f64, h: f64)
-A rectangle of \fIw\fR by \fIh\fR.
+A rectangle of w by h.
 .SS "struct Point"
 A point of the plane.
 .TP
@@ -62,7 +62,7 @@ The corners, in order. At least three make a polygon.
 The number of sides, which is the number of corners.
 .SH FUNCTIONS
 .SS "fn area(s: Shape): f64"
-The area of \fIs\fR.
+The area of the shape.
 .TP
 .B s
 the shape
@@ -75,7 +75,7 @@ print(area(Shape.Rect(w: 2.0, h: 3.0)))
 # expect: 6
 .fi
 .SS "fn perimeter(s: Shape): f64"
-The length of the outline of \fIs\fR.
+The length of the outline of the shape.
 .TP
 .B s
 the shape
@@ -88,11 +88,7 @@ Reads a shape written as \fBcircle R\fR or \fBrect W H\fR, with whole numbers.
 .B text
 the text to read
 .PP
-Errors:
-.B err
-with a message when
-.I text
-is not one of those two forms.
+Errors: An err with a message when the text is not one of those two forms.
 .SS "fn surface(s: Shape): f64"
 .B Deprecated.
 Use

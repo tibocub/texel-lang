@@ -1,9 +1,8 @@
 % hand-written target for `texelc doc --format tex geometry.texel` (see docs/DOCGEN.md)
 % A fragment-or-document: with --standalone it is this whole file, without it only what is between \begin{document} and \end{document}.
 \documentclass{article}
-\usepackage[T1]{fontenc}
 \usepackage[hidelinks]{hyperref}
-\usepackage{fancyvrb}   % Verbatim, so code keeps its spaces and needs no escaping
+% the standard verbatim environment keeps code as written, and needs no package
 \newcommand{\txdep}[1]{\textbf{Deprecated.} #1}
 \begin{document}
 
@@ -17,20 +16,20 @@ Every shape is a variant of \hyperref[geometry.Shape]{\texttt{Shape}}. \hyperref
 corners. All lengths are in one unit, whatever the caller chooses.
 
 \paragraph{Examples}
-\begin{Verbatim}
+\begin{verbatim}
 import geometry
 fn main()
   print(geometry.area(geometry.Shape.Circle(r: 1.0)))
 # expect: 3.14159
-\end{Verbatim}
+\end{verbatim}
 
 \subsection{Types}
 
 \subsubsection{\texttt{enum Shape}}\label{geometry.Shape}
 A plane shape. Lengths are not checked: a negative radius gives a negative area.
 \begin{description}
-\item[\texttt{Circle(r: f64)}] A circle of radius \texttt{r}.
-\item[\texttt{Rect(w: f64, h: f64)}] A rectangle of \texttt{w} by \texttt{h}.
+\item[\texttt{Circle(r: f64)}] A circle of radius r.
+\item[\texttt{Rect(w: f64, h: f64)}] A rectangle of w by h.
 \end{description}
 
 \subsubsection{\texttt{struct Point}}\label{geometry.Point}
@@ -50,19 +49,19 @@ A closed shape made of straight sides, given by its corners in order.
 \subsection{Functions}
 
 \subsubsection{\texttt{fn area(s: Shape): f64}}\label{geometry.area}
-The area of \texttt{s}.
+The area of the shape.
 \paragraph{Params}
 \begin{description}\item[\texttt{s}] the shape\end{description}
 \paragraph{Returns}
 The area, in the square of the unit of the lengths.
 \paragraph{Examples}
-\begin{Verbatim}
+\begin{verbatim}
 print(area(Shape.Rect(w: 2.0, h: 3.0)))
 # expect: 6
-\end{Verbatim}
+\end{verbatim}
 
 \subsubsection{\texttt{fn perimeter(s: Shape): f64}}\label{geometry.perimeter}
-The length of the outline of \texttt{s}.
+The length of the outline of the shape.
 \paragraph{Params}
 \begin{description}\item[\texttt{s}] the shape\end{description}
 \paragraph{See also}
@@ -73,12 +72,12 @@ Reads a shape written as \texttt{circle R} or \texttt{rect W H}, with whole numb
 \paragraph{Params}
 \begin{description}\item[\texttt{text}] the text to read\end{description}
 \paragraph{Errors}
-\texttt{err} with a message when \texttt{text} is not one of those two forms.
+An err with a message when the text is not one of those two forms.
 \paragraph{Examples}
-\begin{Verbatim}
+\begin{verbatim}
 print(parse_shape("rect 2 3").is_ok())
 # expect: true
-\end{Verbatim}
+\end{verbatim}
 
 \subsubsection{\texttt{fn surface(s: Shape): f64}}\label{geometry.surface}
 \txdep{Use \hyperref[geometry.area]{\texttt{area}}. Removed in the next release.}

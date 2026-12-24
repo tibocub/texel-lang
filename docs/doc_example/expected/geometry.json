@@ -29,11 +29,11 @@
             {"kind": "variant", "name": "Circle", "path": "geometry.Shape.Circle", "vis": "public", "sig": "Circle(r: f64)",
              "params": [{"name": "r", "type": "f64", "default": null, "mode": ""}],
              "at": {"file": "geometry.texel", "line": 21, "col": 3, "end_line": 21},
-             "doc": {"summary": "A circle of radius `r`.", "body": "", "sections": [], "examples": [], "links": []}},
+             "doc": {"summary": "A circle of radius r.", "body": "", "sections": [], "examples": [], "links": []}},
             {"kind": "variant", "name": "Rect", "path": "geometry.Shape.Rect", "vis": "public", "sig": "Rect(w: f64, h: f64)",
              "params": [{"name": "w", "type": "f64", "default": null, "mode": ""}, {"name": "h", "type": "f64", "default": null, "mode": ""}],
              "at": {"file": "geometry.texel", "line": 23, "col": 3, "end_line": 23},
-             "doc": {"summary": "A rectangle of `w` by `h`.", "body": "", "sections": [], "examples": [], "links": []}}
+             "doc": {"summary": "A rectangle of w by h.", "body": "", "sections": [], "examples": [], "links": []}}
           ]
         },
         {
@@ -56,8 +56,8 @@
           "params": [{"name": "s", "type": "Shape", "default": null, "mode": "", "doc": "the shape", "to": "geometry.Shape"}],
           "result": "f64",
           "at": {"file": "geometry.texel", "line": 45, "col": 1, "end_line": 48},
-          "doc": {"summary": "The area of `s`.", "body": "",
-                  "sections": [{"title": "Params", "body": "- `s`: the shape"}, {"title": "Returns", "body": "The area, in the square of the unit of the lengths."},
+          "doc": {"summary": "The area of the shape.", "body": "",
+                  "sections": [{"title": "Params", "body": "- s: the shape"}, {"title": "Returns", "body": "The area, in the square of the unit of the lengths."},
                                {"title": "Examples", "body": "```texel\nprint(area(Shape.Rect(w: 2.0, h: 3.0)))\n# expect: 6\n```"}],
                   "examples": [{"lang": "texel", "code": "print(area(Shape.Rect(w: 2.0, h: 3.0)))", "expect": ["6"]}],
                   "links": []}
@@ -68,8 +68,8 @@
           "params": [{"name": "s", "type": "Shape", "default": null, "mode": "", "doc": "the shape", "to": "geometry.Shape"}],
           "result": "f64",
           "at": {"file": "geometry.texel", "line": 57, "col": 1, "end_line": 60},
-          "doc": {"summary": "The length of the outline of `s`.", "body": "",
-                  "sections": [{"title": "Params", "body": "- `s`: the shape"}, {"title": "See also", "body": "[area]"}],
+          "doc": {"summary": "The length of the outline of the shape.", "body": "",
+                  "sections": [{"title": "Params", "body": "- s: the shape"}, {"title": "See also", "body": "[area]"}],
                   "examples": [], "links": [{"text": "area", "to": "geometry.area"}]}
         },
         {
@@ -97,7 +97,7 @@
           "result": "Result[Shape, str]",
           "at": {"file": "geometry.texel", "line": 86, "col": 1, "end_line": 99},
           "doc": {"summary": "Reads a shape written as `circle R` or `rect W H`, with whole numbers.", "body": "",
-                  "sections": [{"title": "Params", "body": "- `text`: the text to read"}, {"title": "Errors", "body": "`err` with a message when `text` is not one of those two forms."},
+                  "sections": [{"title": "Params", "body": "- text: the text to read"}, {"title": "Errors", "body": "An err with a message when the text is not one of those two forms."},
                                {"title": "Examples", "body": "```texel\nprint(parse_shape(\"rect 2 3\").is_ok())\n# expect: true\n```"}],
                   "examples": [{"lang": "texel", "code": "print(parse_shape(\"rect 2 3\").is_ok())", "expect": ["true"]}],
                   "links": []}

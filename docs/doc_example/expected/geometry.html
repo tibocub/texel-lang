@@ -35,8 +35,8 @@ fn main()
 <h3><code><span class="kw">enum</span> <span class="name">Shape</span></code> <a class="tx-src" href="geometry.texel#L19">source</a></h3>
 <p>A plane shape. Lengths are not checked: a negative radius gives a negative area.</p>
 <dl class="tx-children">
-<dt id="shape.Circle"><code>Circle(r: <span class="ty">f64</span>)</code></dt><dd>A circle of radius <code>r</code>.</dd>
-<dt id="shape.Rect"><code>Rect(w: <span class="ty">f64</span>, h: <span class="ty">f64</span>)</code></dt><dd>A rectangle of <code>w</code> by <code>h</code>.</dd>
+<dt id="shape.Circle"><code>Circle(r: <span class="ty">f64</span>)</code></dt><dd>A circle of radius r.</dd>
+<dt id="shape.Rect"><code>Rect(w: <span class="ty">f64</span>, h: <span class="ty">f64</span>)</code></dt><dd>A rectangle of w by h.</dd>
 </dl>
 </section>
 <section class="tx-item tx-struct" id="point">
@@ -59,7 +59,7 @@ fn main()
 <h2>Functions</h2>
 <section class="tx-item tx-fn" id="area">
 <h3><code><span class="kw">fn</span> <span class="name">area</span>(s: <a class="ty" href="#shape">Shape</a>): <span class="ty">f64</span></code> <a class="tx-src" href="geometry.texel#L45">source</a></h3>
-<p>The area of <code>s</code>.</p>
+<p>The area of the shape.</p>
 <h4>Params</h4>
 <ul><li><code>s</code>: the shape</li></ul>
 <h4>Returns</h4>
@@ -70,7 +70,7 @@ fn main()
 </section>
 <section class="tx-item tx-fn" id="perimeter">
 <h3><code><span class="kw">fn</span> <span class="name">perimeter</span>(s: <a class="ty" href="#shape">Shape</a>): <span class="ty">f64</span></code> <a class="tx-src" href="geometry.texel#L57">source</a></h3>
-<p>The length of the outline of <code>s</code>.</p>
+<p>The length of the outline of the shape.</p>
 <h4>Params</h4>
 <ul><li><code>s</code>: the shape</li></ul>
 <h4>See also</h4>
@@ -82,7 +82,7 @@ fn main()
 <h4>Params</h4>
 <ul><li><code>text</code>: the text to read</li></ul>
 <h4>Errors</h4>
-<p><code>err</code> with a message when <code>text</code> is not one of those two forms.</p>
+<p>An err with a message when the text is not one of those two forms.</p>
 <h4>Examples</h4>
 <pre class="texel"><code>print(parse_shape("rect 2 3").is_ok())
 # expect: true</code></pre>

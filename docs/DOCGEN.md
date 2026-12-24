@@ -1,5 +1,7 @@
 # Doc generator (design, 2026-12-24; nothing built yet)
 
+What other generators do, with sources: [DOCGEN_STUDY.md](DOCGEN_STUDY.md).
+
 Goal: write the docs in the code (`##` comments), and get from one model of the program: terminal help in the REPL, Markdown, HTML, man pages,
 LaTeX, and the data an editor needs (hover text, parameters, go to definition). The tool lives in the standard library, written in texel.
 
@@ -22,7 +24,7 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
    file, followed by a blank line, is the module's doc. Same for fields, methods, enum variants and interface members. `#` stays an ordinary comment.
    In the lexer they become a token attribute; in the AST a `doc: str` on declaration nodes (empty when there is none); the printer writes them back.
 2. **Markup: CommonMark.** First paragraph = the summary line. Headings `# Params`, `# Returns`, `# Errors`, `# Panics`, `# Examples`, `# Deprecated` are
-   conventions the renderers know (``- `name`: text`` under Params). `[name]` or `[mod.name]` links to a symbol.
+   conventions the renderers know (`- name: text` under Params). `[name]` or `[mod.name]` links to a symbol.
 3. **Examples are tests.** A fenced block marked `texel` is a program; lines `# expect: ...` inside it are checked, as in `tests/programs`. `texelc test --doc`
    runs them in every configuration the test matrix has. A block marked `texel,ignore` is shown only.
 4. **The model** (versioned, `std/doc`): modules, items (fn, macro, struct, class, enum, interface, const, var, alias, import), each with: kind, name and path,
@@ -66,7 +68,8 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 - The first doc block of a file, if a blank line follows it, is the **module's** doc.
 - The text is CommonMark. The first paragraph is the summary (what lists and the REPL show next to a name). A line break in the source is a space.
 - Headings the tools know: `Params`, `Returns`, `Errors`, `Panics`, `Safety` (for `unsafe` code), `Examples`, `See also`, `Deprecated`. Any other `# Title` is kept as a section.
-  Under `Params` a list of ``- `name`: text`` documents the parameters; a name that is not a parameter is a warning, so is a parameter that is missing when the section exists.
+  Under `Params` a list of `- name: text` documents the parameters, with the name bare (no backticks: the tool knows the signature, and styles it as code in every output); a name that is
+  not a parameter is a warning, so is a parameter that is missing when the section exists. In running text a parameter is named plainly. Backticks are for code, as in Markdown.
   `Deprecated` marks the item (badge, strike in editors, a warning where it is used, later).
 - `[name]` is a link. It is looked up in the module (`[area]`), as a member (`[Shape.Circle]`), then in the imports (`[std/str.trim]`, `[geo.area]`). A link that finds
   nothing is a warning of `texelc doc`, not an error.
