@@ -1,7 +1,7 @@
 # expect: 1
 # expect: 5
 struct P
-  x: double
+  x: f64
 fn eat(p: own[P]): int = p.x as int
 fn main()
   var a = box(P(x: 1.0))

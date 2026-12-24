@@ -3,5 +3,5 @@
 # expect-stderr: integer overflow at abort_mul_i64.texel:7
 fn main()
   print("ok")
-  var x: int64_t = 4294967296
+  var x: i64 = 4294967296
   x *= 4294967296

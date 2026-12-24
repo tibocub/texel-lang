@@ -47,11 +47,11 @@ fn flat(kids: array[Ast]): array[Ast]
 # values become syntax: `$x` inside `quote` is `lift(x)`
 fn ast_str(s: str): Ast = node("Str", 0, 0, 0, s, "", "", [])
 fn ast_bool(b: bool): Ast = node("Bool", 0, 0, 0, b ? "true" : "false", "", "", [])
-fn ast_int(n: int64_t): Ast
+fn ast_int(n: i64): Ast
   if n < 0
     return node("Unary", 0, 0, 0, "-", "", "", [node("Int", 0, 0, 0, "#{-n}", "", "", [])])
   return node("Int", 0, 0, 0, "#{n}", "", "", [])
-fn ast_float(x: double): Ast
+fn ast_float(x: f64): Ast
   if x < 0.0
     return node("Unary", 0, 0, 0, "-", "", "", [node("Float", 0, 0, 0, "#{-x:.9}", "", "", [])])
   return node("Float", 0, 0, 0, "#{x:.9}", "", "", [])

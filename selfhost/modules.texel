@@ -26,7 +26,7 @@ var host_cc: str = "cc"                # the C compiler: a cross compiler (mingw
 fn host_cstr(p: c.char*): str
   var s = ""
   unsafe
-    s = str_from(p as uint8_t*, cs.strlen(p) as size_t)
+    s = str_from(p as u8*, cs.strlen(p) as usize)
   return s
 
 # The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.

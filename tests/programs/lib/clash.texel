@@ -1,1 +1,1 @@
-fn scale(v: double): double = v
+fn scale(v: f64): f64 = v

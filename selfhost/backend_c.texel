@@ -187,9 +187,9 @@ fn visit_text(t: Ty, e: str): str
 
 fn oct3(c: int): str
   let b = StringBuilder.new()
-  b.add_byte((48 + (c / 64) % 8) as uint8_t)
-  b.add_byte((48 + (c / 8) % 8) as uint8_t)
-  b.add_byte((48 + c % 8) as uint8_t)
+  b.add_byte((48 + (c / 64) % 8) as u8)
+  b.add_byte((48 + (c / 8) % 8) as u8)
+  b.add_byte((48 + c % 8) as u8)
   return b.to_str()
 
 fn c_str_bytes(s: str): str
@@ -225,7 +225,7 @@ fn int_literal(e: IExpr): str
   let b = "#{t.bits}"
   var r = ""
   if t.signed
-    var lo: int64_t = -9223372036854775807ll - 1ll
+    var lo: i64 = -9223372036854775807ll - 1ll
     if t.bits == 8
       lo = -128ll
     else if t.bits == 16
@@ -236,7 +236,7 @@ fn int_literal(e: IExpr): str
       return "INT" + b + "_MIN"
     r = "INT" + b + "_C(#{v})"
   else
-    r = "UINT" + b + "_C(#{v as uint64_t})"
+    r = "UINT" + b + "_C(#{v as u64})"
   if t.size_t || t.isize
     r = "((" + (t.size_t ? "size_t" : "ptrdiff_t") + ")" + r + ")"
   return r

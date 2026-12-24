@@ -2,7 +2,7 @@
 # A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.
 
 # how many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF)
-fn seq_len(first: uint8_t): int
+fn seq_len(first: u8): int
   if first < 0x80
     return 1
   if first >= 0xC2 && first <= 0xDF

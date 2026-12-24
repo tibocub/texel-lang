@@ -2,7 +2,7 @@
 # expect: 2.50
 # expect: 0.1
 # expect: true
-fn half(x: double): double = x / 2.0
+fn half(x: f64): f64 = x / 2.0
 
 fn main()
   print("#{half(7.5)}")

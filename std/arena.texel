@@ -8,19 +8,19 @@
 # reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,
 # because growing would move memory that pointers already point into.
 class Arena
-  cap: size_t
-  used: size_t = 0
-  base: uint8_t* = NULL        # the block, allocated on first use
+  cap: usize
+  used: usize = 0
+  base: u8* = NULL        # the block, allocated on first use
 
-  fn take(self, size: size_t, count: size_t): uint8_t*
-    let none: size_t = 0
+  fn take(self, size: usize, count: usize): u8*
+    let none: usize = 0
     if count != 0 && size > ~none / count
       panic("arena allocation too large")
     let bytes = size * count
     unsafe
       if self.base == NULL
-        self.base = alloc(uint8_t, self.cap)
-      let sixteen: size_t = 15
+        self.base = alloc(u8, self.cap)
+      let sixteen: usize = 15
       let start = (self.used + sixteen) & ~sixteen
       if start > self.cap || bytes > self.cap - start
         panic("arena out of memory")

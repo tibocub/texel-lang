@@ -9,13 +9,13 @@
 # expect: -126
 # expect: n = 990
 fn main()
-  for i in (250 as uint8_t)..=(255 as uint8_t)
+  for i in (250 as u8)..=(255 as u8)
     print("#{i}")
   for i in 5..5
     print("never")
   for i in 5..=4
     print("never")
-  for i in (-128 as int8_t)..=(-126 as int8_t)
+  for i in (-128 as i8)..=(-126 as i8)
     print("#{i}")
   var n = 0
   for i in 0..1000

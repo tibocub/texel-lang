@@ -49,11 +49,11 @@ fn consume(b: own[Big]): int = b.a + b.b
 
 # @nogc: this function cannot create, copy or drop a counted reference. It may read the objects it gets.
 @nogc
-fn sum_raw(data: int32_t*, n: size_t): int64_t
+fn sum_raw(data: i32*, n: usize): i64
   unsafe
-    var t: int64_t = 0
+    var t: i64 = 0
     for i in 0..n
-      t += data[i] as int64_t
+      t += data[i] as i64
     t
 
 # the parent of the node it returns goes away when this function ends: nobody else refers to it
@@ -89,9 +89,9 @@ fn main()
   print("lent: #{total(lent)} and still mine: #{lent.a + lent.b + lent.c}")
 
   unsafe
-    let buf = alloc(int32_t, 4)                 # raw memory: yours to free
+    let buf = alloc(i32, 4)                 # raw memory: yours to free
     for i in 0..4
-      buf[i] = (i as int32_t) + 10
+      buf[i] = (i as i32) + 10
     print("#{sum_raw(buf, 4) + 58}")
     free(buf)
   with_cleanup()

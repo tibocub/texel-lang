@@ -53,32 +53,32 @@ fn value_or[T](o: Option[T], fallback: T): T
 # The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
 struct Slice[T]
   base: array[T]
-  off: size_t
-  len: size_t
+  off: usize
+  len: usize
 
   # the position in `base` of the slice's element `i`, or a panic when `i` is outside the slice
-  fn pos(self, i: int64_t): size_t
-    if i < 0 || i >= (self.len as int64_t)
+  fn pos(self, i: i64): usize
+    if i < 0 || i >= (self.len as i64)
       panic("slice index out of range")
-    return self.off + (i as size_t)
+    return self.off + (i as usize)
 
   # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements
-  fn sub(self, lo: int64_t, hi: int64_t): Slice[T]
-    if lo < 0 || hi < lo || hi > (self.len as int64_t)
+  fn sub(self, lo: i64, hi: i64): Slice[T]
+    if lo < 0 || hi < lo || hi > (self.len as i64)
       panic("slice range out of bounds")
-    return Slice[T](base: self.base, off: self.off + (lo as size_t), len: ((hi - lo) as size_t))
+    return Slice[T](base: self.base, off: self.off + (lo as usize), len: ((hi - lo) as usize))
 
-  fn sub_tail(self, lo: int64_t): Slice[T]
-    return self.sub(lo, self.len as int64_t)
+  fn sub_tail(self, lo: i64): Slice[T]
+    return self.sub(lo, self.len as i64)
 
 # `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)
-fn slice_of__[T](a: array[T], lo: int64_t, hi: int64_t): Slice[T]
-  if lo < 0 || hi < lo || hi > (a.len as int64_t)
+fn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]
+  if lo < 0 || hi < lo || hi > (a.len as i64)
     panic("slice range out of bounds")
-  return Slice[T](base: a, off: lo as size_t, len: ((hi - lo) as size_t))
+  return Slice[T](base: a, off: lo as usize, len: ((hi - lo) as usize))
 
-fn slice_tail__[T](a: array[T], lo: int64_t): Slice[T]
-  return slice_of__(a, lo, a.len as int64_t)
+fn slice_tail__[T](a: array[T], lo: i64): Slice[T]
+  return slice_of__(a, lo, a.len as i64)
 
 # What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
 # `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
@@ -214,7 +214,7 @@ fn sum[T](a: array[T]): T
 fn take[T](a: array[T], n: int): array[T]
   var res: array[T] = []
   for i, x in a
-    if i >= n as size_t
+    if i >= n as usize
       break
     res.push(x)
   return res
@@ -231,7 +231,7 @@ class Map[K, V]
   changes: int = 0         # bumped when a key is added or removed: `for` loops use it to notice
 
   fn find(self, k: K): int
-    let n = self.slots.len as uint64_t
+    let n = self.slots.len as u64
     var found = -1
     if n > 0
       let mask = n - 1
@@ -251,7 +251,7 @@ class Map[K, V]
     return found
 
   fn place(self, e: int, k: K)
-    let mask = (self.slots.len as uint64_t) - 1
+    let mask = (self.slots.len as u64) - 1
     var i = hash(k) & mask
     while self.slots[i] != 0
       i = (i + 1) & mask
@@ -442,12 +442,12 @@ class Set[T]
 # `parts.join(", ")`: the strings of an array, with `sep` between them
 fn join(parts: array[str], sep: str): str
   # one buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py)
-  var bytes: array[uint8_t] = []
+  var bytes: array[u8] = []
   for i in 0..parts.len
     if i > 0
       for k in 0..sep.len
         bytes.push(sep[k])
-    let p = parts[i as int64_t]
+    let p = parts[i as i64]
     for k in 0..p.len
       bytes.push(p[k])
   var out = ""

@@ -7296,6 +7296,8 @@ bool u_tys_equal(s_arr_s_TyP* a, s_arr_s_TyP* b);
 bool u_ty_eq_n(s_Ty* a, s_Ty* b);
 bool u_ty_eq(s_Ty* a, s_Ty* b);
 tx_str u_ty_name(s_Ty* t);
+tx_str u_ty_cname(s_Ty* t);
+tx_str u_ty_text(s_Ty* t, bool short_);
 s_Ty* u_ptr_to(s_Ty* t);
 tx_str u_utf8_str(uint32_t c0);
 s_Ty* u_char_ty(void);
@@ -22465,70 +22467,70 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t4;
   }
   if (tx_str_eq(name, TX_STR("prelude"))) {
-    s_Result__str__str tx_t5 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Always imported. Result and Option are ordinary generic enums; the array helpers\n# are ordinary generic functions, so they can be read, copied and replaced.\n\nenum Result[T, E]\n  ok(value: T)\n  err(error: E)\n\nenum Option[T]\n  some(value: T)\n  none\n\n# Small helpers for the two enums above, so a program does not write them again.\nfn is_ok[T, E](r: Result[T, E]): bool\n  return match r\n    | ok(_) => true\n    | err(_) => false\n\nfn is_err[T, E](r: Result[T, E]): bool\n  return match r\n    | ok(_) => false\n    | err(_) => true\n\n# the value of an `ok`, or `fallback` for an `err`\nfn unwrap_or[T, E](r: Result[T, E], fallback: T): T\n  return match r\n    | ok(v) => v\n    | err(_) => fallback\n\n# the same result with the error changed by `f` (an `ok` is left alone)\nfn map_err[T, E, F](r: Result[T, E], f: fn(E): F): Result[T, F]\n  return match r\n    | ok(v) => ok(v)\n    | err(e) => err(f(e))\n\nfn is_some[T](o: Option[T]): bool\n  return match o\n    | some(_) => true\n    | none => false\n\nfn is_none[T](o: Option[T]): bool\n  return match o\n    | some(_) => false\n    | none => true\n\n# the value of a `some`, or `fallback` for `none`\nfn value_or[T](o: Option[T], fallback: T): T\n  return match o\n    | some(v) => v\n    | none => fallback\n\n# `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any\n# slice of it does) and shares its elements: `s[i] = v` changes the array. It is checked against the slice's own length, not the array's.\n# The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.\nstruct Slice[T]\n  base: array[T]\n  off: size_t\n  len: size_t\n\n  # the position in `base` of the slice's element `i`, or a panic when `i` is outside the slice\n  fn pos(self, i: int64_t): size_t\n    if i < 0 || i >= (self.len as int64_t)\n      panic(\"slice index out of range\")\n    return self.off + (i as size_t)\n\n  # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements\n  fn sub(self, lo: int64_t, hi: int64_t): Slice[T]\n    if lo < 0 || hi < lo || hi > (self.len as int64_t)\n      panic(\"slice range out of bounds\")\n    return Slice[T](base: self.base, off: self.off + (lo as size_t), len: ((hi - lo) as size_t))\n\n  fn sub_tail(self, lo: int64_t): Slice[T]\n    return self.sub(lo, self.len as int64_t)\n\n# `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)\nfn slice_of__[T](a: array[T], lo: int64_t, hi: int64_t): Slice[T]\n  if lo < 0 || hi < lo || hi > (a.len as int64_t)\n    panic(\"slice range out of bounds\")\n  return Slice[T](base: a, off: lo as size_t, len: ((hi - lo) as size_t))\n\nfn slice_tail__[T](a: array[T], lo: int64_t): Slice[T]\n  return slice_of__(a, lo, a.len as int64_t)\n\n# What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.\n# `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.\nclass Gen[T]\n  step: fn(): Option[T]\n  cur: array[T]            # what `advance` found: one value, or nothing once the generator is over\n\n  fn advance(self): bool\n    self.cur = []\n    let f = self.step\n    match f()\n      | some(v) => self.cur.push(v)\n      | none => self.finished()\n    return self.cur.len > 0\n\n  fn finished(self)\n    self.cur = []\n\n  fn value(self): T\n    return self.cur[0]\n\n  fn next(self): Option[T]\n    let f = self.step\n    return f()\n\n# The result of an `async fn` that has no result type, and the \"nothing\" a Task of such a function holds.\nstruct Unit\n  ok: bool = true\n\n# What an `async fn` returns: a task that has not started. `poll()` runs it until it finishes or has to wait; `true` once it has finished,\n# after which `value()` is its result. The compiler makes `step` (the resume function of the function's frame): `some(v)` when it has\n# finished, `none` when it is waiting. `await t` inside another `async fn` is: poll `t`; if not finished, report \"waiting\" and try again\n# when polled again. The scheduler (a library) polls the outermost tasks and decides when.\nclass Task[T]\n  step: fn(): Option[T]\n  res: array[T]            # empty until the task has finished, then its one result\n\n  fn poll(self): bool\n    if self.res.len > 0\n      return true\n    let f = self.step\n    match f()\n      | some(v) => self.res.push(v)\n      | none => self.waiting()\n    return self.res.len > 0\n\n  fn waiting(self)\n    self.res = []\n\n  fn value(self): T\n    return self.res[0]\n\n# Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...\nstruct Tuple2[A, B]\n  _0: A\n  _1: B\n\nstruct Tuple3[A, B, C]\n  _0: A\n  _1: B\n  _2: C\n\nstruct Tuple4[A, B, C, D]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n\nstruct Tuple5[A, B, C, D, E]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n  _4: E\n\nstruct Tuple6[A, B, C, D, E, F]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n  _4: E\n  _5: F\n\nfn map[T, U](a: array[T], f: fn(T): U): array[U]\n  var res: array[U] = []\n  for x in a\n    res.push(f(x))\n  return res\n\nfn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]\n  if a.len != b.len\n    panic(\"arrays of different lengths\")\n  var res: array[T] = []\n  for i in 0..a.len\n    res.push(f(a[i], b[i]))\n  return res\n\nfn array_eq[T](a: array[T], b: array[T]): bool\n  if a.len != b.len\n    return false\n  for i in 0..a.len\n    if a[i] != b[i]\n      return false\n  return true\n\nfn extend[T](dst: array[T], src: array[T])\n  for x in src\n    dst.push(x)\n\nfn filter[T](a: array[T], f: fn(T): bool): array[T]\n  var res: array[T] = []\n  for x in a\n    if f(x)\n      res.push(x)\n  return res\n\nfn each[T](a: array[T], f: fn(T))\n  for x in a\n    f(x)\n\nfn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A\n  var acc = init\n  for x in a\n    acc = f(acc, x)\n  return acc\n\nfn sum[T](a: array[T]): T\n  var s = 0 as T\n  for x in a\n    s += x\n  return s\n\nfn take[T](a: array[T], n: int): array[T]\n  var res: array[T] = []\n  for i, x in a\n    if i >= n as size_t\n      break\n    res.push(x)\n  return res\n\n# An insertion-ordered hash map: iteration visits keys in the order they were first added, on\n# every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over\n# `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.\nclass Map[K, V]\n  keys: array[K] = []\n  vals: array[V] = []\n  alive: array[bool] = []\n  slots: array[int] = []\n  count: int = 0\n  changes: int = 0         # bumped when a key is added or removed: `for` loops use it to notice\n\n  fn find(self, k: K): int\n    let n = self.slots.len as uint64_t\n    var found = -1\n    if n > 0\n      let mask = n - 1\n      var i = hash(k) & mask\n      var done = false\n      while !done\n        let s = self.slots[i]\n        if s == 0\n          done = true\n        else\n          let e = s - 1\n          if self.alive[e] && self.keys[e] == k\n            found = e\n            done = true\n          else\n            i = (i + 1) & mask\n    return found\n\n  fn place(self, e: int, k: K)\n    let mask = (self.slots.len as uint64_t) - 1\n    var i = hash(k) & mask\n    while self.slots[i] != 0\n      i = (i + 1) & mask\n    self.slots[i] = e + 1\n\n  fn grow(self)\n    var nk: array[K] = []\n    var nv: array[V] = []\n    for i, k in self.keys\n      if self.alive[i]\n        nk.push(k)\n        nv.push(self.vals[i])\n    var size = 8\n    while size < (nk.len as int + 1) * 4\n      size *= 2\n    var slots: array[int] = []\n    var na: array[bool] = []\n    for i in 0..size\n      slots.push(0)\n    for k in nk\n      na.push(true)\n    self.keys = nk\n    self.vals = nv\n    self.alive = na\n    self.slots = slots\n    for i, k in self.keys\n      self.place(i as int, k)\n\n  fn set(self, k: K, v: V)\n    let e = self.find(k)\n    if e >= 0\n      self.vals[e] = v\n    else\n      if (self.keys.len as int + 1) * 2 > self.slots.len as int\n        self.grow()\n      self.keys.push(k)\n      self.vals.push(v)\n      self.alive.push(true)\n      self.count += 1\n      self.changes += 1\n      self.place(self.keys.len as int - 1, k)\n\n  fn at(self, k: K): V\n    let e = self.find(k)\n    if e < 0\n      panic(\"key not found in map\")\n    return self.vals[e]\n\n  fn get(self, k: K): Option[V]\n    let e = self.find(k)\n    if e < 0\n      return none\n    return some(self.vals[e])\n\n  fn has(self, k: K): bool = self.find(k) >= 0\n\n  # The entry stays in the arrays (insertion order is kept and `grow` drops it later), but what it held is released now: a removed value\n  # or key must not stay alive until the next `grow`. A dead slot is never read, so it is overwritten with a zeroed value.\n  fn remove(self, k: K): bool\n    let e = self.find(k)\n    if e >= 0\n      self.alive[e] = false\n      self.count -= 1\n      self.changes += 1\n      unsafe\n        let z = alloc(K, 1)\n        self.keys[e] = z[0]\n        free(z)\n        let zv = alloc(V, 1)\n        self.vals[e] = zv[0]\n        free(zv)\n    return e >= 0\n\n# ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)\n\n# the position of the first element equal to x, or -1\nfn index_of[T](a: array[T], x: T): int\n  for i in 0..a.len\n    if a[i] == x\n      return i as int\n  return -1\n\nfn has[T](a: array[T], x: T): bool = index_of(a, x) >= 0\n\nfn reverse[T](a: array[T])\n  var i = 0\n  var j = a.len as int - 1\n  while i < j\n    let t = a[i]\n    a[i] = a[j]\n    a[j] = t\n    i += 1\n    j -= 1\n\n# a new array of the elements lo..hi (hi not included)\nfn sub[T](a: array[T], lo: int, hi: int): array[T]\n  var out: array[T] = []\n  if lo < 0 || hi < lo || hi > a.len as int\n    panic(\"sub: range out of bounds\")\n  for i in lo..hi\n    out.push(a[i])\n  return out\n\n# puts x at position i, moving the later elements up\nfn insert_at[T](a: array[T], i: int, x: T)\n  if i < 0 || i > a.len as int\n    panic(\"insert_at: position out of bounds\")\n  a.push(x)\n  var j = a.len as int - 1\n  while j > i\n    a[j] = a[j - 1]\n    j -= 1\n  a[i] = x\n\n# removes and returns the element at position i, moving the later elements down\nfn remove_at[T](a: array[T], i: int): T\n  if i < 0 || i >= a.len as int\n    panic(\"remove_at: position out of bounds\")\n  let x = a[i]\n  var j = i\n  while j + 1 < a.len as int\n    a[j] = a[j + 1]\n    j += 1\n  a.pop()\n  return x\n\nfn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): bool)\n  if hi - lo < 2\n    return\n  let mid = (lo + hi) / 2\n  _merge_sort(a, tmp, lo, mid, less)\n  _merge_sort(a, tmp, mid, hi, less)\n  var i = lo\n  var j = mid\n  var k = lo\n  while i < mid && j < hi\n    if less(a[j], a[i])\n      tmp[k] = a[j]\n      j += 1\n    else\n      tmp[k] = a[i]\n      i += 1\n    k += 1\n  while i < mid\n    tmp[k] = a[i]\n    i += 1\n    k += 1\n  while j < hi\n    tmp[k] = a[j]\n    j += 1\n    k += 1\n  for m in lo..hi\n    a[m] = tmp[m]\n\n# sorts in place, stably, by a \"comes before\" function: nums.sort_by(fn(a, b) a > b)\nfn sort_by[T](a: array[T], less: fn(T, T): bool)\n  if a.len < 2\n    return\n  var tmp: array[T] = []\n  for i in 0..a.len\n    tmp.push(a[0])\n  _merge_sort(a, tmp, 0, a.len as int, less)\n\n# sorts in place, stably, with `<`\nfn sort[T](a: array[T])\n  sort_by(a, fn(x: T, y: T) x < y)\n\n# A set of integers, bools or strings, in insertion order.\nclass Set[T]\n  m: Map[T, bool] = Map[T, bool].new()\n\n  fn add(self, x: T): bool\n    if self.m.has(x)\n      return false\n    self.m.set(x, true)\n    return true\n\n  fn has(self, x: T): bool = self.m.has(x)\n  fn remove(self, x: T): bool = self.m.remove(x)\n  fn length(self): int = self.m.count\n\n  fn items(self): array[T]\n    var out: array[T] = []\n    for k in self.m\n      out.push(k)\n    return out\n\n# `parts.join(\", \")`: the strings of an array, with `sep` between them\nfn join(parts: array[str], sep: str): str\n  # one buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py)\n  var bytes: array[uint8_t] = []\n  for i in 0..parts.len\n    if i > 0\n      for k in 0..sep.len\n        bytes.push(sep[k])\n    let p = parts[i as int64_t]\n    for k in 0..p.len\n      bytes.push(p[k])\n  var out = \"\"\n  if bytes.len > 0\n    unsafe\n      out = str_from(bytes.ptr, bytes.len)\n  return out\n")) } });
+    s_Result__str__str tx_t5 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Always imported. Result and Option are ordinary generic enums; the array helpers\n# are ordinary generic functions, so they can be read, copied and replaced.\n\nenum Result[T, E]\n  ok(value: T)\n  err(error: E)\n\nenum Option[T]\n  some(value: T)\n  none\n\n# Small helpers for the two enums above, so a program does not write them again.\nfn is_ok[T, E](r: Result[T, E]): bool\n  return match r\n    | ok(_) => true\n    | err(_) => false\n\nfn is_err[T, E](r: Result[T, E]): bool\n  return match r\n    | ok(_) => false\n    | err(_) => true\n\n# the value of an `ok`, or `fallback` for an `err`\nfn unwrap_or[T, E](r: Result[T, E], fallback: T): T\n  return match r\n    | ok(v) => v\n    | err(_) => fallback\n\n# the same result with the error changed by `f` (an `ok` is left alone)\nfn map_err[T, E, F](r: Result[T, E], f: fn(E): F): Result[T, F]\n  return match r\n    | ok(v) => ok(v)\n    | err(e) => err(f(e))\n\nfn is_some[T](o: Option[T]): bool\n  return match o\n    | some(_) => true\n    | none => false\n\nfn is_none[T](o: Option[T]): bool\n  return match o\n    | some(_) => false\n    | none => true\n\n# the value of a `some`, or `fallback` for `none`\nfn value_or[T](o: Option[T], fallback: T): T\n  return match o\n    | some(v) => v\n    | none => fallback\n\n# `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any\n# slice of it does) and shares its elements: `s[i] = v` changes the array. It is checked against the slice's own length, not the array's.\n# The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.\nstruct Slice[T]\n  base: array[T]\n  off: usize\n  len: usize\n\n  # the position in `base` of the slice's element `i`, or a panic when `i` is outside the slice\n  fn pos(self, i: i64): usize\n    if i < 0 || i >= (self.len as i64)\n      panic(\"slice index out of range\")\n    return self.off + (i as usize)\n\n  # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements\n  fn sub(self, lo: i64, hi: i64): Slice[T]\n    if lo < 0 || hi < lo || hi > (self.len as i64)\n      panic(\"slice range out of bounds\")\n    return Slice[T](base: self.base, off: self.off + (lo as usize), len: ((hi - lo) as usize))\n\n  fn sub_tail(self, lo: i64): Slice[T]\n    return self.sub(lo, self.len as i64)\n\n# `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)\nfn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]\n  if lo < 0 || hi < lo || hi > (a.len as i64)\n    panic(\"slice range out of bounds\")\n  return Slice[T](base: a, off: lo as usize, len: ((hi - lo) as usize))\n\nfn slice_tail__[T](a: array[T], lo: i64): Slice[T]\n  return slice_of__(a, lo, a.len as i64)\n\n# What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.\n# `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.\nclass Gen[T]\n  step: fn(): Option[T]\n  cur: array[T]            # what `advance` found: one value, or nothing once the generator is over\n\n  fn advance(self): bool\n    self.cur = []\n    let f = self.step\n    match f()\n      | some(v) => self.cur.push(v)\n      | none => self.finished()\n    return self.cur.len > 0\n\n  fn finished(self)\n    self.cur = []\n\n  fn value(self): T\n    return self.cur[0]\n\n  fn next(self): Option[T]\n    let f = self.step\n    return f()\n\n# The result of an `async fn` that has no result type, and the \"nothing\" a Task of such a function holds.\nstruct Unit\n  ok: bool = true\n\n# What an `async fn` returns: a task that has not started. `poll()` runs it until it finishes or has to wait; `true` once it has finished,\n# after which `value()` is its result. The compiler makes `step` (the resume function of the function's frame): `some(v)` when it has\n# finished, `none` when it is waiting. `await t` inside another `async fn` is: poll `t`; if not finished, report \"waiting\" and try again\n# when polled again. The scheduler (a library) polls the outermost tasks and decides when.\nclass Task[T]\n  step: fn(): Option[T]\n  res: array[T]            # empty until the task has finished, then its one result\n\n  fn poll(self): bool\n    if self.res.len > 0\n      return true\n    let f = self.step\n    match f()\n      | some(v) => self.res.push(v)\n      | none => self.waiting()\n    return self.res.len > 0\n\n  fn waiting(self)\n    self.res = []\n\n  fn value(self): T\n    return self.res[0]\n\n# Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...\nstruct Tuple2[A, B]\n  _0: A\n  _1: B\n\nstruct Tuple3[A, B, C]\n  _0: A\n  _1: B\n  _2: C\n\nstruct Tuple4[A, B, C, D]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n\nstruct Tuple5[A, B, C, D, E]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n  _4: E\n\nstruct Tuple6[A, B, C, D, E, F]\n  _0: A\n  _1: B\n  _2: C\n  _3: D\n  _4: E\n  _5: F\n\nfn map[T, U](a: array[T], f: fn(T): U): array[U]\n  var res: array[U] = []\n  for x in a\n    res.push(f(x))\n  return res\n\nfn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]\n  if a.len != b.len\n    panic(\"arrays of different lengths\")\n  var res: array[T] = []\n  for i in 0..a.len\n    res.push(f(a[i], b[i]))\n  return res\n\nfn array_eq[T](a: array[T], b: array[T]): bool\n  if a.len != b.len\n    return false\n  for i in 0..a.len\n    if a[i] != b[i]\n      return false\n  return true\n\nfn extend[T](dst: array[T], src: array[T])\n  for x in src\n    dst.push(x)\n\nfn filter[T](a: array[T], f: fn(T): bool): array[T]\n  var res: array[T] = []\n  for x in a\n    if f(x)\n      res.push(x)\n  return res\n\nfn each[T](a: array[T], f: fn(T))\n  for x in a\n    f(x)\n\nfn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A\n  var acc = init\n  for x in a\n    acc = f(acc, x)\n  return acc\n\nfn sum[T](a: array[T]): T\n  var s = 0 as T\n  for x in a\n    s += x\n  return s\n\nfn take[T](a: array[T], n: int): array[T]\n  var res: array[T] = []\n  for i, x in a\n    if i >= n as usize\n      break\n    res.push(x)\n  return res\n\n# An insertion-ordered hash map: iteration visits keys in the order they were first added, on\n# every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over\n# `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.\nclass Map[K, V]\n  keys: array[K] = []\n  vals: array[V] = []\n  alive: array[bool] = []\n  slots: array[int] = []\n  count: int = 0\n  changes: int = 0         # bumped when a key is added or removed: `for` loops use it to notice\n\n  fn find(self, k: K): int\n    let n = self.slots.len as u64\n    var found = -1\n    if n > 0\n      let mask = n - 1\n      var i = hash(k) & mask\n      var done = false\n      while !done\n        let s = self.slots[i]\n        if s == 0\n          done = true\n        else\n          let e = s - 1\n          if self.alive[e] && self.keys[e] == k\n            found = e\n            done = true\n          else\n            i = (i + 1) & mask\n    return found\n\n  fn place(self, e: int, k: K)\n    let mask = (self.slots.len as u64) - 1\n    var i = hash(k) & mask\n    while self.slots[i] != 0\n      i = (i + 1) & mask\n    self.slots[i] = e + 1\n\n  fn grow(self)\n    var nk: array[K] = []\n    var nv: array[V] = []\n    for i, k in self.keys\n      if self.alive[i]\n        nk.push(k)\n        nv.push(self.vals[i])\n    var size = 8\n    while size < (nk.len as int + 1) * 4\n      size *= 2\n    var slots: array[int] = []\n    var na: array[bool] = []\n    for i in 0..size\n      slots.push(0)\n    for k in nk\n      na.push(true)\n    self.keys = nk\n    self.vals = nv\n    self.alive = na\n    self.slots = slots\n    for i, k in self.keys\n      self.place(i as int, k)\n\n  fn set(self, k: K, v: V)\n    let e = self.find(k)\n    if e >= 0\n      self.vals[e] = v\n    else\n      if (self.keys.len as int + 1) * 2 > self.slots.len as int\n        self.grow()\n      self.keys.push(k)\n      self.vals.push(v)\n      self.alive.push(true)\n      self.count += 1\n      self.changes += 1\n      self.place(self.keys.len as int - 1, k)\n\n  fn at(self, k: K): V\n    let e = self.find(k)\n    if e < 0\n      panic(\"key not found in map\")\n    return self.vals[e]\n\n  fn get(self, k: K): Option[V]\n    let e = self.find(k)\n    if e < 0\n      return none\n    return some(self.vals[e])\n\n  fn has(self, k: K): bool = self.find(k) >= 0\n\n  # The entry stays in the arrays (insertion order is kept and `grow` drops it later), but what it held is released now: a removed value\n  # or key must not stay alive until the next `grow`. A dead slot is never read, so it is overwritten with a zeroed value.\n  fn remove(self, k: K): bool\n    let e = self.find(k)\n    if e >= 0\n      self.alive[e] = false\n      self.count -= 1\n      self.changes += 1\n      unsafe\n        let z = alloc(K, 1)\n        self.keys[e] = z[0]\n        free(z)\n        let zv = alloc(V, 1)\n        self.vals[e] = zv[0]\n        free(zv)\n    return e >= 0\n\n# ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)\n\n# the position of the first element equal to x, or -1\nfn index_of[T](a: array[T], x: T): int\n  for i in 0..a.len\n    if a[i] == x\n      return i as int\n  return -1\n\nfn has[T](a: array[T], x: T): bool = index_of(a, x) >= 0\n\nfn reverse[T](a: array[T])\n  var i = 0\n  var j = a.len as int - 1\n  while i < j\n    let t = a[i]\n    a[i] = a[j]\n    a[j] = t\n    i += 1\n    j -= 1\n\n# a new array of the elements lo..hi (hi not included)\nfn sub[T](a: array[T], lo: int, hi: int): array[T]\n  var out: array[T] = []\n  if lo < 0 || hi < lo || hi > a.len as int\n    panic(\"sub: range out of bounds\")\n  for i in lo..hi\n    out.push(a[i])\n  return out\n\n# puts x at position i, moving the later elements up\nfn insert_at[T](a: array[T], i: int, x: T)\n  if i < 0 || i > a.len as int\n    panic(\"insert_at: position out of bounds\")\n  a.push(x)\n  var j = a.len as int - 1\n  while j > i\n    a[j] = a[j - 1]\n    j -= 1\n  a[i] = x\n\n# removes and returns the element at position i, moving the later elements down\nfn remove_at[T](a: array[T], i: int): T\n  if i < 0 || i >= a.len as int\n    panic(\"remove_at: position out of bounds\")\n  let x = a[i]\n  var j = i\n  while j + 1 < a.len as int\n    a[j] = a[j + 1]\n    j += 1\n  a.pop()\n  return x\n\nfn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): bool)\n  if hi - lo < 2\n    return\n  let mid = (lo + hi) / 2\n  _merge_sort(a, tmp, lo, mid, less)\n  _merge_sort(a, tmp, mid, hi, less)\n  var i = lo\n  var j = mid\n  var k = lo\n  while i < mid && j < hi\n    if less(a[j], a[i])\n      tmp[k] = a[j]\n      j += 1\n    else\n      tmp[k] = a[i]\n      i += 1\n    k += 1\n  while i < mid\n    tmp[k] = a[i]\n    i += 1\n    k += 1\n  while j < hi\n    tmp[k] = a[j]\n    j += 1\n    k += 1\n  for m in lo..hi\n    a[m] = tmp[m]\n\n# sorts in place, stably, by a \"comes before\" function: nums.sort_by(fn(a, b) a > b)\nfn sort_by[T](a: array[T], less: fn(T, T): bool)\n  if a.len < 2\n    return\n  var tmp: array[T] = []\n  for i in 0..a.len\n    tmp.push(a[0])\n  _merge_sort(a, tmp, 0, a.len as int, less)\n\n# sorts in place, stably, with `<`\nfn sort[T](a: array[T])\n  sort_by(a, fn(x: T, y: T) x < y)\n\n# A set of integers, bools or strings, in insertion order.\nclass Set[T]\n  m: Map[T, bool] = Map[T, bool].new()\n\n  fn add(self, x: T): bool\n    if self.m.has(x)\n      return false\n    self.m.set(x, true)\n    return true\n\n  fn has(self, x: T): bool = self.m.has(x)\n  fn remove(self, x: T): bool = self.m.remove(x)\n  fn length(self): int = self.m.count\n\n  fn items(self): array[T]\n    var out: array[T] = []\n    for k in self.m\n      out.push(k)\n    return out\n\n# `parts.join(\", \")`: the strings of an array, with `sep` between them\nfn join(parts: array[str], sep: str): str\n  # one buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py)\n  var bytes: array[u8] = []\n  for i in 0..parts.len\n    if i > 0\n      for k in 0..sep.len\n        bytes.push(sep[k])\n    let p = parts[i as i64]\n    for k in 0..p.len\n      bytes.push(p[k])\n  var out = \"\"\n  if bytes.len > 0\n    unsafe\n      out = str_from(bytes.ptr, bytes.len)\n  return out\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t5;
   }
   if (tx_str_eq(name, TX_STR("math"))) {
-    s_Result__str__str tx_t6 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Math functions. They call the C library, so programs importing this need libclang at\n# build time (to read math.h) and link with -lm (done automatically).\nimport c \"math.h\" as libm\n\nfn sqrt(x: double): double\n  unsafe\n    libm.sqrt(x)\n\nfn pow(x: double, y: double): double\n  unsafe\n    libm.pow(x, y)\n\nfn sin(x: double): double\n  unsafe\n    libm.sin(x)\n\nfn cos(x: double): double\n  unsafe\n    libm.cos(x)\n\nfn floor(x: double): double\n  unsafe\n    libm.floor(x)\n\nfn ceil(x: double): double\n  unsafe\n    libm.ceil(x)\n\nconst PI: double = 3.141592653589793\nconst E: double = 2.718281828459045\n\nfn min[T](a: T, b: T): T = a < b \? a : b\nfn max[T](a: T, b: T): T = a > b \? a : b\nfn abs[T](a: T): T = a < (0 as T) \? -a : a\n")) } });
+    s_Result__str__str tx_t6 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Math functions. They call the C library, so programs importing this need libclang at\n# build time (to read math.h) and link with -lm (done automatically).\nimport c \"math.h\" as libm\n\nfn sqrt(x: f64): f64\n  unsafe\n    libm.sqrt(x)\n\nfn pow(x: f64, y: f64): f64\n  unsafe\n    libm.pow(x, y)\n\nfn sin(x: f64): f64\n  unsafe\n    libm.sin(x)\n\nfn cos(x: f64): f64\n  unsafe\n    libm.cos(x)\n\nfn floor(x: f64): f64\n  unsafe\n    libm.floor(x)\n\nfn ceil(x: f64): f64\n  unsafe\n    libm.ceil(x)\n\nconst PI: f64 = 3.141592653589793\nconst E: f64 = 2.718281828459045\n\nfn min[T](a: T, b: T): T = a < b \? a : b\nfn max[T](a: T, b: T): T = a > b \? a : b\nfn abs[T](a: T): T = a < (0 as T) \? -a : a\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t6;
   }
   if (tx_str_eq(name, TX_STR("ast"))) {
-    s_Result__str__str tx_t7 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# The syntax tree as data, for macros and `comp`. A macro is compiled into a small program that\n# builds the tree of its arguments, runs the macro, and writes the resulting tree back to the\n# compiler (the format is described at `ast_write`). Not part of the prelude: the compiler\n# imports this module itself, and only into those programs.\n\nclass Ast\n  kind: str                  # the node kind as `texel dump` spells it: \"Binary\", \"Name\", \"If\" ...\n  text: str = \"\"             # operator, name or literal text\n  extra: str = \"\"            # type parameters, comma separated\n  src: str = \"\"              # the original source text (arguments only; \"\" for built nodes)\n  flags: int = 0             # 1: a wide (32-bit) character literal\n  lo: int = 0                # source span; 0, 0 for a node the macro made itself\n  hi: int = 0\n  kids: array[Ast] = []\n\nfn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast\n  return Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)\n\n# `ident(\"it\")`: a name node. Quoted code renames the locals it introduces so they cannot capture the\n# caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.\nfn ident(s: str): Ast = node(\"Name\", 0, 0, 0, s, \"\", \"\", [])\n\n# `source(a)`: what the programmer wrote for this argument\nfn source(a: Ast): str = a.src\n\nfn as_block(a: Ast): Ast\n  if a.kind == \"Block\"\n    return a\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", [a])\n\n# `$stmts` among the statements of a quoted block: its statements join the block\nfn splice(a: Ast): Ast = node(\"Splice\", 0, 0, 0, \"\", \"\", \"\", [a])\nfn flat(kids: array[Ast]): array[Ast]\n  var out: array[Ast] = []\n  for k in kids\n    if k.kind == \"Splice\"\n      let inner = k.kids[0]\n      if inner.kind == \"Block\"\n        for s in inner.kids\n          out.push(s)\n      else\n        out.push(inner)\n    else\n      out.push(k)\n  return out\n\n# values become syntax: `$x` inside `quote` is `lift(x)`\nfn ast_str(s: str): Ast = node(\"Str\", 0, 0, 0, s, \"\", \"\", [])\nfn ast_bool(b: bool): Ast = node(\"Bool\", 0, 0, 0, b \? \"true\" : \"false\", \"\", \"\", [])\nfn ast_int(n: int64_t): Ast\n  if n < 0\n    return node(\"Unary\", 0, 0, 0, \"-\", \"\", \"\", [node(\"Int\", 0, 0, 0, \"#{-n}\", \"\", \"\", [])])\n  return node(\"Int\", 0, 0, 0, \"#{n}\", \"\", \"\", [])\nfn ast_float(x: double): Ast\n  if x < 0.0\n    return node(\"Unary\", 0, 0, 0, \"-\", \"\", \"\", [node(\"Float\", 0, 0, 0, \"#{-x:.9}\", \"\", \"\", [])])\n  return node(\"Float\", 0, 0, 0, \"#{x:.9}\", \"\", \"\", [])\n\n# the tree as `texel dump` prints it: Binary(+, Int(1), Name(x))\nfn ast_dump(a: Ast): str\n  if a.kind == \"Empty\"\n    return \"Empty\"\n  var parts = \"\"\n  var n = 0\n  if a.kind == \"Str\" || a.kind == \"CStr\" || a.kind == \"Char\"\n    parts = \"\\\"\" + a.text + \"\\\"\"\n    n = 1\n  else if a.text.len > 0\n    parts = a.text\n    n = 1\n  if a.extra.len > 0\n    parts = parts + (n > 0 \? \", \" : \"\") + \"<\" + a.extra + \">\"\n    n += 1\n  for k in a.kids\n    parts = parts + (n > 0 \? \", \" : \"\") + ast_dump(k)\n    n += 1\n  var out = a.kind + (a.flags == 1 \? \"U\" : \"\")\n  if n > 0\n    out = out + \"(\" + parts + \")\"\n  return out\n\n# one node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then\n# each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).\nfn ast_write(a: Ast): str\n  var out = \"#{a.kind} #{a.lo} #{a.hi} #{a.flags} #{a.text.len}:#{a.text} #{a.extra.len}:#{a.extra} #{a.kids.len}\"\n  for k in a.kids\n    out = out + \" \" + ast_write(k)\n  return out\n")) } });
+    s_Result__str__str tx_t7 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# The syntax tree as data, for macros and `comp`. A macro is compiled into a small program that\n# builds the tree of its arguments, runs the macro, and writes the resulting tree back to the\n# compiler (the format is described at `ast_write`). Not part of the prelude: the compiler\n# imports this module itself, and only into those programs.\n\nclass Ast\n  kind: str                  # the node kind as `texel dump` spells it: \"Binary\", \"Name\", \"If\" ...\n  text: str = \"\"             # operator, name or literal text\n  extra: str = \"\"            # type parameters, comma separated\n  src: str = \"\"              # the original source text (arguments only; \"\" for built nodes)\n  flags: int = 0             # 1: a wide (32-bit) character literal\n  lo: int = 0                # source span; 0, 0 for a node the macro made itself\n  hi: int = 0\n  kids: array[Ast] = []\n\nfn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast\n  return Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)\n\n# `ident(\"it\")`: a name node. Quoted code renames the locals it introduces so they cannot capture the\n# caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.\nfn ident(s: str): Ast = node(\"Name\", 0, 0, 0, s, \"\", \"\", [])\n\n# `source(a)`: what the programmer wrote for this argument\nfn source(a: Ast): str = a.src\n\nfn as_block(a: Ast): Ast\n  if a.kind == \"Block\"\n    return a\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", [a])\n\n# `$stmts` among the statements of a quoted block: its statements join the block\nfn splice(a: Ast): Ast = node(\"Splice\", 0, 0, 0, \"\", \"\", \"\", [a])\nfn flat(kids: array[Ast]): array[Ast]\n  var out: array[Ast] = []\n  for k in kids\n    if k.kind == \"Splice\"\n      let inner = k.kids[0]\n      if inner.kind == \"Block\"\n        for s in inner.kids\n          out.push(s)\n      else\n        out.push(inner)\n    else\n      out.push(k)\n  return out\n\n# values become syntax: `$x` inside `quote` is `lift(x)`\nfn ast_str(s: str): Ast = node(\"Str\", 0, 0, 0, s, \"\", \"\", [])\nfn ast_bool(b: bool): Ast = node(\"Bool\", 0, 0, 0, b \? \"true\" : \"false\", \"\", \"\", [])\nfn ast_int(n: i64): Ast\n  if n < 0\n    return node(\"Unary\", 0, 0, 0, \"-\", \"\", \"\", [node(\"Int\", 0, 0, 0, \"#{-n}\", \"\", \"\", [])])\n  return node(\"Int\", 0, 0, 0, \"#{n}\", \"\", \"\", [])\nfn ast_float(x: f64): Ast\n  if x < 0.0\n    return node(\"Unary\", 0, 0, 0, \"-\", \"\", \"\", [node(\"Float\", 0, 0, 0, \"#{-x:.9}\", \"\", \"\", [])])\n  return node(\"Float\", 0, 0, 0, \"#{x:.9}\", \"\", \"\", [])\n\n# the tree as `texel dump` prints it: Binary(+, Int(1), Name(x))\nfn ast_dump(a: Ast): str\n  if a.kind == \"Empty\"\n    return \"Empty\"\n  var parts = \"\"\n  var n = 0\n  if a.kind == \"Str\" || a.kind == \"CStr\" || a.kind == \"Char\"\n    parts = \"\\\"\" + a.text + \"\\\"\"\n    n = 1\n  else if a.text.len > 0\n    parts = a.text\n    n = 1\n  if a.extra.len > 0\n    parts = parts + (n > 0 \? \", \" : \"\") + \"<\" + a.extra + \">\"\n    n += 1\n  for k in a.kids\n    parts = parts + (n > 0 \? \", \" : \"\") + ast_dump(k)\n    n += 1\n  var out = a.kind + (a.flags == 1 \? \"U\" : \"\")\n  if n > 0\n    out = out + \"(\" + parts + \")\"\n  return out\n\n# one node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then\n# each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).\nfn ast_write(a: Ast): str\n  var out = \"#{a.kind} #{a.lo} #{a.hi} #{a.flags} #{a.text.len}:#{a.text} #{a.extra.len}:#{a.extra} #{a.kids.len}\"\n  for k in a.kids\n    out = out + \" \" + ast_write(k)\n  return out\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t7;
   }
   if (tx_str_eq(name, TX_STR("build"))) {
-    s_Result__str__str tx_t8 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# The build library: a build script is a texel program, `build.texel` in the project directory.\n# `texel build` runs it (building every target); `texel build STEP` runs one named step.\n#\n#   import std/build\n#   fn main()\n#     let b = builder()\n#     let app = b.exe(\"app\", \"src/main.texel\")\n#     b.step(\"run\", fn() app.run())\n#     b.go()\n#\n# It shells out to the `texel` that started it, so it works the same wherever texel does. Library\n# lookup goes through `pkg-config`, which Linux and BSD have; on Windows the substitution below is not\n# available yet (say what you want there and it can be added).\nimport c \"stdlib.h\" as libc\nimport c \"stdio.h\" as io\n\nfn fail(msg: str)\n  unsafe\n    io.fputs(c_str(\"error: \" + msg + \"\\n\"), io.stderr)\n    libc.exit(1)\n\nfn command_ok(cmd: str): bool\n  var rc: c.int = 0\n  unsafe\n    io.fflush(NULL)              # our own output first, or it would come after the command's when piped\n    rc = libc.system(c_str(cmd))\n  return rc == 0\n\nfn shell(cmd: str)\n  print(\"  \" + cmd)\n  if !command_ok(cmd)\n    fail(\"command failed: \" + cmd)\n\nclass Lib\n  pkg: str\n\nclass Target\n  texel: str\n  name: str\n  src: str\n  shared: bool = false\n  flags: array[str] = []\n\n  fn link(self, lib: Lib)\n    self.flags.push(\"$(pkg-config --cflags --libs \" + lib.pkg + \")\")\n\n  fn flag(self, f: str)\n    self.flags.push(f)\n\n  fn path(self): str\n    return self.shared \? \"build/lib\" + self.name + \".so\" : \"build/\" + self.name\n\n  fn flag_text(self): str\n    var s = \"\"\n    for i in 0..self.flags.len\n      s = s + \" \" + self.flags[i as int64_t]\n    return s\n\n  fn build(self)\n    shell(\"mkdir -p build\")\n    shell(self.texel + \" build \" + self.src + \" -o \" + self.path() + (self.shared \? \" --lib\" : \"\") + self.flag_text())\n\n  fn run(self)\n    self.build()\n    shell(self.path())\n\n  # build with the sanitizers and run: fails loudly if the C compiler has none\n  fn check(self)\n    shell(self.texel + \" run \" + self.src + \" --sanitize\" + self.flag_text())\n\nclass Builder\n  texel: str\n  targets: array[Target] = []\n  names: array[str] = []\n  actions: array[fn()] = []\n\n  fn exe(self, name: str, src: str): Target\n    let t = Target.new(texel: self.texel, name: name, src: src)\n    self.targets.push(t)\n    return t\n\n  fn shared_lib(self, name: str, src: str): Target\n    let t = Target.new(texel: self.texel, name: name, src: src, shared: true)\n    self.targets.push(t)\n    return t\n\n  # a library found through pkg-config; a clear error if it is missing\n  fn system_lib(self, pkg: str): Lib\n    if !command_ok(\"pkg-config --exists \" + pkg)\n      fail(\"the library `\" + pkg + \"` was not found by pkg-config; install its development package (dnf: \" +\n           pkg + \"-devel, apt: lib\" + pkg + \"-dev)\")\n    return Lib.new(pkg: pkg)\n\n  fn step(self, name: str, action: fn())\n    self.names.push(name)\n    self.actions.push(action)\n\n  # run the step named on the command line; with none, build every target\n  fn go(self)\n    let want = arg_count() > 2 \? arg(2) : \"build\"\n    if want == \"build\"\n      for i in 0..self.targets.len\n        self.targets[i as int64_t].build()\n      return\n    for i in 0..self.names.len\n      if self.names[i as int64_t] == want\n        let f = self.actions[i as int64_t]\n        f()\n        return\n    fail(\"no build step called `\" + want + \"`\")\n\nfn builder(): Builder = Builder.new(texel: arg(1))\n")) } });
+    s_Result__str__str tx_t8 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# The build library: a build script is a texel program, `build.texel` in the project directory.\n# `texel build` runs it (building every target); `texel build STEP` runs one named step.\n#\n#   import std/build\n#   fn main()\n#     let b = builder()\n#     let app = b.exe(\"app\", \"src/main.texel\")\n#     b.step(\"run\", fn() app.run())\n#     b.go()\n#\n# It shells out to the `texel` that started it, so it works the same wherever texel does. Library\n# lookup goes through `pkg-config`, which Linux and BSD have; on Windows the substitution below is not\n# available yet (say what you want there and it can be added).\nimport c \"stdlib.h\" as libc\nimport c \"stdio.h\" as io\n\nfn fail(msg: str)\n  unsafe\n    io.fputs(c_str(\"error: \" + msg + \"\\n\"), io.stderr)\n    libc.exit(1)\n\nfn command_ok(cmd: str): bool\n  var rc: c.int = 0\n  unsafe\n    io.fflush(NULL)              # our own output first, or it would come after the command's when piped\n    rc = libc.system(c_str(cmd))\n  return rc == 0\n\nfn shell(cmd: str)\n  print(\"  \" + cmd)\n  if !command_ok(cmd)\n    fail(\"command failed: \" + cmd)\n\nclass Lib\n  pkg: str\n\nclass Target\n  texel: str\n  name: str\n  src: str\n  shared: bool = false\n  flags: array[str] = []\n\n  fn link(self, lib: Lib)\n    self.flags.push(\"$(pkg-config --cflags --libs \" + lib.pkg + \")\")\n\n  fn flag(self, f: str)\n    self.flags.push(f)\n\n  fn path(self): str\n    return self.shared \? \"build/lib\" + self.name + \".so\" : \"build/\" + self.name\n\n  fn flag_text(self): str\n    var s = \"\"\n    for i in 0..self.flags.len\n      s = s + \" \" + self.flags[i as i64]\n    return s\n\n  fn build(self)\n    shell(\"mkdir -p build\")\n    shell(self.texel + \" build \" + self.src + \" -o \" + self.path() + (self.shared \? \" --lib\" : \"\") + self.flag_text())\n\n  fn run(self)\n    self.build()\n    shell(self.path())\n\n  # build with the sanitizers and run: fails loudly if the C compiler has none\n  fn check(self)\n    shell(self.texel + \" run \" + self.src + \" --sanitize\" + self.flag_text())\n\nclass Builder\n  texel: str\n  targets: array[Target] = []\n  names: array[str] = []\n  actions: array[fn()] = []\n\n  fn exe(self, name: str, src: str): Target\n    let t = Target.new(texel: self.texel, name: name, src: src)\n    self.targets.push(t)\n    return t\n\n  fn shared_lib(self, name: str, src: str): Target\n    let t = Target.new(texel: self.texel, name: name, src: src, shared: true)\n    self.targets.push(t)\n    return t\n\n  # a library found through pkg-config; a clear error if it is missing\n  fn system_lib(self, pkg: str): Lib\n    if !command_ok(\"pkg-config --exists \" + pkg)\n      fail(\"the library `\" + pkg + \"` was not found by pkg-config; install its development package (dnf: \" +\n           pkg + \"-devel, apt: lib\" + pkg + \"-dev)\")\n    return Lib.new(pkg: pkg)\n\n  fn step(self, name: str, action: fn())\n    self.names.push(name)\n    self.actions.push(action)\n\n  # run the step named on the command line; with none, build every target\n  fn go(self)\n    let want = arg_count() > 2 \? arg(2) : \"build\"\n    if want == \"build\"\n      for i in 0..self.targets.len\n        self.targets[i as i64].build()\n      return\n    for i in 0..self.names.len\n      if self.names[i as i64] == want\n        let f = self.actions[i as i64]\n        f()\n        return\n    fail(\"no build step called `\" + want + \"`\")\n\nfn builder(): Builder = Builder.new(texel: arg(1))\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t8;
   }
   if (tx_str_eq(name, TX_STR("arena"))) {
-    s_Result__str__str tx_t9 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# A bump allocator: many allocations, one free.\n#\n#   var arena = Arena.new(cap: 64 * 1024)\n#   unsafe\n#     let pts = arena.alloc(Point, 3)      # a Point*, room for 3, 16-byte aligned, NOT zeroed\n#\n# Everything lives until the arena is released (or `reset()` is called, which makes the space\n# reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,\n# because growing would move memory that pointers already point into.\nclass Arena\n  cap: size_t\n  used: size_t = 0\n  base: uint8_t* = NULL        # the block, allocated on first use\n\n  fn take(self, size: size_t, count: size_t): uint8_t*\n    let none: size_t = 0\n    if count != 0 && size > ~none / count\n      panic(\"arena allocation too large\")\n    let bytes = size * count\n    unsafe\n      if self.base == NULL\n        self.base = alloc(uint8_t, self.cap)\n      let sixteen: size_t = 15\n      let start = (self.used + sixteen) & ~sixteen\n      if start > self.cap || bytes > self.cap - start\n        panic(\"arena out of memory\")\n      self.used = start + bytes\n      &self.base[start]\n\n  fn reset(self)\n    self.used = 0\n\n  fn drop(self)\n    unsafe\n      if self.base != NULL\n        free(self.base)\n")) } });
+    s_Result__str__str tx_t9 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# A bump allocator: many allocations, one free.\n#\n#   var arena = Arena.new(cap: 64 * 1024)\n#   unsafe\n#     let pts = arena.alloc(Point, 3)      # a Point*, room for 3, 16-byte aligned, NOT zeroed\n#\n# Everything lives until the arena is released (or `reset()` is called, which makes the space\n# reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,\n# because growing would move memory that pointers already point into.\nclass Arena\n  cap: usize\n  used: usize = 0\n  base: u8* = NULL        # the block, allocated on first use\n\n  fn take(self, size: usize, count: usize): u8*\n    let none: usize = 0\n    if count != 0 && size > ~none / count\n      panic(\"arena allocation too large\")\n    let bytes = size * count\n    unsafe\n      if self.base == NULL\n        self.base = alloc(u8, self.cap)\n      let sixteen: usize = 15\n      let start = (self.used + sixteen) & ~sixteen\n      if start > self.cap || bytes > self.cap - start\n        panic(\"arena out of memory\")\n      self.used = start + bytes\n      &self.base[start]\n\n  fn reset(self)\n    self.used = 0\n\n  fn drop(self)\n    unsafe\n      if self.base != NULL\n        free(self.base)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t9;
   }
   if (tx_str_eq(name, TX_STR("str"))) {
-    s_Result__str__str tx_t10 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Text helpers. `import std/str`, then call them as functions or as methods: s.starts_with(\"x\"), s.split(\",\").\n# Positions are byte offsets (strings are UTF-8 bytes); a byte is a uint8_t.\n\nfn length(s: str): int = s.len as int\n\n# bytes lo..hi of s (hi not included), as a new string; aborts when out of range\nfn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as int64_t, hi as int64_t)\n\n# the bytes of s from lo to the end\nfn tail(s: str, lo: int): str = str_slice(s, lo as int64_t, s.len as int64_t)\n\nfn char_str(c: uint8_t): str\n  unsafe\n    var b = c\n    str_from(&b, 1)\n\nfn is_digit(c: uint8_t): bool = c >= '0' && c <= '9'\nfn is_lower(c: uint8_t): bool = c >= 'a' && c <= 'z'\nfn is_upper(c: uint8_t): bool = c >= 'A' && c <= 'Z'\nfn is_alpha(c: uint8_t): bool = is_lower(c) || is_upper(c)\nfn is_alnum(c: uint8_t): bool = is_alpha(c) || is_digit(c)\nfn is_space(c: uint8_t): bool = c == ' ' || c == '\\t' || c == '\\n' || c == '\\r'\nfn is_hex(c: uint8_t): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')\n\nfn to_lower_char(c: uint8_t): uint8_t = is_upper(c) \? c + 32 : c\nfn to_upper_char(c: uint8_t): uint8_t = is_lower(c) \? c - 32 : c\n\n# does s have p at byte `at`\?\nfn has_at(s: str, p: str, at: int): bool\n  if at < 0 || at + p.length() > s.length()\n    return false\n  for i in 0..p.length()\n    if s[at + i] != p[i]\n      return false\n  return true\n\nfn starts_with(s: str, p: str): bool = has_at(s, p, 0)\nfn ends_with(s: str, p: str): bool = has_at(s, p, s.length() - p.length())\n\n# the first position of p in s at or after `from`, or -1\nfn find(s: str, p: str, from: int = 0): int\n  var i = from\n  while i + p.length() <= s.length()\n    if has_at(s, p, i)\n      return i\n    i += 1\n  return -1\n\n# the last position of p in s, or -1\nfn rfind(s: str, p: str): int\n  var i = s.length() - p.length()\n  while i >= 0\n    if has_at(s, p, i)\n      return i\n    i -= 1\n  return -1\n\nfn contains(s: str, p: str): bool = find(s, p) >= 0\n\nfn count(s: str, p: str): int\n  if p.length() == 0\n    return 0\n  var n = 0\n  var i = find(s, p)\n  while i >= 0\n    n += 1\n    i = find(s, p, i + p.length())\n  return n\n\nfn replace(s: str, a: str, b: str): str\n  if a.length() == 0\n    return s\n  let out = StringBuilder.new()      # not `out = out + ...`: that copies the whole text per match (quadratic; found by bench/scaling.py)\n  var from = 0\n  var i = find(s, a)\n  while i >= 0\n    out.add(slice(s, from, i))\n    out.add(b)\n    from = i + a.length()\n    i = find(s, a, from)\n  out.add(tail(s, from))\n  return out.to_str()\n\n# the pieces of s between the separators; split(\"a,b\", \",\") is [\"a\", \"b\"], and an empty s gives [\"\"]\nfn split(s: str, sep: str): array[str]\n  var parts: array[str] = []\n  if sep.length() == 0\n    parts.push(s)\n    return parts\n  var from = 0\n  var i = find(s, sep)\n  while i >= 0\n    parts.push(slice(s, from, i))\n    from = i + sep.length()\n    i = find(s, sep, from)\n  parts.push(tail(s, from))\n  return parts\n\nfn lines(s: str): array[str] = s.split(\"\\n\")\n\nfn trim_start(s: str): str\n  var i = 0\n  while i < s.length() && is_space(s[i])\n    i += 1\n  return tail(s, i)\n\nfn trim_end(s: str): str\n  var j = s.length()\n  while j > 0 && is_space(s[j - 1])\n    j -= 1\n  return slice(s, 0, j)\n\nfn trim(s: str): str = s.trim_start().trim_end()\n\nfn repeat(s: str, n: int): str\n  # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)\n  let b = StringBuilder.new()\n  for i in 0..n\n    b.add(s)\n  return b.to_str()\n\nfn to_lower(s: str): str\n  var b = StringBuilder.new()\n  for i in 0..s.length()\n    b.add_byte(to_lower_char(s[i]))\n  return b.to_str()\n\nfn to_upper(s: str): str\n  var b = StringBuilder.new()\n  for i in 0..s.length()\n    b.add_byte(to_upper_char(s[i]))\n  return b.to_str()\n\n# the integer written in s (optional leading '-', then decimal digits), or none\nfn parse_int(s: str): Option[int64_t]\n  var i = 0\n  var neg = false\n  if s.length() > 0 && s[0] == '-'\n    neg = true\n    i = 1\n  if i >= s.length()\n    return none\n  var v: int64_t = 0\n  while i < s.length()\n    if !is_digit(s[i])\n      return none\n    let d = (s[i] - '0') as int64_t\n    if v > (9223372036854775807 - d) / 10\n      return none\n    v = v * 10 + d\n    i += 1\n  return some(neg \? -v : v)\n\n# the value of a hexadecimal digit\nfn hex_value(c: uint8_t): int\n  if is_digit(c)\n    return (c - '0') as int\n  if c >= 'a' && c <= 'f'\n    return (c - 'a') as int + 10\n  return (c - 'A') as int + 10\n\n# A growing text: add pieces, then take the string.\nclass StringBuilder\n  bytes: array[uint8_t] = []\n\n  fn add(self, s: str)\n    for i in 0..s.length()\n      self.bytes.push(s[i])\n\n  fn add_byte(self, c: uint8_t)\n    self.bytes.push(c)\n\n  fn length(self): int = self.bytes.len as int\n\n  fn to_str(self): str\n    if self.bytes.len == 0\n      return \"\"\n    unsafe\n      str_from(self.bytes.ptr, self.bytes.len)\n")) } });
+    s_Result__str__str tx_t10 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Text helpers. `import std/str`, then call them as functions or as methods: s.starts_with(\"x\"), s.split(\",\").\n# Positions are byte offsets (strings are UTF-8 bytes); a byte is a uint8_t.\n\nfn length(s: str): int = s.len as int\n\n# bytes lo..hi of s (hi not included), as a new string; aborts when out of range\nfn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as i64, hi as i64)\n\n# the bytes of s from lo to the end\nfn tail(s: str, lo: int): str = str_slice(s, lo as i64, s.len as i64)\n\nfn char_str(c: u8): str\n  unsafe\n    var b = c\n    str_from(&b, 1)\n\nfn is_digit(c: u8): bool = c >= '0' && c <= '9'\nfn is_lower(c: u8): bool = c >= 'a' && c <= 'z'\nfn is_upper(c: u8): bool = c >= 'A' && c <= 'Z'\nfn is_alpha(c: u8): bool = is_lower(c) || is_upper(c)\nfn is_alnum(c: u8): bool = is_alpha(c) || is_digit(c)\nfn is_space(c: u8): bool = c == ' ' || c == '\\t' || c == '\\n' || c == '\\r'\nfn is_hex(c: u8): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')\n\nfn to_lower_char(c: u8): u8 = is_upper(c) \? c + 32 : c\nfn to_upper_char(c: u8): u8 = is_lower(c) \? c - 32 : c\n\n# does s have p at byte `at`\?\nfn has_at(s: str, p: str, at: int): bool\n  if at < 0 || at + p.length() > s.length()\n    return false\n  for i in 0..p.length()\n    if s[at + i] != p[i]\n      return false\n  return true\n\nfn starts_with(s: str, p: str): bool = has_at(s, p, 0)\nfn ends_with(s: str, p: str): bool = has_at(s, p, s.length() - p.length())\n\n# the first position of p in s at or after `from`, or -1\nfn find(s: str, p: str, from: int = 0): int\n  var i = from\n  while i + p.length() <= s.length()\n    if has_at(s, p, i)\n      return i\n    i += 1\n  return -1\n\n# the last position of p in s, or -1\nfn rfind(s: str, p: str): int\n  var i = s.length() - p.length()\n  while i >= 0\n    if has_at(s, p, i)\n      return i\n    i -= 1\n  return -1\n\nfn contains(s: str, p: str): bool = find(s, p) >= 0\n\nfn count(s: str, p: str): int\n  if p.length() == 0\n    return 0\n  var n = 0\n  var i = find(s, p)\n  while i >= 0\n    n += 1\n    i = find(s, p, i + p.length())\n  return n\n\nfn replace(s: str, a: str, b: str): str\n  if a.length() == 0\n    return s\n  let out = StringBuilder.new()      # not `out = out + ...`: that copies the whole text per match (quadratic; found by bench/scaling.py)\n  var from = 0\n  var i = find(s, a)\n  while i >= 0\n    out.add(slice(s, from, i))\n    out.add(b)\n    from = i + a.length()\n    i = find(s, a, from)\n  out.add(tail(s, from))\n  return out.to_str()\n\n# the pieces of s between the separators; split(\"a,b\", \",\") is [\"a\", \"b\"], and an empty s gives [\"\"]\nfn split(s: str, sep: str): array[str]\n  var parts: array[str] = []\n  if sep.length() == 0\n    parts.push(s)\n    return parts\n  var from = 0\n  var i = find(s, sep)\n  while i >= 0\n    parts.push(slice(s, from, i))\n    from = i + sep.length()\n    i = find(s, sep, from)\n  parts.push(tail(s, from))\n  return parts\n\nfn lines(s: str): array[str] = s.split(\"\\n\")\n\nfn trim_start(s: str): str\n  var i = 0\n  while i < s.length() && is_space(s[i])\n    i += 1\n  return tail(s, i)\n\nfn trim_end(s: str): str\n  var j = s.length()\n  while j > 0 && is_space(s[j - 1])\n    j -= 1\n  return slice(s, 0, j)\n\nfn trim(s: str): str = s.trim_start().trim_end()\n\nfn repeat(s: str, n: int): str\n  # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)\n  let b = StringBuilder.new()\n  for i in 0..n\n    b.add(s)\n  return b.to_str()\n\nfn to_lower(s: str): str\n  var b = StringBuilder.new()\n  for i in 0..s.length()\n    b.add_byte(to_lower_char(s[i]))\n  return b.to_str()\n\nfn to_upper(s: str): str\n  var b = StringBuilder.new()\n  for i in 0..s.length()\n    b.add_byte(to_upper_char(s[i]))\n  return b.to_str()\n\n# the integer written in s (optional leading '-', then decimal digits), or none\nfn parse_int(s: str): Option[i64]\n  var i = 0\n  var neg = false\n  if s.length() > 0 && s[0] == '-'\n    neg = true\n    i = 1\n  if i >= s.length()\n    return none\n  var v: i64 = 0\n  while i < s.length()\n    if !is_digit(s[i])\n      return none\n    let d = (s[i] - '0') as i64\n    if v > (9223372036854775807 - d) / 10\n      return none\n    v = v * 10 + d\n    i += 1\n  return some(neg \? -v : v)\n\n# the value of a hexadecimal digit\nfn hex_value(c: u8): int\n  if is_digit(c)\n    return (c - '0') as int\n  if c >= 'a' && c <= 'f'\n    return (c - 'a') as int + 10\n  return (c - 'A') as int + 10\n\n# A growing text: add pieces, then take the string.\nclass StringBuilder\n  bytes: array[u8] = []\n\n  fn add(self, s: str)\n    for i in 0..s.length()\n      self.bytes.push(s[i])\n\n  fn add_byte(self, c: u8)\n    self.bytes.push(c)\n\n  fn length(self): int = self.bytes.len as int\n\n  fn to_str(self): str\n    if self.bytes.len == 0\n      return \"\"\n    unsafe\n      str_from(self.bytes.ptr, self.bytes.len)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t10;
   }
   if (tx_str_eq(name, TX_STR("os"))) {
-    s_Result__str__str tx_t11 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files, processes and the environment, over the C library. `import std/os`.\n# Needs a C compiler's headers when compiling (libclang reads <stdio.h> and friends); POSIX-style on every host for now.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\nimport std/str\n\n# the whole file as text\nfn read_file(path: str): Result[str, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return err(\"cannot open \" + path)\n    var all = StringBuilder.new()\n    let buf = alloc(uint8_t, 4096)\n    var n = io.fread(buf as c.void*, 1, 4096, f)\n    while n > 0\n      for i in 0..n\n        all.add_byte(buf[i])\n      n = io.fread(buf as c.void*, 1, 4096, f)\n    free(buf)\n    io.fclose(f)\n    ok(all.to_str())\n\n# writes (or replaces) the file\nfn write_file(path: str, text: str): Result[bool, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"wb\")\n    if f == NULL\n      return err(\"cannot write \" + path)\n    if text.len > 0\n      io.fwrite(c_str(text) as c.void*, 1, text.len, f)\n    io.fclose(f)\n    ok(true)\n\nfn file_exists(path: str): bool\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return false\n    io.fclose(f)\n    true\n\nfn remove_file(path: str): bool\n  unsafe\n    io.remove(c_str(path)) == 0\n\n# what `system` returns is a wait status on POSIX (exit code in bits 8..15, a signal in the low bits) and the code itself on Windows\n@posix\nfn _exit_status(raw: int): int\n  if raw < 0\n    return -1\n  return (raw & 0x7f) != 0 \? 128 + (raw & 0x7f) : (raw >> 8) & 0xff\n\n@windows\nfn _exit_status(raw: int): int = raw\n\n# runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.\nfn run(cmd: str): int\n  unsafe\n    io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant\n    _exit_status(libc.system(c_str(cmd)) as int)\n\n# runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture.tmp in the current\n# directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on)\nfn capture(cmd: str): Result[str, str]\n  let tmp = \"texel_capture.tmp\"\n  run(cmd + \" > \" + tmp)\n  let out = read_file(tmp)\n  remove_file(tmp)\n  return out\n\n# the environment variable, or none\nfn getenv(name: str): Option[str]\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v == NULL\n      return none\n    some(str_from(v as uint8_t*, cstr.strlen(v)))\n\n# ends the program with this exit status (counted objects still alive are not released)\nfn exit(code: int)\n  unsafe\n    libc.exit(code as c.int)\n\n# Paths, with `/` as the separator.\nfn join_path(a: str, b: str): str\n  if a.length() == 0\n    return b\n  if b.length() == 0\n    return a\n  if b[0] == '/'\n    return b\n  return a.ends_with(\"/\") \? a + b : a + \"/\" + b\n\nfn base_name(p: str): str\n  let i = p.rfind(\"/\")\n  return i < 0 \? p : p.tail(i + 1)\n\nfn dir_name(p: str): str\n  let i = p.rfind(\"/\")\n  if i < 0\n    return \".\"\n  return i == 0 \? \"/\" : p.slice(0, i)\n\n# the extension with its dot (\"a/b.txt\" -> \".txt\"), or \"\"\nfn extension(p: str): str\n  let b = base_name(p)\n  let i = b.rfind(\".\")\n  return i <= 0 \? \"\" : b.tail(i)\n\nfn without_extension(p: str): str\n  let e = extension(p)\n  return p.slice(0, p.length() - e.length())\n")) } });
+    s_Result__str__str tx_t11 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files, processes and the environment, over the C library. `import std/os`.\n# Needs a C compiler's headers when compiling (libclang reads <stdio.h> and friends); POSIX-style on every host for now.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\nimport std/str\n\n# the whole file as text\nfn read_file(path: str): Result[str, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return err(\"cannot open \" + path)\n    var all = StringBuilder.new()\n    let buf = alloc(u8, 4096)\n    var n = io.fread(buf as c.void*, 1, 4096, f)\n    while n > 0\n      for i in 0..n\n        all.add_byte(buf[i])\n      n = io.fread(buf as c.void*, 1, 4096, f)\n    free(buf)\n    io.fclose(f)\n    ok(all.to_str())\n\n# writes (or replaces) the file\nfn write_file(path: str, text: str): Result[bool, str]\n  unsafe\n    let f = io.fopen(c_str(path), c\"wb\")\n    if f == NULL\n      return err(\"cannot write \" + path)\n    if text.len > 0\n      io.fwrite(c_str(text) as c.void*, 1, text.len, f)\n    io.fclose(f)\n    ok(true)\n\nfn file_exists(path: str): bool\n  unsafe\n    let f = io.fopen(c_str(path), c\"rb\")\n    if f == NULL\n      return false\n    io.fclose(f)\n    true\n\nfn remove_file(path: str): bool\n  unsafe\n    io.remove(c_str(path)) == 0\n\n# what `system` returns is a wait status on POSIX (exit code in bits 8..15, a signal in the low bits) and the code itself on Windows\n@posix\nfn _exit_status(raw: int): int\n  if raw < 0\n    return -1\n  return (raw & 0x7f) != 0 \? 128 + (raw & 0x7f) : (raw >> 8) & 0xff\n\n@windows\nfn _exit_status(raw: int): int = raw\n\n# runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.\nfn run(cmd: str): int\n  unsafe\n    io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant\n    _exit_status(libc.system(c_str(cmd)) as int)\n\n# runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture.tmp in the current\n# directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on)\nfn capture(cmd: str): Result[str, str]\n  let tmp = \"texel_capture.tmp\"\n  run(cmd + \" > \" + tmp)\n  let out = read_file(tmp)\n  remove_file(tmp)\n  return out\n\n# the environment variable, or none\nfn getenv(name: str): Option[str]\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v == NULL\n      return none\n    some(str_from(v as u8*, cstr.strlen(v)))\n\n# ends the program with this exit status (counted objects still alive are not released)\nfn exit(code: int)\n  unsafe\n    libc.exit(code as c.int)\n\n# Paths, with `/` as the separator.\nfn join_path(a: str, b: str): str\n  if a.length() == 0\n    return b\n  if b.length() == 0\n    return a\n  if b[0] == '/'\n    return b\n  return a.ends_with(\"/\") \? a + b : a + \"/\" + b\n\nfn base_name(p: str): str\n  let i = p.rfind(\"/\")\n  return i < 0 \? p : p.tail(i + 1)\n\nfn dir_name(p: str): str\n  let i = p.rfind(\"/\")\n  if i < 0\n    return \".\"\n  return i == 0 \? \"/\" : p.slice(0, i)\n\n# the extension with its dot (\"a/b.txt\" -> \".txt\"), or \"\"\nfn extension(p: str): str\n  let b = base_name(p)\n  let i = b.rfind(\".\")\n  return i <= 0 \? \"\" : b.tail(i)\n\nfn without_extension(p: str): str\n  let e = extension(p)\n  return p.slice(0, p.length() - e.length())\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t11;
   }
   if (tx_str_eq(name, TX_STR("fmt"))) {
-    s_Result__str__str tx_t12 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Number formatting beyond what `#{x}` offers. `import std/fmt`.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\nimport std/str\n\n# The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. \"1.5e-07\".\nfn shortest_e(x: double): str\n  var s = \"\"\n  unsafe\n    let buf = alloc(c.char, 40)\n    var digits: c.int = 0\n    while digits <= 16\n      io.snprintf(buf, 40, c\"%.*e\", digits, x)\n      if libc.strtod(buf, NULL) == x\n        break\n      digits += 1\n    s = str_from(buf as uint8_t*, cstr.strlen(buf))\n    free(buf)\n  return s\n\n# The shortest text that reads back as exactly the same double, spelled as Nim does: 2.0, 1.5, 0.00001, 1e-8, 1e+22,\n# inf, nan. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.\nfn float_repr(x: double): str\n  if x != x\n    return \"nan\"           # whatever the sign bit says\n  if x > 1.7976931348623157e308\n    return \"inf\"\n  if x < -1.7976931348623157e308\n    return \"-inf\"\n  let e = shortest_e(x)\n  let neg = e[0] == '-'\n  var digits = \"\"\n  var i = neg \? 1 : 0\n  while e[i] != 'e'\n    if e[i] != '.'\n      digits = digits + char_str(e[i])\n    i += 1\n  var etxt = e.slice(i + 1, e.length())\n  if etxt[0] == '+'\n    etxt = etxt.slice(1, etxt.length())\n  let exp = (parse_int(etxt) \?\? 0) as int\n  while digits.length() > 1 && digits[digits.length() - 1] == '0'\n    digits = digits.slice(0, digits.length() - 1)\n  let sign = neg \? \"-\" : \"\"\n  if digits == \"0\"\n    return sign + \"0.0\"\n  let nd = digits.length()\n  let dp = exp + 1\n  if dp >= -6 && dp <= 17\n    if dp <= 0\n      return sign + \"0.\" + \"0\".repeat(-dp) + digits\n    if dp < nd\n      return sign + digits.slice(0, dp) + \".\" + digits.slice(dp, nd)\n    return sign + digits + \"0\".repeat(dp - nd) + \".0\"\n  var m = digits.slice(0, 1)\n  if nd > 1\n    m = m + \".\" + digits.slice(1, nd)\n  let es = exp < 0 \? \"-#{-exp}\" : \"+#{exp}\"\n  return sign + m + \"e\" + es\n\nfn parse_float(s: str): double\n  var r = 0.0\n  unsafe\n    r = libc.strtod(c_str(s), NULL)\n  return r\n")) } });
+    s_Result__str__str tx_t12 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Number formatting beyond what `#{x}` offers. `import std/fmt`.\nimport c \"stdio.h\" as io\nimport c \"stdlib.h\" as libc\nimport c \"string.h\" as cstr\nimport std/str\n\n# The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. \"1.5e-07\".\nfn shortest_e(x: f64): str\n  var s = \"\"\n  unsafe\n    let buf = alloc(c.char, 40)\n    var digits: c.int = 0\n    while digits <= 16\n      io.snprintf(buf, 40, c\"%.*e\", digits, x)\n      if libc.strtod(buf, NULL) == x\n        break\n      digits += 1\n    s = str_from(buf as u8*, cstr.strlen(buf))\n    free(buf)\n  return s\n\n# The shortest text that reads back as exactly the same double, spelled as Nim does: 2.0, 1.5, 0.00001, 1e-8, 1e+22,\n# inf, nan. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.\nfn float_repr(x: f64): str\n  if x != x\n    return \"nan\"           # whatever the sign bit says\n  if x > 1.7976931348623157e308\n    return \"inf\"\n  if x < -1.7976931348623157e308\n    return \"-inf\"\n  let e = shortest_e(x)\n  let neg = e[0] == '-'\n  var digits = \"\"\n  var i = neg \? 1 : 0\n  while e[i] != 'e'\n    if e[i] != '.'\n      digits = digits + char_str(e[i])\n    i += 1\n  var etxt = e.slice(i + 1, e.length())\n  if etxt[0] == '+'\n    etxt = etxt.slice(1, etxt.length())\n  let exp = (parse_int(etxt) \?\? 0) as int\n  while digits.length() > 1 && digits[digits.length() - 1] == '0'\n    digits = digits.slice(0, digits.length() - 1)\n  let sign = neg \? \"-\" : \"\"\n  if digits == \"0\"\n    return sign + \"0.0\"\n  let nd = digits.length()\n  let dp = exp + 1\n  if dp >= -6 && dp <= 17\n    if dp <= 0\n      return sign + \"0.\" + \"0\".repeat(-dp) + digits\n    if dp < nd\n      return sign + digits.slice(0, dp) + \".\" + digits.slice(dp, nd)\n    return sign + digits + \"0\".repeat(dp - nd) + \".0\"\n  var m = digits.slice(0, 1)\n  if nd > 1\n    m = m + \".\" + digits.slice(1, nd)\n  let es = exp < 0 \? \"-#{-exp}\" : \"+#{exp}\"\n  return sign + m + \"e\" + es\n\nfn parse_float(s: str): f64\n  var r = 0.0\n  unsafe\n    r = libc.strtod(c_str(s), NULL)\n  return r\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t12;
   }
   if (tx_str_eq(name, TX_STR("time"))) {
-    s_Result__str__str tx_t13 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# A clock and a sleep, over the C library. `import std/time`. Only C11 is used, so this works wherever a C11 library does (mingw-w64\n# has no <threads.h> and a `-std=c11` build hides POSIX's `nanosleep`).\nimport c \"time.h\" as ctime\n\n# milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything\n@posix\nfn now_ms(): int64_t\n  var ms: int64_t = 0\n  unsafe\n    var ts = ctime.timespec(tv_sec: 0, tv_nsec: 0)\n    ctime.timespec_get(&ts, ctime.TIME_UTC)\n    ms = (ts.tv_sec as int64_t) * 1000 + (ts.tv_nsec as int64_t) / 1000000\n  return ms\n\n# mingw-w64's <time.h> has no `timespec_get`; the Windows C library's `clock()` counts wall-clock milliseconds since the program started\n@windows\nfn now_ms(): int64_t\n  var ms: int64_t = 0\n  unsafe\n    ms = ctime.clock() as int64_t\n  return ms\n\n# waits about `ms` milliseconds.\n# shortcut: this spins on the clock (it keeps a core busy), because C11 has no portable sleep; replace it with the runtime's own blocking\n# sleep (`nanosleep` / `Sleep`, behind rt.h) when the scheduler's idle wait matters.\nfn sleep_ms(ms: int64_t)\n  let until = now_ms() + ms\n  while now_ms() < until\n    pass_time()\n\nfn pass_time()\n  return\n")) } });
+    s_Result__str__str tx_t13 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# A clock and a sleep, over the C library. `import std/time`. Only C11 is used, so this works wherever a C11 library does (mingw-w64\n# has no <threads.h> and a `-std=c11` build hides POSIX's `nanosleep`).\nimport c \"time.h\" as ctime\n\n# milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything\n@posix\nfn now_ms(): i64\n  var ms: i64 = 0\n  unsafe\n    var ts = ctime.timespec(tv_sec: 0, tv_nsec: 0)\n    ctime.timespec_get(&ts, ctime.TIME_UTC)\n    ms = (ts.tv_sec as i64) * 1000 + (ts.tv_nsec as i64) / 1000000\n  return ms\n\n# mingw-w64's <time.h> has no `timespec_get`; the Windows C library's `clock()` counts wall-clock milliseconds since the program started\n@windows\nfn now_ms(): i64\n  var ms: i64 = 0\n  unsafe\n    ms = ctime.clock() as i64\n  return ms\n\n# waits about `ms` milliseconds.\n# shortcut: this spins on the clock (it keeps a core busy), because C11 has no portable sleep; replace it with the runtime's own blocking\n# sleep (`nanosleep` / `Sleep`, behind rt.h) when the scheduler's idle wait matters.\nfn sleep_ms(ms: i64)\n  let until = now_ms() + ms\n  while now_ms() < until\n    pass_time()\n\nfn pass_time()\n  return\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t13;
   }
   if (tx_str_eq(name, TX_STR("async"))) {
-    s_Result__str__str tx_t14 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Tasks, a scheduler, timers and channels, as library code over `async fn` and `Task` (docs/DESIGN.md, \"Concurrency\"). `import std/async`.\n#\n#   async fn worker(ch: Chan[int]): int\n#     var total = 0\n#     while true\n#       let v = await ch.recv()          # none once the channel is closed and empty\n#       match v ...\n#   fn main()\n#     let n = run(main_task())           # runs main_task and everything it spawns, on this thread\n#\n# A task that cannot go on (`sleep`, an empty channel) registers itself with whoever will wake it and reports \"waiting\"; the scheduler\n# polls a task again only when it is woken. One scheduler per thread, no preemption: a task runs until it awaits something that is not ready.\nimport std/time\n\nclass Runner\n  poll: fn(): bool        # polls one top-level task; true once it has finished\n\nstruct Timer\n  at: int64_t             # when to wake (now_ms)\n  id: int                 # the top-level task to wake\n\nclass Sched\n  runners: Map[int, Runner] = Map[int, Runner].new()\n  ready: array[int] = []\n  head: int = 0\n  queued: Map[int, bool] = Map[int, bool].new()\n  timers: array[Timer] = []           # in order of `at`\n  next_id: int = 1\n  current: int = 0                    # the top-level task being polled now (0 outside the scheduler)\n\nvar SCHED: Sched = Sched.new()\n\n# the top-level task being polled: what a waiting leaf registers to be woken\nfn current_task(): int = SCHED.current\n\n# makes a waiting top-level task runnable again (a task that finished, or is already queued, is left alone)\nfn wake(id: int)\n  if id != 0 && SCHED.runners.has(id) && !SCHED.queued.has(id)\n    SCHED.queued.set(id, true)\n    SCHED.ready.push(id)\n\nfn add_timer(at: int64_t, id: int)\n  var i = SCHED.timers.len as int\n  SCHED.timers.push(Timer(at: at, id: id))\n  while i > 0 && SCHED.timers[(i - 1) as size_t].at > at\n    SCHED.timers[i as size_t] = SCHED.timers[(i - 1) as size_t]\n    i -= 1\n  SCHED.timers[i as size_t] = Timer(at: at, id: id)\n\n# wakes the tasks whose time has come; true if any did\nfn fire_timers(): bool\n  var any = false\n  let now = now_ms()\n  while SCHED.timers.len > 0 && SCHED.timers[0].at <= now\n    let t = remove_at(SCHED.timers, 0)\n    wake(t.id)\n    any = true\n  return any\n\n# polls the next ready task once; false if none is ready\nfn step(): bool\n  if SCHED.head >= (SCHED.ready.len as int)\n    SCHED.ready = []\n    SCHED.head = 0\n    return false\n  let id = SCHED.ready[SCHED.head as size_t]\n  SCHED.head += 1\n  SCHED.queued.remove(id)\n  if !SCHED.runners.has(id)\n    return true\n  let r = SCHED.runners.at(id)\n  SCHED.current = id\n  let f = r.poll\n  let finished = f()\n  SCHED.current = 0\n  if finished\n    SCHED.runners.remove(id)\n  return true\n\n# nothing is ready: wait for the earliest timer. false if there is none (every task waits for something that cannot happen)\nfn wait_for_timer(): bool\n  if SCHED.timers.len == 0\n    return false\n  let now = now_ms()\n  let at = SCHED.timers[0].at\n  if at > now\n    sleep_ms(at - now)\n  fire_timers()\n  return true\n\n# hands a task to the scheduler; it is polled until it has finished, and can still be awaited by another task (that is how you join it)\nfn spawn[T](t: Task[T]): Task[T]\n  let id = SCHED.next_id\n  SCHED.next_id += 1\n  let f = fn() t.poll()\n  SCHED.runners.set(id, Runner.new(poll: f))\n  wake(id)\n  return t\n\n# runs the scheduler until `t` has finished (other spawned tasks run meanwhile, and stay in the scheduler if still waiting), and gives\n# its result. Aborts if no task can ever run again.\nfn run[T](t: Task[T]): T\n  spawn(t)\n  while t.res.len == 0\n    fire_timers()\n    if !step()\n      if !wait_for_timer()\n        panic(\"deadlock: every task is waiting for something that cannot happen\")\n  return t.value()\n\n# runs everything that was spawned to the end\nfn run_all()\n  while SCHED.runners.count > 0\n    fire_timers()\n    if !step()\n      if !wait_for_timer()\n        panic(\"deadlock: every task is waiting for something that cannot happen\")\n\n# --------------------------------------------------------------------------------------------- leaf tasks\n\n# done at the next turn: lets every other ready task run first\nfn yield_now(): Task[Unit]\n  let g = Gate.new()\n  let f = fn() gate_step(g)\n  return Task[Unit].new(step: f, res: [])\n\nclass Gate\n  open: bool = false\n\nfn gate_step(g: Gate): Option[Unit]\n  if g.open\n    return some(Unit())\n  g.open = true\n  wake(current_task())\n  return none\n\n# done after `ms` milliseconds, counted from the first time something waits for it\nfn sleep(ms: int64_t): Task[Unit]\n  let st = Sleeper.new(ms: ms)\n  let f = fn() sleep_step(st)\n  return Task[Unit].new(step: f, res: [])\n\nclass Sleeper\n  ms: int64_t\n  at: int64_t = -1\n\nfn sleep_step(st: Sleeper): Option[Unit]\n  if st.at < 0\n    st.at = now_ms() + st.ms\n  if now_ms() >= st.at\n    return some(Unit())\n  add_timer(st.at, current_task())\n  return none\n\n# --------------------------------------------------------------------------------------------- channels\n\n# An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.\nclass Chan[T]\n  items: array[T] = []\n  head: int = 0\n  waiting: array[int] = []       # the top-level tasks waiting in `recv` (ids, so a channel never keeps a task alive)\n  closed: bool = false\n\n  fn len(self): int = (self.items.len as int) - self.head\n\n  fn send(self, v: T)\n    self.items.push(v)\n    self.wake_one()\n\n  fn close(self)\n    self.closed = true\n    while self.waiting.len > 0\n      wake(remove_at(self.waiting, 0))\n\n  fn wake_one(self)\n    if self.waiting.len > 0\n      wake(remove_at(self.waiting, 0))\n\n  fn take(self): T\n    let v = self.items[self.head as size_t]\n    self.head += 1\n    if self.head == (self.items.len as int)\n      self.items = []\n      self.head = 0\n    return v\n\n  # a task that gives the next value, or `none` once the channel is closed and empty\n  fn recv(self): Task[Option[T]]\n    let ch = self\n    let f = fn() recv_step(ch)\n    return Task[Option[T]].new(step: f, res: [])\n\nfn recv_step[T](ch: Chan[T]): Option[Option[T]]\n  if ch.len() > 0\n    let v: Option[T] = some(ch.take())\n    return some(v)\n  if ch.closed\n    let n: Option[T] = none\n    return some(n)\n  ch.waiting.push(current_task())\n  return none\n")) } });
+    s_Result__str__str tx_t14 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Tasks, a scheduler, timers and channels, as library code over `async fn` and `Task` (docs/DESIGN.md, \"Concurrency\"). `import std/async`.\n#\n#   async fn worker(ch: Chan[int]): int\n#     var total = 0\n#     while true\n#       let v = await ch.recv()          # none once the channel is closed and empty\n#       match v ...\n#   fn main()\n#     let n = run(main_task())           # runs main_task and everything it spawns, on this thread\n#\n# A task that cannot go on (`sleep`, an empty channel) registers itself with whoever will wake it and reports \"waiting\"; the scheduler\n# polls a task again only when it is woken. One scheduler per thread, no preemption: a task runs until it awaits something that is not ready.\nimport std/time\n\nclass Runner\n  poll: fn(): bool        # polls one top-level task; true once it has finished\n\nstruct Timer\n  at: i64             # when to wake (now_ms)\n  id: int                 # the top-level task to wake\n\nclass Sched\n  runners: Map[int, Runner] = Map[int, Runner].new()\n  ready: array[int] = []\n  head: int = 0\n  queued: Map[int, bool] = Map[int, bool].new()\n  timers: array[Timer] = []           # in order of `at`\n  next_id: int = 1\n  current: int = 0                    # the top-level task being polled now (0 outside the scheduler)\n\nvar SCHED: Sched = Sched.new()\n\n# the top-level task being polled: what a waiting leaf registers to be woken\nfn current_task(): int = SCHED.current\n\n# makes a waiting top-level task runnable again (a task that finished, or is already queued, is left alone)\nfn wake(id: int)\n  if id != 0 && SCHED.runners.has(id) && !SCHED.queued.has(id)\n    SCHED.queued.set(id, true)\n    SCHED.ready.push(id)\n\nfn add_timer(at: i64, id: int)\n  var i = SCHED.timers.len as int\n  SCHED.timers.push(Timer(at: at, id: id))\n  while i > 0 && SCHED.timers[(i - 1) as usize].at > at\n    SCHED.timers[i as usize] = SCHED.timers[(i - 1) as usize]\n    i -= 1\n  SCHED.timers[i as usize] = Timer(at: at, id: id)\n\n# wakes the tasks whose time has come; true if any did\nfn fire_timers(): bool\n  var any = false\n  let now = now_ms()\n  while SCHED.timers.len > 0 && SCHED.timers[0].at <= now\n    let t = remove_at(SCHED.timers, 0)\n    wake(t.id)\n    any = true\n  return any\n\n# polls the next ready task once; false if none is ready\nfn step(): bool\n  if SCHED.head >= (SCHED.ready.len as int)\n    SCHED.ready = []\n    SCHED.head = 0\n    return false\n  let id = SCHED.ready[SCHED.head as usize]\n  SCHED.head += 1\n  SCHED.queued.remove(id)\n  if !SCHED.runners.has(id)\n    return true\n  let r = SCHED.runners.at(id)\n  SCHED.current = id\n  let f = r.poll\n  let finished = f()\n  SCHED.current = 0\n  if finished\n    SCHED.runners.remove(id)\n  return true\n\n# nothing is ready: wait for the earliest timer. false if there is none (every task waits for something that cannot happen)\nfn wait_for_timer(): bool\n  if SCHED.timers.len == 0\n    return false\n  let now = now_ms()\n  let at = SCHED.timers[0].at\n  if at > now\n    sleep_ms(at - now)\n  fire_timers()\n  return true\n\n# hands a task to the scheduler; it is polled until it has finished, and can still be awaited by another task (that is how you join it)\nfn spawn[T](t: Task[T]): Task[T]\n  let id = SCHED.next_id\n  SCHED.next_id += 1\n  let f = fn() t.poll()\n  SCHED.runners.set(id, Runner.new(poll: f))\n  wake(id)\n  return t\n\n# runs the scheduler until `t` has finished (other spawned tasks run meanwhile, and stay in the scheduler if still waiting), and gives\n# its result. Aborts if no task can ever run again.\nfn run[T](t: Task[T]): T\n  spawn(t)\n  while t.res.len == 0\n    fire_timers()\n    if !step()\n      if !wait_for_timer()\n        panic(\"deadlock: every task is waiting for something that cannot happen\")\n  return t.value()\n\n# runs everything that was spawned to the end\nfn run_all()\n  while SCHED.runners.count > 0\n    fire_timers()\n    if !step()\n      if !wait_for_timer()\n        panic(\"deadlock: every task is waiting for something that cannot happen\")\n\n# --------------------------------------------------------------------------------------------- leaf tasks\n\n# done at the next turn: lets every other ready task run first\nfn yield_now(): Task[Unit]\n  let g = Gate.new()\n  let f = fn() gate_step(g)\n  return Task[Unit].new(step: f, res: [])\n\nclass Gate\n  open: bool = false\n\nfn gate_step(g: Gate): Option[Unit]\n  if g.open\n    return some(Unit())\n  g.open = true\n  wake(current_task())\n  return none\n\n# done after `ms` milliseconds, counted from the first time something waits for it\nfn sleep(ms: i64): Task[Unit]\n  let st = Sleeper.new(ms: ms)\n  let f = fn() sleep_step(st)\n  return Task[Unit].new(step: f, res: [])\n\nclass Sleeper\n  ms: i64\n  at: i64 = -1\n\nfn sleep_step(st: Sleeper): Option[Unit]\n  if st.at < 0\n    st.at = now_ms() + st.ms\n  if now_ms() >= st.at\n    return some(Unit())\n  add_timer(st.at, current_task())\n  return none\n\n# --------------------------------------------------------------------------------------------- channels\n\n# An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.\nclass Chan[T]\n  items: array[T] = []\n  head: int = 0\n  waiting: array[int] = []       # the top-level tasks waiting in `recv` (ids, so a channel never keeps a task alive)\n  closed: bool = false\n\n  fn len(self): int = (self.items.len as int) - self.head\n\n  fn send(self, v: T)\n    self.items.push(v)\n    self.wake_one()\n\n  fn close(self)\n    self.closed = true\n    while self.waiting.len > 0\n      wake(remove_at(self.waiting, 0))\n\n  fn wake_one(self)\n    if self.waiting.len > 0\n      wake(remove_at(self.waiting, 0))\n\n  fn take(self): T\n    let v = self.items[self.head as usize]\n    self.head += 1\n    if self.head == (self.items.len as int)\n      self.items = []\n      self.head = 0\n    return v\n\n  # a task that gives the next value, or `none` once the channel is closed and empty\n  fn recv(self): Task[Option[T]]\n    let ch = self\n    let f = fn() recv_step(ch)\n    return Task[Option[T]].new(step: f, res: [])\n\nfn recv_step[T](ch: Chan[T]): Option[Option[T]]\n  if ch.len() > 0\n    let v: Option[T] = some(ch.take())\n    return some(v)\n  if ch.closed\n    let n: Option[T] = none\n    return some(n)\n  ch.waiting.push(current_task())\n  return none\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -22556,14 +22558,14 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t17;
   }
   if (tx_str_eq(name, TX_STR("fs"))) {
-    s_Result__str__str tx_t18 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files and directories, the same on every system and every backend (compiled, jitted, interpreted). `import std/fs`. Names are text: see std/path.\n#\n# Two layers. The `_sys_*` functions at the bottom are the only code that knows an operating system (POSIX today, Windows next); each takes\n# and gives plain texel values and reports a failure as an `IoError`. Everything above them is portable and says the same on every system.\n# What you can rely on, wherever it runs:\n#  - Failures are values: every operation gives `Result[T, IoError]`. `e.kind` is one of a few portable kinds; `e.code` is the system's own code\n#    (errno) for whoever needs it; `message(e)` is a sentence that names the operation and the path.\n#  - A path is UTF-8 text. Files hold bytes: nothing is translated (no newline conversion), a `str` can hold any byte.\n#  - Sizes and positions are 64-bit, whatever the system's `long` is. Times are nanoseconds since 1970-01-01 UTC (what the system\n#    stores may be coarser).\n#  - `list_dir` is sorted by name (bytewise) and leaves out `.` and `..`, so a program prints the same on every system.\n#  - Links are not followed unless said: `lstat`, `remove_all` and `list_dir` never follow one; `stat`, `read_file` and `open` do.\n#  - Testing a path first and then using it is a race (`exists` says what was true a moment ago): do the operation and look at the error.\n# shortcut: POSIX and Windows only (not wasm yet); no async I/O, locks, memory maps or change watching. On Windows: a symbolic link or junction\n# is seen as a link only by `lstat`/`list_dir`/`remove_all` (what `stat` does with one depends on the C runtime), and a path that is not valid\n# UTF-8 is read with U+FFFD in place of the bad bytes.\nimport std/str\nimport std/path\n@windows\nimport std/utf8\n@windows\nimport c \"time.h\" as ctime\n@any(posix, windows)\nimport c \"fcntl.h\" as fc\n@any(posix, windows)\nimport c \"sys/stat.h\" as st\n@any(posix, windows)\nimport c \"errno.h\" as er\n@any(posix, windows)\nimport c \"stdlib.h\" as libc\n@any(posix, windows)\nimport c \"string.h\" as cstr\n@posix\nimport c \"unistd.h\" as un\n@posix\nimport c \"dirent.h\" as dr\n@posix\nimport c \"stdio.h\" as io\n@windows\nimport c \"io.h\" as wio\n@windows\nimport c \"direct.h\" as wdir\n@windows\nimport c \"process.h\" as wproc\n\n# ------------------------------------------------------------------------------------------------------------------ errors\n\nenum ErrorKind\n  NotFound\n  PermissionDenied\n  AlreadyExists\n  NotADirectory\n  IsADirectory\n  DirectoryNotEmpty\n  InvalidInput\n  Interrupted\n  NoSpace\n  ReadOnly\n  CrossDevice\n  TooManyLinks\n  NameTooLong\n  Other\n\nstruct IoError\n  kind: ErrorKind\n  code: int          # the system's own error number (errno)\n  op: str            # what was being done: \"open\", \"mkdir\", ...\n  path: str\n\nfn kind_name(k: ErrorKind): str\n  return match k\n    | NotFound => \"not found\"\n    | PermissionDenied => \"permission denied\"\n    | AlreadyExists => \"already exists\"\n    | NotADirectory => \"not a directory\"\n    | IsADirectory => \"is a directory\"\n    | DirectoryNotEmpty => \"directory not empty\"\n    | InvalidInput => \"invalid input\"\n    | Interrupted => \"interrupted\"\n    | NoSpace => \"no space left\"\n    | ReadOnly => \"read-only file system\"\n    | CrossDevice => \"different file systems\"\n    | TooManyLinks => \"too many levels of links\"\n    | NameTooLong => \"name too long\"\n    | Other => \"other error\"\n\n# \"open /x/y: not found (error 2)\"\nfn message(e: IoError): str\n  let at = e.path.length() > 0 \? \" \" + e.path : \"\"\n  return \"#{e.op}#{at}: #{kind_name(e.kind)} (error #{e.code})\"\n\nfn _fail(op: str, path: str): IoError\n  let code = _errno()\n  return IoError(kind: _kind_of(code), code: code, op: op, path: path)\n\n# ------------------------------------------------------------------------------------------------------------------ what a file is\n\nenum FileKind\n  Regular\n  Directory\n  Symlink\n  Other\n\nstruct FileInfo\n  kind: FileKind\n  size: int64_t       # bytes (of the link itself for a symlink seen by `lstat`)\n  mtime_ns: int64_t   # last change of the content\n  mode: int           # the permission bits, like 0644 (on Windows only the read-only bit is real: 0444 or 0666)\n\nstruct DirEntry\n  name: str\n  kind: FileKind\n\nfn stat(path: str): Result[FileInfo, IoError] = _sys_stat(path, true)\n\n# like `stat`, but a symlink is described itself, not what it points to\nfn lstat(path: str): Result[FileInfo, IoError] = _sys_stat(path, false)\n\n# whether `stat` finds it. Only what was true a moment ago (see the top of the file).\nfn exists(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => true\n    | err(e) => false\n\nfn is_file(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => i.kind == FileKind.Regular\n    | err(e) => false\n\nfn is_dir(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => i.kind == FileKind.Directory\n    | err(e) => false\n\n# ------------------------------------------------------------------------------------------------------------------ open files\n\n# Where `seek` counts from.\nenum Whence\n  Start\n  Current\n  End\n\n# An open file. It closes itself when the last reference goes away (and cannot tell you if that failed: call `close` to find out).\nclass File\n  fd: int\n  path: str\n\n  fn drop(self)\n    if self.fd >= 0\n      _sys_close(self.fd)\n\n  # at most `max` bytes; `\"\"` when the end of the file is reached\n  fn read(self, max: int): Result[str, IoError]\n    if self.fd < 0\n      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"read\", path: self.path))\n    return _sys_read(self.fd, max, self.path)\n\n  # everything from here to the end\n  fn read_all(self): Result[str, IoError]\n    var chunk = 65536\n    let known = _sys_size(self.fd, self.path)\n    match known\n      | ok(n) =>\n        if n >= 0 && n < 1048576\n          chunk = (n as int) + 1          # a regular file: one read gets it all, the next one sees the end\n      | err(e) =>\n        chunk = 65536\n    if chunk < 4096\n      chunk = 4096\n    var parts: array[str] = []\n    while true\n      let part = self.read(chunk)\?\n      if part.length() == 0\n        break\n      parts.push(part)\n    return ok(parts.join(\"\"))\n\n  # all of `s`, or an error\n  fn write(self, s: str): Result[bool, IoError]\n    if self.fd < 0\n      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"write\", path: self.path))\n    return _sys_write(self.fd, s, self.path)\n\n  # moves the position and gives the new one, counted from the start\n  fn seek(self, offset: int64_t, from: Whence = Whence.Start): Result[int64_t, IoError]\n    var w = 0\n    if from == Whence.Current\n      w = 1\n    else if from == Whence.End\n      w = 2\n    return _sys_seek(self.fd, offset, w, self.path)\n\n  fn size(self): Result[int64_t, IoError] = _sys_size(self.fd, self.path)\n\n  # asks the system to put what was written on the disk (not just in its cache)\n  fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)\n\n  # closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.\n  fn close(self): Result[bool, IoError]\n    if self.fd < 0\n      return ok(true)\n    let fd = self.fd\n    self.fd = -1\n    return _sys_close_checked(fd, self.path)\n\n# Opens a file. `mode`: \"r\" read (the file must exist), \"w\" write (created, or emptied), \"a\" append (created if missing), \"x\" write a\n# new file (an error if it exists), \"r+\" read and write an existing file.\nfn open(path: str, mode: str = \"r\"): Result[File, IoError]\n  if mode != \"r\" && mode != \"w\" && mode != \"a\" && mode != \"x\" && mode != \"r+\"\n    return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"open (mode #{mode})\", path: path))\n  let fd = _sys_open(path, mode)\?\n  return ok(File.new(fd: fd, path: path))\n\n# ------------------------------------------------------------------------------------------------------------------ whole files\n\nfn read_file(path: str): Result[str, IoError]\n  let f = open(path, \"r\")\?\n  return f.read_all()\n\n# creates the file or empties it, then writes `data`\nfn write_file(path: str, data: str): Result[bool, IoError]\n  let f = open(path, \"w\")\?\n  f.write(data)\?\n  return f.close()\n\nfn append_file(path: str, data: str): Result[bool, IoError]\n  let f = open(path, \"a\")\?\n  f.write(data)\?\n  return f.close()\n\n# Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never\n# half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.)\nfn write_file_atomic(path: str, data: str): Result[bool, IoError]\n  var n = 0\n  while true\n    let tmp = \"#{path}.tmp#{_sys_pid()}.#{n}\"\n    match _sys_open(tmp, \"x\")\n      | err(e) =>\n        if e.kind == ErrorKind.AlreadyExists && n < 100\n          n += 1\n          continue\n        return err(e)\n      | ok(fd) =>\n        let f = File.new(fd: fd, path: tmp)\n        match _fill(f, data)\n          | err(e) =>\n            f.close()\n            remove_file(tmp)\n            return err(e)\n          | ok(w) =>\n            match rename(tmp, path)\n              | err(e) =>\n                remove_file(tmp)\n                return err(e)\n              | ok(r) =>\n                return ok(true)\n  return ok(true)\n\nfn _fill(f: File, data: str): Result[bool, IoError]\n  f.write(data)\?\n  f.sync()\?\n  return f.close()\n\n# ------------------------------------------------------------------------------------------------------------------ directories\n\n# What is in a directory, sorted by name; `.` and `..` are left out. Symlinks are reported as such, not followed.\nfn list_dir(path: str): Result[array[DirEntry], IoError]\n  let names = _sys_list(path)\?\n  var out: array[DirEntry] = []\n  for nm in names\n    var k = FileKind.Other\n    match _sys_stat(join_path(path, nm), false)\n      | ok(i) =>\n        k = i.kind\n      | err(e) =>\n        k = FileKind.Other           # it was removed since the list was made\n    out.push(DirEntry(name: nm, kind: k))\n  sort_by(out, fn(a: DirEntry, b: DirEntry) a.name < b.name)\n  return ok(out)\n\n# one directory (the parent must exist)\nfn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)\n\n# the directory and any missing parents; not an error if it is there already\nfn make_dir_all(path: str): Result[bool, IoError]\n  let clean = clean_path(path)\n  if clean == \".\" || clean == \"/\"\n    return ok(true)\n  let there = _sys_stat(clean, true)\n  match there\n    | ok(i) =>\n      if i.kind == FileKind.Directory\n        return ok(true)\n      return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: \"mkdir\", path: clean))\n    | err(e) =>\n      if e.kind != ErrorKind.NotFound\n        return err(e)\n  make_dir_all(parent_dir(clean))\?\n  match _sys_mkdir(clean)\n    | ok(m) =>\n      return ok(true)\n    | err(e) =>\n      if e.kind == ErrorKind.AlreadyExists && is_dir(clean)         # someone else made it meanwhile\n        return ok(true)\n      return err(e)\n  return ok(true)\n\nfn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)\n\n# an empty directory\nfn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)\n\n# A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.\nfn remove_all(path: str): Result[bool, IoError]\n  match _sys_stat(path, false)\n    | err(e) =>\n      if e.kind == ErrorKind.NotFound\n        return ok(true)\n      return err(e)\n    | ok(i) =>\n      if i.kind != FileKind.Directory\n        return _sys_unlink(path)\n  for entry in list_dir(path)\?\n    remove_all(join_path(path, entry.name))\?\n  return _sys_rmdir(path)\n\n# Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).\nfn rename(from: str, to: str): Result[bool, IoError] = _sys_rename(from, to)\n\n# copies the content and the permission bits; `to` is created or emptied\nfn copy_file(from: str, to: str): Result[bool, IoError]\n  let src = open(from, \"r\")\?\n  let dst = open(to, \"w\")\?\n  while true\n    let part = src.read(65536)\?\n    if part.length() == 0\n      break\n    dst.write(part)\?\n  _sys_chmod(to, _mode_of(from))\?\n  return dst.close()\n\nfn _mode_of(path: str): int\n  return match _sys_stat(path, true)\n    | ok(i) => i.mode\n    | err(e) => 0644\n\n# ------------------------------------------------------------------------------------------------------------------ the process's places\n\nfn current_dir(): Result[str, IoError] = _sys_getcwd()\nfn set_current_dir(path: str): Result[bool, IoError] = _sys_chdir(path)\n\n# Sets the permission bits (like 0644). On Windows only \"may be written\" is real: any mode without a write bit makes the file read-only.\nfn set_mode(path: str, mode: int): Result[bool, IoError] = _sys_chmod(path, mode)\n\n# the directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`)\nfn temp_dir(): str = _sys_temp_dir()\n\n# Makes a new empty directory with a name nobody else has (`prefix` and some random letters) in `temp_dir()` and gives its path. The caller\n# removes it (`remove_all`).\nfn make_temp_dir(prefix: str = \"texel\"): Result[str, IoError]\n  return _sys_mkdtemp(join_path(temp_dir(), prefix))\n\n# ================================================================================================================== POSIX\n\n@any(posix, windows)\nfn _errno(): int\n  var e = 0\n  unsafe\n    e = rt_call(int, \"tx_errno\")\n  return e\n\n@any(posix, windows)\nfn _clear_errno()\n  unsafe\n    rt_call(int, \"tx_clear_errno\")\n\n@any(posix, windows)\nfn _kind_of(code: int): ErrorKind\n  if code == er.ENOENT\n    return ErrorKind.NotFound\n  if code == er.EACCES || code == er.EPERM\n    return ErrorKind.PermissionDenied\n  if code == er.EEXIST\n    return ErrorKind.AlreadyExists\n  if code == er.ENOTDIR\n    return ErrorKind.NotADirectory\n  if code == er.EISDIR\n    return ErrorKind.IsADirectory\n  if code == er.ENOTEMPTY\n    return ErrorKind.DirectoryNotEmpty\n  if code == er.EINVAL\n    return ErrorKind.InvalidInput\n  if code == er.EINTR\n    return ErrorKind.Interrupted\n  if code == er.ENOSPC\n    return ErrorKind.NoSpace\n  if code == er.EROFS\n    return ErrorKind.ReadOnly\n  if code == er.EXDEV\n    return ErrorKind.CrossDevice\n  if code == er.ELOOP\n    return ErrorKind.TooManyLinks\n  if code == er.ENAMETOOLONG\n    return ErrorKind.NameTooLong\n  return ErrorKind.Other\n\n@posix\nfn _sys_pid(): int\n  var p = 0\n  unsafe\n    p = un.getpid() as int\n  return p\n\n@posix\nfn _sys_getenv(name: str): str\n  var out = \"\"\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v != NULL\n      out = str_from(v as uint8_t*, cstr.strlen(v))\n  return out\n\n# the open(2) flags for a mode of `open`\n@posix\nfn _flags_of(mode: str): int\n  var f = 0\n  unsafe\n    if mode == \"r\"\n      f = fc.O_RDONLY\n    else if mode == \"r+\"\n      f = fc.O_RDWR\n    else if mode == \"w\"\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_TRUNC\n    else if mode == \"a\"\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_APPEND\n    else\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_EXCL\n    f = f | fc.O_CLOEXEC\n  return f\n\n@posix\nfn _sys_open(path: str, mode: str): Result[int, IoError]\n  let flags = _flags_of(mode)\n  while true\n    var fd = -1\n    unsafe\n      fd = fc.open(c_str(path), flags as c.int, 0666) as int\n    if fd >= 0\n      return ok(fd)\n    let e = _fail(\"open\", path)\n    if e.kind != ErrorKind.Interrupted\n      return err(e)\n  return err(_fail(\"open\", path))\n\n@posix\nfn _sys_read(fd: int, max: int, path: str): Result[str, IoError]\n  if max <= 0\n    return ok(\"\")\n  while true\n    var got: int64_t = -1\n    var text = \"\"\n    unsafe\n      let buf = alloc(uint8_t, max as size_t)\n      got = un.read(fd as c.int, buf as c.void*, max as size_t) as int64_t\n      if got > 0\n        text = str_from(buf, got as size_t)\n      free(buf)\n    if got >= 0\n      return ok(text)\n    let e = _fail(\"read\", path)\n    if e.kind != ErrorKind.Interrupted\n      return err(e)\n  return ok(\"\")\n\n@posix\nfn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]\n  var done = 0\n  let total = s.length()\n  while done < total\n    var n: int64_t = -1\n    unsafe\n      let p = c_str(s) as uint8_t*\n      n = un.write(fd as c.int, &p[done] as c.void*, (total - done) as size_t) as int64_t\n    if n < 0\n      let e = _fail(\"write\", path)\n      if e.kind != ErrorKind.Interrupted\n        return err(e)\n    else\n      done += n as int\n  return ok(true)\n\n@posix\nfn _sys_close(fd: int)\n  unsafe\n    un.close(fd as c.int)\n\n@posix\nfn _sys_close_checked(fd: int, path: str): Result[bool, IoError]\n  var r = 0\n  unsafe\n    r = un.close(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"close\", path))\n  return ok(true)\n\n@posix\nfn _sys_seek(fd: int, offset: int64_t, whence: int, path: str): Result[int64_t, IoError]\n  var r: int64_t = -1\n  unsafe\n    r = un.lseek(fd as c.int, offset as c.long, whence as c.int) as int64_t\n  if r < 0\n    return err(_fail(\"seek\", path))\n  return ok(r)\n\n@posix\nfn _sys_size(fd: int, path: str): Result[int64_t, IoError]\n  var r = -1\n  var size: int64_t = 0\n  unsafe\n    var s: st.stat\n    r = st.fstat(fd as c.int, &s) as int\n    size = s.st_size as int64_t\n  if r != 0\n    return err(_fail(\"stat\", path))\n  return ok(size)\n\n@posix\nfn _sys_sync(fd: int, path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.fsync(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"sync\", path))\n  return ok(true)\n\n# the file type in `st_mode`: these octal values are the same on Linux, the BSDs, macOS and Windows (the C macros are not always importable)\nconst S_FMT = 0170000\nconst S_REG = 0100000\nconst S_DIR = 0040000\nconst S_LNK = 0120000\n\nfn _kind_of_mode(m: int): FileKind\n  let fmt = m & S_FMT\n  if fmt == S_REG\n    return FileKind.Regular\n  if fmt == S_DIR\n    return FileKind.Directory\n  if fmt == S_LNK\n    return FileKind.Symlink\n  return FileKind.Other\n\n@posix\nfn _sys_temp_dir(): str\n  let t = _sys_getenv(\"TMPDIR\")\n  return t.length() > 0 \? t : \"/tmp\"\n\n@all(posix, !macos)\nfn _mtime_ns(s: st.stat*): int64_t\n  var t: int64_t = 0\n  unsafe\n    t = (s->st_mtim.tv_sec as int64_t) * 1000000000 + (s->st_mtim.tv_nsec as int64_t)\n  return t\n\n@macos\nfn _mtime_ns(s: st.stat*): int64_t\n  var t: int64_t = 0\n  unsafe\n    t = (s->st_mtimespec.tv_sec as int64_t) * 1000000000 + (s->st_mtimespec.tv_nsec as int64_t)\n  return t\n\n@posix\nfn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]\n  var r = -1\n  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)\n  unsafe\n    var s: st.stat\n    if follow\n      r = st.stat(c_str(path), &s) as int\n    else\n      r = st.lstat(c_str(path), &s) as int\n    if r == 0\n      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as int64_t, mtime_ns: _mtime_ns(&s), mode: (s.st_mode as int) & 0777)\n  if r != 0\n    return err(_fail(follow \? \"stat\" : \"lstat\", path))\n  return ok(info)\n\n@posix\nfn _sys_chmod(path: str, mode: int): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = st.chmod(c_str(path), mode as c.uint) as int\n  if r != 0\n    return err(_fail(\"chmod\", path))\n  return ok(true)\n\n@posix\nfn _sys_mkdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = st.mkdir(c_str(path), 0777) as int\n  if r != 0\n    return err(_fail(\"mkdir\", path))\n  return ok(true)\n\n@posix\nfn _sys_unlink(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.unlink(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"remove\", path))\n  return ok(true)\n\n@posix\nfn _sys_rmdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.rmdir(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"rmdir\", path))\n  return ok(true)\n\n@posix\nfn _sys_rename(from: str, to: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = io.rename(c_str(from), c_str(to)) as int\n  if r != 0\n    return err(_fail(\"rename\", from))\n  return ok(true)\n\n# the names in a directory, in the order the system gives them, without `.` and `..`\n@posix\nfn _sys_list(path: str): Result[array[str], IoError]\n  var names: array[str] = []\n  var failed = false\n  var code = 0\n  var closed = 0\n  unsafe\n    let d = dr.opendir(c_str(path))\n    if d == NULL\n      failed = true\n    else\n      var more = true\n      while more\n        _clear_errno()\n        let e = dr.readdir(d)\n        if e == NULL\n          code = _errno()\n          more = false\n        else\n          let nm = str_from(e->d_name as uint8_t*, cstr.strlen(e->d_name))\n          if nm != \".\" && nm != \"..\"\n            names.push(nm)\n      closed = dr.closedir(d) as int\n  if failed\n    return err(_fail(\"opendir\", path))\n  if code != 0\n    return err(IoError(kind: _kind_of(code), code: code, op: \"readdir\", path: path))\n  return ok(names)\n\n@posix\nfn _sys_getcwd(): Result[str, IoError]\n  var size = 256\n  while size <= 1048576\n    var out = \"\"\n    var code = 0\n    unsafe\n      let buf = alloc(uint8_t, size as size_t)\n      let r = un.getcwd(buf as c.char*, size as size_t)\n      if r != NULL\n        out = str_from(buf, cstr.strlen(buf as c.char*))\n      else\n        code = _errno()\n      free(buf)\n    if out.length() > 0\n      return ok(out)\n    if code != er.ERANGE\n      return err(IoError(kind: _kind_of(code), code: code, op: \"getcwd\", path: \"\"))\n    size = size * 4\n  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: \"getcwd\", path: \"\"))\n\n@posix\nfn _sys_chdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.chdir(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"chdir\", path))\n  return ok(true)\n\n# `prefix` and six random letters, as a new directory\n@posix\nfn _sys_mkdtemp(prefix: str): Result[str, IoError]\n  let template = prefix + \"XXXXXX\"\n  var out = \"\"\n  unsafe\n    let n = template.length()\n    let buf = alloc(uint8_t, (n + 1) as size_t)\n    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as size_t)\n    buf[n] = 0\n    let r = libc.mkdtemp(buf as c.char*)\n    if r != NULL\n      out = str_from(buf, n as size_t)\n    free(buf)\n  if out.length() == 0\n    return err(_fail(\"mkdtemp\", prefix))\n  return ok(out)\n\n\n# ================================================================================================================== Windows\n# The C runtime's wide-character functions (`_wopen`, `_wstat64`, ...) give the same behaviour as the POSIX calls with UTF-16 paths; errno is set as\n# on POSIX. Three Win32 calls the runtime lacks are in rt.h (`tx_win_*`).\n\n# a path as UTF-16 code units, with the final 0\n@windows\nfn _wide(s: str): array[uint16_t]\n  var out: array[uint16_t] = []\n  for r in runes(s)\n    if r >= 0x10000\n      let v = r - 0x10000\n      out.push((0xD800 + (v >> 10)) as uint16_t)\n      out.push((0xDC00 + (v & 0x3FF)) as uint16_t)\n    else\n      out.push(r as uint16_t)\n  out.push(0)\n  return out\n\n# UTF-16 (to the final 0) as UTF-8; a lone surrogate becomes U+FFFD\n@windows\nfn _from_wide(p: uint16_t*): str\n  var rs: array[rune] = []\n  unsafe\n    var i = 0\n    while p[i] != 0\n      let u = p[i] as uint32_t\n      if u >= 0xD800 && u < 0xDC00 && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000\n        rs.push((0x10000 + ((u - 0xD800) << 10) + ((p[i + 1] as uint32_t) - 0xDC00)) as rune)\n        i += 2\n      else if u >= 0xD800 && u < 0xE000\n        rs.push(0xFFFD as rune)\n        i += 1\n      else\n        rs.push(u as rune)\n        i += 1\n  return from_runes(rs)\n\n# Win32's own error numbers (`rt.h`: tx_win_replace gives one) as a kind\n@windows\nfn _kind_of_win(code: int): ErrorKind\n  if code == 2 || code == 3\n    return ErrorKind.NotFound\n  if code == 5 || code == 32 || code == 33\n    return ErrorKind.PermissionDenied\n  if code == 80 || code == 183\n    return ErrorKind.AlreadyExists\n  if code == 145\n    return ErrorKind.DirectoryNotEmpty\n  if code == 17\n    return ErrorKind.CrossDevice\n  if code == 112\n    return ErrorKind.NoSpace\n  if code == 123 || code == 161 || code == 206\n    return ErrorKind.NameTooLong\n  return ErrorKind.Other\n\n@windows\nfn _sys_pid(): int\n  var p = 0\n  unsafe\n    p = wproc._getpid() as int\n  return p\n\n@windows\nfn _sys_getenv(name: str): str\n  var out = \"\"\n  let w = _wide(name)\n  unsafe\n    let v = libc._wgetenv(w.ptr)\n    if v != NULL\n      out = _from_wide(v)\n  return out\n\n@windows\nfn _sys_temp_dir(): str\n  var t = _sys_getenv(\"TEMP\")\n  if t.length() == 0\n    t = _sys_getenv(\"TMP\")\n  return t.length() > 0 \? t.replace(\"\\\\\", \"/\") : \"C:/Windows/Temp\"\n\n@windows\nfn _sys_open(path: str, mode: str): Result[int, IoError]\n  var flags = 0\n  unsafe\n    if mode == \"r\"\n      flags = fc._O_RDONLY\n    else if mode == \"r+\"\n      flags = fc._O_RDWR\n    else if mode == \"w\"\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_TRUNC\n    else if mode == \"a\"\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_APPEND\n    else\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_EXCL\n    flags = flags | fc._O_BINARY | fc._O_NOINHERIT\n  let w = _wide(path)\n  var fd = -1\n  unsafe\n    fd = wio._wopen(w.ptr, flags as c.int, (st._S_IREAD | st._S_IWRITE) as c.int) as int\n  if fd >= 0\n    return ok(fd)\n  let e = _fail(\"open\", path)\n  if e.code == er.EACCES && (_attrs(path) & 0x10) != 0 && _attrs(path) != -1      # the C runtime says \"access denied\" for a directory\n    return err(IoError(kind: ErrorKind.IsADirectory, code: e.code, op: \"open\", path: path))\n  return err(e)\n\n@windows\nfn _sys_read(fd: int, max: int, path: str): Result[str, IoError]\n  if max <= 0\n    return ok(\"\")\n  let want = max > 1073741824 \? 1073741824 : max\n  var got = -1\n  var text = \"\"\n  unsafe\n    let buf = alloc(uint8_t, want as size_t)\n    got = wio._read(fd as c.int, buf as c.void*, want as c.uint) as int\n    if got > 0\n      text = str_from(buf, got as size_t)\n    free(buf)\n  if got < 0\n    return err(_fail(\"read\", path))\n  return ok(text)\n\n@windows\nfn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]\n  var done = 0\n  let total = s.length()\n  while done < total\n    var n = -1\n    let part = total - done > 1073741824 \? 1073741824 : total - done\n    unsafe\n      let p = c_str(s) as uint8_t*\n      n = wio._write(fd as c.int, &p[done] as c.void*, part as c.uint) as int\n    if n < 0\n      return err(_fail(\"write\", path))\n    done += n\n  return ok(true)\n\n@windows\nfn _sys_close(fd: int)\n  unsafe\n    wio._close(fd as c.int)\n\n@windows\nfn _sys_close_checked(fd: int, path: str): Result[bool, IoError]\n  var r = 0\n  unsafe\n    r = wio._close(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"close\", path))\n  return ok(true)\n\n@windows\nfn _sys_seek(fd: int, offset: int64_t, whence: int, path: str): Result[int64_t, IoError]\n  var r: int64_t = -1\n  unsafe\n    r = wio._lseeki64(fd as c.int, offset as c.longlong, whence as c.int) as int64_t\n  if r < 0\n    return err(_fail(\"seek\", path))\n  return ok(r)\n\n@windows\nfn _sys_size(fd: int, path: str): Result[int64_t, IoError]\n  var r = -1\n  var size: int64_t = 0\n  unsafe\n    var s: st._stat64\n    r = st._fstat64(fd as c.int, &s) as int\n    size = s.st_size as int64_t\n  if r != 0\n    return err(_fail(\"stat\", path))\n  return ok(size)\n\n@windows\nfn _sys_sync(fd: int, path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = wio._commit(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"sync\", path))\n  return ok(true)\n\n# the file attributes (-1 if there are none), see rt.h\n@windows\nfn _attrs(path: str): int\n  let w = _wide(path)\n  var a = -1\n  unsafe\n    a = rt_call(int, \"tx_win_attrs\", w.ptr)\n  return a\n\n@windows\nfn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]\n  let w = _wide(path)\n  var r = -1\n  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)\n  unsafe\n    var s: st._stat64\n    r = st._wstat64(w.ptr, &s) as int\n    if r == 0\n      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as int64_t, mtime_ns: (s.st_mtime as int64_t) * 1000000000, mode: (s.st_mode as int) & 0777)\n  let attrs = _attrs(path)\n  let is_link = attrs != -1 && (attrs & 0x400) != 0                 # FILE_ATTRIBUTE_REPARSE_POINT: a symlink or a junction\n  if !follow && is_link\n    info.kind = FileKind.Symlink\n    return ok(info)\n  if r != 0\n    return err(_fail(follow \? \"stat\" : \"lstat\", path))\n  return ok(info)\n\n@windows\nfn _sys_chmod(path: str, mode: int): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wio._wchmod(w.ptr, ((mode & 0200) != 0 \? (st._S_IREAD | st._S_IWRITE) : st._S_IREAD) as c.int) as int\n  if r != 0\n    return err(_fail(\"chmod\", path))\n  return ok(true)\n\n@windows\nfn _sys_mkdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wmkdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"mkdir\", path))\n  return ok(true)\n\n@windows\nfn _sys_rmdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wrmdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"rmdir\", path))\n  return ok(true)\n\n# A file, or a link to a directory (which Windows removes like a directory, and which must not be followed). A read-only file is made writable\n# first: on POSIX such a file can be removed, and `remove_all` relies on that.\n@windows\nfn _sys_unlink(path: str): Result[bool, IoError]\n  let attrs = _attrs(path)\n  if attrs != -1 && (attrs & 0x400) != 0 && (attrs & 0x10) != 0\n    return _sys_rmdir(path)\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wio._wunlink(w.ptr) as int\n    if r != 0 && _errno() == er.EACCES\n      wio._wchmod(w.ptr, (st._S_IREAD | st._S_IWRITE) as c.int)\n      r = wio._wunlink(w.ptr) as int\n  if r != 0\n    return err(_fail(\"remove\", path))\n  return ok(true)\n\n# replaces `to` if it is there (MoveFileExW), which is atomic\n@windows\nfn _sys_rename(from: str, to: str): Result[bool, IoError]\n  let a = _wide(from)\n  let b = _wide(to)\n  var code = 0\n  unsafe\n    code = rt_call(int, \"tx_win_replace\", a.ptr, b.ptr)\n  if code != 0\n    return err(IoError(kind: _kind_of_win(code), code: code, op: \"rename\", path: from))\n  return ok(true)\n\n@windows\nfn _sys_list(path: str): Result[array[str], IoError]\n  match _sys_stat(path, true)\n    | ok(i) =>\n      if i.kind != FileKind.Directory\n        return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: \"opendir\", path: path))\n    | err(e) =>\n      return err(e)\n  var names: array[str] = []\n  let w = _wide(clean_path(path) + \"/*\")\n  var code = 0\n  var closed = 0\n  unsafe\n    var d: wio._wfinddata64i32_t\n    _clear_errno()\n    let h = wio._wfindfirst64i32(w.ptr, &d)\n    if h == -1\n      code = _errno()\n    else\n      var more = true\n      while more\n        let nm = _from_wide(d.name as uint16_t*)\n        if nm != \".\" && nm != \"..\"\n          names.push(nm)\n        _clear_errno()\n        if wio._wfindnext64i32(h, &d) != 0\n          code = _errno()\n          more = false\n      closed = wio._findclose(h) as int\n  if code != 0 && code != er.ENOENT                     # ENOENT is how the C runtime says \"no more entries\" (or \"an empty directory\")\n    return err(IoError(kind: _kind_of(code), code: code, op: \"readdir\", path: path))\n  return ok(names)\n\n@windows\nfn _sys_getcwd(): Result[str, IoError]\n  var size = 256\n  while size <= 1048576\n    var out = \"\"\n    var code = 0\n    unsafe\n      let buf = alloc(uint16_t, size as size_t)\n      let r = wdir._wgetcwd(buf, size as c.int)\n      if r != NULL\n        out = _from_wide(buf)\n      else\n        code = _errno()\n      free(buf)\n    if out.length() > 0\n      return ok(out.replace(\"\\\\\", \"/\"))\n    if code != er.ERANGE\n      return err(IoError(kind: _kind_of(code), code: code, op: \"getcwd\", path: \"\"))\n    size = size * 4\n  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: \"getcwd\", path: \"\"))\n\n@windows\nfn _sys_chdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wchdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"chdir\", path))\n  return ok(true)\n\n# Windows has no mkdtemp: `prefix` and six random letters, tried until a name is free\n@windows\nfn _sys_mkdtemp(prefix: str): Result[str, IoError]\n  var x: uint64_t = 0\n  unsafe\n    x = (ctime.time(NULL) as uint64_t) ^ ((_sys_pid() as uint64_t) << 20) ^ ((ctime.clock() as uint64_t) << 40)\n  var tries = 0\n  while tries < 100\n    var name = prefix\n    for i in 0..6\n      x = x *% 6364136223846793005ull +% 1442695040888963407ull\n      name += char_str(('a' as int + ((x >> 33) % 26) as int) as uint8_t)\n    match _sys_mkdir(name)\n      | ok(m) =>\n        return ok(name)\n      | err(e) =>\n        if e.kind != ErrorKind.AlreadyExists\n          return err(e)\n    tries += 1\n  return err(IoError(kind: ErrorKind.AlreadyExists, code: 0, op: \"mkdtemp\", path: prefix))\n")) } });
+    s_Result__str__str tx_t18 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Files and directories, the same on every system and every backend (compiled, jitted, interpreted). `import std/fs`. Names are text: see std/path.\n#\n# Two layers. The `_sys_*` functions at the bottom are the only code that knows an operating system (POSIX today, Windows next); each takes\n# and gives plain texel values and reports a failure as an `IoError`. Everything above them is portable and says the same on every system.\n# What you can rely on, wherever it runs:\n#  - Failures are values: every operation gives `Result[T, IoError]`. `e.kind` is one of a few portable kinds; `e.code` is the system's own code\n#    (errno) for whoever needs it; `message(e)` is a sentence that names the operation and the path.\n#  - A path is UTF-8 text. Files hold bytes: nothing is translated (no newline conversion), a `str` can hold any byte.\n#  - Sizes and positions are 64-bit, whatever the system's `long` is. Times are nanoseconds since 1970-01-01 UTC (what the system\n#    stores may be coarser).\n#  - `list_dir` is sorted by name (bytewise) and leaves out `.` and `..`, so a program prints the same on every system.\n#  - Links are not followed unless said: `lstat`, `remove_all` and `list_dir` never follow one; `stat`, `read_file` and `open` do.\n#  - Testing a path first and then using it is a race (`exists` says what was true a moment ago): do the operation and look at the error.\n# shortcut: POSIX and Windows only (not wasm yet); no async I/O, locks, memory maps or change watching. On Windows: a symbolic link or junction\n# is seen as a link only by `lstat`/`list_dir`/`remove_all` (what `stat` does with one depends on the C runtime), and a path that is not valid\n# UTF-8 is read with U+FFFD in place of the bad bytes.\nimport std/str\nimport std/path\n@windows\nimport std/utf8\n@windows\nimport c \"time.h\" as ctime\n@any(posix, windows)\nimport c \"fcntl.h\" as fc\n@any(posix, windows)\nimport c \"sys/stat.h\" as st\n@any(posix, windows)\nimport c \"errno.h\" as er\n@any(posix, windows)\nimport c \"stdlib.h\" as libc\n@any(posix, windows)\nimport c \"string.h\" as cstr\n@posix\nimport c \"unistd.h\" as un\n@posix\nimport c \"dirent.h\" as dr\n@posix\nimport c \"stdio.h\" as io\n@windows\nimport c \"io.h\" as wio\n@windows\nimport c \"direct.h\" as wdir\n@windows\nimport c \"process.h\" as wproc\n\n# ------------------------------------------------------------------------------------------------------------------ errors\n\nenum ErrorKind\n  NotFound\n  PermissionDenied\n  AlreadyExists\n  NotADirectory\n  IsADirectory\n  DirectoryNotEmpty\n  InvalidInput\n  Interrupted\n  NoSpace\n  ReadOnly\n  CrossDevice\n  TooManyLinks\n  NameTooLong\n  Other\n\nstruct IoError\n  kind: ErrorKind\n  code: int          # the system's own error number (errno)\n  op: str            # what was being done: \"open\", \"mkdir\", ...\n  path: str\n\nfn kind_name(k: ErrorKind): str\n  return match k\n    | NotFound => \"not found\"\n    | PermissionDenied => \"permission denied\"\n    | AlreadyExists => \"already exists\"\n    | NotADirectory => \"not a directory\"\n    | IsADirectory => \"is a directory\"\n    | DirectoryNotEmpty => \"directory not empty\"\n    | InvalidInput => \"invalid input\"\n    | Interrupted => \"interrupted\"\n    | NoSpace => \"no space left\"\n    | ReadOnly => \"read-only file system\"\n    | CrossDevice => \"different file systems\"\n    | TooManyLinks => \"too many levels of links\"\n    | NameTooLong => \"name too long\"\n    | Other => \"other error\"\n\n# \"open /x/y: not found (error 2)\"\nfn message(e: IoError): str\n  let at = e.path.length() > 0 \? \" \" + e.path : \"\"\n  return \"#{e.op}#{at}: #{kind_name(e.kind)} (error #{e.code})\"\n\nfn _fail(op: str, path: str): IoError\n  let code = _errno()\n  return IoError(kind: _kind_of(code), code: code, op: op, path: path)\n\n# ------------------------------------------------------------------------------------------------------------------ what a file is\n\nenum FileKind\n  Regular\n  Directory\n  Symlink\n  Other\n\nstruct FileInfo\n  kind: FileKind\n  size: i64       # bytes (of the link itself for a symlink seen by `lstat`)\n  mtime_ns: i64   # last change of the content\n  mode: int           # the permission bits, like 0644 (on Windows only the read-only bit is real: 0444 or 0666)\n\nstruct DirEntry\n  name: str\n  kind: FileKind\n\nfn stat(path: str): Result[FileInfo, IoError] = _sys_stat(path, true)\n\n# like `stat`, but a symlink is described itself, not what it points to\nfn lstat(path: str): Result[FileInfo, IoError] = _sys_stat(path, false)\n\n# whether `stat` finds it. Only what was true a moment ago (see the top of the file).\nfn exists(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => true\n    | err(e) => false\n\nfn is_file(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => i.kind == FileKind.Regular\n    | err(e) => false\n\nfn is_dir(path: str): bool\n  return match _sys_stat(path, true)\n    | ok(i) => i.kind == FileKind.Directory\n    | err(e) => false\n\n# ------------------------------------------------------------------------------------------------------------------ open files\n\n# Where `seek` counts from.\nenum Whence\n  Start\n  Current\n  End\n\n# An open file. It closes itself when the last reference goes away (and cannot tell you if that failed: call `close` to find out).\nclass File\n  fd: int\n  path: str\n\n  fn drop(self)\n    if self.fd >= 0\n      _sys_close(self.fd)\n\n  # at most `max` bytes; `\"\"` when the end of the file is reached\n  fn read(self, max: int): Result[str, IoError]\n    if self.fd < 0\n      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"read\", path: self.path))\n    return _sys_read(self.fd, max, self.path)\n\n  # everything from here to the end\n  fn read_all(self): Result[str, IoError]\n    var chunk = 65536\n    let known = _sys_size(self.fd, self.path)\n    match known\n      | ok(n) =>\n        if n >= 0 && n < 1048576\n          chunk = (n as int) + 1          # a regular file: one read gets it all, the next one sees the end\n      | err(e) =>\n        chunk = 65536\n    if chunk < 4096\n      chunk = 4096\n    var parts: array[str] = []\n    while true\n      let part = self.read(chunk)\?\n      if part.length() == 0\n        break\n      parts.push(part)\n    return ok(parts.join(\"\"))\n\n  # all of `s`, or an error\n  fn write(self, s: str): Result[bool, IoError]\n    if self.fd < 0\n      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"write\", path: self.path))\n    return _sys_write(self.fd, s, self.path)\n\n  # moves the position and gives the new one, counted from the start\n  fn seek(self, offset: i64, from: Whence = Whence.Start): Result[i64, IoError]\n    var w = 0\n    if from == Whence.Current\n      w = 1\n    else if from == Whence.End\n      w = 2\n    return _sys_seek(self.fd, offset, w, self.path)\n\n  fn size(self): Result[i64, IoError] = _sys_size(self.fd, self.path)\n\n  # asks the system to put what was written on the disk (not just in its cache)\n  fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)\n\n  # closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.\n  fn close(self): Result[bool, IoError]\n    if self.fd < 0\n      return ok(true)\n    let fd = self.fd\n    self.fd = -1\n    return _sys_close_checked(fd, self.path)\n\n# Opens a file. `mode`: \"r\" read (the file must exist), \"w\" write (created, or emptied), \"a\" append (created if missing), \"x\" write a\n# new file (an error if it exists), \"r+\" read and write an existing file.\nfn open(path: str, mode: str = \"r\"): Result[File, IoError]\n  if mode != \"r\" && mode != \"w\" && mode != \"a\" && mode != \"x\" && mode != \"r+\"\n    return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: \"open (mode #{mode})\", path: path))\n  let fd = _sys_open(path, mode)\?\n  return ok(File.new(fd: fd, path: path))\n\n# ------------------------------------------------------------------------------------------------------------------ whole files\n\nfn read_file(path: str): Result[str, IoError]\n  let f = open(path, \"r\")\?\n  return f.read_all()\n\n# creates the file or empties it, then writes `data`\nfn write_file(path: str, data: str): Result[bool, IoError]\n  let f = open(path, \"w\")\?\n  f.write(data)\?\n  return f.close()\n\nfn append_file(path: str, data: str): Result[bool, IoError]\n  let f = open(path, \"a\")\?\n  f.write(data)\?\n  return f.close()\n\n# Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never\n# half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.)\nfn write_file_atomic(path: str, data: str): Result[bool, IoError]\n  var n = 0\n  while true\n    let tmp = \"#{path}.tmp#{_sys_pid()}.#{n}\"\n    match _sys_open(tmp, \"x\")\n      | err(e) =>\n        if e.kind == ErrorKind.AlreadyExists && n < 100\n          n += 1\n          continue\n        return err(e)\n      | ok(fd) =>\n        let f = File.new(fd: fd, path: tmp)\n        match _fill(f, data)\n          | err(e) =>\n            f.close()\n            remove_file(tmp)\n            return err(e)\n          | ok(w) =>\n            match rename(tmp, path)\n              | err(e) =>\n                remove_file(tmp)\n                return err(e)\n              | ok(r) =>\n                return ok(true)\n  return ok(true)\n\nfn _fill(f: File, data: str): Result[bool, IoError]\n  f.write(data)\?\n  f.sync()\?\n  return f.close()\n\n# ------------------------------------------------------------------------------------------------------------------ directories\n\n# What is in a directory, sorted by name; `.` and `..` are left out. Symlinks are reported as such, not followed.\nfn list_dir(path: str): Result[array[DirEntry], IoError]\n  let names = _sys_list(path)\?\n  var out: array[DirEntry] = []\n  for nm in names\n    var k = FileKind.Other\n    match _sys_stat(join_path(path, nm), false)\n      | ok(i) =>\n        k = i.kind\n      | err(e) =>\n        k = FileKind.Other           # it was removed since the list was made\n    out.push(DirEntry(name: nm, kind: k))\n  sort_by(out, fn(a: DirEntry, b: DirEntry) a.name < b.name)\n  return ok(out)\n\n# one directory (the parent must exist)\nfn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)\n\n# the directory and any missing parents; not an error if it is there already\nfn make_dir_all(path: str): Result[bool, IoError]\n  let clean = clean_path(path)\n  if clean == \".\" || clean == \"/\"\n    return ok(true)\n  let there = _sys_stat(clean, true)\n  match there\n    | ok(i) =>\n      if i.kind == FileKind.Directory\n        return ok(true)\n      return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: \"mkdir\", path: clean))\n    | err(e) =>\n      if e.kind != ErrorKind.NotFound\n        return err(e)\n  make_dir_all(parent_dir(clean))\?\n  match _sys_mkdir(clean)\n    | ok(m) =>\n      return ok(true)\n    | err(e) =>\n      if e.kind == ErrorKind.AlreadyExists && is_dir(clean)         # someone else made it meanwhile\n        return ok(true)\n      return err(e)\n  return ok(true)\n\nfn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)\n\n# an empty directory\nfn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)\n\n# A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.\nfn remove_all(path: str): Result[bool, IoError]\n  match _sys_stat(path, false)\n    | err(e) =>\n      if e.kind == ErrorKind.NotFound\n        return ok(true)\n      return err(e)\n    | ok(i) =>\n      if i.kind != FileKind.Directory\n        return _sys_unlink(path)\n  for entry in list_dir(path)\?\n    remove_all(join_path(path, entry.name))\?\n  return _sys_rmdir(path)\n\n# Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).\nfn rename(from: str, to: str): Result[bool, IoError] = _sys_rename(from, to)\n\n# copies the content and the permission bits; `to` is created or emptied\nfn copy_file(from: str, to: str): Result[bool, IoError]\n  let src = open(from, \"r\")\?\n  let dst = open(to, \"w\")\?\n  while true\n    let part = src.read(65536)\?\n    if part.length() == 0\n      break\n    dst.write(part)\?\n  _sys_chmod(to, _mode_of(from))\?\n  return dst.close()\n\nfn _mode_of(path: str): int\n  return match _sys_stat(path, true)\n    | ok(i) => i.mode\n    | err(e) => 0644\n\n# ------------------------------------------------------------------------------------------------------------------ the process's places\n\nfn current_dir(): Result[str, IoError] = _sys_getcwd()\nfn set_current_dir(path: str): Result[bool, IoError] = _sys_chdir(path)\n\n# Sets the permission bits (like 0644). On Windows only \"may be written\" is real: any mode without a write bit makes the file read-only.\nfn set_mode(path: str, mode: int): Result[bool, IoError] = _sys_chmod(path, mode)\n\n# the directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`)\nfn temp_dir(): str = _sys_temp_dir()\n\n# Makes a new empty directory with a name nobody else has (`prefix` and some random letters) in `temp_dir()` and gives its path. The caller\n# removes it (`remove_all`).\nfn make_temp_dir(prefix: str = \"texel\"): Result[str, IoError]\n  return _sys_mkdtemp(join_path(temp_dir(), prefix))\n\n# ================================================================================================================== POSIX\n\n@any(posix, windows)\nfn _errno(): int\n  var e = 0\n  unsafe\n    e = rt_call(int, \"tx_errno\")\n  return e\n\n@any(posix, windows)\nfn _clear_errno()\n  unsafe\n    rt_call(int, \"tx_clear_errno\")\n\n@any(posix, windows)\nfn _kind_of(code: int): ErrorKind\n  if code == er.ENOENT\n    return ErrorKind.NotFound\n  if code == er.EACCES || code == er.EPERM\n    return ErrorKind.PermissionDenied\n  if code == er.EEXIST\n    return ErrorKind.AlreadyExists\n  if code == er.ENOTDIR\n    return ErrorKind.NotADirectory\n  if code == er.EISDIR\n    return ErrorKind.IsADirectory\n  if code == er.ENOTEMPTY\n    return ErrorKind.DirectoryNotEmpty\n  if code == er.EINVAL\n    return ErrorKind.InvalidInput\n  if code == er.EINTR\n    return ErrorKind.Interrupted\n  if code == er.ENOSPC\n    return ErrorKind.NoSpace\n  if code == er.EROFS\n    return ErrorKind.ReadOnly\n  if code == er.EXDEV\n    return ErrorKind.CrossDevice\n  if code == er.ELOOP\n    return ErrorKind.TooManyLinks\n  if code == er.ENAMETOOLONG\n    return ErrorKind.NameTooLong\n  return ErrorKind.Other\n\n@posix\nfn _sys_pid(): int\n  var p = 0\n  unsafe\n    p = un.getpid() as int\n  return p\n\n@posix\nfn _sys_getenv(name: str): str\n  var out = \"\"\n  unsafe\n    let v = libc.getenv(c_str(name))\n    if v != NULL\n      out = str_from(v as u8*, cstr.strlen(v))\n  return out\n\n# the open(2) flags for a mode of `open`\n@posix\nfn _flags_of(mode: str): int\n  var f = 0\n  unsafe\n    if mode == \"r\"\n      f = fc.O_RDONLY\n    else if mode == \"r+\"\n      f = fc.O_RDWR\n    else if mode == \"w\"\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_TRUNC\n    else if mode == \"a\"\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_APPEND\n    else\n      f = fc.O_WRONLY | fc.O_CREAT | fc.O_EXCL\n    f = f | fc.O_CLOEXEC\n  return f\n\n@posix\nfn _sys_open(path: str, mode: str): Result[int, IoError]\n  let flags = _flags_of(mode)\n  while true\n    var fd = -1\n    unsafe\n      fd = fc.open(c_str(path), flags as c.int, 0666) as int\n    if fd >= 0\n      return ok(fd)\n    let e = _fail(\"open\", path)\n    if e.kind != ErrorKind.Interrupted\n      return err(e)\n  return err(_fail(\"open\", path))\n\n@posix\nfn _sys_read(fd: int, max: int, path: str): Result[str, IoError]\n  if max <= 0\n    return ok(\"\")\n  while true\n    var got: i64 = -1\n    var text = \"\"\n    unsafe\n      let buf = alloc(u8, max as usize)\n      got = un.read(fd as c.int, buf as c.void*, max as usize) as i64\n      if got > 0\n        text = str_from(buf, got as usize)\n      free(buf)\n    if got >= 0\n      return ok(text)\n    let e = _fail(\"read\", path)\n    if e.kind != ErrorKind.Interrupted\n      return err(e)\n  return ok(\"\")\n\n@posix\nfn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]\n  var done = 0\n  let total = s.length()\n  while done < total\n    var n: i64 = -1\n    unsafe\n      let p = c_str(s) as u8*\n      n = un.write(fd as c.int, &p[done] as c.void*, (total - done) as usize) as i64\n    if n < 0\n      let e = _fail(\"write\", path)\n      if e.kind != ErrorKind.Interrupted\n        return err(e)\n    else\n      done += n as int\n  return ok(true)\n\n@posix\nfn _sys_close(fd: int)\n  unsafe\n    un.close(fd as c.int)\n\n@posix\nfn _sys_close_checked(fd: int, path: str): Result[bool, IoError]\n  var r = 0\n  unsafe\n    r = un.close(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"close\", path))\n  return ok(true)\n\n@posix\nfn _sys_seek(fd: int, offset: i64, whence: int, path: str): Result[i64, IoError]\n  var r: i64 = -1\n  unsafe\n    r = un.lseek(fd as c.int, offset as c.long, whence as c.int) as i64\n  if r < 0\n    return err(_fail(\"seek\", path))\n  return ok(r)\n\n@posix\nfn _sys_size(fd: int, path: str): Result[i64, IoError]\n  var r = -1\n  var size: i64 = 0\n  unsafe\n    var s: st.stat\n    r = st.fstat(fd as c.int, &s) as int\n    size = s.st_size as i64\n  if r != 0\n    return err(_fail(\"stat\", path))\n  return ok(size)\n\n@posix\nfn _sys_sync(fd: int, path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.fsync(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"sync\", path))\n  return ok(true)\n\n# the file type in `st_mode`: these octal values are the same on Linux, the BSDs, macOS and Windows (the C macros are not always importable)\nconst S_FMT = 0170000\nconst S_REG = 0100000\nconst S_DIR = 0040000\nconst S_LNK = 0120000\n\nfn _kind_of_mode(m: int): FileKind\n  let fmt = m & S_FMT\n  if fmt == S_REG\n    return FileKind.Regular\n  if fmt == S_DIR\n    return FileKind.Directory\n  if fmt == S_LNK\n    return FileKind.Symlink\n  return FileKind.Other\n\n@posix\nfn _sys_temp_dir(): str\n  let t = _sys_getenv(\"TMPDIR\")\n  return t.length() > 0 \? t : \"/tmp\"\n\n@all(posix, !macos)\nfn _mtime_ns(s: st.stat*): i64\n  var t: i64 = 0\n  unsafe\n    t = (s->st_mtim.tv_sec as i64) * 1000000000 + (s->st_mtim.tv_nsec as i64)\n  return t\n\n@macos\nfn _mtime_ns(s: st.stat*): i64\n  var t: i64 = 0\n  unsafe\n    t = (s->st_mtimespec.tv_sec as i64) * 1000000000 + (s->st_mtimespec.tv_nsec as i64)\n  return t\n\n@posix\nfn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]\n  var r = -1\n  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)\n  unsafe\n    var s: st.stat\n    if follow\n      r = st.stat(c_str(path), &s) as int\n    else\n      r = st.lstat(c_str(path), &s) as int\n    if r == 0\n      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as i64, mtime_ns: _mtime_ns(&s), mode: (s.st_mode as int) & 0777)\n  if r != 0\n    return err(_fail(follow \? \"stat\" : \"lstat\", path))\n  return ok(info)\n\n@posix\nfn _sys_chmod(path: str, mode: int): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = st.chmod(c_str(path), mode as c.uint) as int\n  if r != 0\n    return err(_fail(\"chmod\", path))\n  return ok(true)\n\n@posix\nfn _sys_mkdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = st.mkdir(c_str(path), 0777) as int\n  if r != 0\n    return err(_fail(\"mkdir\", path))\n  return ok(true)\n\n@posix\nfn _sys_unlink(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.unlink(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"remove\", path))\n  return ok(true)\n\n@posix\nfn _sys_rmdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.rmdir(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"rmdir\", path))\n  return ok(true)\n\n@posix\nfn _sys_rename(from: str, to: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = io.rename(c_str(from), c_str(to)) as int\n  if r != 0\n    return err(_fail(\"rename\", from))\n  return ok(true)\n\n# the names in a directory, in the order the system gives them, without `.` and `..`\n@posix\nfn _sys_list(path: str): Result[array[str], IoError]\n  var names: array[str] = []\n  var failed = false\n  var code = 0\n  var closed = 0\n  unsafe\n    let d = dr.opendir(c_str(path))\n    if d == NULL\n      failed = true\n    else\n      var more = true\n      while more\n        _clear_errno()\n        let e = dr.readdir(d)\n        if e == NULL\n          code = _errno()\n          more = false\n        else\n          let nm = str_from(e->d_name as u8*, cstr.strlen(e->d_name))\n          if nm != \".\" && nm != \"..\"\n            names.push(nm)\n      closed = dr.closedir(d) as int\n  if failed\n    return err(_fail(\"opendir\", path))\n  if code != 0\n    return err(IoError(kind: _kind_of(code), code: code, op: \"readdir\", path: path))\n  return ok(names)\n\n@posix\nfn _sys_getcwd(): Result[str, IoError]\n  var size = 256\n  while size <= 1048576\n    var out = \"\"\n    var code = 0\n    unsafe\n      let buf = alloc(u8, size as usize)\n      let r = un.getcwd(buf as c.char*, size as usize)\n      if r != NULL\n        out = str_from(buf, cstr.strlen(buf as c.char*))\n      else\n        code = _errno()\n      free(buf)\n    if out.length() > 0\n      return ok(out)\n    if code != er.ERANGE\n      return err(IoError(kind: _kind_of(code), code: code, op: \"getcwd\", path: \"\"))\n    size = size * 4\n  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: \"getcwd\", path: \"\"))\n\n@posix\nfn _sys_chdir(path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = un.chdir(c_str(path)) as int\n  if r != 0\n    return err(_fail(\"chdir\", path))\n  return ok(true)\n\n# `prefix` and six random letters, as a new directory\n@posix\nfn _sys_mkdtemp(prefix: str): Result[str, IoError]\n  let template = prefix + \"XXXXXX\"\n  var out = \"\"\n  unsafe\n    let n = template.length()\n    let buf = alloc(u8, (n + 1) as usize)\n    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as usize)\n    buf[n] = 0\n    let r = libc.mkdtemp(buf as c.char*)\n    if r != NULL\n      out = str_from(buf, n as usize)\n    free(buf)\n  if out.length() == 0\n    return err(_fail(\"mkdtemp\", prefix))\n  return ok(out)\n\n\n# ================================================================================================================== Windows\n# The C runtime's wide-character functions (`_wopen`, `_wstat64`, ...) give the same behaviour as the POSIX calls with UTF-16 paths; errno is set as\n# on POSIX. Three Win32 calls the runtime lacks are in rt.h (`tx_win_*`).\n\n# a path as UTF-16 code units, with the final 0\n@windows\nfn _wide(s: str): array[u16]\n  var out: array[u16] = []\n  for r in runes(s)\n    if r >= 0x10000\n      let v = r - 0x10000\n      out.push((0xD800 + (v >> 10)) as u16)\n      out.push((0xDC00 + (v & 0x3FF)) as u16)\n    else\n      out.push(r as u16)\n  out.push(0)\n  return out\n\n# UTF-16 (to the final 0) as UTF-8; a lone surrogate becomes U+FFFD\n@windows\nfn _from_wide(p: u16*): str\n  var rs: array[rune] = []\n  unsafe\n    var i = 0\n    while p[i] != 0\n      let u = p[i] as u32\n      if u >= 0xD800 && u < 0xDC00 && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000\n        rs.push((0x10000 + ((u - 0xD800) << 10) + ((p[i + 1] as u32) - 0xDC00)) as rune)\n        i += 2\n      else if u >= 0xD800 && u < 0xE000\n        rs.push(0xFFFD as rune)\n        i += 1\n      else\n        rs.push(u as rune)\n        i += 1\n  return from_runes(rs)\n\n# Win32's own error numbers (`rt.h`: tx_win_replace gives one) as a kind\n@windows\nfn _kind_of_win(code: int): ErrorKind\n  if code == 2 || code == 3\n    return ErrorKind.NotFound\n  if code == 5 || code == 32 || code == 33\n    return ErrorKind.PermissionDenied\n  if code == 80 || code == 183\n    return ErrorKind.AlreadyExists\n  if code == 145\n    return ErrorKind.DirectoryNotEmpty\n  if code == 17\n    return ErrorKind.CrossDevice\n  if code == 112\n    return ErrorKind.NoSpace\n  if code == 123 || code == 161 || code == 206\n    return ErrorKind.NameTooLong\n  return ErrorKind.Other\n\n@windows\nfn _sys_pid(): int\n  var p = 0\n  unsafe\n    p = wproc._getpid() as int\n  return p\n\n@windows\nfn _sys_getenv(name: str): str\n  var out = \"\"\n  let w = _wide(name)\n  unsafe\n    let v = libc._wgetenv(w.ptr)\n    if v != NULL\n      out = _from_wide(v)\n  return out\n\n@windows\nfn _sys_temp_dir(): str\n  var t = _sys_getenv(\"TEMP\")\n  if t.length() == 0\n    t = _sys_getenv(\"TMP\")\n  return t.length() > 0 \? t.replace(\"\\\\\", \"/\") : \"C:/Windows/Temp\"\n\n@windows\nfn _sys_open(path: str, mode: str): Result[int, IoError]\n  var flags = 0\n  unsafe\n    if mode == \"r\"\n      flags = fc._O_RDONLY\n    else if mode == \"r+\"\n      flags = fc._O_RDWR\n    else if mode == \"w\"\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_TRUNC\n    else if mode == \"a\"\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_APPEND\n    else\n      flags = fc._O_WRONLY | fc._O_CREAT | fc._O_EXCL\n    flags = flags | fc._O_BINARY | fc._O_NOINHERIT\n  let w = _wide(path)\n  var fd = -1\n  unsafe\n    fd = wio._wopen(w.ptr, flags as c.int, (st._S_IREAD | st._S_IWRITE) as c.int) as int\n  if fd >= 0\n    return ok(fd)\n  let e = _fail(\"open\", path)\n  if e.code == er.EACCES && (_attrs(path) & 0x10) != 0 && _attrs(path) != -1      # the C runtime says \"access denied\" for a directory\n    return err(IoError(kind: ErrorKind.IsADirectory, code: e.code, op: \"open\", path: path))\n  return err(e)\n\n@windows\nfn _sys_read(fd: int, max: int, path: str): Result[str, IoError]\n  if max <= 0\n    return ok(\"\")\n  let want = max > 1073741824 \? 1073741824 : max\n  var got = -1\n  var text = \"\"\n  unsafe\n    let buf = alloc(u8, want as usize)\n    got = wio._read(fd as c.int, buf as c.void*, want as c.uint) as int\n    if got > 0\n      text = str_from(buf, got as usize)\n    free(buf)\n  if got < 0\n    return err(_fail(\"read\", path))\n  return ok(text)\n\n@windows\nfn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]\n  var done = 0\n  let total = s.length()\n  while done < total\n    var n = -1\n    let part = total - done > 1073741824 \? 1073741824 : total - done\n    unsafe\n      let p = c_str(s) as u8*\n      n = wio._write(fd as c.int, &p[done] as c.void*, part as c.uint) as int\n    if n < 0\n      return err(_fail(\"write\", path))\n    done += n\n  return ok(true)\n\n@windows\nfn _sys_close(fd: int)\n  unsafe\n    wio._close(fd as c.int)\n\n@windows\nfn _sys_close_checked(fd: int, path: str): Result[bool, IoError]\n  var r = 0\n  unsafe\n    r = wio._close(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"close\", path))\n  return ok(true)\n\n@windows\nfn _sys_seek(fd: int, offset: i64, whence: int, path: str): Result[i64, IoError]\n  var r: i64 = -1\n  unsafe\n    r = wio._lseeki64(fd as c.int, offset as c.longlong, whence as c.int) as i64\n  if r < 0\n    return err(_fail(\"seek\", path))\n  return ok(r)\n\n@windows\nfn _sys_size(fd: int, path: str): Result[i64, IoError]\n  var r = -1\n  var size: i64 = 0\n  unsafe\n    var s: st._stat64\n    r = st._fstat64(fd as c.int, &s) as int\n    size = s.st_size as i64\n  if r != 0\n    return err(_fail(\"stat\", path))\n  return ok(size)\n\n@windows\nfn _sys_sync(fd: int, path: str): Result[bool, IoError]\n  var r = -1\n  unsafe\n    r = wio._commit(fd as c.int) as int\n  if r != 0\n    return err(_fail(\"sync\", path))\n  return ok(true)\n\n# the file attributes (-1 if there are none), see rt.h\n@windows\nfn _attrs(path: str): int\n  let w = _wide(path)\n  var a = -1\n  unsafe\n    a = rt_call(int, \"tx_win_attrs\", w.ptr)\n  return a\n\n@windows\nfn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]\n  let w = _wide(path)\n  var r = -1\n  var info = FileInfo(kind: FileKind.Other, size: 0, mtime_ns: 0, mode: 0)\n  unsafe\n    var s: st._stat64\n    r = st._wstat64(w.ptr, &s) as int\n    if r == 0\n      info = FileInfo(kind: _kind_of_mode(s.st_mode as int), size: s.st_size as i64, mtime_ns: (s.st_mtime as i64) * 1000000000, mode: (s.st_mode as int) & 0777)\n  let attrs = _attrs(path)\n  let is_link = attrs != -1 && (attrs & 0x400) != 0                 # FILE_ATTRIBUTE_REPARSE_POINT: a symlink or a junction\n  if !follow && is_link\n    info.kind = FileKind.Symlink\n    return ok(info)\n  if r != 0\n    return err(_fail(follow \? \"stat\" : \"lstat\", path))\n  return ok(info)\n\n@windows\nfn _sys_chmod(path: str, mode: int): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wio._wchmod(w.ptr, ((mode & 0200) != 0 \? (st._S_IREAD | st._S_IWRITE) : st._S_IREAD) as c.int) as int\n  if r != 0\n    return err(_fail(\"chmod\", path))\n  return ok(true)\n\n@windows\nfn _sys_mkdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wmkdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"mkdir\", path))\n  return ok(true)\n\n@windows\nfn _sys_rmdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wrmdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"rmdir\", path))\n  return ok(true)\n\n# A file, or a link to a directory (which Windows removes like a directory, and which must not be followed). A read-only file is made writable\n# first: on POSIX such a file can be removed, and `remove_all` relies on that.\n@windows\nfn _sys_unlink(path: str): Result[bool, IoError]\n  let attrs = _attrs(path)\n  if attrs != -1 && (attrs & 0x400) != 0 && (attrs & 0x10) != 0\n    return _sys_rmdir(path)\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wio._wunlink(w.ptr) as int\n    if r != 0 && _errno() == er.EACCES\n      wio._wchmod(w.ptr, (st._S_IREAD | st._S_IWRITE) as c.int)\n      r = wio._wunlink(w.ptr) as int\n  if r != 0\n    return err(_fail(\"remove\", path))\n  return ok(true)\n\n# replaces `to` if it is there (MoveFileExW), which is atomic\n@windows\nfn _sys_rename(from: str, to: str): Result[bool, IoError]\n  let a = _wide(from)\n  let b = _wide(to)\n  var code = 0\n  unsafe\n    code = rt_call(int, \"tx_win_replace\", a.ptr, b.ptr)\n  if code != 0\n    return err(IoError(kind: _kind_of_win(code), code: code, op: \"rename\", path: from))\n  return ok(true)\n\n@windows\nfn _sys_list(path: str): Result[array[str], IoError]\n  match _sys_stat(path, true)\n    | ok(i) =>\n      if i.kind != FileKind.Directory\n        return err(IoError(kind: ErrorKind.NotADirectory, code: 0, op: \"opendir\", path: path))\n    | err(e) =>\n      return err(e)\n  var names: array[str] = []\n  let w = _wide(clean_path(path) + \"/*\")\n  var code = 0\n  var closed = 0\n  unsafe\n    var d: wio._wfinddata64i32_t\n    _clear_errno()\n    let h = wio._wfindfirst64i32(w.ptr, &d)\n    if h == -1\n      code = _errno()\n    else\n      var more = true\n      while more\n        let nm = _from_wide(d.name as u16*)\n        if nm != \".\" && nm != \"..\"\n          names.push(nm)\n        _clear_errno()\n        if wio._wfindnext64i32(h, &d) != 0\n          code = _errno()\n          more = false\n      closed = wio._findclose(h) as int\n  if code != 0 && code != er.ENOENT                     # ENOENT is how the C runtime says \"no more entries\" (or \"an empty directory\")\n    return err(IoError(kind: _kind_of(code), code: code, op: \"readdir\", path: path))\n  return ok(names)\n\n@windows\nfn _sys_getcwd(): Result[str, IoError]\n  var size = 256\n  while size <= 1048576\n    var out = \"\"\n    var code = 0\n    unsafe\n      let buf = alloc(u16, size as usize)\n      let r = wdir._wgetcwd(buf, size as c.int)\n      if r != NULL\n        out = _from_wide(buf)\n      else\n        code = _errno()\n      free(buf)\n    if out.length() > 0\n      return ok(out.replace(\"\\\\\", \"/\"))\n    if code != er.ERANGE\n      return err(IoError(kind: _kind_of(code), code: code, op: \"getcwd\", path: \"\"))\n    size = size * 4\n  return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: \"getcwd\", path: \"\"))\n\n@windows\nfn _sys_chdir(path: str): Result[bool, IoError]\n  let w = _wide(path)\n  var r = -1\n  unsafe\n    r = wdir._wchdir(w.ptr) as int\n  if r != 0\n    return err(_fail(\"chdir\", path))\n  return ok(true)\n\n# Windows has no mkdtemp: `prefix` and six random letters, tried until a name is free\n@windows\nfn _sys_mkdtemp(prefix: str): Result[str, IoError]\n  var x: u64 = 0\n  unsafe\n    x = (ctime.time(NULL) as u64) ^ ((_sys_pid() as u64) << 20) ^ ((ctime.clock() as u64) << 40)\n  var tries = 0\n  while tries < 100\n    var name = prefix\n    for i in 0..6\n      x = x *% 6364136223846793005ull +% 1442695040888963407ull\n      name += char_str(('a' as int + ((x >> 33) % 26) as int) as u8)\n    match _sys_mkdir(name)\n      | ok(m) =>\n        return ok(name)\n      | err(e) =>\n        if e.kind != ErrorKind.AlreadyExists\n          return err(e)\n    tries += 1\n  return err(IoError(kind: ErrorKind.AlreadyExists, code: 0, op: \"mkdtemp\", path: prefix))\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t18;
   }
   if (tx_str_eq(name, TX_STR("utf8"))) {
-    s_Result__str__str tx_t19 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# UTF-8 text. A `str` is bytes; these functions read and build it as code points (a `rune` is a 32-bit number). `import std/utf8`.\n# A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.\n\n# how many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF)\nfn seq_len(first: uint8_t): int\n  if first < 0x80\n    return 1\n  if first >= 0xC2 && first <= 0xDF\n    return 2\n  if first >= 0xE0 && first <= 0xEF\n    return 3\n  if first >= 0xF0 && first <= 0xF4\n    return 4\n  return 0\n\n# the code point that starts at byte `at` of s, and how many bytes it takes\nfn decode(s: str, at: int): (rune, int)\n  let bad = (0xFFFD as rune, 1)\n  let b0 = s[at] as int\n  let k = seq_len(s[at])\n  if k == 1\n    return (b0 as rune, 1)\n  if k == 0 || at + k > s.length()\n    return bad\n  var cp = b0 & (k == 2 \? 0x1F : (k == 3 \? 0x0F : 0x07))\n  for i in 1..k\n    let b = s[at + i] as int\n    if (b & 0xC0) != 0x80\n      return bad\n    cp = (cp << 6) | (b & 0x3F)\n  # the shortest form only, no surrogates (0xD800..0xDFFF), nothing above U+10FFFF\n  if (k == 3 && cp < 0x800) || (k == 4 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)\n    return bad\n  return (cp as rune, k)\n\n# how many characters s has (a bad byte counts as one)\nfn rune_count(s: str): int\n  var n = 0\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    i += d.1\n    n += 1\n  return n\n\nfn runes(s: str): array[rune]\n  var out: array[rune] = []\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    out.push(d.0)\n    i += d.1\n  return out\n\nimport std/str\n\nfn from_runes(rs: array[rune]): str\n  let sb = StringBuilder.new()\n  for r in rs\n    sb.add(r as str)\n  return sb.to_str()\n\n# is every byte of s part of a well-formed character\?\nfn valid(s: str): bool\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    if d.0 == (0xFFFD as rune) && d.1 == 1       # a real U+FFFD in the text takes 3 bytes\n      return false\n    i += d.1\n  return true\n")) } });
+    s_Result__str__str tx_t19 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# UTF-8 text. A `str` is bytes; these functions read and build it as code points (a `rune` is a 32-bit number). `import std/utf8`.\n# A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.\n\n# how many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF)\nfn seq_len(first: u8): int\n  if first < 0x80\n    return 1\n  if first >= 0xC2 && first <= 0xDF\n    return 2\n  if first >= 0xE0 && first <= 0xEF\n    return 3\n  if first >= 0xF0 && first <= 0xF4\n    return 4\n  return 0\n\n# the code point that starts at byte `at` of s, and how many bytes it takes\nfn decode(s: str, at: int): (rune, int)\n  let bad = (0xFFFD as rune, 1)\n  let b0 = s[at] as int\n  let k = seq_len(s[at])\n  if k == 1\n    return (b0 as rune, 1)\n  if k == 0 || at + k > s.length()\n    return bad\n  var cp = b0 & (k == 2 \? 0x1F : (k == 3 \? 0x0F : 0x07))\n  for i in 1..k\n    let b = s[at + i] as int\n    if (b & 0xC0) != 0x80\n      return bad\n    cp = (cp << 6) | (b & 0x3F)\n  # the shortest form only, no surrogates (0xD800..0xDFFF), nothing above U+10FFFF\n  if (k == 3 && cp < 0x800) || (k == 4 && cp < 0x10000) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)\n    return bad\n  return (cp as rune, k)\n\n# how many characters s has (a bad byte counts as one)\nfn rune_count(s: str): int\n  var n = 0\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    i += d.1\n    n += 1\n  return n\n\nfn runes(s: str): array[rune]\n  var out: array[rune] = []\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    out.push(d.0)\n    i += d.1\n  return out\n\nimport std/str\n\nfn from_runes(rs: array[rune]): str\n  let sb = StringBuilder.new()\n  for r in rs\n    sb.add(r as str)\n  return sb.to_str()\n\n# is every byte of s part of a well-formed character\?\nfn valid(s: str): bool\n  var i = 0\n  while i < s.length()\n    let d = decode(s, i)\n    if d.0 == (0xFFFD as rune) && d.1 == 1       # a real U+FFFD in the text takes 3 bytes\n      return false\n    i += d.1\n  return true\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -22584,21 +22586,21 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t21;
   }
   if (tx_str_eq(name, TX_STR("random"))) {
-    s_Result__str__str tx_t22 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Random numbers: PCG32 (O'Neill 2014), a small generator with good statistics. `import std/random`.\n# Not for secrets: the whole sequence follows from the seed. The same seed gives the same numbers on every machine and every backend.\nimport std/time\n\nclass Rng\n  state: uint64_t = 0\n  inc: uint64_t = 1\n\n  # the next 32 random bits\n  fn next_u32(self): uint32_t\n    let old = self.state\n    self.state = old *% 6364136223846793005 +% self.inc\n    let xorshifted = (((old >> 18) ^ old) >> 27) as uint32_t\n    let rot = (old >> 59) as uint32_t\n    return (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))\n\n  # a number from 0 up to n (n not included), every value equally likely; n must be above 0\n  fn below(self, n: uint32_t): uint32_t\n    if n == 0\n      panic(\"Rng.below(0)\")\n    # throw away the values that would make the small remainders more likely than the large ones\n    let floor = (0 - n) % n\n    while true\n      let r = self.next_u32()\n      if r >= floor\n        return r % n\n    return 0\n\n  # a whole number from lo up to hi, both included\n  fn range(self, lo: int, hi: int): int\n    if hi < lo\n      panic(\"Rng.range: hi is below lo\")\n    let span = (hi as int64_t) - (lo as int64_t) + 1\n    if span > 4294967295\n      return lo + (self.next_u32() as int)\n    return lo + (self.below(span as uint32_t) as int)\n\n  # a double from 0 up to 1 (1 not included), 53 random bits\n  fn next_float(self): double\n    let a = (self.next_u32() >> 5) as double\n    let b = (self.next_u32() >> 6) as double\n    return (a * 67108864.0 + b) / 9007199254740992.0\n\n  fn next_bool(self): bool = (self.next_u32() & 1) == 1\n\n# puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`\nfn shuffle[T](r: Rng, a: array[T])\n  var i = a.len as int - 1\n  while i > 0\n    let j = r.below((i + 1) as uint32_t) as int\n    let t = a[i]\n    a[i] = a[j]\n    a[j] = t\n    i -= 1\n\n# a generator for this seed; `stream` picks one of 2^63 different sequences for the same seed\nfn rng(seed: uint64_t, stream: uint64_t = 54): Rng\n  let r = Rng.new()\n  r.inc = (stream << 1) | 1\n  r.next_u32()\n  r.state = r.state +% seed\n  r.next_u32()\n  return r\n\n# a generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree)\nfn clock_rng(): Rng = rng(now_ms() as uint64_t)\n")) } });
+    s_Result__str__str tx_t22 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Random numbers: PCG32 (O'Neill 2014), a small generator with good statistics. `import std/random`.\n# Not for secrets: the whole sequence follows from the seed. The same seed gives the same numbers on every machine and every backend.\nimport std/time\n\nclass Rng\n  state: u64 = 0\n  inc: u64 = 1\n\n  # the next 32 random bits\n  fn next_u32(self): u32\n    let old = self.state\n    self.state = old *% 6364136223846793005 +% self.inc\n    let xorshifted = (((old >> 18) ^ old) >> 27) as u32\n    let rot = (old >> 59) as u32\n    return (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))\n\n  # a number from 0 up to n (n not included), every value equally likely; n must be above 0\n  fn below(self, n: u32): u32\n    if n == 0\n      panic(\"Rng.below(0)\")\n    # throw away the values that would make the small remainders more likely than the large ones\n    let floor = (0 - n) % n\n    while true\n      let r = self.next_u32()\n      if r >= floor\n        return r % n\n    return 0\n\n  # a whole number from lo up to hi, both included\n  fn range(self, lo: int, hi: int): int\n    if hi < lo\n      panic(\"Rng.range: hi is below lo\")\n    let span = (hi as i64) - (lo as i64) + 1\n    if span > 4294967295\n      return lo + (self.next_u32() as int)\n    return lo + (self.below(span as u32) as int)\n\n  # a double from 0 up to 1 (1 not included), 53 random bits\n  fn next_float(self): f64\n    let a = (self.next_u32() >> 5) as f64\n    let b = (self.next_u32() >> 6) as f64\n    return (a * 67108864.0 + b) / 9007199254740992.0\n\n  fn next_bool(self): bool = (self.next_u32() & 1) == 1\n\n# puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`\nfn shuffle[T](r: Rng, a: array[T])\n  var i = a.len as int - 1\n  while i > 0\n    let j = r.below((i + 1) as u32) as int\n    let t = a[i]\n    a[i] = a[j]\n    a[j] = t\n    i -= 1\n\n# a generator for this seed; `stream` picks one of 2^63 different sequences for the same seed\nfn rng(seed: u64, stream: u64 = 54): Rng\n  let r = Rng.new()\n  r.inc = (stream << 1) | 1\n  r.next_u32()\n  r.state = r.state +% seed\n  r.next_u32()\n  return r\n\n# a generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree)\nfn clock_rng(): Rng = rng(now_ms() as u64)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t22;
   }
   if (tx_str_eq(name, TX_STR("json"))) {
-    s_Result__str__str tx_t23 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# JSON (RFC 8259). `import std/json`.\n#   let v = parse(\"{\\\"a\\\": [1, 2.5, true, null]}\")\?      # Result[Json, str]: the error says line and column\n#   match v | Obj(keys, vals) => ...                     # or the helpers: v.get(\"a\"), arr.at(0), n.as_num()\n#   stringify(v)  /  pretty(v)                            # compact / indented text\n# Numbers are doubles (like JavaScript): a whole number below 1e15 prints without \".0\". NaN and infinity print as null.\n# The text must be valid UTF-8 (it is copied as it is). `\\uXXXX` escapes are decoded, a lone surrogate is an error. Nesting deeper than 200\n# is an error (a hostile text must not be able to exhaust the stack). Two equal keys in one object: the last value wins.\nimport std/str\nimport std/fmt\n\nenum Json\n  Null\n  Bool(b: bool)\n  Num(n: double)\n  Str(s: str)\n  Arr(items: array[Json])\n  Obj(keys: array[str], vals: array[Json])\n\nconst _MAX_DEPTH = 200\n\nclass _Parser\n  text: str = \"\"\n  pos: int = 0\n  depth: int = 0\n\n  # \"json: <what> at line L, column C\" for the current position\n  fn fail(self, what: str): str\n    var line = 1\n    var col = 1\n    for i in 0..self.pos\n      if self.text[i] == '\\n'\n        line += 1\n        col = 1\n      else\n        col += 1\n    return \"json: #{what} at line #{line}, column #{col}\"\n\n  fn skip_ws(self)\n    while self.pos < self.text.length() && is_space(self.text[self.pos])\n      self.pos += 1\n\n  # the next byte, or -1 at the end\n  fn peek(self): int\n    if self.pos < self.text.length()\n      return self.text[self.pos] as int\n    return -1\n\n  fn word(self, w: str, v: Json): Result[Json, str]\n    if has_at(self.text, w, self.pos)\n      self.pos += w.length()\n      return ok(v)\n    return err(self.fail(\"unexpected character\"))\n\n  fn hex4(self): Result[int, str]\n    if self.pos + 4 > self.text.length()\n      return err(self.fail(\"cut-off \\\\u escape\"))\n    var n = 0\n    for i in 0..4\n      let c = self.text[self.pos + i]\n      if !is_hex(c)\n        return err(self.fail(\"bad \\\\u escape\"))\n      n = n * 16 + (is_digit(c) \? c - '0' : to_lower_char(c) - 'a' + 10) as int\n    self.pos += 4\n    return ok(n)\n\n  # a string, from its opening quote to its closing quote\n  fn string(self): Result[str, str]\n    self.pos += 1\n    let sb = StringBuilder.new()\n    while true\n      if self.pos >= self.text.length()\n        return err(self.fail(\"unterminated string\"))\n      let c = self.text[self.pos]\n      self.pos += 1\n      if c == '\"'\n        return ok(sb.to_str())\n      if c < 0x20\n        return err(self.fail(\"control character in a string\"))\n      if c != '\\\\'\n        sb.add_byte(c)\n      else\n        if self.pos >= self.text.length()\n          return err(self.fail(\"unterminated string\"))\n        let e = self.text[self.pos]\n        self.pos += 1\n        if e == 'n'\n          sb.add_byte('\\n')\n        else if e == 't'\n          sb.add_byte('\\t')\n        else if e == 'r'\n          sb.add_byte('\\r')\n        else if e == 'b'\n          sb.add_byte(8)\n        else if e == 'f'\n          sb.add_byte(12)\n        else if e == '\"' || e == '\\\\' || e == '/'\n          sb.add_byte(e)\n        else if e == 'u'\n          var cp = self.hex4()\?\n          if cp >= 0xD800 && cp <= 0xDBFF\n            if !has_at(self.text, \"\\\\u\", self.pos)\n              return err(self.fail(\"a high surrogate needs a low one after it\"))\n            self.pos += 2\n            let lo = self.hex4()\?\n            if lo < 0xDC00 || lo > 0xDFFF\n              return err(self.fail(\"a high surrogate needs a low one after it\"))\n            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)\n          else if cp >= 0xDC00 && cp <= 0xDFFF\n            return err(self.fail(\"a low surrogate without a high one\"))\n          sb.add((cp as rune) as str)\n        else\n          self.pos -= 1\n          return err(self.fail(\"bad escape\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn digits(self): bool\n    let start = self.pos\n    while self.pos < self.text.length() && is_digit(self.text[self.pos])\n      self.pos += 1\n    return self.pos > start\n\n  fn number(self): Result[Json, str]\n    let start = self.pos\n    if self.peek() == '-'\n      self.pos += 1\n    if self.peek() == '0'\n      self.pos += 1\n    else if !self.digits()\n      return err(self.fail(\"bad number\"))\n    if self.peek() == '.'\n      self.pos += 1\n      if !self.digits()\n        return err(self.fail(\"a digit must follow the .\"))\n    if self.peek() == 'e' || self.peek() == 'E'\n      self.pos += 1\n      if self.peek() == '+' || self.peek() == '-'\n        self.pos += 1\n      if !self.digits()\n        return err(self.fail(\"a digit must follow the e\"))\n    let n = parse_float(slice(self.text, start, self.pos))\n    if n > 1.7976931348623157e308 || n < -1.7976931348623157e308\n      return err(self.fail(\"number out of range\"))\n    return ok(Json.Num(n))\n\n  fn array(self): Result[Json, str]\n    self.pos += 1\n    var items: array[Json] = []\n    self.skip_ws()\n    if self.peek() == ']'\n      self.pos += 1\n      return ok(Json.Arr(items))\n    while true\n      items.push(self.value()\?)\n      self.skip_ws()\n      let c = self.peek()\n      self.pos += 1\n      if c == ']'\n        return ok(Json.Arr(items))\n      if c != ','\n        self.pos -= 1\n        return err(self.fail(\"expected , or ]\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn object(self): Result[Json, str]\n    self.pos += 1\n    var keys: array[str] = []\n    var vals: array[Json] = []\n    var seen = Map[str, int].new()\n    self.skip_ws()\n    if self.peek() == '}'\n      self.pos += 1\n      return ok(Json.Obj(keys, vals))\n    while true\n      self.skip_ws()\n      if self.peek() != '\"'\n        return err(self.fail(\"expected a string as the key\"))\n      let k = self.string()\?\n      self.skip_ws()\n      if self.peek() != ':'\n        return err(self.fail(\"expected :\"))\n      self.pos += 1\n      let v = self.value()\?\n      if seen.has(k)\n        vals[seen.at(k)] = v\n      else\n        seen.set(k, keys.len as int)\n        keys.push(k)\n        vals.push(v)\n      self.skip_ws()\n      let c = self.peek()\n      self.pos += 1\n      if c == '}'\n        return ok(Json.Obj(keys, vals))\n      if c != ','\n        self.pos -= 1\n        return err(self.fail(\"expected , or }\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn value(self): Result[Json, str]\n    self.skip_ws()\n    let c = self.peek()\n    if c < 0\n      return err(self.fail(\"the text ends where a value should be\"))\n    if c == '\"'\n      return ok(Json.Str(self.string()\?))\n    if c == '-' || (c >= '0' && c <= '9')\n      return self.number()\n    if c == 't'\n      return self.word(\"true\", Json.Bool(true))\n    if c == 'f'\n      return self.word(\"false\", Json.Bool(false))\n    if c == 'n'\n      return self.word(\"null\", Json.Null)\n    if c != '[' && c != '{'\n      return err(self.fail(\"unexpected character\"))\n    if self.depth >= _MAX_DEPTH\n      return err(self.fail(\"nested deeper than 200\"))\n    self.depth += 1\n    let r = c == '[' \? self.array() : self.object()\n    self.depth -= 1\n    return r\n\nfn parse(text: str): Result[Json, str]\n  let p = _Parser.new(text: text)\n  let v = p.value()\?\n  p.skip_ws()\n  if p.pos < text.length()\n    return err(p.fail(\"text after the value\"))\n  return ok(v)\n\n# the text of a string with quotes and escapes\nfn quote_string(s: str): str\n  let sb = StringBuilder.new()\n  sb.add_byte('\"')\n  for i in 0..s.length()\n    let c = s[i]\n    if c == '\"'\n      sb.add(\"\\\\\\\"\")\n    else if c == '\\\\'\n      sb.add(\"\\\\\\\\\")\n    else if c == '\\n'\n      sb.add(\"\\\\n\")\n    else if c == '\\r'\n      sb.add(\"\\\\r\")\n    else if c == '\\t'\n      sb.add(\"\\\\t\")\n    else if c == 8\n      sb.add(\"\\\\b\")\n    else if c == 12\n      sb.add(\"\\\\f\")\n    else if c < 0x20\n      let hex = \"0123456789abcdef\"\n      sb.add(\"\\\\u00\")\n      sb.add_byte(hex[(c >> 4) as int])\n      sb.add_byte(hex[(c & 15) as int])\n    else\n      sb.add_byte(c)\n  sb.add_byte('\"')\n  return sb.to_str()\n\nfn _num_str(n: double): str\n  if n >= -1.0e15 && n <= 1.0e15\n    let i = n as int64_t\n    if (i as double) == n\n      return \"#{i}\"\n  if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308\n    return \"null\"\n  return float_repr(n)\n\nfn _pad(sb: StringBuilder, indent: int, level: int)\n  sb.add_byte('\\n')\n  sb.add(\" \".repeat(level * indent))\n\nfn _write_arr(sb: StringBuilder, items: array[Json], indent: int, level: int)\n  if items.len == 0\n    sb.add(\"[]\")\n    return\n  sb.add_byte('[')\n  for i, x in items\n    if i > 0\n      sb.add_byte(',')\n    if indent >= 0\n      _pad(sb, indent, level + 1)\n    _write(sb, x, indent, level + 1)\n  if indent >= 0\n    _pad(sb, indent, level)\n  sb.add_byte(']')\n\nfn _write_obj(sb: StringBuilder, keys: array[str], vals: array[Json], indent: int, level: int)\n  if keys.len == 0\n    sb.add(\"{}\")\n    return\n  sb.add_byte('{')\n  for i, k in keys\n    if i > 0\n      sb.add_byte(',')\n    if indent >= 0\n      _pad(sb, indent, level + 1)\n    sb.add(quote_string(k))\n    sb.add(indent >= 0 \? \": \" : \":\")\n    _write(sb, vals[i], indent, level + 1)\n  if indent >= 0\n    _pad(sb, indent, level)\n  sb.add_byte('}')\n\n# `indent` below 0: compact\nfn _write(sb: StringBuilder, v: Json, indent: int, level: int)\n  match v\n    | Null => sb.add(\"null\")\n    | Bool(b) => sb.add(b \? \"true\" : \"false\")\n    | Num(n) => sb.add(_num_str(n))\n    | Str(s) => sb.add(quote_string(s))\n    | Arr(items) => _write_arr(sb, items, indent, level)\n    | Obj(keys, vals) => _write_obj(sb, keys, vals, indent, level)\n\n# compact text, no spaces\nfn stringify(v: Json): str\n  let sb = StringBuilder.new()\n  _write(sb, v, -1, 0)\n  return sb.to_str()\n\n# indented text, `indent` spaces per level\nfn pretty(v: Json, indent: int = 2): str\n  let sb = StringBuilder.new()\n  _write(sb, v, indent, 0)\n  return sb.to_str()\n\nfn _find(keys: array[str], vals: array[Json], key: str): Option[Json]\n  var i = keys.len as int - 1\n  while i >= 0\n    if keys[i] == key\n      return some(vals[i])\n    i -= 1\n  return none\n\n# the value of `key` in an object (the last one if the object has the key twice because it was built by hand)\nfn get(v: Json, key: str): Option[Json]\n  match v\n    | Obj(keys, vals) => _find(keys, vals, key)\n    | _ => none\n\n# element i of an array\nfn at(v: Json, i: int): Option[Json]\n  match v\n    | Arr(items) => i >= 0 && i < items.len as int \? some(items[i]) : none\n    | _ => none\n\nfn as_str(v: Json): Option[str]\n  match v\n    | Str(s) => some(s)\n    | _ => none\n\nfn as_num(v: Json): Option[double]\n  match v\n    | Num(n) => some(n)\n    | _ => none\n\nfn as_bool(v: Json): Option[bool]\n  match v\n    | Bool(b) => some(b)\n    | _ => none\n\nfn _put(keys: array[str], vals: array[Json], key: str, val: Json)\n  for i, k in keys\n    if k == key\n      vals[i] = val\n      return\n  keys.push(key)\n  vals.push(val)\n\n# sets `key` in an object, replacing the value if the key is there; aborts if v is not an object\nfn put(v: Json, key: str, val: Json)\n  match v\n    | Obj(keys, vals) => _put(keys, vals, key, val)\n    | _ => panic(\"json.put: not an object\")\n")) } });
+    s_Result__str__str tx_t23 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# JSON (RFC 8259). `import std/json`.\n#   let v = parse(\"{\\\"a\\\": [1, 2.5, true, null]}\")\?      # Result[Json, str]: the error says line and column\n#   match v | Obj(keys, vals) => ...                     # or the helpers: v.get(\"a\"), arr.at(0), n.as_num()\n#   stringify(v)  /  pretty(v)                            # compact / indented text\n# Numbers are doubles (like JavaScript): a whole number below 1e15 prints without \".0\". NaN and infinity print as null.\n# The text must be valid UTF-8 (it is copied as it is). `\\uXXXX` escapes are decoded, a lone surrogate is an error. Nesting deeper than 200\n# is an error (a hostile text must not be able to exhaust the stack). Two equal keys in one object: the last value wins.\nimport std/str\nimport std/fmt\n\nenum Json\n  Null\n  Bool(b: bool)\n  Num(n: f64)\n  Str(s: str)\n  Arr(items: array[Json])\n  Obj(keys: array[str], vals: array[Json])\n\nconst _MAX_DEPTH = 200\n\nclass _Parser\n  text: str = \"\"\n  pos: int = 0\n  depth: int = 0\n\n  # \"json: <what> at line L, column C\" for the current position\n  fn fail(self, what: str): str\n    var line = 1\n    var col = 1\n    for i in 0..self.pos\n      if self.text[i] == '\\n'\n        line += 1\n        col = 1\n      else\n        col += 1\n    return \"json: #{what} at line #{line}, column #{col}\"\n\n  fn skip_ws(self)\n    while self.pos < self.text.length() && is_space(self.text[self.pos])\n      self.pos += 1\n\n  # the next byte, or -1 at the end\n  fn peek(self): int\n    if self.pos < self.text.length()\n      return self.text[self.pos] as int\n    return -1\n\n  fn word(self, w: str, v: Json): Result[Json, str]\n    if has_at(self.text, w, self.pos)\n      self.pos += w.length()\n      return ok(v)\n    return err(self.fail(\"unexpected character\"))\n\n  fn hex4(self): Result[int, str]\n    if self.pos + 4 > self.text.length()\n      return err(self.fail(\"cut-off \\\\u escape\"))\n    var n = 0\n    for i in 0..4\n      let c = self.text[self.pos + i]\n      if !is_hex(c)\n        return err(self.fail(\"bad \\\\u escape\"))\n      n = n * 16 + (is_digit(c) \? c - '0' : to_lower_char(c) - 'a' + 10) as int\n    self.pos += 4\n    return ok(n)\n\n  # a string, from its opening quote to its closing quote\n  fn string(self): Result[str, str]\n    self.pos += 1\n    let sb = StringBuilder.new()\n    while true\n      if self.pos >= self.text.length()\n        return err(self.fail(\"unterminated string\"))\n      let c = self.text[self.pos]\n      self.pos += 1\n      if c == '\"'\n        return ok(sb.to_str())\n      if c < 0x20\n        return err(self.fail(\"control character in a string\"))\n      if c != '\\\\'\n        sb.add_byte(c)\n      else\n        if self.pos >= self.text.length()\n          return err(self.fail(\"unterminated string\"))\n        let e = self.text[self.pos]\n        self.pos += 1\n        if e == 'n'\n          sb.add_byte('\\n')\n        else if e == 't'\n          sb.add_byte('\\t')\n        else if e == 'r'\n          sb.add_byte('\\r')\n        else if e == 'b'\n          sb.add_byte(8)\n        else if e == 'f'\n          sb.add_byte(12)\n        else if e == '\"' || e == '\\\\' || e == '/'\n          sb.add_byte(e)\n        else if e == 'u'\n          var cp = self.hex4()\?\n          if cp >= 0xD800 && cp <= 0xDBFF\n            if !has_at(self.text, \"\\\\u\", self.pos)\n              return err(self.fail(\"a high surrogate needs a low one after it\"))\n            self.pos += 2\n            let lo = self.hex4()\?\n            if lo < 0xDC00 || lo > 0xDFFF\n              return err(self.fail(\"a high surrogate needs a low one after it\"))\n            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)\n          else if cp >= 0xDC00 && cp <= 0xDFFF\n            return err(self.fail(\"a low surrogate without a high one\"))\n          sb.add((cp as rune) as str)\n        else\n          self.pos -= 1\n          return err(self.fail(\"bad escape\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn digits(self): bool\n    let start = self.pos\n    while self.pos < self.text.length() && is_digit(self.text[self.pos])\n      self.pos += 1\n    return self.pos > start\n\n  fn number(self): Result[Json, str]\n    let start = self.pos\n    if self.peek() == '-'\n      self.pos += 1\n    if self.peek() == '0'\n      self.pos += 1\n    else if !self.digits()\n      return err(self.fail(\"bad number\"))\n    if self.peek() == '.'\n      self.pos += 1\n      if !self.digits()\n        return err(self.fail(\"a digit must follow the .\"))\n    if self.peek() == 'e' || self.peek() == 'E'\n      self.pos += 1\n      if self.peek() == '+' || self.peek() == '-'\n        self.pos += 1\n      if !self.digits()\n        return err(self.fail(\"a digit must follow the e\"))\n    let n = parse_float(slice(self.text, start, self.pos))\n    if n > 1.7976931348623157e308 || n < -1.7976931348623157e308\n      return err(self.fail(\"number out of range\"))\n    return ok(Json.Num(n))\n\n  fn array(self): Result[Json, str]\n    self.pos += 1\n    var items: array[Json] = []\n    self.skip_ws()\n    if self.peek() == ']'\n      self.pos += 1\n      return ok(Json.Arr(items))\n    while true\n      items.push(self.value()\?)\n      self.skip_ws()\n      let c = self.peek()\n      self.pos += 1\n      if c == ']'\n        return ok(Json.Arr(items))\n      if c != ','\n        self.pos -= 1\n        return err(self.fail(\"expected , or ]\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn object(self): Result[Json, str]\n    self.pos += 1\n    var keys: array[str] = []\n    var vals: array[Json] = []\n    var seen = Map[str, int].new()\n    self.skip_ws()\n    if self.peek() == '}'\n      self.pos += 1\n      return ok(Json.Obj(keys, vals))\n    while true\n      self.skip_ws()\n      if self.peek() != '\"'\n        return err(self.fail(\"expected a string as the key\"))\n      let k = self.string()\?\n      self.skip_ws()\n      if self.peek() != ':'\n        return err(self.fail(\"expected :\"))\n      self.pos += 1\n      let v = self.value()\?\n      if seen.has(k)\n        vals[seen.at(k)] = v\n      else\n        seen.set(k, keys.len as int)\n        keys.push(k)\n        vals.push(v)\n      self.skip_ws()\n      let c = self.peek()\n      self.pos += 1\n      if c == '}'\n        return ok(Json.Obj(keys, vals))\n      if c != ','\n        self.pos -= 1\n        return err(self.fail(\"expected , or }\"))\n    return err(self.fail(\"unreachable\"))\n\n  fn value(self): Result[Json, str]\n    self.skip_ws()\n    let c = self.peek()\n    if c < 0\n      return err(self.fail(\"the text ends where a value should be\"))\n    if c == '\"'\n      return ok(Json.Str(self.string()\?))\n    if c == '-' || (c >= '0' && c <= '9')\n      return self.number()\n    if c == 't'\n      return self.word(\"true\", Json.Bool(true))\n    if c == 'f'\n      return self.word(\"false\", Json.Bool(false))\n    if c == 'n'\n      return self.word(\"null\", Json.Null)\n    if c != '[' && c != '{'\n      return err(self.fail(\"unexpected character\"))\n    if self.depth >= _MAX_DEPTH\n      return err(self.fail(\"nested deeper than 200\"))\n    self.depth += 1\n    let r = c == '[' \? self.array() : self.object()\n    self.depth -= 1\n    return r\n\nfn parse(text: str): Result[Json, str]\n  let p = _Parser.new(text: text)\n  let v = p.value()\?\n  p.skip_ws()\n  if p.pos < text.length()\n    return err(p.fail(\"text after the value\"))\n  return ok(v)\n\n# the text of a string with quotes and escapes\nfn quote_string(s: str): str\n  let sb = StringBuilder.new()\n  sb.add_byte('\"')\n  for i in 0..s.length()\n    let c = s[i]\n    if c == '\"'\n      sb.add(\"\\\\\\\"\")\n    else if c == '\\\\'\n      sb.add(\"\\\\\\\\\")\n    else if c == '\\n'\n      sb.add(\"\\\\n\")\n    else if c == '\\r'\n      sb.add(\"\\\\r\")\n    else if c == '\\t'\n      sb.add(\"\\\\t\")\n    else if c == 8\n      sb.add(\"\\\\b\")\n    else if c == 12\n      sb.add(\"\\\\f\")\n    else if c < 0x20\n      let hex = \"0123456789abcdef\"\n      sb.add(\"\\\\u00\")\n      sb.add_byte(hex[(c >> 4) as int])\n      sb.add_byte(hex[(c & 15) as int])\n    else\n      sb.add_byte(c)\n  sb.add_byte('\"')\n  return sb.to_str()\n\nfn _num_str(n: f64): str\n  if n >= -1.0e15 && n <= 1.0e15\n    let i = n as i64\n    if (i as f64) == n\n      return \"#{i}\"\n  if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308\n    return \"null\"\n  return float_repr(n)\n\nfn _pad(sb: StringBuilder, indent: int, level: int)\n  sb.add_byte('\\n')\n  sb.add(\" \".repeat(level * indent))\n\nfn _write_arr(sb: StringBuilder, items: array[Json], indent: int, level: int)\n  if items.len == 0\n    sb.add(\"[]\")\n    return\n  sb.add_byte('[')\n  for i, x in items\n    if i > 0\n      sb.add_byte(',')\n    if indent >= 0\n      _pad(sb, indent, level + 1)\n    _write(sb, x, indent, level + 1)\n  if indent >= 0\n    _pad(sb, indent, level)\n  sb.add_byte(']')\n\nfn _write_obj(sb: StringBuilder, keys: array[str], vals: array[Json], indent: int, level: int)\n  if keys.len == 0\n    sb.add(\"{}\")\n    return\n  sb.add_byte('{')\n  for i, k in keys\n    if i > 0\n      sb.add_byte(',')\n    if indent >= 0\n      _pad(sb, indent, level + 1)\n    sb.add(quote_string(k))\n    sb.add(indent >= 0 \? \": \" : \":\")\n    _write(sb, vals[i], indent, level + 1)\n  if indent >= 0\n    _pad(sb, indent, level)\n  sb.add_byte('}')\n\n# `indent` below 0: compact\nfn _write(sb: StringBuilder, v: Json, indent: int, level: int)\n  match v\n    | Null => sb.add(\"null\")\n    | Bool(b) => sb.add(b \? \"true\" : \"false\")\n    | Num(n) => sb.add(_num_str(n))\n    | Str(s) => sb.add(quote_string(s))\n    | Arr(items) => _write_arr(sb, items, indent, level)\n    | Obj(keys, vals) => _write_obj(sb, keys, vals, indent, level)\n\n# compact text, no spaces\nfn stringify(v: Json): str\n  let sb = StringBuilder.new()\n  _write(sb, v, -1, 0)\n  return sb.to_str()\n\n# indented text, `indent` spaces per level\nfn pretty(v: Json, indent: int = 2): str\n  let sb = StringBuilder.new()\n  _write(sb, v, indent, 0)\n  return sb.to_str()\n\nfn _find(keys: array[str], vals: array[Json], key: str): Option[Json]\n  var i = keys.len as int - 1\n  while i >= 0\n    if keys[i] == key\n      return some(vals[i])\n    i -= 1\n  return none\n\n# the value of `key` in an object (the last one if the object has the key twice because it was built by hand)\nfn get(v: Json, key: str): Option[Json]\n  match v\n    | Obj(keys, vals) => _find(keys, vals, key)\n    | _ => none\n\n# element i of an array\nfn at(v: Json, i: int): Option[Json]\n  match v\n    | Arr(items) => i >= 0 && i < items.len as int \? some(items[i]) : none\n    | _ => none\n\nfn as_str(v: Json): Option[str]\n  match v\n    | Str(s) => some(s)\n    | _ => none\n\nfn as_num(v: Json): Option[f64]\n  match v\n    | Num(n) => some(n)\n    | _ => none\n\nfn as_bool(v: Json): Option[bool]\n  match v\n    | Bool(b) => some(b)\n    | _ => none\n\nfn _put(keys: array[str], vals: array[Json], key: str, val: Json)\n  for i, k in keys\n    if k == key\n      vals[i] = val\n      return\n  keys.push(key)\n  vals.push(val)\n\n# sets `key` in an object, replacing the value if the key is there; aborts if v is not an object\nfn put(v: Json, key: str, val: Json)\n  match v\n    | Obj(keys, vals) => _put(keys, vals, key, val)\n    | _ => panic(\"json.put: not an object\")\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t23;
   }
   if (tx_str_eq(name, TX_STR("date"))) {
-    s_Result__str__str tx_t24 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Calendar dates and times (proleptic Gregorian, UTC). `import std/date`. Pure arithmetic, so the same on every machine and backend; the only\n# call into C is `unix_now`. Time zones are not handled here: a `Date` is a UTC date and time.\n#   let d = from_unix(1766400000)       # Date(year: 2025, month: 12, day: 22, ...)\n#   format(d, \"%Y-%m-%d %H:%M\")         # \"2025-12-22 10:40\"\n#   parse_iso(\"2026-12-22T10:30:00Z\")   # some(Date)\nimport std/str\nimport std/time\n\nstruct Date\n  year: int = 1970\n  month: int = 1       # 1..12\n  day: int = 1         # 1..31\n  hour: int = 0\n  minute: int = 0\n  second: int = 0\n\nconst _DAY_NAMES = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"]\nconst _MONTH_NAMES = [\"January\", \"February\", \"March\", \"April\", \"May\", \"June\", \"July\", \"August\", \"September\", \"October\", \"November\", \"December\"]\n\nfn is_leap(y: int): bool = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0\n\nfn days_in_month(y: int, m: int): int\n  if m == 2\n    return is_leap(y) \? 29 : 28\n  if m == 4 || m == 6 || m == 9 || m == 11\n    return 30\n  return 31\n\n# days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid\nfn days_from_civil(year: int, month: int, day: int): int64_t\n  var y = year as int64_t\n  let m = month as int64_t\n  if m <= 2\n    y -= 1\n  let era = (y >= 0 \? y : y - 399) / 400\n  let yoe = y - era * 400\n  let doy = (153 * (m > 2 \? m - 3 : m + 9) + 2) / 5 + (day as int64_t) - 1\n  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy\n  return era * 146097 + doe - 719468\n\n# seconds since 1970-01-01 00:00:00 UTC\nfn to_unix(d: Date): int64_t\n  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as int64_t) * 3600 + (d.minute as int64_t) * 60 + (d.second as int64_t)\n\nfn from_unix(t: int64_t): Date\n  var days = t / 86400\n  var rem = t % 86400\n  if rem < 0\n    rem += 86400\n    days -= 1\n  let z = days + 719468\n  let era = (z >= 0 \? z : z - 146096) / 146097\n  let doe = z - era * 146097\n  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365\n  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)\n  let mp = (5 * doy + 2) / 153\n  let day = doy - (153 * mp + 2) / 5 + 1\n  let month = mp < 10 \? mp + 3 : mp - 9\n  let year = yoe + era * 400 + (month <= 2 \? 1 : 0)\n  return Date(year: year as int, month: month as int, day: day as int, hour: (rem / 3600) as int, minute: ((rem % 3600) / 60) as int, second: (rem % 60) as int)\n\n# 0 is Sunday ... 6 is Saturday\nfn weekday(d: Date): int\n  let r = (days_from_civil(d.year, d.month, d.day) % 7) as int\n  return (r + 4 + 7) % 7\n\n# 1..366\nfn day_of_year(d: Date): int\n  return (days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1)) as int + 1\n\n# the date really exists (month 1..12, day within the month, a time of day below 24:00:00)\nfn valid(d: Date): bool\n  return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= days_in_month(d.year, d.month) && d.hour >= 0 && d.hour < 24 && d.minute >= 0 && d.minute < 60 && d.second >= 0 && d.second < 60\n\nfn _num(n: int, width: int): str\n  var s = \"#{n < 0 \? -n : n}\"\n  while s.length() < width\n    s = \"0\" + s\n  return n < 0 \? \"-\" + s : s\n\n# `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,\n# %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.\nfn format(d: Date, fmt: str): str\n  let sb = StringBuilder.new()\n  var i = 0\n  while i < fmt.length()\n    let c = fmt[i]\n    i += 1\n    if c != '%'\n      sb.add_byte(c)\n      continue\n    if i >= fmt.length()\n      panic(\"date.format: a % at the end\")\n    let f = fmt[i]\n    i += 1\n    if f == 'Y'\n      sb.add(_num(d.year, 4))\n    else if f == 'y'\n      sb.add(_num(((d.year % 100) + 100) % 100, 2))\n    else if f == 'm'\n      sb.add(_num(d.month, 2))\n    else if f == 'd'\n      sb.add(_num(d.day, 2))\n    else if f == 'H'\n      sb.add(_num(d.hour, 2))\n    else if f == 'M'\n      sb.add(_num(d.minute, 2))\n    else if f == 'S'\n      sb.add(_num(d.second, 2))\n    else if f == 'j'\n      sb.add(_num(day_of_year(d), 3))\n    else if f == 'a'\n      sb.add(slice(_DAY_NAMES[weekday(d)], 0, 3))\n    else if f == 'A'\n      sb.add(_DAY_NAMES[weekday(d)])\n    else if f == 'b'\n      sb.add(slice(_MONTH_NAMES[d.month - 1], 0, 3))\n    else if f == 'B'\n      sb.add(_MONTH_NAMES[d.month - 1])\n    else if f == 'F'\n      sb.add(format(d, \"%Y-%m-%d\"))\n    else if f == 'T'\n      sb.add(format(d, \"%H:%M:%S\"))\n    else if f == '%'\n      sb.add_byte('%')\n    else\n      panic(\"date.format: unknown %\" + char_str(f))\n  return sb.to_str()\n\n# \"2026-12-22T10:30:00Z\"\nfn iso(d: Date): str = format(d, \"%Y-%m-%dT%H:%M:%SZ\")\n\nfn _digits(s: str, at: int, n: int): int\n  if at + n > s.length()\n    return -1\n  var v = 0\n  for i in 0..n\n    if !is_digit(s[at + i])\n      return -1\n    v = v * 10 + (s[at + i] - '0') as int\n  return v\n\n# \"YYYY-MM-DD\", or \"YYYY-MM-DDTHH:MM:SS\" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist\nfn parse_iso(s: str): Option[Date]\n  if s.length() < 10 || s[4] != '-' || s[7] != '-'\n    return none\n  var d = Date(year: _digits(s, 0, 4), month: _digits(s, 5, 2), day: _digits(s, 8, 2))\n  var end = 10\n  if s.length() > 10\n    if (s[10] != 'T' && s[10] != ' ') || s.length() < 19 || s[13] != ':' || s[16] != ':'\n      return none\n    d.hour = _digits(s, 11, 2)\n    d.minute = _digits(s, 14, 2)\n    d.second = _digits(s, 17, 2)\n    end = 19\n    if s.length() > end && s[end] == 'Z'\n      end += 1\n  if end != s.length() || d.year < 0 || d.month < 0 || d.day < 0 || d.hour < 0 || d.minute < 0 || d.second < 0 || !valid(d)\n    return none\n  return some(d)\n\n# the clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on)\nfn unix_now(): int64_t = now_ms() / 1000\n")) } });
+    s_Result__str__str tx_t24 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("# Calendar dates and times (proleptic Gregorian, UTC). `import std/date`. Pure arithmetic, so the same on every machine and backend; the only\n# call into C is `unix_now`. Time zones are not handled here: a `Date` is a UTC date and time.\n#   let d = from_unix(1766400000)       # Date(year: 2025, month: 12, day: 22, ...)\n#   format(d, \"%Y-%m-%d %H:%M\")         # \"2025-12-22 10:40\"\n#   parse_iso(\"2026-12-22T10:30:00Z\")   # some(Date)\nimport std/str\nimport std/time\n\nstruct Date\n  year: int = 1970\n  month: int = 1       # 1..12\n  day: int = 1         # 1..31\n  hour: int = 0\n  minute: int = 0\n  second: int = 0\n\nconst _DAY_NAMES = [\"Sunday\", \"Monday\", \"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"]\nconst _MONTH_NAMES = [\"January\", \"February\", \"March\", \"April\", \"May\", \"June\", \"July\", \"August\", \"September\", \"October\", \"November\", \"December\"]\n\nfn is_leap(y: int): bool = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0\n\nfn days_in_month(y: int, m: int): int\n  if m == 2\n    return is_leap(y) \? 29 : 28\n  if m == 4 || m == 6 || m == 9 || m == 11\n    return 30\n  return 31\n\n# days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid\nfn days_from_civil(year: int, month: int, day: int): i64\n  var y = year as i64\n  let m = month as i64\n  if m <= 2\n    y -= 1\n  let era = (y >= 0 \? y : y - 399) / 400\n  let yoe = y - era * 400\n  let doy = (153 * (m > 2 \? m - 3 : m + 9) + 2) / 5 + (day as i64) - 1\n  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy\n  return era * 146097 + doe - 719468\n\n# seconds since 1970-01-01 00:00:00 UTC\nfn to_unix(d: Date): i64\n  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as i64) * 3600 + (d.minute as i64) * 60 + (d.second as i64)\n\nfn from_unix(t: i64): Date\n  var days = t / 86400\n  var rem = t % 86400\n  if rem < 0\n    rem += 86400\n    days -= 1\n  let z = days + 719468\n  let era = (z >= 0 \? z : z - 146096) / 146097\n  let doe = z - era * 146097\n  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365\n  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)\n  let mp = (5 * doy + 2) / 153\n  let day = doy - (153 * mp + 2) / 5 + 1\n  let month = mp < 10 \? mp + 3 : mp - 9\n  let year = yoe + era * 400 + (month <= 2 \? 1 : 0)\n  return Date(year: year as int, month: month as int, day: day as int, hour: (rem / 3600) as int, minute: ((rem % 3600) / 60) as int, second: (rem % 60) as int)\n\n# 0 is Sunday ... 6 is Saturday\nfn weekday(d: Date): int\n  let r = (days_from_civil(d.year, d.month, d.day) % 7) as int\n  return (r + 4 + 7) % 7\n\n# 1..366\nfn day_of_year(d: Date): int\n  return (days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1)) as int + 1\n\n# the date really exists (month 1..12, day within the month, a time of day below 24:00:00)\nfn valid(d: Date): bool\n  return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= days_in_month(d.year, d.month) && d.hour >= 0 && d.hour < 24 && d.minute >= 0 && d.minute < 60 && d.second >= 0 && d.second < 60\n\nfn _num(n: int, width: int): str\n  var s = \"#{n < 0 \? -n : n}\"\n  while s.length() < width\n    s = \"0\" + s\n  return n < 0 \? \"-\" + s : s\n\n# `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,\n# %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.\nfn format(d: Date, fmt: str): str\n  let sb = StringBuilder.new()\n  var i = 0\n  while i < fmt.length()\n    let c = fmt[i]\n    i += 1\n    if c != '%'\n      sb.add_byte(c)\n      continue\n    if i >= fmt.length()\n      panic(\"date.format: a % at the end\")\n    let f = fmt[i]\n    i += 1\n    if f == 'Y'\n      sb.add(_num(d.year, 4))\n    else if f == 'y'\n      sb.add(_num(((d.year % 100) + 100) % 100, 2))\n    else if f == 'm'\n      sb.add(_num(d.month, 2))\n    else if f == 'd'\n      sb.add(_num(d.day, 2))\n    else if f == 'H'\n      sb.add(_num(d.hour, 2))\n    else if f == 'M'\n      sb.add(_num(d.minute, 2))\n    else if f == 'S'\n      sb.add(_num(d.second, 2))\n    else if f == 'j'\n      sb.add(_num(day_of_year(d), 3))\n    else if f == 'a'\n      sb.add(slice(_DAY_NAMES[weekday(d)], 0, 3))\n    else if f == 'A'\n      sb.add(_DAY_NAMES[weekday(d)])\n    else if f == 'b'\n      sb.add(slice(_MONTH_NAMES[d.month - 1], 0, 3))\n    else if f == 'B'\n      sb.add(_MONTH_NAMES[d.month - 1])\n    else if f == 'F'\n      sb.add(format(d, \"%Y-%m-%d\"))\n    else if f == 'T'\n      sb.add(format(d, \"%H:%M:%S\"))\n    else if f == '%'\n      sb.add_byte('%')\n    else\n      panic(\"date.format: unknown %\" + char_str(f))\n  return sb.to_str()\n\n# \"2026-12-22T10:30:00Z\"\nfn iso(d: Date): str = format(d, \"%Y-%m-%dT%H:%M:%SZ\")\n\nfn _digits(s: str, at: int, n: int): int\n  if at + n > s.length()\n    return -1\n  var v = 0\n  for i in 0..n\n    if !is_digit(s[at + i])\n      return -1\n    v = v * 10 + (s[at + i] - '0') as int\n  return v\n\n# \"YYYY-MM-DD\", or \"YYYY-MM-DDTHH:MM:SS\" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist\nfn parse_iso(s: str): Option[Date]\n  if s.length() < 10 || s[4] != '-' || s[7] != '-'\n    return none\n  var d = Date(year: _digits(s, 0, 4), month: _digits(s, 5, 2), day: _digits(s, 8, 2))\n  var end = 10\n  if s.length() > 10\n    if (s[10] != 'T' && s[10] != ' ') || s.length() < 19 || s[13] != ':' || s[16] != ':'\n      return none\n    d.hour = _digits(s, 11, 2)\n    d.minute = _digits(s, 14, 2)\n    d.second = _digits(s, 17, 2)\n    end = 19\n    if s.length() > end && s[end] == 'Z'\n      end += 1\n  if end != s.length() || d.year < 0 || d.month < 0 || d.day < 0 || d.hour < 0 || d.minute < 0 || d.second < 0 || !valid(d)\n    return none\n  return some(d)\n\n# the clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on)\nfn unix_now(): i64 = now_ms() / 1000\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -25258,6 +25260,14 @@ bool u_ty_eq(s_Ty* a, s_Ty* b) {
 }
 
 tx_str u_ty_name(s_Ty* t) {
+  return u_ty_text(t, true);
+}
+
+tx_str u_ty_cname(s_Ty* t) {
+  return u_ty_text(t, false);
+}
+
+tx_str u_ty_text(s_Ty* t, bool short_) {
   int32_t k = t->kind;
   if (k == s_TyKind_Void) {
     return tx_retain_str(TX_STR("void"));
@@ -25269,15 +25279,15 @@ tx_str u_ty_name(s_Ty* t) {
     return tx_retain_str(TX_STR("str"));
   }
   if (k == s_TyKind_Float) {
-    return tx_retain_str(((t->bits == INT32_C(64)) ? TX_STR("double") : TX_STR("float")));
+    return tx_retain_str((short_ ? ((t->bits == INT32_C(64)) ? TX_STR("f64") : TX_STR("f32")) : ((t->bits == INT32_C(64)) ? TX_STR("double") : TX_STR("float"))));
   }
   if (k == s_TyKind_Struct) {
     if (tx_str_eq(t->gname, TX_STR("Slice")) && ((t->targs)->len == ((size_t)UINT64_C(1)))) {
       s_arr_s_TyP* tx_t1 = ((s_arr_s_TyP*)tx_retain_(t->targs));
-      s_Ty* tx_t2 = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)INT32_C(0)), "ir.texel:344"))));
-      tx_str tx_t3 = u_ty_name(tx_t2);
-      tx_str tx_t4 = tx_str_cat(TX_STR("slice["), tx_t3, "ir.texel:344");
-      tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("]"), "ir.texel:344");
+      s_Ty* tx_t2 = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)INT32_C(0)), "ir.texel:350"))));
+      tx_str tx_t3 = u_ty_text(tx_t2, short_);
+      tx_str tx_t4 = tx_str_cat(TX_STR("slice["), tx_t3, "ir.texel:350");
+      tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("]"), "ir.texel:350");
       tx_release_str(tx_t4);
       tx_release_str(tx_t3);
       tx_release_c_(tx_t2);
@@ -25288,7 +25298,7 @@ tx_str u_ty_name(s_Ty* t) {
     bool tx_t7 = (u_length(tx_t6) > INT32_C(0));
     tx_str tx_t8; memset(&tx_t8, 0, sizeof tx_t8);
     if (tx_t7) {
-      tx_t8 = tx_str_cat(TX_STR("c."), t->sname, "ir.texel:345");
+      tx_t8 = tx_str_cat(TX_STR("c."), t->sname, "ir.texel:351");
     } else {
       tx_t8 = tx_retain_str(t->sname);
     }
@@ -25297,12 +25307,12 @@ tx_str u_ty_name(s_Ty* t) {
     return tx_t9;
   }
   if (k == s_TyKind_Class) {
-    return tx_str_cat(t->sname, (t->nullable ? TX_STR("\?") : TX_STR("")), "ir.texel:347");
+    return tx_str_cat(t->sname, (t->nullable ? TX_STR("\?") : TX_STR("")), "ir.texel:353");
   }
   if (k == s_TyKind_Ptr) {
     s_Ty* tx_t10 = u_elem_of(t);
-    tx_str tx_t11 = u_ty_name(tx_t10);
-    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR("*"), "ir.texel:349");
+    tx_str tx_t11 = u_ty_text(tx_t10, short_);
+    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR("*"), "ir.texel:355");
     tx_release_str(tx_t11);
     tx_release_c_(tx_t10);
     return tx_t12;
@@ -25316,9 +25326,9 @@ tx_str u_ty_name(s_Ty* t) {
   }
   if (k == s_TyKind_Array) {
     s_Ty* tx_t16 = u_elem_of(t);
-    tx_str tx_t17 = u_ty_name(tx_t16);
-    tx_str tx_t18 = tx_str_cat(TX_STR("array["), tx_t17, "ir.texel:353");
-    tx_str tx_t19 = tx_str_cat(tx_t18, TX_STR("]"), "ir.texel:353");
+    tx_str tx_t17 = u_ty_text(tx_t16, short_);
+    tx_str tx_t18 = tx_str_cat(TX_STR("array["), tx_t17, "ir.texel:359");
+    tx_str tx_t19 = tx_str_cat(tx_t18, TX_STR("]"), "ir.texel:359");
     tx_release_str(tx_t18);
     tx_release_str(tx_t17);
     tx_release_c_(tx_t16);
@@ -25326,9 +25336,9 @@ tx_str u_ty_name(s_Ty* t) {
   }
   if (k == s_TyKind_Weak) {
     s_Ty* tx_t20 = u_elem_of(t);
-    tx_str tx_t21 = u_ty_name(tx_t20);
-    tx_str tx_t22 = tx_str_cat(TX_STR("weak["), tx_t21, "ir.texel:355");
-    tx_str tx_t23 = tx_str_cat(tx_t22, TX_STR("]"), "ir.texel:355");
+    tx_str tx_t21 = u_ty_text(tx_t20, short_);
+    tx_str tx_t22 = tx_str_cat(TX_STR("weak["), tx_t21, "ir.texel:361");
+    tx_str tx_t23 = tx_str_cat(tx_t22, TX_STR("]"), "ir.texel:361");
     tx_release_str(tx_t22);
     tx_release_str(tx_t21);
     tx_release_c_(tx_t20);
@@ -25336,41 +25346,41 @@ tx_str u_ty_name(s_Ty* t) {
   }
   if (k == s_TyKind_Own) {
     s_Ty* tx_t24 = u_elem_of(t);
-    tx_str tx_t25 = u_ty_name(tx_t24);
-    tx_str tx_t26 = tx_str_cat(TX_STR("own["), tx_t25, "ir.texel:357");
-    tx_str tx_t27 = tx_str_cat(tx_t26, TX_STR("]"), "ir.texel:357");
+    tx_str tx_t25 = u_ty_text(tx_t24, short_);
+    tx_str tx_t26 = tx_str_cat(TX_STR("own["), tx_t25, "ir.texel:363");
+    tx_str tx_t27 = tx_str_cat(tx_t26, TX_STR("]"), "ir.texel:363");
     tx_release_str(tx_t26);
     tx_release_str(tx_t25);
     tx_release_c_(tx_t24);
     return tx_t27;
   }
   if (k == s_TyKind_Closure) {
-    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:359");
+    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:365");
     s_arr_s_TyP* tx_t28 = ((s_arr_s_TyP*)tx_retain_(t->params));
     size_t tx_t29 = ((size_t)UINT64_C(0));
     while (tx_t29 < (tx_t28)->len) {
       size_t tx_t30 = tx_t29;
       tx_t29 = ((size_t)(tx_t29 + ((size_t)UINT64_C(1))));
-      s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t28, ((int64_t)tx_t30), "ir.texel:360"))));
-      tx_arr_push_tx_str(ps, u_ty_name(p), "ir.texel:361");
+      s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t28, ((int64_t)tx_t30), "ir.texel:366"))));
+      tx_arr_push_tx_str(ps, u_ty_text(p, short_), "ir.texel:367");
       tx_release_c_(p);
     }
     tx_release_c_(tx_t28);
-    s_Ty* r = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->ret, "ir.texel:362"))));
+    s_Ty* r = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->ret, "ir.texel:368"))));
     tx_str tx_t31 = tx_retain_str(TX_STR(", "));
     tx_str tx_t32 = u_join(ps, tx_t31);
-    tx_str tx_t33 = tx_str_cat(TX_STR("fn("), tx_t32, "ir.texel:363");
-    tx_str tx_t34 = tx_str_cat(tx_t33, TX_STR(")"), "ir.texel:363");
+    tx_str tx_t33 = tx_str_cat(TX_STR("fn("), tx_t32, "ir.texel:369");
+    tx_str tx_t34 = tx_str_cat(tx_t33, TX_STR(")"), "ir.texel:369");
     tx_str tx_t36; memset(&tx_t36, 0, sizeof tx_t36);
     if (r->kind == s_TyKind_Void) {
       tx_t36 = tx_retain_str(TX_STR(""));
     } else {
-      tx_str tx_t35 = u_ty_name(r);
-      tx_t36 = tx_str_cat(TX_STR(": "), tx_t35, "ir.texel:363");
+      tx_str tx_t35 = u_ty_text(r, short_);
+      tx_t36 = tx_str_cat(TX_STR(": "), tx_t35, "ir.texel:369");
       tx_release_str(tx_t35);
     }
     tx_str tx_t37 = tx_t36;
-    tx_str tx_t38 = tx_str_cat(tx_t34, tx_t37, "ir.texel:363");
+    tx_str tx_t38 = tx_str_cat(tx_t34, tx_t37, "ir.texel:369");
     tx_release_str(tx_t37);
     tx_release_str(tx_t34);
     tx_release_str(tx_t33);
@@ -25381,27 +25391,27 @@ tx_str u_ty_name(s_Ty* t) {
     return tx_t38;
   }
   if (k == s_TyKind_Fn) {
-    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:365");
+    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:371");
     s_arr_s_TyP* tx_t39 = ((s_arr_s_TyP*)tx_retain_(t->params));
     size_t tx_t40 = ((size_t)UINT64_C(0));
     while (tx_t40 < (tx_t39)->len) {
       size_t tx_t41 = tx_t40;
       tx_t40 = ((size_t)(tx_t40 + ((size_t)UINT64_C(1))));
-      s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t39, ((int64_t)tx_t41), "ir.texel:366"))));
-      tx_arr_push_tx_str(ps, u_ty_name(p), "ir.texel:367");
+      s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t39, ((int64_t)tx_t41), "ir.texel:372"))));
+      tx_arr_push_tx_str(ps, u_ty_text(p, short_), "ir.texel:373");
       tx_release_c_(p);
     }
     tx_release_c_(tx_t39);
     if (t->variadic) {
-      tx_arr_push_tx_str(ps, tx_retain_str(TX_STR("...")), "ir.texel:369");
+      tx_arr_push_tx_str(ps, tx_retain_str(TX_STR("...")), "ir.texel:375");
     }
     tx_str tx_t42 = tx_retain_str(TX_STR(", "));
     tx_str tx_t43 = u_join(ps, tx_t42);
-    tx_str tx_t44 = tx_str_cat(TX_STR("fnptr("), tx_t43, "ir.texel:370");
-    tx_str tx_t45 = tx_str_cat(tx_t44, TX_STR("): "), "ir.texel:370");
-    s_Ty* tx_t46 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->ret, "ir.texel:370"))));
-    tx_str tx_t47 = u_ty_name(tx_t46);
-    tx_str tx_t48 = tx_str_cat(tx_t45, tx_t47, "ir.texel:370");
+    tx_str tx_t44 = tx_str_cat(TX_STR("fnptr("), tx_t43, "ir.texel:376");
+    tx_str tx_t45 = tx_str_cat(tx_t44, TX_STR("): "), "ir.texel:376");
+    s_Ty* tx_t46 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->ret, "ir.texel:376"))));
+    tx_str tx_t47 = u_ty_text(tx_t46, short_);
+    tx_str tx_t48 = tx_str_cat(tx_t45, tx_t47, "ir.texel:376");
     tx_release_str(tx_t47);
     tx_release_c_(tx_t46);
     tx_release_str(tx_t45);
@@ -25458,35 +25468,44 @@ tx_str u_ty_name(s_Ty* t) {
       n = tx_t66;
       tx_release_str(tx_t67);
     }
-    tx_str tx_t68 = tx_str_cat(TX_STR("c."), n, "ir.texel:390");
+    tx_str tx_t68 = tx_str_cat(TX_STR("c."), n, "ir.texel:396");
     tx_release_str(n);
     tx_release_str(tx_t52);
     tx_release_str(tx_t49);
     return tx_t68;
   }
   if (t->size_t_) {
-    tx_str tx_t69 = tx_retain_str(TX_STR("size_t"));
+    tx_str tx_t69 = tx_retain_str((short_ ? TX_STR("usize") : TX_STR("size_t")));
     tx_release_str(tx_t52);
     tx_release_str(tx_t49);
     return tx_t69;
   }
   if (t->isize) {
-    tx_str tx_t70 = tx_retain_str(TX_STR("ptrdiff_t"));
+    tx_str tx_t70 = tx_retain_str((short_ ? TX_STR("isize") : TX_STR("ptrdiff_t")));
     tx_release_str(tx_t52);
     tx_release_str(tx_t49);
     return tx_t70;
   }
-  tx_str tx_t72 = (t->signed_ ? TX_STR("int") : TX_STR("uint"));
-  tx_str tx_t71 = (tx_sink_push(), tx_write_i64(((int64_t)t->bits)), tx_write_str(TX_STR("_t")), tx_sink_pop("ir.texel:395"));
-  tx_str tx_t73 = tx_str_cat(tx_t72, tx_t71, "ir.texel:395");
-  tx_release_str(tx_t71);
+  if (short_) {
+    tx_str tx_t72 = (t->signed_ ? TX_STR("i") : TX_STR("u"));
+    tx_str tx_t71 = (tx_sink_push(), tx_write_i64(((int64_t)t->bits)), tx_sink_pop("ir.texel:402"));
+    tx_str tx_t73 = tx_str_cat(tx_t72, tx_t71, "ir.texel:402");
+    tx_release_str(tx_t71);
+    tx_release_str(tx_t52);
+    tx_release_str(tx_t49);
+    return tx_t73;
+  }
+  tx_str tx_t75 = (t->signed_ ? TX_STR("int") : TX_STR("uint"));
+  tx_str tx_t74 = (tx_sink_push(), tx_write_i64(((int64_t)t->bits)), tx_write_str(TX_STR("_t")), tx_sink_pop("ir.texel:403"));
+  tx_str tx_t76 = tx_str_cat(tx_t75, tx_t74, "ir.texel:403");
+  tx_release_str(tx_t74);
   tx_release_str(tx_t52);
   tx_release_str(tx_t49);
-  return tx_t73;
+  return tx_t76;
 }
 
 s_Ty* u_ptr_to(s_Ty* t) {
-  return tx_new_s_Ty(s_TyKind_Ptr, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(t)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:397");
+  return tx_new_s_Ty(s_TyKind_Ptr, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(t)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:405");
 }
 
 tx_str u_utf8_str(uint32_t c0) {
@@ -25498,32 +25517,32 @@ tx_str u_utf8_str(uint32_t c0) {
     return u_char_str(((uint8_t)c));
   }
   if (c < UINT32_C(2048)) {
-    tx_str tx_t1 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(192) | tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:407")))));
+    tx_str tx_t1 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(192) | tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:415")))));
     tx_str tx_t2 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(c & UINT32_C(63)))))));
-    tx_str tx_t3 = tx_str_cat(tx_t1, tx_t2, "ir.texel:407");
+    tx_str tx_t3 = tx_str_cat(tx_t1, tx_t2, "ir.texel:415");
     tx_release_str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t3;
   }
   if (c < UINT32_C(65536)) {
-    tx_str tx_t4 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(224) | tx_shr_u32(c, (int64_t)(UINT32_C(12)), "ir.texel:409")))));
-    tx_str tx_t5 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:409") & UINT32_C(63)))))));
-    tx_str tx_t6 = tx_str_cat(tx_t4, tx_t5, "ir.texel:409");
+    tx_str tx_t4 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(224) | tx_shr_u32(c, (int64_t)(UINT32_C(12)), "ir.texel:417")))));
+    tx_str tx_t5 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:417") & UINT32_C(63)))))));
+    tx_str tx_t6 = tx_str_cat(tx_t4, tx_t5, "ir.texel:417");
     tx_str tx_t7 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(c & UINT32_C(63)))))));
-    tx_str tx_t8 = tx_str_cat(tx_t6, tx_t7, "ir.texel:409");
+    tx_str tx_t8 = tx_str_cat(tx_t6, tx_t7, "ir.texel:417");
     tx_release_str(tx_t7);
     tx_release_str(tx_t6);
     tx_release_str(tx_t5);
     tx_release_str(tx_t4);
     return tx_t8;
   }
-  tx_str tx_t9 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(240) | tx_shr_u32(c, (int64_t)(UINT32_C(18)), "ir.texel:410")))));
-  tx_str tx_t10 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(12)), "ir.texel:410") & UINT32_C(63)))))));
-  tx_str tx_t11 = tx_str_cat(tx_t9, tx_t10, "ir.texel:410");
-  tx_str tx_t12 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:410") & UINT32_C(63)))))));
-  tx_str tx_t13 = tx_str_cat(tx_t11, tx_t12, "ir.texel:410");
+  tx_str tx_t9 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(240) | tx_shr_u32(c, (int64_t)(UINT32_C(18)), "ir.texel:418")))));
+  tx_str tx_t10 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(12)), "ir.texel:418") & UINT32_C(63)))))));
+  tx_str tx_t11 = tx_str_cat(tx_t9, tx_t10, "ir.texel:418");
+  tx_str tx_t12 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(tx_shr_u32(c, (int64_t)(UINT32_C(6)), "ir.texel:418") & UINT32_C(63)))))));
+  tx_str tx_t13 = tx_str_cat(tx_t11, tx_t12, "ir.texel:418");
   tx_str tx_t14 = u_char_str(((uint8_t)((uint32_t)(UINT32_C(128) | ((uint32_t)(c & UINT32_C(63)))))));
-  tx_str tx_t15 = tx_str_cat(tx_t13, tx_t14, "ir.texel:410");
+  tx_str tx_t15 = tx_str_cat(tx_t13, tx_t14, "ir.texel:418");
   tx_release_str(tx_t14);
   tx_release_str(tx_t13);
   tx_release_str(tx_t12);
@@ -25534,11 +25553,11 @@ tx_str u_utf8_str(uint32_t c0) {
 }
 
 s_Ty* u_char_ty(void) {
-  return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("char")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:411");
+  return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("char")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:419");
 }
 
 s_Ty* u_rune_ty(void) {
-  return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("rune")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:412");
+  return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("rune")), false, false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:420");
 }
 
 bool u_is_int(s_Ty* t) {
@@ -25559,7 +25578,7 @@ bool u_is_numeric(s_Ty* t) {
 
 s_Ty* u_plain_class(s_Ty* t) {
   if ((t->kind == s_TyKind_Class) && (t->base != ((s_Ty*)NULL))) {
-    return ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->base, "ir.texel:420"))));
+    return ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(t->base, "ir.texel:428"))));
   }
   return ((s_Ty*)tx_retain_(t));
 }
@@ -25577,17 +25596,17 @@ bool u_is_c_struct(s_Ty* t) {
 
 s_arr_s_Field* u_field_list(s_Ty* t) {
   s_Ty* p = u_plain_class(t);
-  s_arr_s_Field* out = tx_arr_new_s_Field(0, "ir.texel:429");
+  s_arr_s_Field* out = tx_arr_new_s_Field(0, "ir.texel:437");
   if ((p->kind == s_TyKind_Class) && (p->super != ((s_Ty*)NULL))) {
-    s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->super, "ir.texel:431"))));
+    s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->super, "ir.texel:439"))));
     s_arr_s_Field* tx_t2 = u_field_list(tx_t1);
     s_arr_s_Field* tx_t3 = ((s_arr_s_Field*)tx_retain_(tx_t2));
     size_t tx_t4 = ((size_t)UINT64_C(0));
     while (tx_t4 < (tx_t3)->len) {
       size_t tx_t5 = tx_t4;
       tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
-      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t3, ((int64_t)tx_t5), "ir.texel:431")));
-      tx_arr_push_s_Field(out, tx_retain_s_Field(f), "ir.texel:432");
+      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t3, ((int64_t)tx_t5), "ir.texel:439")));
+      tx_arr_push_s_Field(out, tx_retain_s_Field(f), "ir.texel:440");
       tx_release_s_Field(f);
     }
     tx_release_c_(tx_t3);
@@ -25599,8 +25618,8 @@ s_arr_s_Field* u_field_list(s_Ty* t) {
   while (tx_t7 < (tx_t6)->len) {
     size_t tx_t8 = tx_t7;
     tx_t7 = ((size_t)(tx_t7 + ((size_t)UINT64_C(1))));
-    s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t6, ((int64_t)tx_t8), "ir.texel:433")));
-    tx_arr_push_s_Field(out, tx_retain_s_Field(f), "ir.texel:434");
+    s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t6, ((int64_t)tx_t8), "ir.texel:441")));
+    tx_arr_push_s_Field(out, tx_retain_s_Field(f), "ir.texel:442");
     tx_release_s_Field(f);
   }
   tx_release_c_(tx_t6);
@@ -25629,7 +25648,7 @@ bool u_iface_of(s_Ty* i, s_Ty* want) {
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:443"))));
+    s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:451"))));
     if (u_iface_of(p, want)) {
       tx_release_c_(p);
       tx_release_c_(tx_t1);
@@ -25647,7 +25666,7 @@ void u_add_iface(s_Ty* i, s_arr_s_TyP* acc) {
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_Ty* have = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:449"))));
+    s_Ty* have = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:457"))));
     if (tx_str_eq(have->sname, i->sname)) {
       tx_release_c_(have);
       tx_release_c_(tx_t1);
@@ -25656,13 +25675,13 @@ void u_add_iface(s_Ty* i, s_arr_s_TyP* acc) {
     tx_release_c_(have);
   }
   tx_release_c_(tx_t1);
-  tx_arr_push_s_TyP(acc, ((s_Ty*)tx_retain_(i)), "ir.texel:452");
+  tx_arr_push_s_TyP(acc, ((s_Ty*)tx_retain_(i)), "ir.texel:460");
   s_arr_s_TyP* tx_t4 = ((s_arr_s_TyP*)tx_retain_(i->ifaces));
   size_t tx_t5 = ((size_t)UINT64_C(0));
   while (tx_t5 < (tx_t4)->len) {
     size_t tx_t6 = tx_t5;
     tx_t5 = ((size_t)(tx_t5 + ((size_t)UINT64_C(1))));
-    s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t4, ((int64_t)tx_t6), "ir.texel:453"))));
+    s_Ty* p = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t4, ((int64_t)tx_t6), "ir.texel:461"))));
     u_add_iface(p, acc);
     tx_release_c_(p);
   }
@@ -25670,16 +25689,16 @@ void u_add_iface(s_Ty* i, s_arr_s_TyP* acc) {
 }
 
 s_arr_s_TyP* u_iface_closure(s_Ty* t) {
-  s_arr_s_TyP* out = tx_arr_new_s_TyP(0, "ir.texel:458");
+  s_arr_s_TyP* out = tx_arr_new_s_TyP(0, "ir.texel:466");
   s_Ty* cur = u_plain_class(t);
   while (cur != ((s_Ty*)NULL)) {
-    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:461"))));
+    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:469"))));
     s_arr_s_TyP* tx_t1 = ((s_arr_s_TyP*)tx_retain_(c->ifaces));
     size_t tx_t2 = ((size_t)UINT64_C(0));
     while (tx_t2 < (tx_t1)->len) {
       size_t tx_t3 = tx_t2;
       tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-      s_Ty* i = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:462"))));
+      s_Ty* i = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:470"))));
       u_add_iface(i, out);
       tx_release_c_(i);
     }
@@ -25703,7 +25722,7 @@ bool u_is_subclass(s_Ty* a, s_Ty* b) {
   s_Ty* cur = u_plain_class(a);
   s_Ty* want = u_plain_class(b);
   while (cur != ((s_Ty*)NULL)) {
-    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:475"))));
+    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:483"))));
     if (tx_str_eq(c->sname, want->sname)) {
       tx_release_c_(c);
       tx_release_c_(want);
@@ -25716,7 +25735,7 @@ bool u_is_subclass(s_Ty* a, s_Ty* b) {
       while (tx_t2 < (tx_t1)->len) {
         size_t tx_t3 = tx_t2;
         tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-        s_Ty* i = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:479"))));
+        s_Ty* i = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t1, ((int64_t)tx_t3), "ir.texel:487"))));
         if (u_iface_of(i, want)) {
           tx_release_c_(i);
           tx_release_c_(tx_t1);
@@ -25743,7 +25762,7 @@ bool u_is_subclass(s_Ty* a, s_Ty* b) {
 s_Ty* u_common_class(s_Ty* a, s_Ty* b) {
   s_Ty* cur = u_plain_class(a);
   while (cur != ((s_Ty*)NULL)) {
-    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:489"))));
+    s_Ty* c = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(cur, "ir.texel:497"))));
     if (u_is_subclass(b, c)) {
       s_Ty* tx_t1 = c;
       tx_release_c_(cur);
@@ -25761,11 +25780,11 @@ s_Ty* u_common_class(s_Ty* a, s_Ty* b) {
 }
 
 s_Ty* u_nullable_of(s_Ty* t, bool flag) {
-  s_Ty* plain = ((s_Ty*)tx_retain_(((t->base == ((s_Ty*)NULL)) ? t : ((s_Ty*)tx_nn(t->base, "ir.texel:497")))));
+  s_Ty* plain = ((s_Ty*)tx_retain_(((t->base == ((s_Ty*)NULL)) ? t : ((s_Ty*)tx_nn(t->base, "ir.texel:505")))));
   if (!flag) {
     return plain;
   }
-  s_Ty* tx_t1 = tx_new_s_Ty(s_TyKind_Class, INT32_C(0), false, false, false, false, tx_retain_str(plain->sname), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, true, ((s_Ty*)tx_retain_(plain)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:500");
+  s_Ty* tx_t1 = tx_new_s_Ty(s_TyKind_Class, INT32_C(0), false, false, false, false, tx_retain_str(plain->sname), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:184"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:186"), tx_arr_new_s_Field(0, "ir.texel:187"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, true, ((s_Ty*)tx_retain_(plain)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:197"), tx_arr_new_s_TyP(0, "ir.texel:198"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:201"), "ir.texel:508");
   tx_release_c_(plain);
   return tx_t1;
 }
@@ -25781,13 +25800,13 @@ bool u_needs_rc(s_Ty* t) {
     while (tx_t2 < (tx_t1)->len) {
       size_t tx_t3 = tx_t2;
       tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-      s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:509")));
+      s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:517")));
       s_arr_s_Field* tx_t4 = ((s_arr_s_Field*)tx_retain_(v.fields));
       size_t tx_t5 = ((size_t)UINT64_C(0));
       while (tx_t5 < (tx_t4)->len) {
         size_t tx_t6 = tx_t5;
         tx_t5 = ((size_t)(tx_t5 + ((size_t)UINT64_C(1))));
-        s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t4, ((int64_t)tx_t6), "ir.texel:510")));
+        s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t4, ((int64_t)tx_t6), "ir.texel:518")));
         s_Ty* tx_t7 = ((s_Ty*)tx_retain_(f.ty));
         bool tx_t8 = u_needs_rc(tx_t7);
         if (tx_t8) {
@@ -25819,7 +25838,7 @@ bool u_needs_rc(s_Ty* t) {
     while (tx_t12 < (tx_t11)->len) {
       size_t tx_t13 = tx_t12;
       tx_t12 = ((size_t)(tx_t12 + ((size_t)UINT64_C(1))));
-      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)tx_t13), "ir.texel:517")));
+      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)tx_t13), "ir.texel:525")));
       s_Ty* tx_t14 = ((s_Ty*)tx_retain_(f.ty));
       bool tx_t15 = u_needs_rc(tx_t14);
       if (tx_t15) {
@@ -25849,13 +25868,13 @@ bool u_moves_only(s_Ty* t) {
     while (tx_t2 < (tx_t1)->len) {
       size_t tx_t3 = tx_t2;
       tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-      s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:528")));
+      s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:536")));
       s_arr_s_Field* tx_t4 = ((s_arr_s_Field*)tx_retain_(v.fields));
       size_t tx_t5 = ((size_t)UINT64_C(0));
       while (tx_t5 < (tx_t4)->len) {
         size_t tx_t6 = tx_t5;
         tx_t5 = ((size_t)(tx_t5 + ((size_t)UINT64_C(1))));
-        s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t4, ((int64_t)tx_t6), "ir.texel:529")));
+        s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t4, ((int64_t)tx_t6), "ir.texel:537")));
         s_Ty* tx_t7 = ((s_Ty*)tx_retain_(f.ty));
         bool tx_t8 = u_moves_only(tx_t7);
         if (tx_t8) {
@@ -25887,7 +25906,7 @@ bool u_moves_only(s_Ty* t) {
     while (tx_t12 < (tx_t11)->len) {
       size_t tx_t13 = tx_t12;
       tx_t12 = ((size_t)(tx_t12 + ((size_t)UINT64_C(1))));
-      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)tx_t13), "ir.texel:536")));
+      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)tx_t13), "ir.texel:544")));
       s_Ty* tx_t14 = ((s_Ty*)tx_retain_(f.ty));
       bool tx_t15 = u_moves_only(tx_t14);
       if (tx_t15) {
@@ -25915,7 +25934,7 @@ bool u_is_plain_enum(s_Ty* t) {
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:545")));
+    s_Variant v = tx_retain_s_Variant((*tx_arr_at_s_Variant(tx_t1, ((int64_t)tx_t3), "ir.texel:553")));
     if ((v.fields)->len > ((size_t)UINT64_C(0))) {
       tx_release_s_Variant(v);
       tx_release_c_(tx_t1);
@@ -25928,40 +25947,40 @@ bool u_is_plain_enum(s_Ty* t) {
 }
 
 s_IExpr* u_void_expr(void) {
-  return tx_new_s_IExpr(s_ExprKind_None, u_t_void(), ((s_Loc){ .file = tx_retain_str(TX_STR("")), .line = INT32_C(0), .lo = INT32_C(0), .hi = INT32_C(0) }), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:552");
+  return tx_new_s_IExpr(s_ExprKind_None, u_t_void(), ((s_Loc){ .file = tx_retain_str(TX_STR("")), .line = INT32_C(0), .lo = INT32_C(0), .hi = INT32_C(0) }), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:560");
 }
 
 s_IExpr* u_int_lit(s_Ty* ty, int64_t v, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Int, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), v, 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:553");
+  return tx_new_s_IExpr(s_ExprKind_Int, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), v, 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:561");
 }
 
 s_IExpr* u_float_lit(s_Ty* ty, double v, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Float, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), v, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:554");
+  return tx_new_s_IExpr(s_ExprKind_Float, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), v, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:562");
 }
 
 s_IExpr* u_bool_lit(bool v, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Bool, u_t_bool(), tx_retain_s_Loc(loc), (v ? INT64_C(1) : INT64_C(0)), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:555");
+  return tx_new_s_IExpr(s_ExprKind_Bool, u_t_bool(), tx_retain_s_Loc(loc), (v ? INT64_C(1) : INT64_C(0)), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:563");
 }
 
 s_IExpr* u_str_lit(tx_str s, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Str, u_t_str(), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(s), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:556");
+  return tx_new_s_IExpr(s_ExprKind_Str, u_t_str(), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(s), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:564");
 }
 
 s_IExpr* u_var_ref(tx_str name, s_Ty* ty, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Var, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:557");
+  return tx_new_s_IExpr(s_ExprKind_Var, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:565");
 }
 
 s_IExpr* u_binary(int32_t op, s_Ty* ty, s_IExpr* a, s_IExpr* b, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Binary, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), op, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(2, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)) }, "ir.texel:560"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:560");
+  return tx_new_s_IExpr(s_ExprKind_Binary, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), op, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(2, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)) }, "ir.texel:568"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:568");
 }
 
 s_IExpr* u_unary(int32_t op, s_Ty* ty, s_IExpr* a, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Unary, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, op, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:563"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:563");
+  return tx_new_s_IExpr(s_ExprKind_Unary, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, op, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:571"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:571");
 }
 
 s_IExpr* u_cast_to(s_Ty* ty, s_IExpr* a, s_Loc loc) {
   s_Ty* t = ((s_Ty*)tx_retain_(ty));
-  s_Ty* aty = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "ir.texel:567"))));
+  s_Ty* aty = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "ir.texel:575"))));
   bool tx_t3 = (ty->kind == s_TyKind_Ptr);
   if (tx_t3) {
     s_Ty* tx_t1 = u_elem_of(ty);
@@ -25970,7 +25989,7 @@ s_IExpr* u_cast_to(s_Ty* ty, s_IExpr* a, s_Loc loc) {
     tx_release_c_(tx_t1);
   }
   if (tx_t3 && (aty->kind == s_TyKind_Ptr)) {
-    s_Ty* tx_t4 = tx_new_s_Ty(ty->kind, ty->bits, ty->signed_, ty->size_t_, false, ty->isize, tx_retain_str(ty->sname), tx_retain_str(ty->shown), ((s_arr_s_Variant*)tx_retain_(ty->variants)), tx_retain_str(ty->gname), ((s_arr_s_TyP*)tx_retain_(ty->targs)), ((s_arr_s_Field*)tx_retain_(ty->fields)), ((s_Ty*)tx_retain_(ty->elem)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(ty->cname), tx_retain_str(ty->chr), ty->opaque, ty->nullable, ((s_Ty*)tx_retain_(ty->base)), ((s_Ty*)tx_retain_(ty->super)), ty->iface, ((s_arr_s_TyP*)tx_retain_(ty->ifaces)), ((s_arr_s_TyP*)tx_retain_(ty->params)), ((s_Ty*)tx_retain_(ty->ret)), ty->variadic, ((s_arr_tx_str*)tx_retain_(ty->pspell)), "ir.texel:570");
+    s_Ty* tx_t4 = tx_new_s_Ty(ty->kind, ty->bits, ty->signed_, ty->size_t_, false, ty->isize, tx_retain_str(ty->sname), tx_retain_str(ty->shown), ((s_arr_s_Variant*)tx_retain_(ty->variants)), tx_retain_str(ty->gname), ((s_arr_s_TyP*)tx_retain_(ty->targs)), ((s_arr_s_Field*)tx_retain_(ty->fields)), ((s_Ty*)tx_retain_(ty->elem)), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(ty->cname), tx_retain_str(ty->chr), ty->opaque, ty->nullable, ((s_Ty*)tx_retain_(ty->base)), ((s_Ty*)tx_retain_(ty->super)), ty->iface, ((s_arr_s_TyP*)tx_retain_(ty->ifaces)), ((s_arr_s_TyP*)tx_retain_(ty->params)), ((s_Ty*)tx_retain_(ty->ret)), ty->variadic, ((s_arr_tx_str*)tx_retain_(ty->pspell)), "ir.texel:578");
     s_Ty* tx_t5 = t;
     t = tx_t4;
     tx_release_c_(tx_t5);
@@ -25982,81 +26001,81 @@ s_IExpr* u_cast_to(s_Ty* ty, s_IExpr* a, s_Loc loc) {
     tx_release_c_(tx_t9);
     tx_release_c_(tx_t6);
   }
-  s_IExpr* tx_t10 = tx_new_s_IExpr(s_ExprKind_Cast, ((s_Ty*)tx_retain_(t)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:575"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:575");
+  s_IExpr* tx_t10 = tx_new_s_IExpr(s_ExprKind_Cast, ((s_Ty*)tx_retain_(t)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:583"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:583");
   tx_release_c_(aty);
   tx_release_c_(t);
   return tx_t10;
 }
 
 s_IExpr* u_call(tx_str name, s_Ty* ty, s_arr_s_IExprP* args, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Call, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:578");
+  return tx_new_s_IExpr(s_ExprKind_Call, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:586");
 }
 
 s_IExpr* u_builtin_call(int32_t b, s_arr_s_IExprP* args, s_Loc loc, int64_t ival) {
-  return tx_new_s_IExpr(s_ExprKind_Builtin, u_t_void(), tx_retain_s_Loc(loc), ival, 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, b, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:581");
+  return tx_new_s_IExpr(s_ExprKind_Builtin, u_t_void(), tx_retain_s_Loc(loc), ival, 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, b, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:589");
 }
 
 s_IExpr* u_select(s_Ty* ty, s_IExpr* c, s_IExpr* a, s_IExpr* b, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Select, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(3, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(c)), ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)) }, "ir.texel:584"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:584");
+  return tx_new_s_IExpr(s_ExprKind_Select, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(3, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(c)), ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)) }, "ir.texel:592"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:592");
 }
 
 s_IExpr* u_field(s_IExpr* obj, tx_str name, s_Ty* ty, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Field, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(obj)) }, "ir.texel:587"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:587");
+  return tx_new_s_IExpr(s_ExprKind_Field, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(obj)) }, "ir.texel:595"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:595");
 }
 
 s_IExpr* u_struct_lit(s_Ty* ty, s_arr_s_IExprP* vals, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_StructLit, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(vals)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:590");
+  return tx_new_s_IExpr(s_ExprKind_StructLit, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(vals)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:598");
 }
 
 s_IExpr* u_addr_of(s_IExpr* a, s_Loc loc) {
   int32_t tx_t2 = s_ExprKind_Addr;
-  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "ir.texel:593"))));
-  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_ptr_to(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:593"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:593");
+  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "ir.texel:601"))));
+  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_ptr_to(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(a)) }, "ir.texel:601"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:601");
   tx_release_c_(tx_t1);
   return tx_t3;
 }
 
 s_IExpr* u_deref(s_IExpr* p, s_Loc loc) {
   int32_t tx_t2 = s_ExprKind_Deref;
-  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->ty, "ir.texel:596"))));
-  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_elem_of(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(p)) }, "ir.texel:596"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:596");
+  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->ty, "ir.texel:604"))));
+  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_elem_of(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(p)) }, "ir.texel:604"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:604");
   tx_release_c_(tx_t1);
   return tx_t3;
 }
 
 s_IExpr* u_index_ptr(s_IExpr* p, s_IExpr* i, s_Loc loc) {
   int32_t tx_t2 = s_ExprKind_Index;
-  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->ty, "ir.texel:599"))));
-  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_elem_of(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(2, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(p)), ((s_IExpr*)tx_retain_(i)) }, "ir.texel:599"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:599");
+  s_Ty* tx_t1 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(p->ty, "ir.texel:607"))));
+  s_IExpr* tx_t3 = tx_new_s_IExpr(tx_t2, u_elem_of(tx_t1), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(2, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(p)), ((s_IExpr*)tx_retain_(i)) }, "ir.texel:607"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:607");
   tx_release_c_(tx_t1);
   return tx_t3;
 }
 
 s_IExpr* u_ir__c_call(tx_str name, s_Ty* ty, s_arr_s_IExprP* args, s_Loc loc, int64_t nfixed) {
-  return tx_new_s_IExpr(s_ExprKind_CCall, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), nfixed, 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:603");
+  return tx_new_s_IExpr(s_ExprKind_CCall, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), nfixed, 0.0, tx_retain_str(name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(args)), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:611");
 }
 
 s_IExpr* u_null_lit(s_Ty* ty, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Null, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:605");
+  return tx_new_s_IExpr(s_ExprKind_Null, ((s_Ty*)tx_retain_(ty)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:613");
 }
 
 s_IExpr* u_size_of_ty(s_Ty* t, s_Ty* size, s_Loc loc) {
-  return tx_new_s_IExpr(s_ExprKind_Sizeof, ((s_Ty*)tx_retain_(size)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(t)), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:606");
+  return tx_new_s_IExpr(s_ExprKind_Sizeof, ((s_Ty*)tx_retain_(size)), tx_retain_s_Loc(loc), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(t)), tx_arr_new_s_IExprP(0, "ir.texel:220"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "ir.texel:614");
 }
 
 s_IStmt* u_stmt(int32_t kind, s_Loc loc, tx_str name, s_Ty* ty, s_IExpr* a, s_IExpr* b, s_arr_s_IStmtP* body, s_arr_s_IStmtP* els, bool inclusive) {
-  return tx_new_s_IStmt(kind, tx_retain_s_Loc(loc), tx_retain_str(name), ((s_Ty*)tx_retain_(ty)), ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)), inclusive, ((s_arr_s_IStmtP*)tx_retain_(body)), ((s_arr_s_IStmtP*)tx_retain_(els)), "ir.texel:610");
+  return tx_new_s_IStmt(kind, tx_retain_s_Loc(loc), tx_retain_str(name), ((s_Ty*)tx_retain_(ty)), ((s_IExpr*)tx_retain_(a)), ((s_IExpr*)tx_retain_(b)), inclusive, ((s_arr_s_IStmtP*)tx_retain_(body)), ((s_arr_s_IStmtP*)tx_retain_(els)), "ir.texel:618");
 }
 
 s_arr_tx_str* u_show_args(s_arr_s_IExprP* args) {
-  s_arr_tx_str* parts = tx_arr_new_tx_str(0, "ir.texel:615");
+  s_arr_tx_str* parts = tx_arr_new_tx_str(0, "ir.texel:623");
   s_arr_s_IExprP* tx_t1 = ((s_arr_s_IExprP*)tx_retain_(args));
   size_t tx_t2 = ((size_t)UINT64_C(0));
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)tx_t3), "ir.texel:616"))));
-    tx_arr_push_tx_str(parts, u_show(a), "ir.texel:617");
+    s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)tx_t3), "ir.texel:624"))));
+    tx_arr_push_tx_str(parts, u_show(a), "ir.texel:625");
     tx_release_c_(a);
   }
   tx_release_c_(tx_t1);
@@ -26064,12 +26083,12 @@ s_arr_tx_str* u_show_args(s_arr_s_IExprP* args) {
 }
 
 s_arr_tx_str* u_drop_first(s_arr_tx_str* xs) {
-  s_arr_tx_str* out = tx_arr_new_tx_str(0, "ir.texel:621");
+  s_arr_tx_str* out = tx_arr_new_tx_str(0, "ir.texel:629");
   {
     const int32_t tx_lo = INT32_C(1);
     const int32_t tx_hi = ((int32_t)(xs)->len);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      tx_arr_push_tx_str(out, tx_retain_str((*tx_arr_at_tx_str(xs, ((int64_t)i), "ir.texel:623"))), "ir.texel:623");
+      tx_arr_push_tx_str(out, tx_retain_str((*tx_arr_at_tx_str(xs, ((int64_t)i), "ir.texel:631"))), "ir.texel:631");
     }
   }
   return out;
@@ -26079,12 +26098,12 @@ tx_str u_show(s_IExpr* e) {
   if (e == ((s_IExpr*)NULL)) {
     return tx_retain_str(TX_STR("_"));
   }
-  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(e, "ir.texel:629"))));
+  s_IExpr* x = ((s_IExpr*)tx_retain_(((s_IExpr*)tx_nn(e, "ir.texel:637"))));
   int32_t k = x->kind;
   s_IExpr* a0 = ((s_IExpr*)tx_retain_(((s_IExpr*)NULL)));
   if ((x->args)->len > ((size_t)UINT64_C(0))) {
     s_arr_s_IExprP* tx_t1 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t2 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)INT32_C(0)), "ir.texel:633"))));
+    s_IExpr* tx_t2 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t1, ((int64_t)INT32_C(0)), "ir.texel:641"))));
     s_IExpr* tx_t3 = a0;
     a0 = tx_t2;
     tx_release_c_(tx_t3);
@@ -26097,11 +26116,11 @@ tx_str u_show(s_IExpr* e) {
     return tx_t4;
   }
   if (k == s_ExprKind_Int) {
-    s_Ty* t = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:637"))));
+    s_Ty* t = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:645"))));
     if (t->signed_) {
       int64_t tx_t6 = x->ival;
       tx_str tx_t5 = u_ty_name(t);
-      tx_str tx_t7 = (tx_sink_push(), tx_write_i64(tx_t6), tx_write_str(TX_STR(":")), tx_write_str(tx_t5), tx_sink_pop("ir.texel:639"));
+      tx_str tx_t7 = (tx_sink_push(), tx_write_i64(tx_t6), tx_write_str(TX_STR(":")), tx_write_str(tx_t5), tx_sink_pop("ir.texel:647"));
       tx_release_str(tx_t5);
       tx_release_c_(t);
       tx_release_c_(a0);
@@ -26110,7 +26129,7 @@ tx_str u_show(s_IExpr* e) {
     }
     uint64_t tx_t9 = ((uint64_t)x->ival);
     tx_str tx_t8 = u_ty_name(t);
-    tx_str tx_t10 = (tx_sink_push(), tx_write_u64(tx_t9), tx_write_str(TX_STR(":")), tx_write_str(tx_t8), tx_sink_pop("ir.texel:640"));
+    tx_str tx_t10 = (tx_sink_push(), tx_write_u64(tx_t9), tx_write_str(TX_STR(":")), tx_write_str(tx_t8), tx_sink_pop("ir.texel:648"));
     tx_release_str(tx_t8);
     tx_release_c_(t);
     tx_release_c_(a0);
@@ -26119,10 +26138,10 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Float) {
     tx_str tx_t11 = u_float_repr(x->fval);
-    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR(":"), "ir.texel:642");
-    s_Ty* tx_t13 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:642"))));
+    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR(":"), "ir.texel:650");
+    s_Ty* tx_t13 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:650"))));
     tx_str tx_t14 = u_ty_name(tx_t13);
-    tx_str tx_t15 = tx_str_cat(tx_t12, tx_t14, "ir.texel:642");
+    tx_str tx_t15 = tx_str_cat(tx_t12, tx_t14, "ir.texel:650");
     tx_release_str(tx_t14);
     tx_release_c_(tx_t13);
     tx_release_str(tx_t12);
@@ -26138,8 +26157,8 @@ tx_str u_show(s_IExpr* e) {
     return tx_t16;
   }
   if (k == s_ExprKind_Str) {
-    tx_str tx_t17 = tx_str_cat(TX_STR("\""), x->sval, "ir.texel:646");
-    tx_str tx_t18 = tx_str_cat(tx_t17, TX_STR("\""), "ir.texel:646");
+    tx_str tx_t17 = tx_str_cat(TX_STR("\""), x->sval, "ir.texel:654");
+    tx_str tx_t18 = tx_str_cat(tx_t17, TX_STR("\""), "ir.texel:654");
     tx_release_str(tx_t17);
     tx_release_c_(a0);
     tx_release_c_(x);
@@ -26153,11 +26172,11 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Unary) {
     tx_str tx_t20 = u_unop_name(x->uop);
-    tx_str tx_t21 = tx_str_cat(TX_STR("("), tx_t20, "ir.texel:650");
-    tx_str tx_t22 = tx_str_cat(tx_t21, TX_STR(" "), "ir.texel:650");
+    tx_str tx_t21 = tx_str_cat(TX_STR("("), tx_t20, "ir.texel:658");
+    tx_str tx_t22 = tx_str_cat(tx_t21, TX_STR(" "), "ir.texel:658");
     tx_str tx_t23 = u_show(a0);
-    tx_str tx_t24 = tx_str_cat(tx_t22, tx_t23, "ir.texel:650");
-    tx_str tx_t25 = tx_str_cat(tx_t24, TX_STR(")"), "ir.texel:650");
+    tx_str tx_t24 = tx_str_cat(tx_t22, tx_t23, "ir.texel:658");
+    tx_str tx_t25 = tx_str_cat(tx_t24, TX_STR(")"), "ir.texel:658");
     tx_release_str(tx_t24);
     tx_release_str(tx_t23);
     tx_release_str(tx_t22);
@@ -26169,16 +26188,16 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Binary) {
     tx_str tx_t26 = u_show(a0);
-    tx_str tx_t27 = tx_str_cat(TX_STR("("), tx_t26, "ir.texel:652");
-    tx_str tx_t28 = tx_str_cat(tx_t27, TX_STR(" "), "ir.texel:652");
+    tx_str tx_t27 = tx_str_cat(TX_STR("("), tx_t26, "ir.texel:660");
+    tx_str tx_t28 = tx_str_cat(tx_t27, TX_STR(" "), "ir.texel:660");
     tx_str tx_t29 = u_op_name(x->op);
-    tx_str tx_t30 = tx_str_cat(tx_t28, tx_t29, "ir.texel:652");
-    tx_str tx_t31 = tx_str_cat(tx_t30, TX_STR(" "), "ir.texel:652");
+    tx_str tx_t30 = tx_str_cat(tx_t28, tx_t29, "ir.texel:660");
+    tx_str tx_t31 = tx_str_cat(tx_t30, TX_STR(" "), "ir.texel:660");
     s_arr_s_IExprP* tx_t32 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t33 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t32, ((int64_t)INT32_C(1)), "ir.texel:652"))));
+    s_IExpr* tx_t33 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t32, ((int64_t)INT32_C(1)), "ir.texel:660"))));
     tx_str tx_t34 = u_show(tx_t33);
-    tx_str tx_t35 = tx_str_cat(tx_t31, tx_t34, "ir.texel:652");
-    tx_str tx_t36 = tx_str_cat(tx_t35, TX_STR(")"), "ir.texel:652");
+    tx_str tx_t35 = tx_str_cat(tx_t31, tx_t34, "ir.texel:660");
+    tx_str tx_t36 = tx_str_cat(tx_t35, TX_STR(")"), "ir.texel:660");
     tx_release_str(tx_t35);
     tx_release_str(tx_t34);
     tx_release_c_(tx_t33);
@@ -26194,12 +26213,12 @@ tx_str u_show(s_IExpr* e) {
     return tx_t36;
   }
   if (k == s_ExprKind_Cast) {
-    s_Ty* tx_t37 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:654"))));
+    s_Ty* tx_t37 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:662"))));
     tx_str tx_t38 = u_ty_name(tx_t37);
-    tx_str tx_t39 = tx_str_cat(TX_STR("("), tx_t38, "ir.texel:654");
-    tx_str tx_t40 = tx_str_cat(tx_t39, TX_STR(")"), "ir.texel:654");
+    tx_str tx_t39 = tx_str_cat(TX_STR("("), tx_t38, "ir.texel:662");
+    tx_str tx_t40 = tx_str_cat(tx_t39, TX_STR(")"), "ir.texel:662");
     tx_str tx_t41 = u_show(a0);
-    tx_str tx_t42 = tx_str_cat(tx_t40, tx_t41, "ir.texel:654");
+    tx_str tx_t42 = tx_str_cat(tx_t40, tx_t41, "ir.texel:662");
     tx_release_str(tx_t41);
     tx_release_str(tx_t40);
     tx_release_str(tx_t39);
@@ -26211,18 +26230,18 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Select) {
     tx_str tx_t43 = u_show(a0);
-    tx_str tx_t44 = tx_str_cat(TX_STR("("), tx_t43, "ir.texel:656");
-    tx_str tx_t45 = tx_str_cat(tx_t44, TX_STR(" \? "), "ir.texel:656");
+    tx_str tx_t44 = tx_str_cat(TX_STR("("), tx_t43, "ir.texel:664");
+    tx_str tx_t45 = tx_str_cat(tx_t44, TX_STR(" \? "), "ir.texel:664");
     s_arr_s_IExprP* tx_t46 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t47 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t46, ((int64_t)INT32_C(1)), "ir.texel:656"))));
+    s_IExpr* tx_t47 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t46, ((int64_t)INT32_C(1)), "ir.texel:664"))));
     tx_str tx_t48 = u_show(tx_t47);
-    tx_str tx_t49 = tx_str_cat(tx_t45, tx_t48, "ir.texel:656");
-    tx_str tx_t50 = tx_str_cat(tx_t49, TX_STR(" : "), "ir.texel:656");
+    tx_str tx_t49 = tx_str_cat(tx_t45, tx_t48, "ir.texel:664");
+    tx_str tx_t50 = tx_str_cat(tx_t49, TX_STR(" : "), "ir.texel:664");
     s_arr_s_IExprP* tx_t51 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t52 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t51, ((int64_t)INT32_C(2)), "ir.texel:656"))));
+    s_IExpr* tx_t52 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t51, ((int64_t)INT32_C(2)), "ir.texel:664"))));
     tx_str tx_t53 = u_show(tx_t52);
-    tx_str tx_t54 = tx_str_cat(tx_t50, tx_t53, "ir.texel:656");
-    tx_str tx_t55 = tx_str_cat(tx_t54, TX_STR(")"), "ir.texel:656");
+    tx_str tx_t54 = tx_str_cat(tx_t50, tx_t53, "ir.texel:664");
+    tx_str tx_t55 = tx_str_cat(tx_t54, TX_STR(")"), "ir.texel:664");
     tx_release_str(tx_t54);
     tx_release_str(tx_t53);
     tx_release_c_(tx_t52);
@@ -26241,8 +26260,8 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Field) {
     tx_str tx_t56 = u_show(a0);
-    tx_str tx_t57 = tx_str_cat(tx_t56, TX_STR("."), "ir.texel:658");
-    tx_str tx_t58 = tx_str_cat(tx_t57, x->sval, "ir.texel:658");
+    tx_str tx_t57 = tx_str_cat(tx_t56, TX_STR("."), "ir.texel:666");
+    tx_str tx_t58 = tx_str_cat(tx_t57, x->sval, "ir.texel:666");
     tx_release_str(tx_t57);
     tx_release_str(tx_t56);
     tx_release_c_(a0);
@@ -26250,30 +26269,30 @@ tx_str u_show(s_IExpr* e) {
     return tx_t58;
   }
   if (k == s_ExprKind_StructLit) {
-    s_arr_tx_str* parts = tx_arr_new_tx_str(0, "ir.texel:660");
+    s_arr_tx_str* parts = tx_arr_new_tx_str(0, "ir.texel:668");
     s_arr_s_IExprP* tx_t59 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     size_t tx_t60 = ((size_t)UINT64_C(0));
     while (tx_t60 < (tx_t59)->len) {
       size_t tx_t61 = tx_t60;
       tx_t60 = ((size_t)(tx_t60 + ((size_t)UINT64_C(1))));
-      s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t59, ((int64_t)tx_t61), "ir.texel:661"))));
+      s_IExpr* a = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t59, ((int64_t)tx_t61), "ir.texel:669"))));
       tx_str tx_t62; memset(&tx_t62, 0, sizeof tx_t62);
       if (a == ((s_IExpr*)NULL)) {
         tx_t62 = tx_retain_str(TX_STR("0"));
       } else {
         tx_t62 = u_show(a);
       }
-      tx_arr_push_tx_str(parts, tx_t62, "ir.texel:662");
+      tx_arr_push_tx_str(parts, tx_t62, "ir.texel:670");
       tx_release_c_(a);
     }
     tx_release_c_(tx_t59);
-    s_Ty* tx_t63 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:663"))));
+    s_Ty* tx_t63 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:671"))));
     tx_str tx_t64 = u_ty_name(tx_t63);
-    tx_str tx_t65 = tx_str_cat(tx_t64, TX_STR("{"), "ir.texel:663");
+    tx_str tx_t65 = tx_str_cat(tx_t64, TX_STR("{"), "ir.texel:671");
     tx_str tx_t66 = tx_retain_str(TX_STR(", "));
     tx_str tx_t67 = u_join(parts, tx_t66);
-    tx_str tx_t68 = tx_str_cat(tx_t65, tx_t67, "ir.texel:663");
-    tx_str tx_t69 = tx_str_cat(tx_t68, TX_STR("}"), "ir.texel:663");
+    tx_str tx_t68 = tx_str_cat(tx_t65, tx_t67, "ir.texel:671");
+    tx_str tx_t69 = tx_str_cat(tx_t68, TX_STR("}"), "ir.texel:671");
     tx_release_str(tx_t68);
     tx_release_str(tx_t67);
     tx_release_str(tx_t66);
@@ -26287,7 +26306,7 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Addr) {
     tx_str tx_t70 = u_show(a0);
-    tx_str tx_t71 = tx_str_cat(TX_STR("&"), tx_t70, "ir.texel:665");
+    tx_str tx_t71 = tx_str_cat(TX_STR("&"), tx_t70, "ir.texel:673");
     tx_release_str(tx_t70);
     tx_release_c_(a0);
     tx_release_c_(x);
@@ -26295,7 +26314,7 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Deref) {
     tx_str tx_t72 = u_show(a0);
-    tx_str tx_t73 = tx_str_cat(TX_STR("*"), tx_t72, "ir.texel:667");
+    tx_str tx_t73 = tx_str_cat(TX_STR("*"), tx_t72, "ir.texel:675");
     tx_release_str(tx_t72);
     tx_release_c_(a0);
     tx_release_c_(x);
@@ -26303,12 +26322,12 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Index) {
     tx_str tx_t74 = u_show(a0);
-    tx_str tx_t75 = tx_str_cat(tx_t74, TX_STR("["), "ir.texel:669");
+    tx_str tx_t75 = tx_str_cat(tx_t74, TX_STR("["), "ir.texel:677");
     s_arr_s_IExprP* tx_t76 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t77 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t76, ((int64_t)INT32_C(1)), "ir.texel:669"))));
+    s_IExpr* tx_t77 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t76, ((int64_t)INT32_C(1)), "ir.texel:677"))));
     tx_str tx_t78 = u_show(tx_t77);
-    tx_str tx_t79 = tx_str_cat(tx_t75, tx_t78, "ir.texel:669");
-    tx_str tx_t80 = tx_str_cat(tx_t79, TX_STR("]"), "ir.texel:669");
+    tx_str tx_t79 = tx_str_cat(tx_t75, tx_t78, "ir.texel:677");
+    tx_str tx_t80 = tx_str_cat(tx_t79, TX_STR("]"), "ir.texel:677");
     tx_release_str(tx_t79);
     tx_release_str(tx_t78);
     tx_release_c_(tx_t77);
@@ -26326,15 +26345,15 @@ tx_str u_show(s_IExpr* e) {
     return tx_t81;
   }
   if (k == s_ExprKind_CCall) {
-    tx_str tx_t82 = tx_str_cat(TX_STR("c:"), x->sval, "ir.texel:673");
-    tx_str tx_t83 = tx_str_cat(tx_t82, TX_STR("("), "ir.texel:673");
+    tx_str tx_t82 = tx_str_cat(TX_STR("c:"), x->sval, "ir.texel:681");
+    tx_str tx_t83 = tx_str_cat(tx_t82, TX_STR("("), "ir.texel:681");
     s_arr_s_IExprP* tx_t84 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* tx_t85 = u_show_args(tx_t84);
     s_arr_tx_str* tx_t86 = ((s_arr_tx_str*)tx_retain_(tx_t85));
     tx_str tx_t87 = tx_retain_str(TX_STR(", "));
     tx_str tx_t88 = u_join(tx_t86, tx_t87);
-    tx_str tx_t89 = tx_str_cat(tx_t83, tx_t88, "ir.texel:673");
-    tx_str tx_t90 = tx_str_cat(tx_t89, TX_STR(")"), "ir.texel:673");
+    tx_str tx_t89 = tx_str_cat(tx_t83, tx_t88, "ir.texel:681");
+    tx_str tx_t90 = tx_str_cat(tx_t89, TX_STR(")"), "ir.texel:681");
     tx_release_str(tx_t89);
     tx_release_str(tx_t88);
     tx_release_str(tx_t87);
@@ -26350,14 +26369,14 @@ tx_str u_show(s_IExpr* e) {
   if (k == s_ExprKind_CallPtr) {
     s_arr_s_IExprP* tx_t91 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* parts = u_show_args(tx_t91);
-    tx_str tx_t92 = tx_str_cat(TX_STR("(*"), (*tx_arr_at_tx_str(parts, ((int64_t)INT32_C(0)), "ir.texel:676")), "ir.texel:676");
-    tx_str tx_t93 = tx_str_cat(tx_t92, TX_STR(")("), "ir.texel:676");
+    tx_str tx_t92 = tx_str_cat(TX_STR("(*"), (*tx_arr_at_tx_str(parts, ((int64_t)INT32_C(0)), "ir.texel:684")), "ir.texel:684");
+    tx_str tx_t93 = tx_str_cat(tx_t92, TX_STR(")("), "ir.texel:684");
     s_arr_tx_str* tx_t94 = u_drop_first(parts);
     s_arr_tx_str* tx_t95 = ((s_arr_tx_str*)tx_retain_(tx_t94));
     tx_str tx_t96 = tx_retain_str(TX_STR(", "));
     tx_str tx_t97 = u_join(tx_t95, tx_t96);
-    tx_str tx_t98 = tx_str_cat(tx_t93, tx_t97, "ir.texel:676");
-    tx_str tx_t99 = tx_str_cat(tx_t98, TX_STR(")"), "ir.texel:676");
+    tx_str tx_t98 = tx_str_cat(tx_t93, tx_t97, "ir.texel:684");
+    tx_str tx_t99 = tx_str_cat(tx_t98, TX_STR(")"), "ir.texel:684");
     tx_release_str(tx_t98);
     tx_release_str(tx_t97);
     tx_release_str(tx_t96);
@@ -26372,14 +26391,14 @@ tx_str u_show(s_IExpr* e) {
     return tx_t99;
   }
   if (k == s_ExprKind_FnRef) {
-    tx_str tx_t100 = tx_str_cat(TX_STR("&"), x->sval, "ir.texel:678");
+    tx_str tx_t100 = tx_str_cat(TX_STR("&"), x->sval, "ir.texel:686");
     tx_release_c_(a0);
     tx_release_c_(x);
     return tx_t100;
   }
   if (k == s_ExprKind_CStr) {
-    tx_str tx_t101 = tx_str_cat(TX_STR("c\""), x->sval, "ir.texel:680");
-    tx_str tx_t102 = tx_str_cat(tx_t101, TX_STR("\""), "ir.texel:680");
+    tx_str tx_t101 = tx_str_cat(TX_STR("c\""), x->sval, "ir.texel:688");
+    tx_str tx_t102 = tx_str_cat(tx_t101, TX_STR("\""), "ir.texel:688");
     tx_release_str(tx_t101);
     tx_release_c_(a0);
     tx_release_c_(x);
@@ -26387,8 +26406,8 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Retain) {
     tx_str tx_t103 = u_show(a0);
-    tx_str tx_t104 = tx_str_cat(TX_STR("retain("), tx_t103, "ir.texel:682");
-    tx_str tx_t105 = tx_str_cat(tx_t104, TX_STR(")"), "ir.texel:682");
+    tx_str tx_t104 = tx_str_cat(TX_STR("retain("), tx_t103, "ir.texel:690");
+    tx_str tx_t105 = tx_str_cat(tx_t104, TX_STR(")"), "ir.texel:690");
     tx_release_str(tx_t104);
     tx_release_str(tx_t103);
     tx_release_c_(a0);
@@ -26396,15 +26415,15 @@ tx_str u_show(s_IExpr* e) {
     return tx_t105;
   }
   if (k == s_ExprKind_New) {
-    tx_str tx_t106 = tx_str_cat(TX_STR("new "), ((s_Ty*)tx_nn(x->ty, "ir.texel:684"))->sname, "ir.texel:684");
-    tx_str tx_t107 = tx_str_cat(tx_t106, TX_STR("("), "ir.texel:684");
+    tx_str tx_t106 = tx_str_cat(TX_STR("new "), ((s_Ty*)tx_nn(x->ty, "ir.texel:692"))->sname, "ir.texel:692");
+    tx_str tx_t107 = tx_str_cat(tx_t106, TX_STR("("), "ir.texel:692");
     s_arr_s_IExprP* tx_t108 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* tx_t109 = u_show_args(tx_t108);
     s_arr_tx_str* tx_t110 = ((s_arr_tx_str*)tx_retain_(tx_t109));
     tx_str tx_t111 = tx_retain_str(TX_STR(", "));
     tx_str tx_t112 = u_join(tx_t110, tx_t111);
-    tx_str tx_t113 = tx_str_cat(tx_t107, tx_t112, "ir.texel:684");
-    tx_str tx_t114 = tx_str_cat(tx_t113, TX_STR(")"), "ir.texel:684");
+    tx_str tx_t113 = tx_str_cat(tx_t107, tx_t112, "ir.texel:692");
+    tx_str tx_t114 = tx_str_cat(tx_t113, TX_STR(")"), "ir.texel:692");
     tx_release_str(tx_t113);
     tx_release_str(tx_t112);
     tx_release_str(tx_t111);
@@ -26419,8 +26438,8 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_NullCheck) {
     tx_str tx_t115 = u_show(a0);
-    tx_str tx_t116 = tx_str_cat(TX_STR("nonnull("), tx_t115, "ir.texel:686");
-    tx_str tx_t117 = tx_str_cat(tx_t116, TX_STR(")"), "ir.texel:686");
+    tx_str tx_t116 = tx_str_cat(TX_STR("nonnull("), tx_t115, "ir.texel:694");
+    tx_str tx_t117 = tx_str_cat(tx_t116, TX_STR(")"), "ir.texel:694");
     tx_release_str(tx_t116);
     tx_release_str(tx_t115);
     tx_release_c_(a0);
@@ -26429,12 +26448,12 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_IsA) {
     tx_str tx_t118 = u_show(a0);
-    tx_str tx_t119 = tx_str_cat(TX_STR("("), tx_t118, "ir.texel:688");
-    tx_str tx_t120 = tx_str_cat(tx_t119, TX_STR(" is "), "ir.texel:688");
-    s_Ty* tx_t121 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty_arg, "ir.texel:688"))));
+    tx_str tx_t119 = tx_str_cat(TX_STR("("), tx_t118, "ir.texel:696");
+    tx_str tx_t120 = tx_str_cat(tx_t119, TX_STR(" is "), "ir.texel:696");
+    s_Ty* tx_t121 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty_arg, "ir.texel:696"))));
     tx_str tx_t122 = u_ty_name(tx_t121);
-    tx_str tx_t123 = tx_str_cat(tx_t120, tx_t122, "ir.texel:688");
-    tx_str tx_t124 = tx_str_cat(tx_t123, TX_STR(")"), "ir.texel:688");
+    tx_str tx_t123 = tx_str_cat(tx_t120, tx_t122, "ir.texel:696");
+    tx_str tx_t124 = tx_str_cat(tx_t123, TX_STR(")"), "ir.texel:696");
     tx_release_str(tx_t123);
     tx_release_str(tx_t122);
     tx_release_c_(tx_t121);
@@ -26446,12 +26465,12 @@ tx_str u_show(s_IExpr* e) {
     return tx_t124;
   }
   if (k == s_ExprKind_Downcast) {
-    s_Ty* tx_t125 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:690"))));
+    s_Ty* tx_t125 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:698"))));
     tx_str tx_t126 = u_ty_name(tx_t125);
-    tx_str tx_t127 = tx_str_cat(TX_STR("("), tx_t126, "ir.texel:690");
-    tx_str tx_t128 = tx_str_cat(tx_t127, TX_STR(")downcast "), "ir.texel:690");
+    tx_str tx_t127 = tx_str_cat(TX_STR("("), tx_t126, "ir.texel:698");
+    tx_str tx_t128 = tx_str_cat(tx_t127, TX_STR(")downcast "), "ir.texel:698");
     tx_str tx_t129 = u_show(a0);
-    tx_str tx_t130 = tx_str_cat(tx_t128, tx_t129, "ir.texel:690");
+    tx_str tx_t130 = tx_str_cat(tx_t128, tx_t129, "ir.texel:698");
     tx_release_str(tx_t129);
     tx_release_str(tx_t128);
     tx_release_str(tx_t127);
@@ -26467,8 +26486,8 @@ tx_str u_show(s_IExpr* e) {
     s_arr_tx_str* tx_t133 = ((s_arr_tx_str*)tx_retain_(tx_t132));
     tx_str tx_t134 = tx_retain_str(TX_STR(", "));
     tx_str tx_t135 = u_join(tx_t133, tx_t134);
-    tx_str tx_t136 = tx_str_cat(TX_STR("["), tx_t135, "ir.texel:692");
-    tx_str tx_t137 = tx_str_cat(tx_t136, TX_STR("]"), "ir.texel:692");
+    tx_str tx_t136 = tx_str_cat(TX_STR("["), tx_t135, "ir.texel:700");
+    tx_str tx_t137 = tx_str_cat(tx_t136, TX_STR("]"), "ir.texel:700");
     tx_release_str(tx_t136);
     tx_release_str(tx_t135);
     tx_release_str(tx_t134);
@@ -26481,12 +26500,12 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_ArrAt) {
     tx_str tx_t138 = u_show(a0);
-    tx_str tx_t139 = tx_str_cat(tx_t138, TX_STR("["), "ir.texel:694");
+    tx_str tx_t139 = tx_str_cat(tx_t138, TX_STR("["), "ir.texel:702");
     s_arr_s_IExprP* tx_t140 = ((s_arr_s_IExprP*)tx_retain_(x->args));
-    s_IExpr* tx_t141 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t140, ((int64_t)INT32_C(1)), "ir.texel:694"))));
+    s_IExpr* tx_t141 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t140, ((int64_t)INT32_C(1)), "ir.texel:702"))));
     tx_str tx_t142 = u_show(tx_t141);
-    tx_str tx_t143 = tx_str_cat(tx_t139, tx_t142, "ir.texel:694");
-    tx_str tx_t144 = tx_str_cat(tx_t143, TX_STR("]"), "ir.texel:694");
+    tx_str tx_t143 = tx_str_cat(tx_t139, tx_t142, "ir.texel:702");
+    tx_str tx_t144 = tx_str_cat(tx_t143, TX_STR("]"), "ir.texel:702");
     tx_release_str(tx_t143);
     tx_release_str(tx_t142);
     tx_release_c_(tx_t141);
@@ -26498,14 +26517,14 @@ tx_str u_show(s_IExpr* e) {
     return tx_t144;
   }
   if (k == s_ExprKind_Closure) {
-    tx_str tx_t145 = (tx_sink_push(), tx_write_str(TX_STR("closure#")), tx_write_i64(x->ival), tx_write_str(TX_STR("(")), tx_sink_pop("ir.texel:696"));
+    tx_str tx_t145 = (tx_sink_push(), tx_write_str(TX_STR("closure#")), tx_write_i64(x->ival), tx_write_str(TX_STR("(")), tx_sink_pop("ir.texel:704"));
     s_arr_s_IExprP* tx_t146 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* tx_t147 = u_show_args(tx_t146);
     s_arr_tx_str* tx_t148 = ((s_arr_tx_str*)tx_retain_(tx_t147));
     tx_str tx_t149 = tx_retain_str(TX_STR(", "));
     tx_str tx_t150 = u_join(tx_t148, tx_t149);
-    tx_str tx_t151 = tx_str_cat(tx_t145, tx_t150, "ir.texel:696");
-    tx_str tx_t152 = tx_str_cat(tx_t151, TX_STR(")"), "ir.texel:696");
+    tx_str tx_t151 = tx_str_cat(tx_t145, tx_t150, "ir.texel:704");
+    tx_str tx_t152 = tx_str_cat(tx_t151, TX_STR(")"), "ir.texel:704");
     tx_release_str(tx_t151);
     tx_release_str(tx_t150);
     tx_release_str(tx_t149);
@@ -26519,15 +26538,15 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_CallClosure) {
     tx_str tx_t153 = u_show(a0);
-    tx_str tx_t154 = tx_str_cat(tx_t153, TX_STR(".call("), "ir.texel:698");
+    tx_str tx_t154 = tx_str_cat(tx_t153, TX_STR(".call("), "ir.texel:706");
     s_arr_s_IExprP* tx_t155 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* tx_t156 = u_show_args(tx_t155);
     s_arr_tx_str* tx_t157 = u_drop_first(tx_t156);
     s_arr_tx_str* tx_t158 = ((s_arr_tx_str*)tx_retain_(tx_t157));
     tx_str tx_t159 = tx_retain_str(TX_STR(", "));
     tx_str tx_t160 = u_join(tx_t158, tx_t159);
-    tx_str tx_t161 = tx_str_cat(tx_t154, tx_t160, "ir.texel:698");
-    tx_str tx_t162 = tx_str_cat(tx_t161, TX_STR(")"), "ir.texel:698");
+    tx_str tx_t161 = tx_str_cat(tx_t154, tx_t160, "ir.texel:706");
+    tx_str tx_t162 = tx_str_cat(tx_t161, TX_STR(")"), "ir.texel:706");
     tx_release_str(tx_t161);
     tx_release_str(tx_t160);
     tx_release_str(tx_t159);
@@ -26542,25 +26561,25 @@ tx_str u_show(s_IExpr* e) {
     return tx_t162;
   }
   if (k == s_ExprKind_EnvField) {
-    tx_str tx_t163 = (tx_sink_push(), tx_write_str(TX_STR("env#")), tx_write_i64(x->ival), tx_sink_pop("ir.texel:700"));
+    tx_str tx_t163 = (tx_sink_push(), tx_write_str(TX_STR("env#")), tx_write_i64(x->ival), tx_sink_pop("ir.texel:708"));
     tx_release_c_(a0);
     tx_release_c_(x);
     return tx_t163;
   }
   if (k == s_ExprKind_VariantNew) {
-    s_Ty* t = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:702"))));
+    s_Ty* t = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty, "ir.texel:710"))));
     tx_str tx_t164 = u_ty_name(t);
-    tx_str tx_t165 = tx_str_cat(tx_t164, TX_STR("."), "ir.texel:703");
+    tx_str tx_t165 = tx_str_cat(tx_t164, TX_STR("."), "ir.texel:711");
     s_arr_s_Variant* tx_t166 = ((s_arr_s_Variant*)tx_retain_(t->variants));
-    tx_str tx_t167 = tx_str_cat(tx_t165, (*tx_arr_at_s_Variant(tx_t166, ((int64_t)((int32_t)x->ival)), "ir.texel:703")).name, "ir.texel:703");
-    tx_str tx_t168 = tx_str_cat(tx_t167, TX_STR("("), "ir.texel:703");
+    tx_str tx_t167 = tx_str_cat(tx_t165, (*tx_arr_at_s_Variant(tx_t166, ((int64_t)((int32_t)x->ival)), "ir.texel:711")).name, "ir.texel:711");
+    tx_str tx_t168 = tx_str_cat(tx_t167, TX_STR("("), "ir.texel:711");
     s_arr_s_IExprP* tx_t169 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_arr_tx_str* tx_t170 = u_show_args(tx_t169);
     s_arr_tx_str* tx_t171 = ((s_arr_tx_str*)tx_retain_(tx_t170));
     tx_str tx_t172 = tx_retain_str(TX_STR(", "));
     tx_str tx_t173 = u_join(tx_t171, tx_t172);
-    tx_str tx_t174 = tx_str_cat(tx_t168, tx_t173, "ir.texel:703");
-    tx_str tx_t175 = tx_str_cat(tx_t174, TX_STR(")"), "ir.texel:703");
+    tx_str tx_t174 = tx_str_cat(tx_t168, tx_t173, "ir.texel:711");
+    tx_str tx_t175 = tx_str_cat(tx_t174, TX_STR(")"), "ir.texel:711");
     tx_release_str(tx_t174);
     tx_release_str(tx_t173);
     tx_release_str(tx_t172);
@@ -26579,8 +26598,8 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_TagOf) {
     tx_str tx_t176 = u_show(a0);
-    tx_str tx_t177 = tx_str_cat(TX_STR("tag("), tx_t176, "ir.texel:705");
-    tx_str tx_t178 = tx_str_cat(tx_t177, TX_STR(")"), "ir.texel:705");
+    tx_str tx_t177 = tx_str_cat(TX_STR("tag("), tx_t176, "ir.texel:713");
+    tx_str tx_t178 = tx_str_cat(tx_t177, TX_STR(")"), "ir.texel:713");
     tx_release_str(tx_t177);
     tx_release_str(tx_t176);
     tx_release_c_(a0);
@@ -26588,13 +26607,13 @@ tx_str u_show(s_IExpr* e) {
     return tx_t178;
   }
   if (k == s_ExprKind_VarField) {
-    s_Ty* t0 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(((s_IExpr*)tx_nn(a0, "ir.texel:707"))->ty, "ir.texel:707"))));
+    s_Ty* t0 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(((s_IExpr*)tx_nn(a0, "ir.texel:715"))->ty, "ir.texel:715"))));
     tx_str tx_t179 = u_show(a0);
-    tx_str tx_t180 = tx_str_cat(tx_t179, TX_STR("."), "ir.texel:708");
+    tx_str tx_t180 = tx_str_cat(tx_t179, TX_STR("."), "ir.texel:716");
     s_arr_s_Variant* tx_t181 = ((s_arr_s_Variant*)tx_retain_(t0->variants));
-    tx_str tx_t182 = tx_str_cat(tx_t180, (*tx_arr_at_s_Variant(tx_t181, ((int64_t)((int32_t)x->ival)), "ir.texel:708")).name, "ir.texel:708");
-    tx_str tx_t183 = tx_str_cat(tx_t182, TX_STR("::"), "ir.texel:708");
-    tx_str tx_t184 = tx_str_cat(tx_t183, x->sval, "ir.texel:708");
+    tx_str tx_t182 = tx_str_cat(tx_t180, (*tx_arr_at_s_Variant(tx_t181, ((int64_t)((int32_t)x->ival)), "ir.texel:716")).name, "ir.texel:716");
+    tx_str tx_t183 = tx_str_cat(tx_t182, TX_STR("::"), "ir.texel:716");
+    tx_str tx_t184 = tx_str_cat(tx_t183, x->sval, "ir.texel:716");
     tx_release_str(tx_t183);
     tx_release_str(tx_t182);
     tx_release_c_(tx_t181);
@@ -26611,8 +26630,8 @@ tx_str u_show(s_IExpr* e) {
     s_arr_tx_str* tx_t187 = ((s_arr_tx_str*)tx_retain_(tx_t186));
     tx_str tx_t188 = tx_retain_str(TX_STR("; "));
     tx_str tx_t189 = u_join(tx_t187, tx_t188);
-    tx_str tx_t190 = tx_str_cat(TX_STR("interp("), tx_t189, "ir.texel:710");
-    tx_str tx_t191 = tx_str_cat(tx_t190, TX_STR(")"), "ir.texel:710");
+    tx_str tx_t190 = tx_str_cat(TX_STR("interp("), tx_t189, "ir.texel:718");
+    tx_str tx_t191 = tx_str_cat(tx_t190, TX_STR(")"), "ir.texel:718");
     tx_release_str(tx_t190);
     tx_release_str(tx_t189);
     tx_release_str(tx_t188);
@@ -26624,15 +26643,15 @@ tx_str u_show(s_IExpr* e) {
     return tx_t191;
   }
   if (k == s_ExprKind_CVar) {
-    tx_str tx_t192 = tx_str_cat(TX_STR("c:"), x->sval, "ir.texel:712");
+    tx_str tx_t192 = tx_str_cat(TX_STR("c:"), x->sval, "ir.texel:720");
     tx_release_c_(a0);
     tx_release_c_(x);
     return tx_t192;
   }
   if (k == s_ExprKind_Box) {
     tx_str tx_t193 = u_show(a0);
-    tx_str tx_t194 = tx_str_cat(TX_STR("box("), tx_t193, "ir.texel:714");
-    tx_str tx_t195 = tx_str_cat(tx_t194, TX_STR(")"), "ir.texel:714");
+    tx_str tx_t194 = tx_str_cat(TX_STR("box("), tx_t193, "ir.texel:722");
+    tx_str tx_t195 = tx_str_cat(tx_t194, TX_STR(")"), "ir.texel:722");
     tx_release_str(tx_t194);
     tx_release_str(tx_t193);
     tx_release_c_(a0);
@@ -26641,8 +26660,8 @@ tx_str u_show(s_IExpr* e) {
   }
   if (k == s_ExprKind_Take) {
     tx_str tx_t196 = u_show(a0);
-    tx_str tx_t197 = tx_str_cat(TX_STR("take("), tx_t196, "ir.texel:716");
-    tx_str tx_t198 = tx_str_cat(tx_t197, TX_STR(")"), "ir.texel:716");
+    tx_str tx_t197 = tx_str_cat(TX_STR("take("), tx_t196, "ir.texel:724");
+    tx_str tx_t198 = tx_str_cat(tx_t197, TX_STR(")"), "ir.texel:724");
     tx_release_str(tx_t197);
     tx_release_str(tx_t196);
     tx_release_c_(a0);
@@ -26650,10 +26669,10 @@ tx_str u_show(s_IExpr* e) {
     return tx_t198;
   }
   if (k == s_ExprKind_Sizeof) {
-    s_Ty* tx_t199 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty_arg, "ir.texel:718"))));
+    s_Ty* tx_t199 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(x->ty_arg, "ir.texel:726"))));
     tx_str tx_t200 = u_ty_name(tx_t199);
-    tx_str tx_t201 = tx_str_cat(TX_STR("sizeof("), tx_t200, "ir.texel:718");
-    tx_str tx_t202 = tx_str_cat(tx_t201, TX_STR(")"), "ir.texel:718");
+    tx_str tx_t201 = tx_str_cat(TX_STR("sizeof("), tx_t200, "ir.texel:726");
+    tx_str tx_t202 = tx_str_cat(tx_t201, TX_STR(")"), "ir.texel:726");
     tx_release_str(tx_t201);
     tx_release_str(tx_t200);
     tx_release_c_(tx_t199);
@@ -26668,14 +26687,14 @@ tx_str u_show(s_IExpr* e) {
     tx_t203 = u_builtin_name(x->builtin);
   }
   tx_str head = tx_t203;
-  tx_str tx_t204 = tx_str_cat(head, TX_STR("("), "ir.texel:721");
+  tx_str tx_t204 = tx_str_cat(head, TX_STR("("), "ir.texel:729");
   s_arr_s_IExprP* tx_t205 = ((s_arr_s_IExprP*)tx_retain_(x->args));
   s_arr_tx_str* tx_t206 = u_show_args(tx_t205);
   s_arr_tx_str* tx_t207 = ((s_arr_tx_str*)tx_retain_(tx_t206));
   tx_str tx_t208 = tx_retain_str(TX_STR(", "));
   tx_str tx_t209 = u_join(tx_t207, tx_t208);
-  tx_str tx_t210 = tx_str_cat(tx_t204, tx_t209, "ir.texel:721");
-  tx_str tx_t211 = tx_str_cat(tx_t210, TX_STR(")"), "ir.texel:721");
+  tx_str tx_t210 = tx_str_cat(tx_t204, tx_t209, "ir.texel:729");
+  tx_str tx_t211 = tx_str_cat(tx_t210, TX_STR(")"), "ir.texel:729");
   tx_release_str(tx_t210);
   tx_release_str(tx_t209);
   tx_release_str(tx_t208);
@@ -26695,7 +26714,7 @@ void u_show_stmts(s_arr_s_IStmtP* s, tx_str ind, s_StringBuilder* o) {
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_IStmt* x = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t1, ((int64_t)tx_t3), "ir.texel:724"))));
+    s_IStmt* x = ((s_IStmt*)tx_retain_((*tx_arr_at_s_IStmtP(tx_t1, ((int64_t)tx_t3), "ir.texel:732"))));
     u_show_stmt(x, ind, o);
     tx_release_c_(x);
   }
@@ -26705,25 +26724,25 @@ void u_show_stmts(s_arr_s_IStmtP* s, tx_str ind, s_StringBuilder* o) {
 void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
   int32_t k = s->kind;
   if (k == s_StmtKind_Var) {
-    tx_str tx_t1 = tx_str_cat(ind, TX_STR("var "), "ir.texel:730");
-    tx_str tx_t2 = tx_str_cat(tx_t1, s->name, "ir.texel:730");
-    tx_str tx_t3 = tx_str_cat(tx_t2, TX_STR(": "), "ir.texel:730");
-    s_Ty* tx_t4 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(s->ty, "ir.texel:730"))));
+    tx_str tx_t1 = tx_str_cat(ind, TX_STR("var "), "ir.texel:738");
+    tx_str tx_t2 = tx_str_cat(tx_t1, s->name, "ir.texel:738");
+    tx_str tx_t3 = tx_str_cat(tx_t2, TX_STR(": "), "ir.texel:738");
+    s_Ty* tx_t4 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(s->ty, "ir.texel:738"))));
     tx_str tx_t5 = u_ty_name(tx_t4);
-    tx_str tx_t6 = tx_str_cat(tx_t3, tx_t5, "ir.texel:730");
+    tx_str tx_t6 = tx_str_cat(tx_t3, tx_t5, "ir.texel:738");
     tx_str tx_t9; memset(&tx_t9, 0, sizeof tx_t9);
     if (s->a == ((s_IExpr*)NULL)) {
       tx_t9 = tx_retain_str(TX_STR(""));
     } else {
       s_IExpr* tx_t7 = ((s_IExpr*)tx_retain_(s->a));
       tx_str tx_t8 = u_show(tx_t7);
-      tx_t9 = tx_str_cat(TX_STR(" = "), tx_t8, "ir.texel:730");
+      tx_t9 = tx_str_cat(TX_STR(" = "), tx_t8, "ir.texel:738");
       tx_release_str(tx_t8);
       tx_release_c_(tx_t7);
     }
     tx_str tx_t10 = tx_t9;
-    tx_str tx_t11 = tx_str_cat(tx_t6, tx_t10, "ir.texel:730");
-    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR("\n"), "ir.texel:730");
+    tx_str tx_t11 = tx_str_cat(tx_t6, tx_t10, "ir.texel:738");
+    tx_str tx_t12 = tx_str_cat(tx_t11, TX_STR("\n"), "ir.texel:738");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t12);
     tx_release_str(tx_t12);
     tx_release_str(tx_t11);
@@ -26737,12 +26756,12 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
   } else if (k == s_StmtKind_Assign) {
     s_IExpr* tx_t13 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t14 = u_show(tx_t13);
-    tx_str tx_t15 = tx_str_cat(ind, tx_t14, "ir.texel:732");
-    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" = "), "ir.texel:732");
+    tx_str tx_t15 = tx_str_cat(ind, tx_t14, "ir.texel:740");
+    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" = "), "ir.texel:740");
     s_IExpr* tx_t17 = ((s_IExpr*)tx_retain_(s->b));
     tx_str tx_t18 = u_show(tx_t17);
-    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "ir.texel:732");
-    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR("\n"), "ir.texel:732");
+    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "ir.texel:740");
+    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR("\n"), "ir.texel:740");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t20);
     tx_release_str(tx_t20);
     tx_release_str(tx_t19);
@@ -26753,20 +26772,20 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
     tx_release_str(tx_t14);
     tx_release_c_(tx_t13);
   } else if (k == s_StmtKind_If) {
-    tx_str tx_t21 = tx_str_cat(ind, TX_STR("if "), "ir.texel:734");
+    tx_str tx_t21 = tx_str_cat(ind, TX_STR("if "), "ir.texel:742");
     s_IExpr* tx_t22 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t23 = u_show(tx_t22);
-    tx_str tx_t24 = tx_str_cat(tx_t21, tx_t23, "ir.texel:734");
-    tx_str tx_t25 = tx_str_cat(tx_t24, TX_STR("\n"), "ir.texel:734");
+    tx_str tx_t24 = tx_str_cat(tx_t21, tx_t23, "ir.texel:742");
+    tx_str tx_t25 = tx_str_cat(tx_t24, TX_STR("\n"), "ir.texel:742");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t25);
     s_arr_s_IStmtP* tx_t26 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
-    tx_str tx_t27 = tx_str_cat(ind, TX_STR("  "), "ir.texel:735");
+    tx_str tx_t27 = tx_str_cat(ind, TX_STR("  "), "ir.texel:743");
     u_show_stmts(tx_t26, tx_t27, o);
     if ((s->els)->len > ((size_t)UINT64_C(0))) {
-      tx_str tx_t28 = tx_str_cat(ind, TX_STR("else\n"), "ir.texel:737");
+      tx_str tx_t28 = tx_str_cat(ind, TX_STR("else\n"), "ir.texel:745");
       u_StringBuilder__add(((s_StringBuilder *)o), tx_t28);
       s_arr_s_IStmtP* tx_t29 = ((s_arr_s_IStmtP*)tx_retain_(s->els));
-      tx_str tx_t30 = tx_str_cat(ind, TX_STR("  "), "ir.texel:738");
+      tx_str tx_t30 = tx_str_cat(ind, TX_STR("  "), "ir.texel:746");
       u_show_stmts(tx_t29, tx_t30, o);
       tx_release_str(tx_t30);
       tx_release_c_(tx_t29);
@@ -26780,14 +26799,14 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
     tx_release_c_(tx_t22);
     tx_release_str(tx_t21);
   } else if (k == s_StmtKind_While) {
-    tx_str tx_t31 = tx_str_cat(ind, TX_STR("while "), "ir.texel:740");
+    tx_str tx_t31 = tx_str_cat(ind, TX_STR("while "), "ir.texel:748");
     s_IExpr* tx_t32 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t33 = u_show(tx_t32);
-    tx_str tx_t34 = tx_str_cat(tx_t31, tx_t33, "ir.texel:740");
-    tx_str tx_t35 = tx_str_cat(tx_t34, TX_STR("\n"), "ir.texel:740");
+    tx_str tx_t34 = tx_str_cat(tx_t31, tx_t33, "ir.texel:748");
+    tx_str tx_t35 = tx_str_cat(tx_t34, TX_STR("\n"), "ir.texel:748");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t35);
     s_arr_s_IStmtP* tx_t36 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
-    tx_str tx_t37 = tx_str_cat(ind, TX_STR("  "), "ir.texel:741");
+    tx_str tx_t37 = tx_str_cat(ind, TX_STR("  "), "ir.texel:749");
     u_show_stmts(tx_t36, tx_t37, o);
     tx_release_str(tx_t37);
     tx_release_c_(tx_t36);
@@ -26797,24 +26816,24 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
     tx_release_c_(tx_t32);
     tx_release_str(tx_t31);
   } else if (k == s_StmtKind_ForRange) {
-    tx_str tx_t38 = tx_str_cat(ind, TX_STR("for "), "ir.texel:743");
-    tx_str tx_t39 = tx_str_cat(tx_t38, s->name, "ir.texel:743");
-    tx_str tx_t40 = tx_str_cat(tx_t39, TX_STR(": "), "ir.texel:743");
-    s_Ty* tx_t41 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(s->ty, "ir.texel:743"))));
+    tx_str tx_t38 = tx_str_cat(ind, TX_STR("for "), "ir.texel:751");
+    tx_str tx_t39 = tx_str_cat(tx_t38, s->name, "ir.texel:751");
+    tx_str tx_t40 = tx_str_cat(tx_t39, TX_STR(": "), "ir.texel:751");
+    s_Ty* tx_t41 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(s->ty, "ir.texel:751"))));
     tx_str tx_t42 = u_ty_name(tx_t41);
-    tx_str tx_t43 = tx_str_cat(tx_t40, tx_t42, "ir.texel:743");
-    tx_str tx_t44 = tx_str_cat(tx_t43, TX_STR(" in "), "ir.texel:743");
+    tx_str tx_t43 = tx_str_cat(tx_t40, tx_t42, "ir.texel:751");
+    tx_str tx_t44 = tx_str_cat(tx_t43, TX_STR(" in "), "ir.texel:751");
     s_IExpr* tx_t45 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t46 = u_show(tx_t45);
-    tx_str tx_t47 = tx_str_cat(tx_t44, tx_t46, "ir.texel:743");
-    tx_str tx_t48 = tx_str_cat(tx_t47, (s->inclusive ? TX_STR(" ..= ") : TX_STR(" .. ")), "ir.texel:743");
+    tx_str tx_t47 = tx_str_cat(tx_t44, tx_t46, "ir.texel:751");
+    tx_str tx_t48 = tx_str_cat(tx_t47, (s->inclusive ? TX_STR(" ..= ") : TX_STR(" .. ")), "ir.texel:751");
     s_IExpr* tx_t49 = ((s_IExpr*)tx_retain_(s->b));
     tx_str tx_t50 = u_show(tx_t49);
-    tx_str tx_t51 = tx_str_cat(tx_t48, tx_t50, "ir.texel:743");
-    tx_str tx_t52 = tx_str_cat(tx_t51, TX_STR("\n"), "ir.texel:743");
+    tx_str tx_t51 = tx_str_cat(tx_t48, tx_t50, "ir.texel:751");
+    tx_str tx_t52 = tx_str_cat(tx_t51, TX_STR("\n"), "ir.texel:751");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t52);
     s_arr_s_IStmtP* tx_t53 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
-    tx_str tx_t54 = tx_str_cat(ind, TX_STR("  "), "ir.texel:744");
+    tx_str tx_t54 = tx_str_cat(ind, TX_STR("  "), "ir.texel:752");
     u_show_stmts(tx_t53, tx_t54, o);
     tx_release_str(tx_t54);
     tx_release_c_(tx_t53);
@@ -26834,19 +26853,19 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
     tx_release_str(tx_t39);
     tx_release_str(tx_t38);
   } else if (k == s_StmtKind_Break) {
-    tx_str tx_t55 = tx_str_cat(ind, TX_STR("break\n"), "ir.texel:746");
+    tx_str tx_t55 = tx_str_cat(ind, TX_STR("break\n"), "ir.texel:754");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t55);
     tx_release_str(tx_t55);
   } else if (k == s_StmtKind_Continue) {
-    tx_str tx_t56 = tx_str_cat(ind, TX_STR("continue\n"), "ir.texel:748");
+    tx_str tx_t56 = tx_str_cat(ind, TX_STR("continue\n"), "ir.texel:756");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t56);
     tx_release_str(tx_t56);
   } else if (k == s_StmtKind_Return) {
-    tx_str tx_t57 = tx_str_cat(ind, TX_STR("return "), "ir.texel:750");
+    tx_str tx_t57 = tx_str_cat(ind, TX_STR("return "), "ir.texel:758");
     s_IExpr* tx_t58 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t59 = u_show(tx_t58);
-    tx_str tx_t60 = tx_str_cat(tx_t57, tx_t59, "ir.texel:750");
-    tx_str tx_t61 = tx_str_cat(tx_t60, TX_STR("\n"), "ir.texel:750");
+    tx_str tx_t60 = tx_str_cat(tx_t57, tx_t59, "ir.texel:758");
+    tx_str tx_t61 = tx_str_cat(tx_t60, TX_STR("\n"), "ir.texel:758");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t61);
     tx_release_str(tx_t61);
     tx_release_str(tx_t60);
@@ -26856,19 +26875,19 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
   } else if (k == s_StmtKind_Expr) {
     s_IExpr* tx_t62 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t63 = u_show(tx_t62);
-    tx_str tx_t64 = tx_str_cat(ind, tx_t63, "ir.texel:752");
-    tx_str tx_t65 = tx_str_cat(tx_t64, TX_STR("\n"), "ir.texel:752");
+    tx_str tx_t64 = tx_str_cat(ind, tx_t63, "ir.texel:760");
+    tx_str tx_t65 = tx_str_cat(tx_t64, TX_STR("\n"), "ir.texel:760");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t65);
     tx_release_str(tx_t65);
     tx_release_str(tx_t64);
     tx_release_str(tx_t63);
     tx_release_c_(tx_t62);
   } else if (k == s_StmtKind_Release) {
-    tx_str tx_t66 = tx_str_cat(ind, TX_STR("release "), "ir.texel:754");
+    tx_str tx_t66 = tx_str_cat(ind, TX_STR("release "), "ir.texel:762");
     s_IExpr* tx_t67 = ((s_IExpr*)tx_retain_(s->a));
     tx_str tx_t68 = u_show(tx_t67);
-    tx_str tx_t69 = tx_str_cat(tx_t66, tx_t68, "ir.texel:754");
-    tx_str tx_t70 = tx_str_cat(tx_t69, TX_STR("\n"), "ir.texel:754");
+    tx_str tx_t69 = tx_str_cat(tx_t66, tx_t68, "ir.texel:762");
+    tx_str tx_t70 = tx_str_cat(tx_t69, TX_STR("\n"), "ir.texel:762");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t70);
     tx_release_str(tx_t70);
     tx_release_str(tx_t69);
@@ -26876,10 +26895,10 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
     tx_release_c_(tx_t67);
     tx_release_str(tx_t66);
   } else {
-    tx_str tx_t71 = tx_str_cat(ind, TX_STR("block\n"), "ir.texel:756");
+    tx_str tx_t71 = tx_str_cat(ind, TX_STR("block\n"), "ir.texel:764");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t71);
     s_arr_s_IStmtP* tx_t72 = ((s_arr_s_IStmtP*)tx_retain_(s->body));
-    tx_str tx_t73 = tx_str_cat(ind, TX_STR("  "), "ir.texel:757");
+    tx_str tx_t73 = tx_str_cat(ind, TX_STR("  "), "ir.texel:765");
     u_show_stmts(tx_t72, tx_t73, o);
     tx_release_str(tx_t73);
     tx_release_c_(tx_t72);
@@ -26888,15 +26907,15 @@ void u_show_stmt(s_IStmt* s, tx_str ind, s_StringBuilder* o) {
 }
 
 tx_str u_ir__dump(s_IProgram* p) {
-  s_StringBuilder* o = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:164"), "ir.texel:760");
+  s_StringBuilder* o = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:164"), "ir.texel:768");
   s_arr_s_Include* tx_t1 = ((s_arr_s_Include*)tx_retain_(p->includes));
   size_t tx_t2 = ((size_t)UINT64_C(0));
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_Include i = tx_retain_s_Include((*tx_arr_at_s_Include(tx_t1, ((int64_t)tx_t3), "ir.texel:761")));
-    tx_str tx_t4 = tx_str_cat(TX_STR("include "), i.name, "ir.texel:762");
-    tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("\n"), "ir.texel:762");
+    s_Include i = tx_retain_s_Include((*tx_arr_at_s_Include(tx_t1, ((int64_t)tx_t3), "ir.texel:769")));
+    tx_str tx_t4 = tx_str_cat(TX_STR("include "), i.name, "ir.texel:770");
+    tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("\n"), "ir.texel:770");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t5);
     tx_release_str(tx_t5);
     tx_release_str(tx_t4);
@@ -26908,30 +26927,30 @@ tx_str u_ir__dump(s_IProgram* p) {
   while (tx_t7 < (tx_t6)->len) {
     size_t tx_t8 = tx_t7;
     tx_t7 = ((size_t)(tx_t7 + ((size_t)UINT64_C(1))));
-    s_Ty* s = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t6, ((int64_t)tx_t8), "ir.texel:763"))));
-    s_arr_tx_str* fs = tx_arr_new_tx_str(0, "ir.texel:764");
+    s_Ty* s = ((s_Ty*)tx_retain_((*tx_arr_at_s_TyP(tx_t6, ((int64_t)tx_t8), "ir.texel:771"))));
+    s_arr_tx_str* fs = tx_arr_new_tx_str(0, "ir.texel:772");
     s_arr_s_Field* tx_t9 = ((s_arr_s_Field*)tx_retain_(s->fields));
     size_t tx_t10 = ((size_t)UINT64_C(0));
     while (tx_t10 < (tx_t9)->len) {
       size_t tx_t11 = tx_t10;
       tx_t10 = ((size_t)(tx_t10 + ((size_t)UINT64_C(1))));
-      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t9, ((int64_t)tx_t11), "ir.texel:765")));
-      tx_str tx_t12 = tx_str_cat(f.name, TX_STR(": "), "ir.texel:766");
+      s_Field f = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t9, ((int64_t)tx_t11), "ir.texel:773")));
+      tx_str tx_t12 = tx_str_cat(f.name, TX_STR(": "), "ir.texel:774");
       s_Ty* tx_t13 = ((s_Ty*)tx_retain_(f.ty));
       tx_str tx_t14 = u_ty_name(tx_t13);
-      tx_arr_push_tx_str(fs, tx_str_cat(tx_t12, tx_t14, "ir.texel:766"), "ir.texel:766");
+      tx_arr_push_tx_str(fs, tx_str_cat(tx_t12, tx_t14, "ir.texel:774"), "ir.texel:774");
       tx_release_str(tx_t14);
       tx_release_c_(tx_t13);
       tx_release_str(tx_t12);
       tx_release_s_Field(f);
     }
     tx_release_c_(tx_t9);
-    tx_str tx_t15 = tx_str_cat(TX_STR("struct "), s->sname, "ir.texel:767");
-    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" { "), "ir.texel:767");
+    tx_str tx_t15 = tx_str_cat(TX_STR("struct "), s->sname, "ir.texel:775");
+    tx_str tx_t16 = tx_str_cat(tx_t15, TX_STR(" { "), "ir.texel:775");
     tx_str tx_t17 = tx_retain_str(TX_STR(", "));
     tx_str tx_t18 = u_join(fs, tx_t17);
-    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "ir.texel:767");
-    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR(" }\n"), "ir.texel:767");
+    tx_str tx_t19 = tx_str_cat(tx_t16, tx_t18, "ir.texel:775");
+    tx_str tx_t20 = tx_str_cat(tx_t19, TX_STR(" }\n"), "ir.texel:775");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t20);
     tx_release_str(tx_t20);
     tx_release_str(tx_t19);
@@ -26948,34 +26967,34 @@ tx_str u_ir__dump(s_IProgram* p) {
   while (tx_t22 < (tx_t21)->len) {
     size_t tx_t23 = tx_t22;
     tx_t22 = ((size_t)(tx_t22 + ((size_t)UINT64_C(1))));
-    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t21, ((int64_t)tx_t23), "ir.texel:768"))));
-    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:769");
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t21, ((int64_t)tx_t23), "ir.texel:776"))));
+    s_arr_tx_str* ps = tx_arr_new_tx_str(0, "ir.texel:777");
     s_arr_s_Param* tx_t24 = ((s_arr_s_Param*)tx_retain_(f->params));
     size_t tx_t25 = ((size_t)UINT64_C(0));
     while (tx_t25 < (tx_t24)->len) {
       size_t tx_t26 = tx_t25;
       tx_t25 = ((size_t)(tx_t25 + ((size_t)UINT64_C(1))));
-      s_Param q = tx_retain_s_Param((*tx_arr_at_s_Param(tx_t24, ((int64_t)tx_t26), "ir.texel:770")));
-      tx_str tx_t27 = tx_str_cat(q.name, TX_STR(": "), "ir.texel:771");
+      s_Param q = tx_retain_s_Param((*tx_arr_at_s_Param(tx_t24, ((int64_t)tx_t26), "ir.texel:778")));
+      tx_str tx_t27 = tx_str_cat(q.name, TX_STR(": "), "ir.texel:779");
       s_Ty* tx_t28 = ((s_Ty*)tx_retain_(q.ty));
       tx_str tx_t29 = u_ty_name(tx_t28);
-      tx_arr_push_tx_str(ps, tx_str_cat(tx_t27, tx_t29, "ir.texel:771"), "ir.texel:771");
+      tx_arr_push_tx_str(ps, tx_str_cat(tx_t27, tx_t29, "ir.texel:779"), "ir.texel:779");
       tx_release_str(tx_t29);
       tx_release_c_(tx_t28);
       tx_release_str(tx_t27);
       tx_release_s_Param(q);
     }
     tx_release_(tx_t24);
-    tx_str tx_t30 = tx_str_cat(TX_STR("fn "), f->name, "ir.texel:772");
-    tx_str tx_t31 = tx_str_cat(tx_t30, TX_STR("("), "ir.texel:772");
+    tx_str tx_t30 = tx_str_cat(TX_STR("fn "), f->name, "ir.texel:780");
+    tx_str tx_t31 = tx_str_cat(tx_t30, TX_STR("("), "ir.texel:780");
     tx_str tx_t32 = tx_retain_str(TX_STR(", "));
     tx_str tx_t33 = u_join(ps, tx_t32);
-    tx_str tx_t34 = tx_str_cat(tx_t31, tx_t33, "ir.texel:772");
-    tx_str tx_t35 = tx_str_cat(tx_t34, TX_STR("): "), "ir.texel:772");
+    tx_str tx_t34 = tx_str_cat(tx_t31, tx_t33, "ir.texel:780");
+    tx_str tx_t35 = tx_str_cat(tx_t34, TX_STR("): "), "ir.texel:780");
     s_Ty* tx_t36 = ((s_Ty*)tx_retain_(f->ret));
     tx_str tx_t37 = u_ty_name(tx_t36);
-    tx_str tx_t38 = tx_str_cat(tx_t35, tx_t37, "ir.texel:772");
-    tx_str tx_t39 = tx_str_cat(tx_t38, TX_STR("\n"), "ir.texel:772");
+    tx_str tx_t38 = tx_str_cat(tx_t35, tx_t37, "ir.texel:780");
+    tx_str tx_t39 = tx_str_cat(tx_t38, TX_STR("\n"), "ir.texel:780");
     u_StringBuilder__add(((s_StringBuilder *)o), tx_t39);
     s_arr_s_IStmtP* tx_t40 = ((s_arr_s_IStmtP*)tx_retain_(f->body));
     tx_str tx_t41 = tx_retain_str(TX_STR("  "));
@@ -27136,13 +27155,13 @@ s_arr_s_IStmtP* u_Coro__go(s_Coro* self, int32_t k, s_Loc l) {
   tx_str tx_t1 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t2 = u_Coro__state_ref(((s_Coro *)self));
   s_IExpr* tx_t3 = u_Coro__state_lit(((s_Coro *)self), k);
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t12 = u_stmt(tx_t6, l, tx_t1, ((s_Ty*)NULL), tx_t2, tx_t3, tx_t4, tx_t5, false);
   int32_t tx_t10 = s_StmtKind_Continue;
   tx_str tx_t7 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t8 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t8 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t11 = u_stmt(tx_t10, l, tx_t7, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t8, tx_t9, false);
   s_arr_s_IStmtP* tx_t13 = tx_arr_lit_s_IStmtP(2, (s_IStmt*[]){ tx_t12, tx_t11 }, "coro.texel:93");
   tx_release_c_(tx_t9);
@@ -27161,14 +27180,14 @@ s_arr_s_IStmtP* u_Coro__finish_stmts(s_Coro* self, s_Loc l) {
   tx_str tx_t1 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t2 = u_Coro__state_ref(((s_Coro *)self));
   s_IExpr* tx_t3 = u_Coro__state_lit(((s_Coro *)self), INT32_C(-1));
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t13 = u_stmt(tx_t6, l, tx_t1, ((s_Ty*)NULL), tx_t2, tx_t3, tx_t4, tx_t5, false);
   int32_t tx_t11 = s_StmtKind_Return;
   tx_str tx_t7 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t8 = ((s_IExpr*)tx_retain_(self->none_ret));
-  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t12 = u_stmt(tx_t11, l, tx_t7, ((s_Ty*)NULL), tx_t8, ((s_IExpr*)NULL), tx_t9, tx_t10, false);
   s_arr_s_IStmtP* tx_t14 = tx_arr_lit_s_IStmtP(2, (s_IStmt*[]){ tx_t13, tx_t12 }, "coro.texel:97");
   tx_release_c_(tx_t10);
@@ -27404,8 +27423,8 @@ s_arr_s_IStmtP* u_Coro__async_return(s_Coro* self, s_IStmt* s) {
   tx_str tx_t2 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t3 = u_Coro__state_ref(((s_Coro *)self));
   s_IExpr* tx_t4 = u_Coro__state_lit(((s_Coro *)self), INT32_C(-1));
-  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_arr_s_IStmtP* out = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t7, tx_t1, tx_t2, ((s_Ty*)NULL), tx_t3, tx_t4, tx_t5, tx_t6, false) }, "coro.texel:180");
   s_IExpr* v = ((s_IExpr*)tx_retain_(s->a));
   if (v == ((s_IExpr*)NULL)) {
@@ -27426,8 +27445,8 @@ s_arr_s_IStmtP* u_Coro__async_return(s_Coro* self, s_IStmt* s) {
   int32_t tx_t20 = s_StmtKind_Return;
   s_Loc tx_t16 = tx_retain_s_Loc(s->loc);
   tx_str tx_t17 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   tx_arr_push_s_IStmtP(out, u_stmt(tx_t20, tx_t16, tx_t17, ((s_Ty*)NULL), wrapped, ((s_IExpr*)NULL), tx_t18, tx_t19, false), "coro.texel:187");
   s_arr_s_IStmtP* tx_t21 = out;
   tx_release_c_(tx_t19);
@@ -27470,8 +27489,8 @@ s_arr_s_IStmtP* u_Coro__release(s_Coro* self, s_IStmt* s) {
   s_Ty* tx_t5 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "coro.texel:200"))));
   s_Loc tx_t6 = tx_retain_s_Loc(s->loc);
   s_IExpr* tx_t7 = u_null_lit(tx_t5, tx_t6);
-  s_arr_s_IStmtP* tx_t8 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t8 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_arr_s_IStmtP* tx_t12 = tx_arr_lit_s_IStmtP(2, (s_IStmt*[]){ tx_t11, u_stmt(tx_t10, tx_t3, tx_t4, ((s_Ty*)NULL), a, tx_t7, tx_t8, tx_t9, false) }, "coro.texel:200");
   tx_release_c_(tx_t9);
   tx_release_c_(tx_t8);
@@ -27538,8 +27557,8 @@ void u_Coro__flat(s_Coro* self, s_arr_s_IStmtP* list) {
         s_Ty* tx_t23 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(s->ty, "coro.texel:217"))));
         s_IExpr* tx_t24 = u_Coro__slot_ref(((s_Coro *)self), name, tx_t23);
         s_IExpr* tx_t25 = ((s_IExpr*)tx_retain_(s->a));
-        s_arr_s_IStmtP* tx_t26 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-        s_arr_s_IStmtP* tx_t27 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+        s_arr_s_IStmtP* tx_t26 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+        s_arr_s_IStmtP* tx_t27 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
         s_IStmt* tx_t29 = u_stmt(tx_t28, tx_t21, tx_t22, ((s_Ty*)NULL), tx_t24, tx_t25, tx_t26, tx_t27, false);
         u_Coro__put(((s_Coro *)self), tx_t29);
         tx_release_c_(tx_t29);
@@ -27591,8 +27610,8 @@ void u_Coro__flat(s_Coro* self, s_arr_s_IStmtP* list) {
       tx_str tx_t41 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t42 = u_Coro__state_ref(((s_Coro *)self));
       s_IExpr* tx_t43 = u_Coro__state_lit(((s_Coro *)self), after);
-      s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t47 = u_stmt(tx_t46, tx_t40, tx_t41, ((s_Ty*)NULL), tx_t42, tx_t43, tx_t44, tx_t45, false);
       u_Coro__put(((s_Coro *)self), tx_t47);
       int32_t tx_t54 = s_StmtKind_Return;
@@ -27600,8 +27619,8 @@ void u_Coro__flat(s_Coro* self, s_arr_s_IStmtP* list) {
       tx_str tx_t49 = tx_retain_str(TX_STR(""));
       s_arr_s_IExprP* tx_t50 = ((s_arr_s_IExprP*)tx_retain_(((s_IExpr*)tx_nn(s->a, "coro.texel:230"))->args));
       s_IExpr* tx_t51 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t50, ((int64_t)INT32_C(0)), "coro.texel:230"))));
-      s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t55 = u_stmt(tx_t54, tx_t48, tx_t49, ((s_Ty*)NULL), tx_t51, ((s_IExpr*)NULL), tx_t52, tx_t53, false);
       u_Coro__put(((s_Coro *)self), tx_t55);
       self->cur = after;
@@ -27666,14 +27685,14 @@ void u_Coro__flat_await(s_Coro* self, s_IStmt* s) {
   tx_str tx_t11 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t12 = u_Coro__state_ref(((s_Coro *)self));
   s_IExpr* tx_t13 = u_Coro__state_lit(((s_Coro *)self), poll);
-  s_arr_s_IStmtP* tx_t14 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t15 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t14 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t15 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t23 = u_stmt(tx_t16, l, tx_t11, ((s_Ty*)NULL), tx_t12, tx_t13, tx_t14, tx_t15, false);
   int32_t tx_t21 = s_StmtKind_Return;
   tx_str tx_t17 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t18 = ((s_IExpr*)tx_retain_(self->none_ret));
-  s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t20 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t20 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t22 = u_stmt(tx_t21, l, tx_t17, ((s_Ty*)NULL), tx_t18, ((s_IExpr*)NULL), tx_t19, tx_t20, false);
   s_arr_s_IStmtP* tx_t24 = tx_arr_lit_s_IStmtP(2, (s_IStmt*[]){ tx_t23, tx_t22 }, "coro.texel:257");
   s_IStmt* tx_t26 = u_stmt(tx_t25, l, tx_t9, ((s_Ty*)NULL), done, ((s_IExpr*)NULL), tx_t10, tx_t24, false);
@@ -27818,15 +27837,15 @@ void u_Coro__flat_range(s_Coro* self, s_IStmt* s) {
   int32_t tx_t12 = s_StmtKind_Assign;
   tx_str tx_t8 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t9 = ((s_IExpr*)tx_retain_(s->a));
-  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t11 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t11 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t13 = u_stmt(tx_t12, l, tx_t8, ((s_Ty*)NULL), i_ref, tx_t9, tx_t10, tx_t11, false);
   u_Coro__put(((s_Coro *)self), tx_t13);
   int32_t tx_t18 = s_StmtKind_Assign;
   tx_str tx_t14 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t15 = ((s_IExpr*)tx_retain_(s->b));
-  s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t19 = u_stmt(tx_t18, l, tx_t14, ((s_Ty*)NULL), h_ref, tx_t15, tx_t16, tx_t17, false);
   u_Coro__put(((s_Coro *)self), tx_t19);
   s_IExpr* d_ref = ((s_IExpr*)tx_retain_(((s_IExpr*)NULL)));
@@ -27847,8 +27866,8 @@ void u_Coro__flat_range(s_Coro* self, s_IStmt* s) {
     int32_t tx_t29 = s_Op_Gt;
     s_Ty* tx_t28 = u_t_bool();
     s_IExpr* tx_t30 = u_binary(tx_t29, tx_t28, i_ref, h_ref, l);
-    s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t34 = u_stmt(tx_t33, l, tx_t27, ((s_Ty*)NULL), d_ref, tx_t30, tx_t31, tx_t32, false);
     u_Coro__put(((s_Coro *)self), tx_t34);
     tx_release_c_(tx_t34);
@@ -27904,8 +27923,8 @@ void u_Coro__flat_range(s_Coro* self, s_IStmt* s) {
   int32_t tx_t53 = s_Op_Add;
   s_IExpr* tx_t52 = u_int_lit(ty, INT64_C(1), l);
   s_IExpr* tx_t54 = u_binary(tx_t53, ty, i_ref, tx_t52, l);
-  s_arr_s_IStmtP* tx_t55 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t56 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t55 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t56 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* inc = u_stmt(tx_t57, l, tx_t51, ((s_Ty*)NULL), i_ref, tx_t54, tx_t55, tx_t56, false);
   if (s->inclusive) {
     int32_t tx_t69 = s_StmtKind_If;
@@ -27916,8 +27935,8 @@ void u_Coro__flat_range(s_Coro* self, s_IStmt* s) {
     int32_t tx_t66 = s_StmtKind_Assign;
     tx_str tx_t62 = tx_retain_str(TX_STR(""));
     s_IExpr* tx_t63 = u_bool_lit(true, l);
-    s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_arr_s_IStmtP* tx_t67 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t66, l, tx_t62, ((s_Ty*)NULL), d_ref, tx_t63, tx_t64, tx_t65, false) }, "coro.texel:344");
     s_arr_s_IStmtP* tx_t68 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ ((s_IStmt*)tx_retain_(inc)) }, "coro.texel:344");
     s_IStmt* tx_t70 = u_stmt(tx_t69, l, tx_t58, ((s_Ty*)NULL), tx_t61, ((s_IExpr*)NULL), tx_t67, tx_t68, false);
@@ -28160,8 +28179,8 @@ s_Lowered u_lower_coroutine(s_Ty* frame_ty, s_arr_s_Param* params, s_arr_s_IStmt
       tx_str tx_t59 = tx_retain_str(p.name);
       s_Ty* tx_t60 = ((s_Ty*)tx_retain_(p.ty));
       s_IExpr* tx_t61 = u_Coro__slot_ref(((s_Coro *)c), tx_t59, tx_t60);
-      s_arr_s_IStmtP* tx_t62 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t63 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t62 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t63 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(drop_body, u_stmt(tx_t64, l, tx_t58, ((s_Ty*)NULL), tx_t61, ((s_IExpr*)NULL), tx_t62, tx_t63, false), "coro.texel:414");
       tx_release_c_(tx_t63);
       tx_release_c_(tx_t62);
@@ -28190,8 +28209,8 @@ s_Lowered u_lower_coroutine(s_Ty* frame_ty, s_arr_s_Param* params, s_arr_s_IStmt
       s_IExpr* tx_t73 = u_Coro__slot_ref(((s_Coro *)c), tx_t71, tx_t72);
       s_Ty* tx_t74 = ((s_Ty*)tx_retain_(sl.ty));
       s_IExpr* tx_t75 = u_null_lit(tx_t74, l);
-      s_arr_s_IStmtP* tx_t76 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t77 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t76 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t77 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(drop_body, u_stmt(tx_t78, l, tx_t70, ((s_Ty*)NULL), tx_t73, tx_t75, tx_t76, tx_t77, false), "coro.texel:417");
       tx_release_c_(tx_t77);
       tx_release_c_(tx_t76);
@@ -28210,12 +28229,12 @@ s_Lowered u_lower_coroutine(s_Ty* frame_ty, s_arr_s_Param* params, s_arr_s_IStmt
   int32_t tx_t82 = s_StmtKind_While;
   tx_str tx_t79 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t80 = u_bool_lit(true, l);
-  s_arr_s_IStmtP* tx_t81 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t81 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t88 = u_stmt(tx_t82, l, tx_t79, ((s_Ty*)NULL), tx_t80, ((s_IExpr*)NULL), chain, tx_t81, false);
   int32_t tx_t86 = s_StmtKind_Return;
   tx_str tx_t83 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t84 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t85 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t84 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t85 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t87 = u_stmt(tx_t86, l, tx_t83, ((s_Ty*)NULL), none_ret, ((s_IExpr*)NULL), tx_t84, tx_t85, false);
   s_Lowered tx_t90 = ((s_Lowered){ .slots = tx_t89, .body = tx_arr_lit_s_IStmtP(2, (s_IStmt*[]){ tx_t88, tx_t87 }, "coro.texel:418"), .drop_body = ((s_arr_s_IStmtP*)tx_retain_(drop_body)) });
   tx_release_c_(tx_t85);
@@ -30444,8 +30463,8 @@ s_VarInfo* u_Checker__lookup(s_Checker* self, tx_str name) {
           s_IExpr* init = tx_t14;
           int32_t tx_t18 = s_StmtKind_Var;
           s_Loc tx_t15 = ((s_Loc){ .file = tx_retain_str(TX_STR("")), .line = INT32_C(0), .lo = INT32_C(0), .hi = INT32_C(0) });
-          s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           s_IStmt* tx_t20 = u_stmt(tx_t18, tx_t15, name, v, init, ((s_IExpr*)NULL), tx_t16, tx_t17, false);
           s_arr_s_IStmtP* tx_t19 = ((s_arr_s_IStmtP*)tx_retain_(cx->entry));
           tx_arr_push_s_IStmtP(tx_t19, tx_t20, "check.texel:327");
@@ -30798,8 +30817,8 @@ s_IExpr* u_Checker__hoist_owned(s_Checker* self, s_IExpr* e) {
   int32_t tx_t5 = s_StmtKind_Var;
   s_Loc tx_t1 = tx_retain_s_Loc(e->loc);
   s_Ty* tx_t2 = ((s_Ty*)tx_retain_(e->ty));
-  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t6 = u_stmt(tx_t5, tx_t1, t, tx_t2, e, ((s_IExpr*)NULL), tx_t3, tx_t4, false);
   u_Checker__emit(((s_Checker *)self), tx_t6);
   s_Ty* tx_t7 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(e->ty, "check.texel:435"))));
@@ -30829,8 +30848,8 @@ s_IExpr* u_Checker__settle(s_Checker* self, s_IExpr* e) {
   int32_t tx_t5 = s_StmtKind_Var;
   s_Loc tx_t1 = tx_retain_s_Loc(e->loc);
   s_Ty* tx_t2 = ((s_Ty*)tx_retain_(e->ty));
-  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t6 = u_stmt(tx_t5, tx_t1, t, tx_t2, v, ((s_IExpr*)NULL), tx_t3, tx_t4, false);
   u_Checker__emit(((s_Checker *)self), tx_t6);
   s_Ty* tx_t7 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(e->ty, "check.texel:446"))));
@@ -30859,8 +30878,8 @@ s_IExpr* u_Checker__hold_arg(s_Checker* self, s_IExpr* e) {
   s_Loc tx_t1 = tx_retain_s_Loc(e->loc);
   s_Ty* tx_t2 = ((s_Ty*)tx_retain_(e->ty));
   s_IExpr* tx_t3 = u_Checker__own(((s_Checker *)self), e);
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t5 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t7 = u_stmt(tx_t6, tx_t1, t, tx_t2, tx_t3, ((s_IExpr*)NULL), tx_t4, tx_t5, false);
   u_Checker__emit(((s_Checker *)self), tx_t7);
   u_Checker__track(((s_Checker *)self), t, t0);
@@ -31004,8 +31023,8 @@ void u_Checker__emit_return(s_Checker* self, s_Loc l, s_IExpr* v) {
       tx_str t = u_Checker__new_tmp(((s_Checker *)self));
       int32_t tx_t23 = s_StmtKind_Var;
       s_Ty* tx_t20 = ((s_Ty*)tx_retain_(r->ty));
-      s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t24 = u_stmt(tx_t23, l, t, tx_t20, r, ((s_IExpr*)NULL), tx_t21, tx_t22, false);
       u_Checker__emit(((s_Checker *)self), tx_t24);
       s_Ty* tx_t25 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(r->ty, "check.texel:502"))));
@@ -31047,8 +31066,8 @@ void u_Checker__emit_return(s_Checker* self, s_Loc l, s_IExpr* v) {
   }
   int32_t tx_t39 = s_StmtKind_Return;
   tx_str tx_t36 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t38 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t38 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t40 = u_stmt(tx_t39, l, tx_t36, ((s_Ty*)NULL), rv, ((s_IExpr*)NULL), tx_t37, tx_t38, false);
   u_Checker__emit(((s_Checker *)self), tx_t40);
   tx_release_c_(tx_t40);
@@ -33184,8 +33203,8 @@ s_Result__IExpr__TexelError u_Checker__cond_of(s_Checker* self, s_IExpr* e0, s_N
     tx_str tmp = u_Checker__new_tmp(((s_Checker *)self));
     int32_t tx_t8 = s_StmtKind_Var;
     s_Ty* tx_t5 = ((s_Ty*)tx_retain_(e->ty));
-    s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t9 = u_stmt(tx_t8, l, tmp, tx_t5, e, ((s_IExpr*)NULL), tx_t6, tx_t7, false);
     u_Checker__emit(((s_Checker *)self), tx_t9);
     s_Ty* tx_t10 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(e->ty, "check.texel:864"))));
@@ -34594,8 +34613,8 @@ void u_Checker__sequenced(s_Checker* self, s_arr_s_IExprP* es, bool ordered) {
       int32_t tx_t12 = s_StmtKind_Var;
       s_Loc tx_t8 = tx_retain_s_Loc(e->loc);
       s_Ty* tx_t9 = ((s_Ty*)tx_retain_(e->ty));
-      s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t11 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t11 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* s = u_stmt(tx_t12, tx_t8, t, tx_t9, e, ((s_IExpr*)NULL), tx_t10, tx_t11, false);
       if (all_known) {
         int32_t at = tx_sub_i32(e->at, INT32_C(1), "check.texel:1166");
@@ -35047,8 +35066,8 @@ s_Result__IExpr__TexelError u_Checker__logical(s_Checker* self, s_Node* n) {
   tx_str tmp = u_Checker__new_tmp(((s_Checker *)self));
   int32_t tx_t18 = s_StmtKind_Var;
   s_Ty* tx_t15 = u_t_bool();
-  s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t16 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t19 = u_stmt(tx_t18, l, tmp, tx_t15, a, ((s_IExpr*)NULL), tx_t16, tx_t17, false);
   u_Checker__emit(((s_Checker *)self), tx_t19);
   s_Ty* tx_t20 = u_t_bool();
@@ -35056,8 +35075,8 @@ s_Result__IExpr__TexelError u_Checker__logical(s_Checker* self, s_Node* n) {
   s_arr_s_IStmtP* body = ((s_arr_s_IStmtP*)tx_retain_(rs));
   int32_t tx_t24 = s_StmtKind_Assign;
   tx_str tx_t21 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   tx_arr_push_s_IStmtP(body, u_stmt(tx_t24, l, tx_t21, ((s_Ty*)NULL), tv, rv, tx_t22, tx_t23, false), "check.texel:1251");
   tx_str tx_t25 = tx_retain_str(TX_STR(""));
   s_arr_s_IStmtP* tx_t26 = u_release_stmts(items, l, tx_t25);
@@ -35083,7 +35102,7 @@ s_Result__IExpr__TexelError u_Checker__logical(s_Checker* self, s_Node* n) {
     tx_release_c_(tx_t31);
   }
   s_IExpr* tx_t34 = tx_t33;
-  s_arr_s_IStmtP* tx_t35 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t35 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t37 = u_stmt(tx_t36, l, tx_t30, ((s_Ty*)NULL), tx_t34, ((s_IExpr*)NULL), body, tx_t35, false);
   u_Checker__emit(((s_Checker *)self), tx_t37);
   s_Result__IExpr__TexelError tx_t38 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { ((s_IExpr*)tx_retain_(tv)) } });
@@ -35161,8 +35180,8 @@ s_Result__IExpr__TexelError u_Checker__pipe_expr(s_Checker* self, s_Node* n, s_T
     s_Loc tx_t9 = u_Checker__loc_of(((s_Checker *)self), n);
     s_Ty* tx_t10 = ((s_Ty*)tx_retain_(v->ty));
     s_IExpr* tx_t11 = u_Checker__own(((s_Checker *)self), v);
-    s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t15 = u_stmt(tx_t14, tx_t9, name, tx_t10, tx_t11, ((s_IExpr*)NULL), tx_t12, tx_t13, false);
     u_Checker__emit(((s_Checker *)self), tx_t15);
     s_Ty* tx_t16 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(v->ty, "check.texel:1268"))));
@@ -35449,8 +35468,8 @@ s_Result__IExpr__TexelError u_Checker__fallback_expr(s_Checker* self, s_Node* n,
     int32_t tx_t15 = s_StmtKind_Var;
     s_Ty* tx_t11 = ((s_Ty*)tx_retain_(a->ty));
     s_IExpr* tx_t12 = u_Checker__own(((s_Checker *)self), a);
-    s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t14 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t14 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t16 = u_stmt(tx_t15, l, t, tx_t11, tx_t12, ((s_IExpr*)NULL), tx_t13, tx_t14, false);
     u_Checker__emit(((s_Checker *)self), tx_t16);
     s_Ty* tx_t17 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(a->ty, "check.texel:1316"))));
@@ -35707,8 +35726,8 @@ s_Result__IExpr__TexelError u_Checker__propagate_expr(s_Checker* self, s_Node* n
     int32_t tx_t19 = s_StmtKind_Var;
     s_Ty* tx_t15 = ((s_Ty*)tx_retain_(r->ty));
     s_IExpr* tx_t16 = u_Checker__own(((s_Checker *)self), r);
-    s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t20 = u_stmt(tx_t19, l, t, tx_t15, tx_t16, ((s_IExpr*)NULL), tx_t17, tx_t18, false);
     u_Checker__emit(((s_Checker *)self), tx_t20);
     u_Checker__track(((s_Checker *)self), t, rt);
@@ -35795,7 +35814,7 @@ s_Result__IExpr__TexelError u_Checker__propagate_expr(s_Checker* self, s_Node* n
   s_Ty* tx_t51 = u_int_ty(INT32_C(32), true);
   s_IExpr* tx_t52 = u_int_lit(tx_t51, ((int64_t)err_i), l);
   s_IExpr* tx_t54 = u_binary(tx_t53, tx_t50, tag, tx_t52, l);
-  s_arr_s_IStmtP* tx_t55 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t55 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t57 = u_stmt(tx_t56, l, tx_t49, ((s_Ty*)NULL), tx_t54, ((s_IExpr*)NULL), then_s, tx_t55, false);
   u_Checker__emit(((s_Checker *)self), tx_t57);
   s_arr_s_Variant* tx_t58 = ((s_arr_s_Variant*)tx_retain_(rt->variants));
@@ -35846,8 +35865,8 @@ s_Result__IExpr__TexelError u_Checker__propagate_expr(s_Checker* self, s_Node* n
   s_Ty* tx_t63 = ((s_Ty*)tx_retain_(f.ty));
   s_IExpr* tx_t64 = tx_new_s_IExpr(s_ExprKind_VarField, ((s_Ty*)tx_retain_(f.ty)), tx_retain_s_Loc(l), ((int64_t)ok_i), 0.0, tx_retain_str(f.name), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(r)) }, "check.texel:1377"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:1377");
   s_IExpr* tx_t65 = u_Checker__own(((s_Checker *)self), tx_t64);
-  s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t67 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t67 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t69 = u_stmt(tx_t68, l, t, tx_t63, tx_t65, ((s_IExpr*)NULL), tx_t66, tx_t67, false);
   u_Checker__emit(((s_Checker *)self), tx_t69);
   s_Ty* tx_t70 = ((s_Ty*)tx_retain_(f.ty));
@@ -36486,8 +36505,8 @@ s_Result__bool__TexelError u_Checker__match_bind(s_Checker* self, s_MatchCtx* m,
       tx_str tx_t16 = tx_retain_str(a->text);
       s_Ty* tx_t17 = ((s_Ty*)tx_retain_(f.ty));
       s_IExpr* tx_t18 = u_Checker__own(((s_Checker *)self), fe);
-      s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t20 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t19 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t20 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t22 = u_stmt(tx_t21, l, tx_t16, tx_t17, tx_t18, ((s_IExpr*)NULL), tx_t19, tx_t20, false);
       u_Checker__emit(((s_Checker *)self), tx_t22);
       tx_str tx_t23 = tx_retain_str(a->text);
@@ -36661,8 +36680,8 @@ s_Result__bool__TexelError u_Checker__match_select(s_Checker* self, s_MatchCtx* 
   tx_str tx_t18 = tx_retain_str(m->which);
   s_IExpr* tx_t19 = u_var_ref(tx_t18, i32, l);
   s_IExpr* tx_t20 = u_int_lit(i32, ((int64_t)i), l);
-  s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* choose = u_stmt(tx_t23, l, tx_t17, ((s_Ty*)NULL), tx_t19, tx_t20, tx_t21, tx_t22, false);
   s_arr_s_NodeP* tx_t24 = ((s_arr_s_NodeP*)tx_retain_(m->arms));
   s_arr_s_NodeP* tx_t25 = ((s_arr_s_NodeP*)tx_retain_((*tx_arr_at_s_NodeP(tx_t24, ((int64_t)i), "check.texel:1499"))->kids));
@@ -36702,7 +36721,7 @@ s_Result__bool__TexelError u_Checker__match_select(s_Checker* self, s_MatchCtx* 
     s_Loc tx_t29 = tx_retain_s_Loc(gc->loc);
     tx_str tx_t30 = tx_retain_str(TX_STR(""));
     s_arr_s_IStmtP* tx_t31 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ ((s_IStmt*)tx_retain_(choose)) }, "check.texel:1502");
-    s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t34 = u_stmt(tx_t33, tx_t29, tx_t30, ((s_Ty*)NULL), gc, ((s_IExpr*)NULL), tx_t31, tx_t32, false);
     u_Checker__emit(((s_Checker *)self), tx_t34);
     tx_release_c_(tx_t34);
@@ -36720,7 +36739,7 @@ s_Result__bool__TexelError u_Checker__match_select(s_Checker* self, s_MatchCtx* 
   s_arr_s_IStmtP* body = u_Checker__finish(((s_Checker *)self), saved);
   int32_t tx_t37 = s_StmtKind_If;
   tx_str tx_t35 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t38 = u_stmt(tx_t37, l, tx_t35, ((s_Ty*)NULL), cond, ((s_IExpr*)NULL), body, tx_t36, false);
   u_Checker__emit(((s_Checker *)self), tx_t38);
   s_Result__bool__TexelError tx_t39 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -36831,8 +36850,8 @@ s_Result__IExpr__TexelError u_Checker__match_arm(s_Checker* self, s_MatchCtx* m,
     } else if (result->kind != s_ExprKind_None) {
       int32_t tx_t25 = s_StmtKind_Expr;
       tx_str tx_t22 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t24 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t24 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t26 = u_stmt(tx_t25, l, tx_t22, ((s_Ty*)NULL), result, ((s_IExpr*)NULL), tx_t23, tx_t24, false);
       u_Checker__emit(((s_Checker *)self), tx_t26);
       s_IExpr* tx_t27 = u_void_expr();
@@ -37128,8 +37147,8 @@ s_Result__IExpr__TexelError u_Checker__match_expr(s_Checker* self, s_Node* n, s_
     int32_t tx_t19 = s_StmtKind_Var;
     s_Ty* tx_t15 = ((s_Ty*)tx_retain_(sc->ty));
     s_IExpr* tx_t16 = u_Checker__own(((s_Checker *)self), sc);
-    s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t17 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t18 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t20 = u_stmt(tx_t19, l, t, tx_t15, tx_t16, ((s_IExpr*)NULL), tx_t17, tx_t18, false);
     u_Checker__emit(((s_Checker *)self), tx_t20);
     s_Ty* tx_t21 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(sc->ty, "check.texel:1578"))));
@@ -37630,8 +37649,8 @@ s_Result__IExpr__TexelError u_Checker__match_expr(s_Checker* self, s_Node* n, s_
     int32_t tx_t118 = s_StmtKind_Var;
     tx_str tx_t114 = tx_retain_str(mc->which);
     s_IExpr* tx_t115 = u_int_lit(i32, INT64_C(-1), l);
-    s_arr_s_IStmtP* tx_t116 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t117 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t116 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t117 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t119 = u_stmt(tx_t118, l, tx_t114, i32, tx_t115, ((s_IExpr*)NULL), tx_t116, tx_t117, false);
     u_Checker__emit(((s_Checker *)self), tx_t119);
     {
@@ -38041,8 +38060,8 @@ s_Node* u_Checker__park_name(s_Checker* self, s_IExpr* e, int32_t lo, int32_t hi
   s_Loc tx_t9 = tx_retain_s_Loc(e->loc);
   s_Ty* tx_t10 = ((s_Ty*)tx_retain_(e->ty));
   s_IExpr* tx_t11 = u_Checker__own(((s_Checker *)self), e);
-  s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t15 = u_stmt(tx_t14, tx_t9, t, tx_t10, tx_t11, ((s_IExpr*)NULL), tx_t12, tx_t13, false);
   u_Checker__emit(((s_Checker *)self), tx_t15);
   s_Ty* tx_t16 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(e->ty, "check.texel:1762"))));
@@ -39180,8 +39199,8 @@ s_IExpr* u_Checker__hold_for_cast(s_Checker* self, s_IExpr* e) {
   int32_t tx_t5 = s_StmtKind_Var;
   s_Loc tx_t1 = tx_retain_s_Loc(e->loc);
   s_Ty* tx_t2 = ((s_Ty*)tx_retain_(e->ty));
-  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t4 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t6 = u_stmt(tx_t5, tx_t1, t, tx_t2, e, ((s_IExpr*)NULL), tx_t3, tx_t4, false);
   u_Checker__emit(((s_Checker *)self), tx_t6);
   s_Ty* tx_t7 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(e->ty, "check.texel:1903"))));
@@ -39903,8 +39922,8 @@ s_Result__IExpr__TexelError u_Checker__finish_select(s_Checker* self, s_Node* n,
   }
   tx_str tmp = u_Checker__new_tmp(((s_Checker *)self));
   int32_t tx_t38 = s_StmtKind_Var;
-  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t39 = u_stmt(tx_t38, l, tmp, rt, ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t36, tx_t37, false);
   u_Checker__emit(((s_Checker *)self), tx_t39);
   s_arr_s_IStmtP* tb = ((s_arr_s_IStmtP*)tx_retain_(t.stmts));
@@ -39912,8 +39931,8 @@ s_Result__IExpr__TexelError u_Checker__finish_select(s_Checker* self, s_Node* n,
   tx_str tx_t40 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t41 = u_var_ref(tmp, rt, l);
   s_IExpr* tx_t42 = u_Checker__own(((s_Checker *)self), tcv);
-  s_arr_s_IStmtP* tx_t43 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t43 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   tx_arr_push_s_IStmtP(tb, u_stmt(tx_t45, l, tx_t40, ((s_Ty*)NULL), tx_t41, tx_t42, tx_t43, tx_t44, false), "check.texel:2006");
   s_arr_s_IStmtP* tx_t46 = ((s_arr_s_IStmtP*)tx_retain_(t_rel));
   size_t tx_t47 = ((size_t)UINT64_C(0));
@@ -39930,8 +39949,8 @@ s_Result__IExpr__TexelError u_Checker__finish_select(s_Checker* self, s_Node* n,
   tx_str tx_t49 = tx_retain_str(TX_STR(""));
   s_IExpr* tx_t50 = u_var_ref(tmp, rt, l);
   s_IExpr* tx_t51 = u_Checker__own(((s_Checker *)self), ecv);
-  s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   tx_arr_push_s_IStmtP(eb, u_stmt(tx_t54, l, tx_t49, ((s_Ty*)NULL), tx_t50, tx_t51, tx_t52, tx_t53, false), "check.texel:2010");
   s_arr_s_IStmtP* tx_t55 = ((s_arr_s_IStmtP*)tx_retain_(e_rel));
   size_t tx_t56 = ((size_t)UINT64_C(0));
@@ -40266,7 +40285,7 @@ s_Result__IExpr__TexelError u_Checker__if_expr(s_Checker* self, s_Node* n, s_Ty*
     tx_str tx_t20 = tx_retain_str(TX_STR(""));
     s_arr_s_IStmtP* tx_t21 = u_release_stmts(tx_t18, tx_t19, tx_t20);
     s_arr_s_IStmtP* tx_t22 = u_cat(tx_t17, tx_t21);
-    s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t23 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t25 = u_stmt(tx_t24, tx_t14, tx_t15, ((s_Ty*)NULL), cnd, ((s_IExpr*)NULL), tx_t22, tx_t23, false);
     u_Checker__emit(((s_Checker *)self), tx_t25);
     s_Result__IExpr__TexelError tx_t26 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_void_expr() } });
@@ -40374,8 +40393,8 @@ void u_Checker__keep_effect(s_Checker* self, s_IExpr* e) {
     int32_t tx_t8 = s_StmtKind_Release;
     s_Loc tx_t4 = tx_retain_s_Loc(e->loc);
     tx_str tx_t5 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t9 = u_stmt(tx_t8, tx_t4, tx_t5, ((s_Ty*)NULL), e, ((s_IExpr*)NULL), tx_t6, tx_t7, false);
     u_Checker__emit(((s_Checker *)self), tx_t9);
     tx_release_c_(tx_t9);
@@ -40392,8 +40411,8 @@ void u_Checker__keep_effect(s_Checker* self, s_IExpr* e) {
   int32_t tx_t14 = s_StmtKind_Expr;
   s_Loc tx_t10 = tx_retain_s_Loc(e->loc);
   tx_str tx_t11 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t12 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t13 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t15 = u_stmt(tx_t14, tx_t10, tx_t11, ((s_Ty*)NULL), e, ((s_IExpr*)NULL), tx_t12, tx_t13, false);
   u_Checker__emit(((s_Checker *)self), tx_t15);
   tx_release_c_(tx_t15);
@@ -40646,7 +40665,7 @@ s_Result__IExpr__TexelError u_Checker__write_call(s_Checker* self, s_IExpr* e, t
 
 s_Result__str__TexelError u_Checker__array_writer(s_Checker* self, s_Ty* ty, s_Node* n) {
   tx_str m = tx_retain_str(TX_STR(""));
-  tx_str tn = u_ty_name(ty);
+  tx_str tn = u_ty_cname(ty);
   {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = u_length(tn);
@@ -40713,10 +40732,10 @@ s_Result__str__TexelError u_Checker__array_writer(s_Checker* self, s_Ty* ty, s_N
   tx_str tx_t24 = tx_retain_str(TX_STR(", "));
   s_arr_s_IExprP* tx_t25 = tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ u_str_lit(tx_t24, l) }, "check.texel:2143");
   s_IExpr* tx_t27 = u_builtin_call(tx_t26, tx_t25, l, INT64_C(0));
-  s_arr_s_IStmtP* tx_t28 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t29 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t28 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t29 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_arr_s_IStmtP* tx_t31 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t30, l, tx_t23, ((s_Ty*)NULL), tx_t27, ((s_IExpr*)NULL), tx_t28, tx_t29, false) }, "check.texel:2143");
-  s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* sep = u_stmt(tx_t33, l, tx_t18, ((s_Ty*)NULL), tx_t22, ((s_IExpr*)NULL), tx_t31, tx_t32, false);
   s_IExpr* len = tx_new_s_IExpr(s_ExprKind_Builtin, ((s_Ty*)tx_retain_(sz)), tx_retain_s_Loc(l), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_ArrLen, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(v)) }, "check.texel:2144"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:2144");
   tx_str tx_t34 = tx_retain_str(TX_STR(""));
@@ -40764,19 +40783,19 @@ s_Result__str__TexelError u_Checker__array_writer(s_Checker* self, s_Ty* ty, s_N
   s_IStmt* tx_t55 = ((s_IStmt*)tx_retain_(sep));
   int32_t tx_t45 = s_StmtKind_Expr;
   tx_str tx_t42 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t43 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t43 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t54 = u_stmt(tx_t45, l, tx_t42, ((s_Ty*)NULL), one, ((s_IExpr*)NULL), tx_t43, tx_t44, false);
   int32_t tx_t52 = s_StmtKind_Assign;
   tx_str tx_t46 = tx_retain_str(TX_STR(""));
   int32_t tx_t48 = s_Op_Add;
   s_IExpr* tx_t47 = u_int_lit(sz, INT64_C(1), l);
   s_IExpr* tx_t49 = u_binary(tx_t48, sz, i, tx_t47, l);
-  s_arr_s_IStmtP* tx_t50 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t51 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t50 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t51 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t53 = u_stmt(tx_t52, l, tx_t46, ((s_Ty*)NULL), i, tx_t49, tx_t50, tx_t51, false);
   s_arr_s_IStmtP* tx_t56 = tx_arr_lit_s_IStmtP(3, (s_IStmt*[]){ tx_t55, tx_t54, tx_t53 }, "check.texel:2147");
-  s_arr_s_IStmtP* tx_t57 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t57 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* loop = u_stmt(tx_t58, l, tx_t38, ((s_Ty*)NULL), tx_t41, ((s_IExpr*)NULL), tx_t56, tx_t57, false);
   int32_t tx_t66 = s_StmtKind_Expr;
   tx_str tx_t59 = tx_retain_str(TX_STR(""));
@@ -40784,14 +40803,14 @@ s_Result__str__TexelError u_Checker__array_writer(s_Checker* self, s_Ty* ty, s_N
   tx_str tx_t60 = tx_retain_str(TX_STR("["));
   s_arr_s_IExprP* tx_t61 = tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ u_str_lit(tx_t60, l) }, "check.texel:2149");
   s_IExpr* tx_t63 = u_builtin_call(tx_t62, tx_t61, l, INT64_C(0));
-  s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t83 = u_stmt(tx_t66, l, tx_t59, ((s_Ty*)NULL), tx_t63, ((s_IExpr*)NULL), tx_t64, tx_t65, false);
   int32_t tx_t71 = s_StmtKind_Var;
   tx_str tx_t67 = tx_retain_str(TX_STR("i"));
   s_IExpr* tx_t68 = u_int_lit(sz, INT64_C(0), l);
-  s_arr_s_IStmtP* tx_t69 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t70 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t69 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t70 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t82 = u_stmt(tx_t71, l, tx_t67, sz, tx_t68, ((s_IExpr*)NULL), tx_t69, tx_t70, false);
   s_IStmt* tx_t81 = ((s_IStmt*)tx_retain_(loop));
   int32_t tx_t79 = s_StmtKind_Expr;
@@ -40800,8 +40819,8 @@ s_Result__str__TexelError u_Checker__array_writer(s_Checker* self, s_Ty* ty, s_N
   tx_str tx_t73 = tx_retain_str(TX_STR("]"));
   s_arr_s_IExprP* tx_t74 = tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ u_str_lit(tx_t73, l) }, "check.texel:2151");
   s_IExpr* tx_t76 = u_builtin_call(tx_t75, tx_t74, l, INT64_C(0));
-  s_arr_s_IStmtP* tx_t77 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t78 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t77 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t78 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t80 = u_stmt(tx_t79, l, tx_t72, ((s_Ty*)NULL), tx_t76, ((s_IExpr*)NULL), tx_t77, tx_t78, false);
   s_arr_s_IStmtP* tx_t84 = tx_arr_lit_s_IStmtP(4, (s_IStmt*[]){ tx_t83, tx_t82, tx_t81, tx_t80 }, "check.texel:2149");
   s_arr_s_IStmtP* tx_t85 = wf->body;
@@ -40885,8 +40904,8 @@ s_Result__bool__TexelError u_Checker__write_value(s_Checker* self, s_IExpr* e, t
     return tx_t4;
   }
   s_IExpr* tx_t5 = ((s_IExpr*)tx_retain_((tx_t3).u.v_ok.value));
-  s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t9 = u_stmt(tx_t8, tx_t1, tx_t2, ((s_Ty*)NULL), tx_t5, ((s_IExpr*)NULL), tx_t6, tx_t7, false);
   u_Checker__emit(((s_Checker *)self), tx_t9);
   s_Result__bool__TexelError tx_t10 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -41034,8 +41053,8 @@ s_Result__IExpr__TexelError u_Checker__print_call(s_Checker* self, s_Node* n) {
   int32_t tx_t34 = s_Builtin_Newline;
   s_arr_s_IExprP* tx_t33 = tx_arr_new_s_IExprP(0, "check.texel:2174");
   s_IExpr* tx_t35 = u_builtin_call(tx_t34, tx_t33, l, INT64_C(0));
-  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t39 = u_stmt(tx_t38, l, tx_t32, ((s_Ty*)NULL), tx_t35, ((s_IExpr*)NULL), tx_t36, tx_t37, false);
   u_Checker__emit(((s_Checker *)self), tx_t39);
   s_Result__IExpr__TexelError tx_t40 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_void_expr() } });
@@ -41373,8 +41392,8 @@ s_Result__array_of_IExpr___TexelError u_Checker__check_args(s_Checker* self, s_N
           s_Loc tx_t79 = tx_retain_s_Loc(v->loc);
           s_Ty* tx_t80 = ((s_Ty*)tx_retain_(v->ty));
           s_IExpr* tx_t81 = u_Checker__own(((s_Checker *)self), v);
-          s_arr_s_IStmtP* tx_t82 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t83 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t82 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t83 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           s_IStmt* tx_t85 = u_stmt(tx_t84, tx_t79, t, tx_t80, tx_t81, ((s_IExpr*)NULL), tx_t82, tx_t83, false);
           u_Checker__emit(((s_Checker *)self), tx_t85);
           s_Ty* tx_t86 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(v->ty, "check.texel:2259"))));
@@ -46178,7 +46197,7 @@ s_Result__IExpr__TexelError u_Checker__call_expr(s_Checker* self, s_Node* n, s_T
       s_Node* tx_t243 = ((s_Node*)tx_retain_((*tx_arr_at_s_NodeP(tx_t242, ((int64_t)INT32_C(1)), "check.texel:2962"))));
       s_Ty* tx_t244 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(h->ty, "check.texel:2962"))));
       tx_str tx_t245 = u_ty_name(tx_t244);
-      tx_str tx_t246 = (tx_sink_push(), tx_write_str(TX_STR("a ")), tx_write_str(tx_t245), tx_write_str(TX_STR(" cannot be hashed")), tx_sink_pop("check.texel:2962"));
+      tx_str tx_t246 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t245), tx_write_str(TX_STR("` cannot be hashed")), tx_sink_pop("check.texel:2962"));
       tx_str tx_t247 = tx_retain_str(TX_STR("integers, bool and str can"));
       s_Result__IExpr__TexelError tx_t248 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(tx_t243, tx_t246, tx_t247) } });
       tx_release_str(tx_t247);
@@ -46418,7 +46437,7 @@ s_Result__IExpr__TexelError u_Checker__call_expr(s_Checker* self, s_Node* n, s_T
       s_arr_s_NodeP* tx_t295 = ((s_arr_s_NodeP*)tx_retain_(n->kids));
       s_Node* tx_t296 = ((s_Node*)tx_retain_((*tx_arr_at_s_NodeP(tx_t295, ((int64_t)INT32_C(1)), "check.texel:2980"))));
       tx_str tx_t297 = u_ty_name(pt);
-      tx_str tx_t298 = (tx_sink_push(), tx_write_str(TX_STR("`str_from` needs a `uint8_t*`, found ")), tx_write_str(tx_t297), tx_sink_pop("check.texel:2980"));
+      tx_str tx_t298 = (tx_sink_push(), tx_write_str(TX_STR("`str_from` needs a `u8*`, found ")), tx_write_str(tx_t297), tx_sink_pop("check.texel:2980"));
       tx_str tx_t299 = tx_retain_str(TX_STR(""));
       s_Result__IExpr__TexelError tx_t300 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(tx_t296, tx_t298, tx_t299) } });
       tx_release_str(tx_t299);
@@ -47348,7 +47367,7 @@ s_Result__IExpr__TexelError u_Checker__call_expr(s_Checker* self, s_Node* n, s_T
     bool tx_t506 = (tx_t504).u.v_ok.value;
     if ((n->kids)->len != ((size_t)UINT64_C(3))) {
       tx_str tx_t507 = tx_retain_str(TX_STR("`alloc` takes a type and a count"));
-      tx_str tx_t508 = tx_retain_str(TX_STR("alloc(int32_t, 100)"));
+      tx_str tx_t508 = tx_retain_str(TX_STR("alloc(i32, 100)"));
       s_Result__IExpr__TexelError tx_t509 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t507, tx_t508) } });
       tx_release_str(tx_t508);
       tx_release_str(tx_t507);
@@ -48367,8 +48386,8 @@ s_Result__IExpr__TexelError u_Checker__call_expr(s_Checker* self, s_Node* n, s_T
         s_Ty* tx_t725 = u_t_void();
         s_arr_s_IExprP* tx_t726 = tx_arr_new_s_IExprP(0, "check.texel:3132");
         s_IExpr* tx_t727 = u_call(tx_t724, tx_t725, tx_t726, l);
-        s_arr_s_IStmtP* tx_t728 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-        s_arr_s_IStmtP* tx_t729 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+        s_arr_s_IStmtP* tx_t728 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+        s_arr_s_IStmtP* tx_t729 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
         tx_arr_push_s_IStmtP(enter, u_stmt(tx_t730, l, tx_t723, ((s_Ty*)NULL), tx_t727, ((s_IExpr*)NULL), tx_t728, tx_t729, false), "check.texel:3132");
         tx_release_c_(tx_t729);
         tx_release_c_(tx_t728);
@@ -48395,8 +48414,8 @@ s_Result__IExpr__TexelError u_Checker__call_expr(s_Checker* self, s_Node* n, s_T
           s_arr_s_Global* tx_t739 = ((s_arr_s_Global*)tx_retain_(self->globals));
           s_Ty* tx_t740 = ((s_Ty*)tx_retain_((*tx_arr_at_s_Global(tx_t739, ((int64_t)gi), "check.texel:3138")).ty));
           s_IExpr* tx_t741 = u_var_ref(tx_t738, tx_t740, l);
-          s_arr_s_IStmtP* tx_t742 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t743 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t742 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t743 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           tx_arr_push_s_IStmtP(leave, u_stmt(tx_t744, l, tx_t736, ((s_Ty*)NULL), tx_t741, ((s_IExpr*)NULL), tx_t742, tx_t743, false), "check.texel:3138");
           tx_release_c_(tx_t743);
           tx_release_c_(tx_t742);
@@ -48835,8 +48854,8 @@ s_Result__IExpr__TexelError u_Checker__expr_raw0(s_Checker* self, s_Node* n, s_T
     u_Checker__emit(((s_Checker *)self), tx_t24);
     int32_t tx_t28 = s_StmtKind_Expr;
     tx_str tx_t25 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t26 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t27 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t26 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t27 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t29 = u_stmt(tx_t28, l, tx_t25, ((s_Ty*)NULL), marker, ((s_IExpr*)NULL), tx_t26, tx_t27, false);
     u_Checker__emit(((s_Checker *)self), tx_t29);
     int32_t tx_t39 = s_NodeKind_Call;
@@ -49865,8 +49884,8 @@ s_IStmt* u_Checker__cancel_list(s_Checker* self, s_Loc l) {
         tx_str tx_t3 = tx_retain_str((*tx_arr_at_s_FrameItem(items, ((int64_t)j), "check.texel:3371")).name);
         s_Ty* tx_t4 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn((*tx_arr_at_s_FrameItem(items, ((int64_t)j), "check.texel:3371")).ty, "check.texel:3371"))));
         s_IExpr* tx_t5 = u_var_ref(tx_t3, tx_t4, l);
-        s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-        s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+        s_arr_s_IStmtP* tx_t6 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+        s_arr_s_IStmtP* tx_t7 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
         tx_arr_push_s_IStmtP(out, u_stmt(tx_t8, l, tx_t2, ((s_Ty*)NULL), tx_t5, ((s_IExpr*)NULL), tx_t6, tx_t7, false), "check.texel:3371");
         tx_release_c_(tx_t7);
         tx_release_c_(tx_t6);
@@ -49883,7 +49902,7 @@ s_IStmt* u_Checker__cancel_list(s_Checker* self, s_Loc l) {
   }
   int32_t tx_t11 = s_StmtKind_Block;
   tx_str tx_t9 = tx_retain_str(TX_STR("__cancel"));
-  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t12 = u_stmt(tx_t11, l, tx_t9, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), out, tx_t10, false);
   tx_release_c_(tx_t10);
   tx_release_str(tx_t9);
@@ -50399,15 +50418,15 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
   int32_t tx_t33 = s_StmtKind_Var;
   s_Ty* tx_t29 = ((s_Ty*)tx_retain_(arr->ty));
   s_IExpr* tx_t30 = u_Checker__own(((s_Checker *)self), arr);
-  s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t32 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t34 = u_stmt(tx_t33, l, at, tx_t29, tx_t30, ((s_IExpr*)NULL), tx_t31, tx_t32, false);
   u_Checker__emit(((s_Checker *)self), tx_t34);
   u_Checker__track(((s_Checker *)self), at, at_ty);
   int32_t tx_t38 = s_StmtKind_Var;
   s_IExpr* tx_t35 = u_int_lit(sz, INT64_C(0), l);
-  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t36 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t37 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t39 = u_stmt(tx_t38, l, pos, sz, tx_t35, ((s_IExpr*)NULL), tx_t36, tx_t37, false);
   u_Checker__emit(((s_Checker *)self), tx_t39);
   s_IExpr* arr_ref = u_var_ref(at, at_ty, l);
@@ -50424,8 +50443,8 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
   u_Checker__push_scope(((s_Checker *)self));
   tx_str cur = u_Checker__new_tmp(((s_Checker *)self));
   int32_t tx_t46 = s_StmtKind_Var;
-  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t44 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t47 = u_stmt(tx_t46, l, cur, sz, pos_ref, ((s_IExpr*)NULL), tx_t44, tx_t45, false);
   u_Checker__emit(((s_Checker *)self), tx_t47);
   int32_t tx_t54 = s_StmtKind_Assign;
@@ -50433,8 +50452,8 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
   int32_t tx_t50 = s_Op_Add;
   s_IExpr* tx_t49 = u_int_lit(sz, INT64_C(1), l);
   s_IExpr* tx_t51 = u_binary(tx_t50, sz, pos_ref, tx_t49, l);
-  s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t52 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t55 = u_stmt(tx_t54, l, tx_t48, ((s_Ty*)NULL), pos_ref, tx_t51, tx_t52, tx_t53, false);
   u_Checker__emit(((s_Checker *)self), tx_t55);
   s_IExpr* cur_ref = u_var_ref(cur, sz, l);
@@ -50547,8 +50566,8 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
     }
     bool tx_t65 = (tx_t63).u.v_ok.value;
     int32_t tx_t68 = s_StmtKind_Var;
-    s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t67 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t67 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t69 = u_stmt(tx_t68, l, idx_name, sz, cur_ref, ((s_IExpr*)NULL), tx_t66, tx_t67, false);
     u_Checker__emit(((s_Checker *)self), tx_t69);
     tx_release_c_(tx_t69);
@@ -50630,8 +50649,8 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
   bool tx_t80 = (tx_t78).u.v_ok.value;
   int32_t tx_t84 = s_StmtKind_Var;
   s_IExpr* tx_t81 = u_Checker__own(((s_Checker *)self), elem);
-  s_arr_s_IStmtP* tx_t82 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t83 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t82 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t83 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t85 = u_stmt(tx_t84, l, val_name, elem_ty, tx_t81, ((s_IExpr*)NULL), tx_t82, tx_t83, false);
   u_Checker__emit(((s_Checker *)self), tx_t85);
   u_Checker__track(((s_Checker *)self), val_name, elem_ty);
@@ -50712,7 +50731,7 @@ s_Result__bool__TexelError u_Checker__for_array(s_Checker* self, s_Node* n, s_Lo
   self->loops = tx_sub_i32(self->loops, INT32_C(1), "check.texel:3477");
   int32_t tx_t96 = s_StmtKind_While;
   tx_str tx_t94 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t95 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t95 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t97 = u_stmt(tx_t96, l, tx_t94, ((s_Ty*)NULL), cnd, ((s_IExpr*)NULL), body, tx_t95, false);
   u_Checker__emit(((s_Checker *)self), tx_t97);
   u_Checker__pop_scope(((s_Checker *)self));
@@ -51156,8 +51175,8 @@ s_Result__bool__TexelError u_Checker__declare_local(s_Checker* self, s_Node* n, 
     s_Loc tx_t38 = tx_retain_s_Loc(pv->loc);
     s_Ty* tx_t39 = ((s_Ty*)tx_retain_(pv->ty));
     s_IExpr* tx_t40 = u_Checker__own(((s_Checker *)self), pv);
-    s_arr_s_IStmtP* tx_t41 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t42 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t41 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t42 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t44 = u_stmt(tx_t43, tx_t38, t, tx_t39, tx_t40, ((s_IExpr*)NULL), tx_t41, tx_t42, false);
     u_Checker__emit(((s_Checker *)self), tx_t44);
     u_Checker__track(((s_Checker *)self), t, pvt);
@@ -51442,8 +51461,8 @@ s_Result__bool__TexelError u_Checker__declare_local(s_Checker* self, s_Node* n, 
   int32_t tx_t125 = s_StmtKind_Var;
   tx_str tx_t121 = tx_retain_str(name_node->text);
   s_Ty* tx_t122 = ((s_Ty*)tx_retain_(v->ty));
-  s_arr_s_IStmtP* tx_t123 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t124 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t123 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t124 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t126 = u_stmt(tx_t125, l, tx_t121, tx_t122, v, ((s_IExpr*)NULL), tx_t123, tx_t124, false);
   u_Checker__emit(((s_Checker *)self), tx_t126);
   tx_str tx_t127 = tx_retain_str(name_node->text);
@@ -51825,8 +51844,8 @@ s_Result__bool__TexelError u_Checker__assign_stmt(s_Checker* self, s_Node* n, s_
         int32_t tx_t96 = s_StmtKind_Var;
         s_Ty* tx_t92 = u_ptr_to(lt);
         s_IExpr* tx_t93 = u_addr_of(lhs, l);
-        s_arr_s_IStmtP* tx_t94 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-        s_arr_s_IStmtP* tx_t95 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+        s_arr_s_IStmtP* tx_t94 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+        s_arr_s_IStmtP* tx_t95 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
         s_IStmt* tx_t97 = u_stmt(tx_t96, l, pt, tx_t92, tx_t93, ((s_IExpr*)NULL), tx_t94, tx_t95, false);
         u_Checker__emit(((s_Checker *)self), tx_t97);
         s_Ty* tx_t98 = u_ptr_to(lt);
@@ -51847,27 +51866,27 @@ s_Result__bool__TexelError u_Checker__assign_stmt(s_Checker* self, s_Node* n, s_
       tx_str tn = u_Checker__new_tmp(((s_Checker *)self));
       tx_str to = u_Checker__new_tmp(((s_Checker *)self));
       int32_t tx_t104 = s_StmtKind_Var;
-      s_arr_s_IStmtP* tx_t102 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t103 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t102 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t103 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t105 = u_stmt(tx_t104, l, tn, lt, v, ((s_IExpr*)NULL), tx_t102, tx_t103, false);
       u_Checker__emit(((s_Checker *)self), tx_t105);
       int32_t tx_t108 = s_StmtKind_Var;
-      s_arr_s_IStmtP* tx_t106 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t107 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t106 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t107 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t109 = u_stmt(tx_t108, l, to, lt, lhs, ((s_IExpr*)NULL), tx_t106, tx_t107, false);
       u_Checker__emit(((s_Checker *)self), tx_t109);
       int32_t tx_t114 = s_StmtKind_Assign;
       tx_str tx_t110 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t111 = u_var_ref(tn, lt, l);
-      s_arr_s_IStmtP* tx_t112 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t113 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t112 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t113 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t115 = u_stmt(tx_t114, l, tx_t110, ((s_Ty*)NULL), lhs, tx_t111, tx_t112, tx_t113, false);
       u_Checker__emit(((s_Checker *)self), tx_t115);
       int32_t tx_t120 = s_StmtKind_Release;
       tx_str tx_t116 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t117 = u_var_ref(to, lt, l);
-      s_arr_s_IStmtP* tx_t118 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t119 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t118 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t119 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t121 = u_stmt(tx_t120, l, tx_t116, ((s_Ty*)NULL), tx_t117, ((s_IExpr*)NULL), tx_t118, tx_t119, false);
       u_Checker__emit(((s_Checker *)self), tx_t121);
       s_Result__bool__TexelError tx_t122 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -51917,8 +51936,8 @@ s_Result__bool__TexelError u_Checker__assign_stmt(s_Checker* self, s_Node* n, s_
       int32_t tx_t127 = s_StmtKind_Var;
       s_Ty* tx_t123 = u_ptr_to(lt);
       s_IExpr* tx_t124 = u_addr_of(lhs, l);
-      s_arr_s_IStmtP* tx_t125 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t126 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t125 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t126 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t128 = u_stmt(tx_t127, l, pt, tx_t123, tx_t124, ((s_IExpr*)NULL), tx_t125, tx_t126, false);
       u_Checker__emit(((s_Checker *)self), tx_t128);
       s_Ty* tx_t129 = u_ptr_to(lt);
@@ -52027,27 +52046,27 @@ s_Result__bool__TexelError u_Checker__assign_stmt(s_Checker* self, s_Node* n, s_
       tx_str to = u_Checker__new_tmp(((s_Checker *)self));
       int32_t tx_t158 = s_StmtKind_Var;
       s_IExpr* tx_t155 = u_Checker__own(((s_Checker *)self), v);
-      s_arr_s_IStmtP* tx_t156 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t157 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t156 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t157 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t159 = u_stmt(tx_t158, l, tn, lt, tx_t155, ((s_IExpr*)NULL), tx_t156, tx_t157, false);
       u_Checker__emit(((s_Checker *)self), tx_t159);
       int32_t tx_t162 = s_StmtKind_Var;
-      s_arr_s_IStmtP* tx_t160 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t161 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t160 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t161 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t163 = u_stmt(tx_t162, l, to, lt, lhs, ((s_IExpr*)NULL), tx_t160, tx_t161, false);
       u_Checker__emit(((s_Checker *)self), tx_t163);
       int32_t tx_t168 = s_StmtKind_Assign;
       tx_str tx_t164 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t165 = u_var_ref(tn, lt, l);
-      s_arr_s_IStmtP* tx_t166 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t167 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t166 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t167 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t169 = u_stmt(tx_t168, l, tx_t164, ((s_Ty*)NULL), lhs, tx_t165, tx_t166, tx_t167, false);
       u_Checker__emit(((s_Checker *)self), tx_t169);
       int32_t tx_t174 = s_StmtKind_Release;
       tx_str tx_t170 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t171 = u_var_ref(to, lt, l);
-      s_arr_s_IStmtP* tx_t172 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t173 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t172 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t173 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t175 = u_stmt(tx_t174, l, tx_t170, ((s_Ty*)NULL), tx_t171, ((s_IExpr*)NULL), tx_t172, tx_t173, false);
       u_Checker__emit(((s_Checker *)self), tx_t175);
       s_Result__bool__TexelError tx_t176 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52106,8 +52125,8 @@ s_Result__bool__TexelError u_Checker__assign_stmt(s_Checker* self, s_Node* n, s_
   }
   int32_t tx_t180 = s_StmtKind_Assign;
   tx_str tx_t177 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t178 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t179 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t178 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t179 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t181 = u_stmt(tx_t180, l, tx_t177, ((s_Ty*)NULL), lhs, v, tx_t178, tx_t179, false);
   u_Checker__emit(((s_Checker *)self), tx_t181);
   s_Result__bool__TexelError tx_t182 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52239,8 +52258,8 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
     s_Ty* tx_t27 = u_t_void();
     s_arr_s_IExprP* tx_t28 = tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(wrapped)) }, "check.texel:3687");
     s_IExpr* tx_t29 = u_call(tx_t26, tx_t27, tx_t28, l);
-    s_arr_s_IStmtP* tx_t30 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t30 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t31 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t33 = u_stmt(tx_t32, l, tx_t25, ((s_Ty*)NULL), tx_t29, ((s_IExpr*)NULL), tx_t30, tx_t31, false);
     u_Checker__emit(((s_Checker *)self), tx_t33);
     s_Result__bool__TexelError tx_t34 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52349,7 +52368,7 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
     if ((pre)->len == ((size_t)UINT64_C(0))) {
       int32_t tx_t58 = s_StmtKind_While;
       tx_str tx_t56 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t57 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t57 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t59 = u_stmt(tx_t58, l, tx_t56, ((s_Ty*)NULL), cnd, ((s_IExpr*)NULL), body, tx_t57, false);
       u_Checker__emit(((s_Checker *)self), tx_t59);
       tx_release_c_(tx_t59);
@@ -52364,10 +52383,10 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
       s_IExpr* tx_t63 = u_unary(tx_t62, tx_t61, cnd, l);
       int32_t tx_t67 = s_StmtKind_Break;
       tx_str tx_t64 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t65 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t66 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_arr_s_IStmtP* tx_t68 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t67, l, tx_t64, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t65, tx_t66, false) }, "check.texel:3707");
-      s_arr_s_IStmtP* tx_t69 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t69 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(all, u_stmt(tx_t70, l, tx_t60, ((s_Ty*)NULL), tx_t63, ((s_IExpr*)NULL), tx_t68, tx_t69, false), "check.texel:3707");
       s_arr_s_IStmtP* tx_t71 = ((s_arr_s_IStmtP*)tx_retain_(body));
       size_t tx_t72 = ((size_t)UINT64_C(0));
@@ -52382,7 +52401,7 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
       int32_t tx_t77 = s_StmtKind_While;
       tx_str tx_t74 = tx_retain_str(TX_STR(""));
       s_IExpr* tx_t75 = u_bool_lit(true, l);
-      s_arr_s_IStmtP* tx_t76 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t76 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       s_IStmt* tx_t78 = u_stmt(tx_t77, l, tx_t74, ((s_Ty*)NULL), tx_t75, ((s_IExpr*)NULL), all, tx_t76, false);
       u_Checker__emit(((s_Checker *)self), tx_t78);
       tx_release_c_(tx_t78);
@@ -52676,7 +52695,7 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
     s_arr_s_IStmtP* body = ((s_arr_s_IStmtP*)tx_retain_(tx_t154));
     int32_t tx_t157 = s_StmtKind_ForRange;
     s_Ty* tx_t155 = ((s_Ty*)tx_retain_(lo->ty));
-    s_arr_s_IStmtP* tx_t156 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t156 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t158 = u_stmt(tx_t157, l, name, tx_t155, lo, hi, body, tx_t156, tx_str_eq(it->text, TX_STR("..=")));
     u_Checker__emit(((s_Checker *)self), tx_t158);
     s_Result__bool__TexelError tx_t159 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52809,8 +52828,8 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
     u_Checker__release_to_loop(((s_Checker *)self), l);
     int32_t tx_t188 = s_StmtKind_Break;
     tx_str tx_t185 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t186 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t187 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t186 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t187 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t189 = u_stmt(tx_t188, l, tx_t185, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t186, tx_t187, false);
     u_Checker__emit(((s_Checker *)self), tx_t189);
     s_Result__bool__TexelError tx_t190 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52834,8 +52853,8 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
     u_Checker__release_to_loop(((s_Checker *)self), l);
     int32_t tx_t197 = s_StmtKind_Continue;
     tx_str tx_t194 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t195 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t196 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t195 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t196 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t198 = u_stmt(tx_t197, l, tx_t194, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t195, tx_t196, false);
     u_Checker__emit(((s_Checker *)self), tx_t198);
     s_Result__bool__TexelError tx_t199 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -52858,7 +52877,7 @@ s_Result__bool__TexelError u_Checker__stmt0(s_Checker* self, s_Node* n) {
       return tx_t202;
     }
     s_arr_s_IStmtP* tx_t203 = ((s_arr_s_IStmtP*)tx_retain_((tx_t201).u.v_ok.value));
-    s_arr_s_IStmtP* tx_t204 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t204 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t206 = u_stmt(tx_t205, l, tx_t200, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t203, tx_t204, false);
     u_Checker__emit(((s_Checker *)self), tx_t206);
     s_Result__bool__TexelError tx_t207 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
@@ -53799,8 +53818,8 @@ s_Result__bool__TexelError u_Checker__add_wrapper(s_Checker* self, s_IProgram* p
     int32_t tx_t23 = s_StmtKind_Release;
     tx_str tx_t19 = tx_retain_str(TX_STR(""));
     s_IExpr* tx_t20 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(args, ((int64_t)INT32_C(0)), "check.texel:3910"))));
-    s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t21 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t22 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     tx_arr_push_s_IStmtP(body, u_stmt(tx_t23, l, tx_t19, ((s_Ty*)NULL), tx_t20, ((s_IExpr*)NULL), tx_t21, tx_t22, false), "check.texel:3910");
     tx_release_c_(tx_t22);
     tx_release_c_(tx_t21);
@@ -53894,8 +53913,8 @@ s_Result__bool__TexelError u_Checker__add_wrapper(s_Checker* self, s_IProgram* p
     int32_t tx_t52 = s_StmtKind_Return;
     tx_str tx_t48 = tx_retain_str(TX_STR(""));
     s_IExpr* tx_t49 = tx_new_s_IExpr(s_ExprKind_New, ((s_Ty*)tx_retain_(ct)), tx_retain_s_Loc(l), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_arr_s_IExprP*)tx_retain_(vals)), true, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:3931");
-    s_arr_s_IStmtP* tx_t50 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t51 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t50 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t51 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t53 = u_stmt(tx_t52, l, tx_t48, ((s_Ty*)NULL), tx_t49, ((s_IExpr*)NULL), tx_t50, tx_t51, false);
     u_Checker__emit(((s_Checker *)self), tx_t53);
     s_arr_s_IStmtP* tx_t54 = ((s_arr_s_IStmtP*)tx_retain_(self->outp));
@@ -53920,8 +53939,8 @@ s_Result__bool__TexelError u_Checker__add_wrapper(s_Checker* self, s_IProgram* p
     if (ret->kind == s_TyKind_Void) {
       int32_t tx_t61 = s_StmtKind_Expr;
       tx_str tx_t58 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t59 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t60 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t59 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t60 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(body, u_stmt(tx_t61, l, tx_t58, ((s_Ty*)NULL), cl, ((s_IExpr*)NULL), tx_t59, tx_t60, false), "check.texel:3937");
       tx_release_c_(tx_t60);
       tx_release_c_(tx_t59);
@@ -53929,8 +53948,8 @@ s_Result__bool__TexelError u_Checker__add_wrapper(s_Checker* self, s_IProgram* p
     } else {
       int32_t tx_t65 = s_StmtKind_Return;
       tx_str tx_t62 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t63 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t63 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t64 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(body, u_stmt(tx_t65, l, tx_t62, ((s_Ty*)NULL), cl, ((s_IExpr*)NULL), tx_t63, tx_t64, false), "check.texel:3939");
       tx_release_c_(tx_t64);
       tx_release_c_(tx_t63);
@@ -55486,8 +55505,8 @@ s_Result__IExpr__TexelError u_Checker__fn_ref_closure(s_Checker* self, s_Node* n
   if (sig->ret->kind == s_TyKind_Void) {
     int32_t tx_t43 = s_StmtKind_Expr;
     tx_str tx_t40 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t41 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t42 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t41 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t42 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     tx_arr_push_s_IStmtP(body, u_stmt(tx_t43, l, tx_t40, ((s_Ty*)NULL), call_e, ((s_IExpr*)NULL), tx_t41, tx_t42, false), "check.texel:4203");
     tx_release_c_(tx_t42);
     tx_release_c_(tx_t41);
@@ -55495,8 +55514,8 @@ s_Result__IExpr__TexelError u_Checker__fn_ref_closure(s_Checker* self, s_Node* n
   } else {
     int32_t tx_t47 = s_StmtKind_Return;
     tx_str tx_t44 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t46 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t46 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     tx_arr_push_s_IStmtP(body, u_stmt(tx_t47, l, tx_t44, ((s_Ty*)NULL), call_e, ((s_IExpr*)NULL), tx_t45, tx_t46, false), "check.texel:4205");
     tx_release_c_(tx_t46);
     tx_release_c_(tx_t45);
@@ -56444,8 +56463,8 @@ s_Result__IExpr__TexelError u_Checker__spread_array(s_Checker* self, s_Node* n, 
   tx_str t = u_Checker__new_tmp(((s_Checker *)self));
   int32_t tx_t47 = s_StmtKind_Var;
   s_IExpr* tx_t44 = tx_new_s_IExpr(s_ExprKind_ArrayLit, ((s_Ty*)tx_retain_(arr_ty)), tx_retain_s_Loc(l), INT64_C(0), 0.0, tx_retain_str(TX_STR("")), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:220"), true, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:4368");
-  s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t46 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t45 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t46 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_IStmt* tx_t48 = u_stmt(tx_t47, l, t, arr_ty, tx_t44, ((s_IExpr*)NULL), tx_t45, tx_t46, false);
   u_Checker__emit(((s_Checker *)self), tx_t48);
   u_Checker__track(((s_Checker *)self), t, arr_ty);
@@ -56523,8 +56542,8 @@ s_Result__IExpr__TexelError u_Checker__spread_array(s_Checker* self, s_Node* n, 
     s_IExpr* ce = ((s_IExpr*)tx_retain_(tx_t77));
     int32_t tx_t81 = s_StmtKind_Expr;
     tx_str tx_t78 = tx_retain_str(TX_STR(""));
-    s_arr_s_IStmtP* tx_t79 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-    s_arr_s_IStmtP* tx_t80 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+    s_arr_s_IStmtP* tx_t79 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+    s_arr_s_IStmtP* tx_t80 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
     s_IStmt* tx_t82 = u_stmt(tx_t81, l, tx_t78, ((s_Ty*)NULL), ce, ((s_IExpr*)NULL), tx_t79, tx_t80, false);
     u_Checker__emit(((s_Checker *)self), tx_t82);
     j = tx_add_i32(j, INT32_C(1), "check.texel:4381");
@@ -57578,8 +57597,8 @@ s_Result__IFunc__TexelError u_Checker__lower_fn(s_Checker* self, s_Item item) {
       int32_t tx_t123 = s_StmtKind_Return;
       s_Loc tx_t119 = u_Checker__loc_of(((s_Checker *)self), n);
       tx_str tx_t120 = tx_retain_str(TX_STR(""));
-      s_arr_s_IStmtP* tx_t121 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t122 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t121 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t122 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(stmts, u_stmt(tx_t123, tx_t119, tx_t120, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t121, tx_t122, false), "check.texel:4538");
       tx_release_c_(tx_t122);
       tx_release_c_(tx_t121);
@@ -57694,8 +57713,8 @@ s_Result__IFunc__TexelError u_Checker__lower_gen(s_Checker* self, s_Item item, s
   tx_str tx_t36 = tx_retain_str(TX_STR(""));
   s_arr_s_IExprP* tx_t37 = tx_arr_lit_s_IExprP(1, (s_IExpr*[]){ ((s_IExpr*)tx_retain_(env)) }, "check.texel:4569");
   s_IExpr* tx_t38 = u_call(resume, opt, tx_t37, l);
-  s_arr_s_IStmtP* tx_t39 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t40 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t39 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t40 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_arr_s_IStmtP* tx_t42 = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t41, l, tx_t36, ((s_Ty*)NULL), tx_t38, ((s_IExpr*)NULL), tx_t39, tx_t40, false) }, "check.texel:4569");
   int32_t id = u_Checker__add_closure(((s_Checker *)self), lam, tx_t34, tx_t35, opt, tx_t42, l);
   env->ival = ((int64_t)id);
@@ -57738,8 +57757,8 @@ s_Result__IFunc__TexelError u_Checker__lower_gen(s_Checker* self, s_Item item, s
   s_Ty* tx_t56 = ((s_Ty*)tx_retain_(sig->ret));
   int32_t tx_t55 = s_StmtKind_Return;
   tx_str tx_t52 = tx_retain_str(TX_STR(""));
-  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-  s_arr_s_IStmtP* tx_t54 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+  s_arr_s_IStmtP* tx_t53 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+  s_arr_s_IStmtP* tx_t54 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
   s_Result__IFunc__TexelError tx_t59 = ((s_Result__IFunc__TexelError){ .tag = s_Result__IFunc__TexelError_ok, .u.v_ok = { tx_new_s_IFunc(tx_t58, INT32_C(0), tx_retain_str(TX_STR("")), tx_t57, tx_t56, tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t55, l, tx_t52, ((s_Ty*)NULL), g, ((s_IExpr*)NULL), tx_t53, tx_t54, false) }, "check.texel:4581"), tx_retain_s_Loc(l), false, false, INT64_C(0), INT64_C(0), INT64_C(0), INT64_C(0), INT32_C(0), "check.texel:4581") } });
   tx_release_c_(tx_t54);
   tx_release_c_(tx_t53);
@@ -57834,7 +57853,7 @@ s_arr_s_IStmtP* u_release_stmts(s_arr_s_FrameItem* items, s_Loc loc, tx_str skip
       int32_t tx_t4 = s_StmtKind_Block;
       tx_str tx_t1 = tx_retain_str(TX_STR(""));
       s_arr_s_IStmtP* tx_t2 = ((s_arr_s_IStmtP*)tx_retain_(it.code));
-      s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t3 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(out, u_stmt(tx_t4, loc, tx_t1, ((s_Ty*)NULL), ((s_IExpr*)NULL), ((s_IExpr*)NULL), tx_t2, tx_t3, false), "check.texel:4603");
       tx_release_c_(tx_t3);
       tx_release_c_(tx_t2);
@@ -57845,8 +57864,8 @@ s_arr_s_IStmtP* u_release_stmts(s_arr_s_FrameItem* items, s_Loc loc, tx_str skip
       tx_str tx_t6 = tx_retain_str(it.name);
       s_Ty* tx_t7 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(it.ty, "check.texel:4605"))));
       s_IExpr* tx_t8 = u_var_ref(tx_t6, tx_t7, loc);
-      s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-      s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+      s_arr_s_IStmtP* tx_t9 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+      s_arr_s_IStmtP* tx_t10 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
       tx_arr_push_s_IStmtP(out, u_stmt(tx_t11, loc, tx_t5, ((s_Ty*)NULL), tx_t8, ((s_IExpr*)NULL), tx_t9, tx_t10, false), "check.texel:4605");
       tx_release_c_(tx_t10);
       tx_release_c_(tx_t9);
@@ -57911,7 +57930,7 @@ void u_respan(s_Node* n, int32_t lo, int32_t hi) {
 
 tx_str u_mangle_ty(s_Ty* t) {
   tx_str m = tx_retain_str(TX_STR(""));
-  tx_str tn = u_ty_name(t);
+  tx_str tn = u_ty_cname(t);
   {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = u_length(tn);
@@ -60369,8 +60388,8 @@ s_Result__IProgram__TexelError u_check_module(s_SourceMap* sm, tx_str file, s_No
         s_Ty* tx_t290 = u_t_void();
         s_arr_s_IExprP* tx_t291 = tx_arr_new_s_IExprP(0, "check.texel:5209");
         s_IExpr* tx_t292 = u_call(tx_t289, tx_t290, tx_t291, l);
-        s_arr_s_IStmtP* tx_t293 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-        s_arr_s_IStmtP* tx_t294 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+        s_arr_s_IStmtP* tx_t293 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+        s_arr_s_IStmtP* tx_t294 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
         s_arr_s_IStmtP* body = tx_arr_lit_s_IStmtP(1, (s_IStmt*[]){ u_stmt(tx_t295, l, tx_t288, ((s_Ty*)NULL), tx_t292, ((s_IExpr*)NULL), tx_t293, tx_t294, false) }, "check.texel:5209");
         if (f->ret->kind == s_TyKind_Void) {
           int32_t tx_t303 = s_StmtKind_Expr;
@@ -60379,8 +60398,8 @@ s_Result__IProgram__TexelError u_check_module(s_SourceMap* sm, tx_str file, s_No
           s_Ty* tx_t298 = u_t_void();
           s_arr_s_IExprP* tx_t299 = tx_arr_new_s_IExprP(0, "check.texel:5211");
           s_IExpr* tx_t300 = u_call(tx_t297, tx_t298, tx_t299, l);
-          s_arr_s_IStmtP* tx_t301 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t302 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t301 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t302 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           tx_arr_push_s_IStmtP(body, u_stmt(tx_t303, l, tx_t296, ((s_Ty*)NULL), tx_t300, ((s_IExpr*)NULL), tx_t301, tx_t302, false), "check.texel:5211");
           tx_release_c_(tx_t302);
           tx_release_c_(tx_t301);
@@ -60397,8 +60416,8 @@ s_Result__IProgram__TexelError u_check_module(s_SourceMap* sm, tx_str file, s_No
           s_Ty* tx_t307 = ((s_Ty*)tx_retain_(f->ret));
           s_arr_s_IExprP* tx_t308 = tx_arr_new_s_IExprP(0, "check.texel:5213");
           s_IExpr* tx_t309 = u_call(tx_t306, tx_t307, tx_t308, l);
-          s_arr_s_IStmtP* tx_t310 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t311 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t310 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t311 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           tx_arr_push_s_IStmtP(body, u_stmt(tx_t312, l, tx_t304, tx_t305, tx_t309, ((s_IExpr*)NULL), tx_t310, tx_t311, false), "check.texel:5213");
           tx_release_c_(tx_t311);
           tx_release_c_(tx_t310);
@@ -60422,8 +60441,8 @@ s_Result__IProgram__TexelError u_check_module(s_SourceMap* sm, tx_str file, s_No
             s_arr_s_Global* tx_t319 = ((s_arr_s_Global*)tx_retain_(c->globals));
             s_Ty* tx_t320 = ((s_Ty*)tx_retain_((*tx_arr_at_s_Global(tx_t319, ((int64_t)gi), "check.texel:5217")).ty));
             s_IExpr* tx_t321 = u_var_ref(tx_t318, tx_t320, l);
-            s_arr_s_IStmtP* tx_t322 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-            s_arr_s_IStmtP* tx_t323 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+            s_arr_s_IStmtP* tx_t322 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+            s_arr_s_IStmtP* tx_t323 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
             tx_arr_push_s_IStmtP(body, u_stmt(tx_t324, l, tx_t316, ((s_Ty*)NULL), tx_t321, ((s_IExpr*)NULL), tx_t322, tx_t323, false), "check.texel:5217");
             tx_release_c_(tx_t323);
             tx_release_c_(tx_t322);
@@ -60444,8 +60463,8 @@ s_Result__IProgram__TexelError u_check_module(s_SourceMap* sm, tx_str file, s_No
           tx_str tx_t326 = tx_retain_str(TX_STR("tx_result"));
           s_Ty* tx_t327 = ((s_Ty*)tx_retain_(f->ret));
           s_IExpr* tx_t328 = u_var_ref(tx_t326, tx_t327, l);
-          s_arr_s_IStmtP* tx_t329 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
-          s_arr_s_IStmtP* tx_t330 = tx_arr_new_s_IStmtP(0, "ir.texel:609");
+          s_arr_s_IStmtP* tx_t329 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
+          s_arr_s_IStmtP* tx_t330 = tx_arr_new_s_IStmtP(0, "ir.texel:617");
           tx_arr_push_s_IStmtP(body, u_stmt(tx_t331, l, tx_t325, ((s_Ty*)NULL), tx_t328, ((s_IExpr*)NULL), tx_t329, tx_t330, false), "check.texel:5220");
           tx_release_c_(tx_t330);
           tx_release_c_(tx_t329);
@@ -60931,7 +60950,7 @@ tx_str u_elem_key(s_Ty* e) {
   if (u_length(k) > INT32_C(0)) {
     tx_t1 = tx_retain_str(k);
   } else {
-    tx_t1 = u_ty_name(e);
+    tx_t1 = u_ty_cname(e);
   }
   tx_str tx_t2 = tx_t1;
   tx_release_str(k);
@@ -61837,14 +61856,14 @@ tx_str u_c_type(s_Ty* t) {
     if (tx_t60) {
       tx_t61 = tx_retain_str(t->cname);
     } else {
-      tx_t61 = u_ty_name(t);
+      tx_t61 = u_ty_cname(t);
     }
     tx_str tx_t62 = tx_t61;
     tx_release_str(tx_t59);
     tx_release_str(tx_t56);
     return tx_t62;
   }
-  return u_ty_name(t);
+  return u_ty_cname(t);
 }
 
 tx_str u_retain_text(s_Ty* t, tx_str e) {
@@ -73550,7 +73569,7 @@ int32_t u_drop_idx(int32_t kind, s_Ty* ty) {
     s_Ty* t = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(ty, "vm.texel:771"))));
     tx_str tx_t3 = t->sname;
     int32_t tx_t2 = ((int32_t)t->kind);
-    tx_str tx_t1 = u_ty_name(t);
+    tx_str tx_t1 = u_ty_cname(t);
     tx_str tx_t4 = (tx_sink_push(), tx_write_str(tx_t3), tx_write_str(TX_STR("/")), tx_write_i64(((int64_t)tx_t2)), tx_write_str(TX_STR("/")), tx_write_str(tx_t1), tx_sink_pop("vm.texel:772"));
     tx_str tx_t5 = tx_str_cat(key, tx_t4, "vm.texel:772");
     tx_str tx_t6 = key;
@@ -74804,7 +74823,7 @@ uint64_t u_ffi_of(s_Ty* t) {
   }
   if (t->kind == s_TyKind_Struct) {
     tx_str tx_t2 = t->sname;
-    tx_str tx_t1 = u_ty_name(t);
+    tx_str tx_t1 = u_ty_cname(t);
     tx_str key = (tx_sink_push(), tx_write_str(tx_t2), tx_write_str(TX_STR("/")), tx_write_str(tx_t1), tx_sink_pop("vm.texel:1366"));
     s_Map__str__uint64_t* tx_t3 = ((s_Map__str__uint64_t*)tx_retain_(ffi_structs));
     bool tx_t4 = u_Map__str__uint64_t__has(((s_Map__str__uint64_t *)tx_t3), key);
@@ -74907,7 +74926,7 @@ void u_trampoline(void* ret, void** args, void* user) {
 }
 
 uint64_t u_callback_for(tx_str name, s_Ty* t, s_Loc l) {
-  tx_str tx_t1 = u_ty_name(t);
+  tx_str tx_t1 = u_ty_cname(t);
   tx_str key = (tx_sink_push(), tx_write_str(name), tx_write_str(TX_STR("/")), tx_write_str(tx_t1), tx_sink_pop("vm.texel:1412"));
   s_Map__str__uint64_t* tx_t2 = ((s_Map__str__uint64_t*)tx_retain_(cb_cache));
   bool tx_t3 = u_Map__str__uint64_t__has(((s_Map__str__uint64_t *)tx_t2), key);

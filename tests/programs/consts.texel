@@ -3,16 +3,16 @@
 # expect: tau 6.3 name texel
 import std/math
 
-const TAU: double = 2.0 * PI
+const TAU: f64 = 2.0 * PI
 const SIDES = 4
 const FACTORIAL_4 = SIDES * 3 * 2
 const READY: bool = true
 const NAME = "texel"
 
-fn area(r: double): double = PI * r * r
+fn area(r: f64): f64 = PI * r * r
 
 fn main()
   print("#{area(5.0):.1} #{TAU:.2}")
   print("#{FACTORIAL_4} #{READY}")
-  let side: uint8_t = SIDES        # a literal-valued constant takes the type its use needs
+  let side: u8 = SIDES        # a literal-valued constant takes the type its use needs
   print("tau #{TAU:.1} name #{NAME}")

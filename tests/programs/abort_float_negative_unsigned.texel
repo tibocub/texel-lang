@@ -4,4 +4,4 @@
 fn main()
   print("ok")
   let x = -1.5
-  let y = x as uint32_t
+  let y = x as u32

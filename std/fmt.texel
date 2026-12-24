@@ -5,7 +5,7 @@ import c "string.h" as cstr
 import std/str
 
 # The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. "1.5e-07".
-fn shortest_e(x: double): str
+fn shortest_e(x: f64): str
   var s = ""
   unsafe
     let buf = alloc(c.char, 40)
@@ -15,13 +15,13 @@ fn shortest_e(x: double): str
       if libc.strtod(buf, NULL) == x
         break
       digits += 1
-    s = str_from(buf as uint8_t*, cstr.strlen(buf))
+    s = str_from(buf as u8*, cstr.strlen(buf))
     free(buf)
   return s
 
 # The shortest text that reads back as exactly the same double, spelled as Nim does: 2.0, 1.5, 0.00001, 1e-8, 1e+22,
 # inf, nan. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.
-fn float_repr(x: double): str
+fn float_repr(x: f64): str
   if x != x
     return "nan"           # whatever the sign bit says
   if x > 1.7976931348623157e308
@@ -59,7 +59,7 @@ fn float_repr(x: double): str
   let es = exp < 0 ? "-#{-exp}" : "+#{exp}"
   return sign + m + "e" + es
 
-fn parse_float(s: str): double
+fn parse_float(s: str): f64
   var r = 0.0
   unsafe
     r = libc.strtod(c_str(s), NULL)

@@ -37,27 +37,27 @@ interface Pettable
   fn pet(self): str
 
 interface Shape
-  fn area(self): double
-  fn perimeter(self): double
+  fn area(self): f64
+  fn perimeter(self): f64
 
 # An interface can extend others: a Solid has everything a Shape has, and more.
 interface Solid < Shape
-  fn volume(self, height: double): double
+  fn volume(self, height: f64): f64
 
 class Cat < Animal, Pettable
   fn sound(self): str = "meow"
   fn pet(self): str = "purr"
 
 class Circle < Shape
-  r: double = 2.0
-  fn area(self): double = 3.14159 * self.r * self.r
-  fn perimeter(self): double = 2.0 * 3.14159 * self.r
+  r: f64 = 2.0
+  fn area(self): f64 = 3.14159 * self.r * self.r
+  fn perimeter(self): f64 = 2.0 * 3.14159 * self.r
 
 class Square < Solid
-  s: double = 2.0
-  fn area(self): double = self.s * self.s
-  fn perimeter(self): double = 4.0 * self.s
-  fn volume(self, height: double): double = self.area() * height
+  s: f64 = 2.0
+  fn area(self): f64 = self.s * self.s
+  fn perimeter(self): f64 = 4.0 * self.s
+  fn volume(self, height: f64): f64 = self.area() * height
 
 fn report(s: Shape)
   print("area #{s.area():.1}, perimeter #{s.perimeter():.1}")

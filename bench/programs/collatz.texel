@@ -2,13 +2,13 @@
 import std/str
 
 fn main()
-  let n = (parse_int(arg(1)) ?? 100000) as int64_t
-  var best = 0 as int64_t
-  var best_steps = 0 as int64_t
-  var start = 1 as int64_t
+  let n = (parse_int(arg(1)) ?? 100000) as i64
+  var best = 0 as i64
+  var best_steps = 0 as i64
+  var start = 1 as i64
   while start < n
     var x = start
-    var steps = 0 as int64_t
+    var steps = 0 as i64
     while x != 1
       x = x % 2 == 0 ? x / 2 : 3 * x + 1
       steps += 1

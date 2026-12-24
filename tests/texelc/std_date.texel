@@ -10,7 +10,7 @@
 # The expected values come from Python's datetime. (The two-digit year of 2025 is 25.)
 import std/date
 
-fn show(t: int64_t)
+fn show(t: i64)
   let d = from_unix(t)
   print("#{iso(d)} #{format(d, "%a %j")} #{weekday(d)}")
 

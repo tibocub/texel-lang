@@ -11,14 +11,14 @@ import c "string.h" as cs
 
 var tried: bool = false
 var loaded: bool = false
-var api: uint64_t = 0               # the loaded tx_tccapi
+var api: u64 = 0               # the loaded tx_tccapi
 var tcc_dir: str = ""               # where TinyCC's own include/ and libtcc1.a are, if not where libtcc was built to look
 var compile_log: str = ""
 
-fn pw(p: void*): uint64_t
-  var w: uint64_t = 0
+fn pw(p: void*): u64
+  var w: u64 = 0
   unsafe
-    w = p as uint64_t
+    w = p as u64
   return w
 
 fn api_ptr(): tc.tx_tccapi*
@@ -32,7 +32,7 @@ fn try_load(path: str): bool
   unsafe
     let a = tc.tx_tcc_api_new()
     if tc.tx_tcc_load(a, c_str(path)) != 0
-      api = a as uint64_t
+      api = a as u64
       ok = true
   return ok
 
@@ -69,18 +69,18 @@ fn eput(s: str)
 
 fn report(opaque: void*, msg: c.char*)
   unsafe
-    eput("texel: tcc: " + str_from(msg as uint8_t*, cs.strlen(msg) as size_t) + "\n")
+    eput("texel: tcc: " + str_from(msg as u8*, cs.strlen(msg) as usize) + "\n")
 
 fn collect(opaque: void*, msg: c.char*)
   unsafe
-    compile_log += "  " + str_from(msg as uint8_t*, cs.strlen(msg) as size_t) + "\n"
+    compile_log += "  " + str_from(msg as u8*, cs.strlen(msg) as usize) + "\n"
 
 # a fresh compile state with the options every use shares; 0 if tcc_new fails
-fn new_state(err: fnptr(void*, c.char*), inc_dirs: array[str], lib_dirs: array[str], defines: array[str]): uint64_t
-  var s: uint64_t = 0
+fn new_state(err: fnptr(void*, c.char*), inc_dirs: array[str], lib_dirs: array[str], defines: array[str]): u64
+  var s: u64 = 0
   unsafe
     let a = api_ptr()
-    s = tc.tx_tcc_new(a) as uint64_t
+    s = tc.tx_tcc_new(a) as u64
     if s == 0
       return 0
     tc.tx_tcc_set_err(a, s as void*, err)
@@ -124,7 +124,7 @@ fn jit_run(csrc: str, rt_dir: str, inc_dirs: array[str], lib_dirs: array[str], l
       eput("texel: internal error: the generated C did not compile (tcc)\n")
       return 3
     # argv: a C array of the argument strings and a NULL
-    let argv = libc.calloc((args.len as size_t) + 1, 8) as uint64_t*
+    let argv = libc.calloc((args.len as usize) + 1, 8) as u64*
     var i = 0
     for ar in args
       argv[i] = pw(c_str(ar) as void*)
@@ -138,15 +138,15 @@ fn jit_run(csrc: str, rt_dir: str, inc_dirs: array[str], lib_dirs: array[str], l
 # A compiled or jitted program just `#include`s the file. The interpreter cannot, so it compiles each such file once, in this process, and
 # finds the functions by name (then calls them through libffi like any C function). A file that changed since it was compiled is compiled again: the
 # new code is found first, the old code is left in memory (a pointer to it may still be held), and the C file's global variables start again.
-var units: array[uint64_t] = []
-var done_files: Map[str, int64_t] = Map[str, int64_t].new()      # path -> its modification time (ns) when it was compiled
+var units: array[u64] = []
+var done_files: Map[str, i64] = Map[str, i64].new()      # path -> its modification time (ns) when it was compiled
 
-fn symbol_addr(name: str): uint64_t
-  var p: uint64_t = 0
+fn symbol_addr(name: str): u64
+  var p: u64 = 0
   unsafe
     var i = (units.len as int) - 1                   # the newest unit first
     while i >= 0 && p == 0
-      p = tc.tx_tcc_symbol(api_ptr(), units[i] as void*, c_str(name)) as uint64_t
+      p = tc.tx_tcc_symbol(api_ptr(), units[i] as void*, c_str(name)) as u64
       i -= 1
   return p
 
@@ -163,7 +163,7 @@ fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[st
       return "cannot find the C file `#{inc.name}`"
     if !jit_available()
       return "importing the C file `#{inc.name}` in the interpreter needs libtcc (tools/build-libtcc.sh, or TEXEL_LIBTCC); compiled (`texel run`) it needs nothing extra"
-    var mtime: int64_t = 0
+    var mtime: i64 = 0
     match fs.stat(path)
       | ok(info) => mtime = info.mtime_ns
       | err(e) => mtime = 0

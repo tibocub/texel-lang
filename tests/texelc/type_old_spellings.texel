@@ -1,0 +1,19 @@
+# expect: ok
+# expect: 7 300 9 2.5
+# expect: 2.5
+# The C-style spellings (int8_t ... uint64_t, size_t, ptrdiff_t, float, double) are still accepted and are the same types as the short names
+# (i8 ... u64, usize, isize, f32, f64), so they mix freely. Messages and dumps print the short ones.
+fn widen(a: uint8_t, b: int64_t, c: size_t, d: double): double
+  let x: u8 = a
+  let y: i64 = b
+  let z: usize = c
+  let w: f64 = d
+  print("#{x} #{y} #{z} #{w}")
+  return w
+fn main()
+  let a: u8 = 7
+  let r: float = 1.25
+  let q: f32 = r
+  print("ok")
+  let e: f64 = widen(a, 300 as i64, 9 as usize, 2.5)
+  print("#{e}")

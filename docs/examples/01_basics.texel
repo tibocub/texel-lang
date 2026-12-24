@@ -37,10 +37,10 @@ fn main()
   # (unsigned arithmetic wraps; `/` and `%` truncate toward zero). Where C is
   # UNDEFINED (signed overflow, shift >= width, divide by zero, out-of-bounds
   # access), texel aborts with file:line. `+%` wraps a signed value on purpose.   # ?
-  var small: uint8_t = 255
+  var small: u8 = 255
   small += 1
   print("uint8_t wraps: #{small}")
-  var big: int32_t = 2147483647
+  var big: i32 = 2147483647
   print("wrapping: #{big +% 1}")
   # print("#{big + 1}")       # aborts: "overflow at 01_basics.texel:LINE"
 
@@ -48,9 +48,9 @@ fn main()
   # `&` `|` `^` `~` `<<` `>>` for bits. `'a'` is a character literal: the ASCII code
   # of the character, in the one-byte type its context asks for (a `uint8_t` here, so it prints as a number; with no type it is a
   # `char`, which prints as a character). An error if the character does not fit in one byte.  # ?
-  let ch: uint8_t = 'a'
+  let ch: u8 = 'a'
   print("char: #{ch}")
-  print("bits: #{0x0F & 0x3C} #{1 << 4} #{~(0 as uint8_t)} #{6 | 1} #{5 ^ 1}")
+  print("bits: #{0x0F & 0x3C} #{1 << 4} #{~(0 as u8)} #{6 | 1} #{5 ^ 1}")
   # C's old trap, `x & 1 == 0` meaning `x & (1 == 0)`, is a compile error here:
   # mixing a bitwise operator with a comparison needs parentheses.            # ?
 

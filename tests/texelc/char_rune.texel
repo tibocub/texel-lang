@@ -12,8 +12,8 @@ fn main()
   var c = 'y'
   print("#{c} #{c as int} #{c as str}")
   let r = U'é'
-  print("#{r} #{r as uint32_t} #{(r as str).len} #{r as str}")
-  let b: uint8_t = 'a'
+  print("#{r} #{r as u32} #{(r as str).len} #{r as str}")
+  let b: u8 = 'a'
   print("#{upper(c)} #{b == 'a'} #{'a' == b}")
   let text = "hé"
   print("#{['a', 'b', 'c']} #{text[0] as char} #{text.len}")

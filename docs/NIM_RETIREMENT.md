@@ -91,6 +91,6 @@ Still to do: delete `compiler/`, `tests/*.nim`, `tests/*_same.*`, the `bench/` N
    bootstrap fixpoint, leak, thread and tool tests pass. Then `compiler/`, `tests/*.nim` and the `*_same.*` scripts were deleted (the tag `nim-last` has them).
    Windows found real bugs the Nim runner never saw: mingw's `c.long` is 32 bits, a thread program needs libwinpthread linked statically, `std/time` had no
    Windows clock, `std/os` flushed through a macro that is a function call in mingw's headers.
-6. **Left:** rename the roughly 900 old type spellings (`int64_t`, `uint8_t`) in `std/`, `selfhost/` and the tests, make error messages print `u8` instead of
-   `uint8_t`, and re-record the golden results (they change with the renames) and the seed. Comments in `selfhost/` that say "a port of compiler/x.nim" stay as
-   history.
+6. **Done (2026-12-24).** The short names are the canonical spelling in the sources (1,170 renames in 143 files, found by a scanner that skips strings and
+   comments), in messages and in the IR dump; the C spelling lives in `ty_cname` and the generated C is unchanged: the IR and C dumps of 429 programs are
+   byte-identical before and after. Comments in `selfhost/` that say "a port of compiler/x.nim" stay as history.

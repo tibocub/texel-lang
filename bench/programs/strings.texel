@@ -8,12 +8,12 @@ fn main()
     sb.add("#{i}")
     sb.add_byte(' ')
   let s = sb.to_str()
-  var words = 0 as int64_t
-  var digits = 0 as int64_t
+  var words = 0 as i64
+  var digits = 0 as i64
   for i in 0..s.length()
     let c = s[i]
     if is_digit(c)
-      digits += (c - '0') as int64_t
+      digits += (c - '0') as i64
     else if c == ' '
       words += 1
   print("#{s.length()} #{words} #{digits}")

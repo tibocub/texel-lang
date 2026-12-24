@@ -4,7 +4,7 @@
 fn main()
   print("ok")
   unsafe
-    let n: size_t = 4611686018427387904
-    let p = alloc(uint64_t, n)
+    let n: usize = 4611686018427387904
+    let p = alloc(u64, n)
     p[0] = 1
     print("not reached")

@@ -2,5 +2,5 @@
 # a char and a uint8_t are different types (convert with `as`); only a literal adapts
 fn main()
   let c = 'a'
-  let b: uint8_t = 97
+  let b: u8 = 97
   print("#{c == b}")

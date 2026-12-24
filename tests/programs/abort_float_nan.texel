@@ -4,4 +4,4 @@
 fn main()
   print("ok")
   let z = 0.0
-  let y = (z / z) as int32_t
+  let y = (z / z) as i32

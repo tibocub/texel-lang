@@ -7,5 +7,5 @@ fn main()
   print("ok")
   var arena = Arena.new(cap: 64)
   unsafe
-    let p = arena.alloc(int64_t, 100)
+    let p = arena.alloc(i64, 100)
     p[0] = 1

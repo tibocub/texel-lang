@@ -78,7 +78,7 @@ Three rings of types, from everyday to raw:
   on purpose (also for signed types, where C cannot). `+| -| *|` **saturate**: the result stops at the type's
   minimum or maximum (`200u8 +| 100u8` is 255, `-100i8 -| 100i8` is -128), as in Zig. All six have compound forms
   (`x +|= 1`, `x +%= 1`). C23's `ckd_add` etc. are the checked forms.
-- No implicit conversions between numeric types: write `x as int64_t`.
+- No implicit conversions between numeric types: write `x as i64`.
 - Mixing `& | ^ << >>` with comparisons or `&&` with `||` needs parentheses (C's precedence is kept
   but the ambiguous mixes are errors).
 - `a ? b : c`, `a ?: b` (C's, without needing GNU), `a ?? b` (the value, or `b` if it is NULL/an error).
@@ -291,7 +291,7 @@ fn serve(box: Mailbox[int]): int
   2 ms, so a message can wait up to 2 ms (no wake-up from another thread yet).
 - **Not there yet:** `select` over several mailboxes, timeouts, bounded queues, send-only or receive-only handles.
 - **Underneath, for `std`:** `rt_call(T, "name", args)` and `rt_ptr("name", args)` call a function of the runtime header by name (`unsafe`),
-  `zeroed(Class)` makes an object with every field zero (so a copy can point back at itself before it is filled), and `obj as uint64_t` /
+  `zeroed(Class)` makes an object with every field zero (so a copy can point back at itself before it is filled), and `obj as u64` /
   `addr as Class` turn a class into its address and back (the second gives a new reference, so the object must still be alive).
 
 ## Named arguments
@@ -314,8 +314,8 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
-- A 64-bit integer is an address, as in C: `p as uint64_t` and `addr as T*` work inside `unsafe` (other integer sizes do not,
-  so a cast can never silently drop address bits). The interpreter written in texel keeps every address in a `uint64_t`.
+- A 64-bit integer is an address, as in C: `p as u64` and `addr as T*` work inside `unsafe` (other integer sizes do not,
+  so a cast can never silently drop address bits). The interpreter written in texel keeps every address in a `u64`.
 - A lambda that uses no outside variable can be passed straight to C as a function pointer; a
   named function can too. One that captures a variable cannot (a C pointer has nowhere to keep it).
 

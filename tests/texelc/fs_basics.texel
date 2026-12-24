@@ -85,7 +85,7 @@ fn main()
   must(rename(b, join_path(root, "c.txt")), "rename")
   print("moved #{text(read_file(join_path(root, "c.txt"))).length()}")
   must(copy_file(a, join_path(root, "d.txt")), "copy")
-  var dsize: int64_t = -1
+  var dsize: i64 = -1
   match stat(join_path(root, "d.txt"))
     | ok(i) =>
       dsize = i.size

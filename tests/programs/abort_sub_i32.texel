@@ -3,5 +3,5 @@
 # expect-stderr: integer overflow at abort_sub_i32.texel:7
 fn main()
   print("ok")
-  var x: int32_t = -2147483648
+  var x: i32 = -2147483648
   x -= 1

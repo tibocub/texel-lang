@@ -10,11 +10,11 @@
 # expect: pick: tweet
 
 class Shape
-  fn area(self): double = 0.0
+  fn area(self): f64 = 0.0
 
 class Circle < Shape
-  r: double
-  fn area(self): double = 3.14159 * self.r * self.r
+  r: f64
+  fn area(self): f64 = 3.14159 * self.r * self.r
 
 class Animal
   name: str

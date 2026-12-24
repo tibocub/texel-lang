@@ -27,7 +27,7 @@ fn pick[T](a: T, b: T, first: bool): T
 
 fn main()
   let p = Pair[int, str](first: 1, second: "a")
-  let b = Box[double].new(value: 2.5)
+  let b = Box[f64].new(value: 2.5)
   print("#{p.first} #{p.second} #{b.get()}")
   print("#{pick(7, 9, true)} #{pick(3, 4, true)}")
   let a: Opt[int] = Opt.Some(4)

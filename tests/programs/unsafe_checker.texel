@@ -6,7 +6,7 @@ struct Point
   x: int
   y: int
 
-fn fill(p: int*, n: size_t)
+fn fill(p: int*, n: usize)
   unsafe
     for i in 0..n
       p[i] = (i as int) + 1
@@ -31,7 +31,7 @@ fn main()
     free(buf)
     let pt = Point(x: 1, y: 2)
     let pp = &pt
-    let bytes = alloc(uint8_t, 2)
+    let bytes = alloc(u8, 2)
     bytes[0] = 'h'
     bytes[1] = 'i'
     print("#{total(pp)} #{sum - 10} #{str_from(bytes, 2)}")

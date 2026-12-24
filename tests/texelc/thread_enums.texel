@@ -6,7 +6,7 @@
 import std/thread
 
 enum Shape
-  Circle(r: double)
+  Circle(r: f64)
   Rect(w: int, h: int)
   Empty
 

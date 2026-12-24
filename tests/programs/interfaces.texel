@@ -8,7 +8,7 @@
 # expect: none
 # Interfaces: a class lists them after `<`; a value of interface type calls the class's method.
 interface Shape
-  fn area(self): double
+  fn area(self): f64
   fn label(self): str
 
 interface Named
@@ -19,23 +19,23 @@ class Base
   fn name(self): str = "base"
 
 class Circle < Base, Shape
-  r: double = 2.0
-  fn area(self): double = 3.0 * self.r * self.r
+  r: f64 = 2.0
+  fn area(self): f64 = 3.0 * self.r * self.r
   fn label(self): str = "circle"
 
 class Big < Circle
   fn label(self): str = "big circle"       # an override is what the interface calls
 
 class Square < Shape, Named
-  s: double = 2.0
-  fn area(self): double = self.s * self.s
+  s: f64 = 2.0
+  fn area(self): f64 = self.s * self.s
   fn label(self): str = "square"
   fn name(self): str = "sq"
 
 fn describe(s: Shape)
   print("#{s.label()} #{s.area():.1}")
 
-fn total(shapes: array[Shape]): double
+fn total(shapes: array[Shape]): f64
   var t = 0.0
   for s in shapes
     t += s.area()

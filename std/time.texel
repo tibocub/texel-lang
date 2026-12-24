@@ -4,26 +4,26 @@ import c "time.h" as ctime
 
 # milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything
 @posix
-fn now_ms(): int64_t
-  var ms: int64_t = 0
+fn now_ms(): i64
+  var ms: i64 = 0
   unsafe
     var ts = ctime.timespec(tv_sec: 0, tv_nsec: 0)
     ctime.timespec_get(&ts, ctime.TIME_UTC)
-    ms = (ts.tv_sec as int64_t) * 1000 + (ts.tv_nsec as int64_t) / 1000000
+    ms = (ts.tv_sec as i64) * 1000 + (ts.tv_nsec as i64) / 1000000
   return ms
 
 # mingw-w64's <time.h> has no `timespec_get`; the Windows C library's `clock()` counts wall-clock milliseconds since the program started
 @windows
-fn now_ms(): int64_t
-  var ms: int64_t = 0
+fn now_ms(): i64
+  var ms: i64 = 0
   unsafe
-    ms = ctime.clock() as int64_t
+    ms = ctime.clock() as i64
   return ms
 
 # waits about `ms` milliseconds.
 # shortcut: this spins on the clock (it keeps a core busy), because C11 has no portable sleep; replace it with the runtime's own blocking
 # sleep (`nanosleep` / `Sleep`, behind rt.h) when the scheduler's idle wait matters.
-fn sleep_ms(ms: int64_t)
+fn sleep_ms(ms: i64)
   let until = now_ms() + ms
   while now_ms() < until
     pass_time()

@@ -53,7 +53,7 @@ class Coro
 
   fn state_ref(self): IExpr = self.slot_ref("tx_state", self.state_ty)
 
-  fn state_lit(self, k: int): IExpr = int_lit(self.state_ty, k as int64_t, self.loc)
+  fn state_lit(self, k: int): IExpr = int_lit(self.state_ty, k as i64, self.loc)
 
   fn new_block(self): int
     self.blocks.push(CoBlock.new())
@@ -183,7 +183,7 @@ class Coro
       v = self.unit_ret
     let ve = v as IExpr
     self.rewrite(ve)
-    let wrapped = IExpr.new(kind: ExprKind.VariantNew, ty: self.opt_ty, ival: self.some_idx as int64_t, args: [ve], loc: s.loc, owned: needs_rc(self.opt_ty as Ty))
+    let wrapped = IExpr.new(kind: ExprKind.VariantNew, ty: self.opt_ty, ival: self.some_idx as i64, args: [ve], loc: s.loc, owned: needs_rc(self.opt_ty as Ty))
     out.push(stmt(StmtKind.Return, s.loc, a: wrapped))
     return out
 

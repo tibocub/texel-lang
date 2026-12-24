@@ -38,8 +38,8 @@ gen fn nested(): int
       j += 1
 
 # an inclusive range that ends at the largest value of its type
-gen fn top(): uint8_t
-  let last: uint8_t = 255
+gen fn top(): u8
+  let last: u8 = 255
   for b in 253..=last
     yield b
 
@@ -92,7 +92,7 @@ fn main()
   for x in nested()
     a.push(x)
   print("nested #{joined(a)}")
-  var b: array[uint8_t] = []
+  var b: array[u8] = []
   for x in top()
     b.push(x)
   print("top #{joined(b)}")

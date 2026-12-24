@@ -11,7 +11,7 @@ import std/fmt
 enum Json
   Null
   Bool(b: bool)
-  Num(n: double)
+  Num(n: f64)
   Str(s: str)
   Arr(items: array[Json])
   Obj(keys: array[str], vals: array[Json])
@@ -258,10 +258,10 @@ fn quote_string(s: str): str
   sb.add_byte('"')
   return sb.to_str()
 
-fn _num_str(n: double): str
+fn _num_str(n: f64): str
   if n >= -1.0e15 && n <= 1.0e15
-    let i = n as int64_t
-    if (i as double) == n
+    let i = n as i64
+    if (i as f64) == n
       return "#{i}"
   if n != n || n > 1.7976931348623157e308 || n < -1.7976931348623157e308
     return "null"
@@ -350,7 +350,7 @@ fn as_str(v: Json): Option[str]
     | Str(s) => some(s)
     | _ => none
 
-fn as_num(v: Json): Option[double]
+fn as_num(v: Json): Option[f64]
   match v
     | Num(n) => some(n)
     | _ => none

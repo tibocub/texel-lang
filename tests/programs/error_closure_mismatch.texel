@@ -1,5 +1,5 @@
 # expect-error: parameter 1 of `wrong`: expected i32, found f64
-fn wrong(a: double): int = 1
+fn wrong(a: f64): int = 1
 fn apply(f: fn(int): int, x: int): int = f(x)
 fn main()
   print("#{apply(wrong, 1)}")

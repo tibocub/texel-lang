@@ -3,13 +3,13 @@ import std/str
 
 fn main()
   let n = (parse_int(arg(1)) ?? 100) as int
-  var a: array[double] = []
-  var b: array[double] = []
-  var c: array[double] = []
+  var a: array[f64] = []
+  var b: array[f64] = []
+  var c: array[f64] = []
   for i in 0..n
     for j in 0..n
-      a.push(((i + j) % 10 + 1) as double * 0.25)
-      b.push(((i * 2 + j) % 7 + 1) as double * 0.5)
+      a.push(((i + j) % 10 + 1) as f64 * 0.25)
+      b.push(((i * 2 + j) % 7 + 1) as f64 * 0.5)
       c.push(0.0)
   for i in 0..n
     for j in 0..n

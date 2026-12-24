@@ -7,4 +7,4 @@ struct P
 
 fn main()
   let q: int* = NULL
-  let r = q as uint8_t*
+  let r = q as u8*

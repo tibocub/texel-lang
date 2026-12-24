@@ -3,6 +3,6 @@
 # expect-stderr: out of bounds
 fn main()
   unsafe
-    let p = alloc(int32_t, 4)
+    let p = alloc(i32, 4)
     p[4] = 1
     free(p)

@@ -1,6 +1,6 @@
 # expect-error: does not implement Shape.area
 interface Shape
-  fn area(self): double
+  fn area(self): f64
 class C < Shape
   x: int = 0
 fn main()

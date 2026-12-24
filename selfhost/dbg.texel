@@ -44,9 +44,9 @@ fn read_line(): Option[str]
   var line = ""
   var got = false
   var more = true
-  var buf0: uint8_t* = NULL
+  var buf0: u8* = NULL
   unsafe
-    let buf = libc.calloc(4097, 1) as uint8_t*
+    let buf = libc.calloc(4097, 1) as u8*
     buf0 = buf
     while more
       let r = io.fgets(buf as c.char*, 4096, io.stdin)
@@ -54,7 +54,7 @@ fn read_line(): Option[str]
         more = false
       else
         got = true
-        let chunk = str_from(buf, cs.strlen(buf as c.char*) as size_t)
+        let chunk = str_from(buf, cs.strlen(buf as c.char*) as usize)
         if chunk.ends_with("\n")
           line += chunk.slice(0, chunk.length() - 1)
           more = false

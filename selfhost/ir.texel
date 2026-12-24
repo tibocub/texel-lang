@@ -210,8 +210,8 @@ class IExpr
   kind: ExprKind
   ty: Ty? = NULL
   loc: Loc = Loc()
-  ival: int64_t = 0      # Int (bit pattern for unsigned), Bool, WriteFloat digits
-  fval: double = 0.0
+  ival: i64 = 0      # Int (bit pattern for unsigned), Bool, WriteFloat digits
+  fval: f64 = 0.0
   sval: str = ""         # Str bytes; Var / Call name
   op: Op = Op.Add
   uop: UnOp = UnOp.Neg
@@ -248,10 +248,10 @@ class IFunc
   loc: Loc = Loc()
   abstract: bool = false # an interface method: a signature only
   never: bool = false    # it never returns (`noreturn`): C gets `_Noreturn`
-  pcalls: int64_t = 0    # the interpreter's profile (texelc run --interp --stats): calls, own time, time with callees (both in ns), nodes run,
-  pself: int64_t = 0     # and how many calls of it are running now (so a recursive call's time is counted once)
-  ptotal: int64_t = 0
-  psteps: int64_t = 0
+  pcalls: i64 = 0    # the interpreter's profile (texelc run --interp --stats): calls, own time, time with callees (both in ns), nodes run,
+  pself: i64 = 0     # and how many calls of it are running now (so a recursive call's time is counted once)
+  ptotal: i64 = 0
+  psteps: i64 = 0
   pactive: int = 0
 
 class IClosure
@@ -405,17 +405,17 @@ fn ty_text(t: Ty, short: bool): str
 fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)
 
 # A code point as UTF-8 text (one that is not a character, a surrogate or past U+10FFFF, becomes U+FFFD): the interpreter's `rune as str`.
-fn utf8_str(c0: uint32_t): str
+fn utf8_str(c0: u32): str
   var c = c0
   if c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)
     c = 0xFFFDu
   if c < 0x80u
-    return char_str(c as uint8_t)
+    return char_str(c as u8)
   if c < 0x800u
-    return char_str((0xC0u | (c >> 6)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
+    return char_str((0xC0u | (c >> 6)) as u8) + char_str((0x80u | (c & 0x3Fu)) as u8)
   if c < 0x10000u
-    return char_str((0xE0u | (c >> 12)) as uint8_t) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
-  return char_str((0xF0u | (c >> 18)) as uint8_t) + char_str((0x80u | ((c >> 12) & 0x3Fu)) as uint8_t) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as uint8_t) + char_str((0x80u | (c & 0x3Fu)) as uint8_t)
+    return char_str((0xE0u | (c >> 12)) as u8) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as u8) + char_str((0x80u | (c & 0x3Fu)) as u8)
+  return char_str((0xF0u | (c >> 18)) as u8) + char_str((0x80u | ((c >> 12) & 0x3Fu)) as u8) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as u8) + char_str((0x80u | (c & 0x3Fu)) as u8)
 fn char_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 8, signed: false, chr: "char")
 fn rune_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 32, signed: false, chr: "rune")
 fn is_int(t: Ty): bool = t.kind == TyKind.Int
@@ -558,8 +558,8 @@ fn is_plain_enum(t: Ty): bool
 # ----------------------------------------------------------------- builders
 
 fn void_expr(): IExpr = IExpr.new(kind: ExprKind.None, ty: t_void())
-fn int_lit(ty: Ty, v: int64_t, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Int, ty: ty, ival: v, loc: loc)
-fn float_lit(ty: Ty, v: double, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Float, ty: ty, fval: v, loc: loc)
+fn int_lit(ty: Ty, v: i64, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Int, ty: ty, ival: v, loc: loc)
+fn float_lit(ty: Ty, v: f64, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Float, ty: ty, fval: v, loc: loc)
 fn bool_lit(v: bool, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Bool, ty: t_bool(), ival: v ? 1 : 0, loc: loc)
 fn str_lit(s: str, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Str, ty: t_str(), sval: s, loc: loc)
 fn var_ref(name: str, ty: Ty, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Var, ty: ty, sval: name, loc: loc)
@@ -585,7 +585,7 @@ fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
 fn call(name: str, ty: Ty, args: array[IExpr?], loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Call, ty: ty, sval: name, args: args, loc: loc)
 
-fn builtin_call(b: Builtin, args: array[IExpr?], loc: Loc, ival: int64_t = 0): IExpr
+fn builtin_call(b: Builtin, args: array[IExpr?], loc: Loc, ival: i64 = 0): IExpr
   return IExpr.new(kind: ExprKind.Builtin, ty: t_void(), builtin: b, args: args, loc: loc, ival: ival)
 
 fn select(ty: Ty, c: IExpr, a: IExpr, b: IExpr, loc: Loc): IExpr
@@ -607,7 +607,7 @@ fn index_ptr(p: IExpr, i: IExpr, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Index, ty: elem_of(p.ty as Ty), args: [p, i], loc: loc)
 
 # nfixed: for a variadic C function, how many arguments are declared (the interpreter's libffi needs it); else -1
-fn c_call(name: str, ty: Ty, args: array[IExpr?], loc: Loc, nfixed: int64_t = -1): IExpr
+fn c_call(name: str, ty: Ty, args: array[IExpr?], loc: Loc, nfixed: i64 = -1): IExpr
   return IExpr.new(kind: ExprKind.CCall, ty: ty, sval: name, args: args, ival: nfixed, loc: loc)
 
 fn null_lit(ty: Ty, loc: Loc): IExpr = IExpr.new(kind: ExprKind.Null, ty: ty, loc: loc)
@@ -645,7 +645,7 @@ fn show(e: IExpr?): str
     let t = x.ty as Ty
     if t.signed
       return "#{x.ival}:#{ty_name(t)}"
-    return "#{x.ival as uint64_t}:#{ty_name(t)}"
+    return "#{x.ival as u64}:#{ty_name(t)}"
   if k == ExprKind.Float
     return float_repr(x.fval) + ":" + ty_name(x.ty as Ty)
   if k == ExprKind.Bool

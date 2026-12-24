@@ -18,7 +18,7 @@ struct Outer
   inner: Inner
   items: array[Inner]
   grid: array[array[int]]
-  weight: double
+  weight: f64
   ok: bool
   color: Color
 
@@ -45,7 +45,7 @@ fn retag(given: Outer): Outer
   o.inner.nums.push(99)
   return o
 
-fn weigh(o: Outer): double
+fn weigh(o: Outer): f64
   return o.weight * 2.0
 
 fn main()

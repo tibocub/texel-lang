@@ -4,26 +4,26 @@
 import std/arena
 
 struct Point
-  x: double
-  y: double
+  x: f64
+  y: f64
 
 fn main()
   var arena = Arena.new(cap: 4096)
   unsafe
     let pts = arena.alloc(Point, 3)
     for i in 0..3
-      pts[i] = Point(x: (i + 1) as double, y: 0.0)
+      pts[i] = Point(x: (i + 1) as f64, y: 0.0)
     var xs = 0.0
     for i in 0..3
       xs += pts[i].x
     print("xs = #{xs:.1}")
-    let nums = arena.alloc(int32_t, 100)
+    let nums = arena.alloc(i32, 100)
     var total = 0
     for i in 0..100
-      nums[i] = i as int32_t
+      nums[i] = i as i32
       total += nums[i] as int
     print("ints = #{total}")
     arena.reset()
-    let again = arena.alloc(int32_t, 1)
+    let again = arena.alloc(i32, 1)
     again[0] = 1
     print("after reset: #{again[0]}")

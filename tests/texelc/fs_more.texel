@@ -46,12 +46,12 @@ fn show(k: FileKind): str
     | Symlink => "Symlink"
     | Other => "Other"
 
-fn size_of(r: Result[FileInfo, IoError]): int64_t
+fn size_of(r: Result[FileInfo, IoError]): i64
   return match r
     | ok(i) => i.size
     | err(e) => -1
 
-fn pos(r: Result[int64_t, IoError]): int64_t
+fn pos(r: Result[i64, IoError]): i64
   return match r
     | ok(p) => p
     | err(e) => -1
@@ -71,7 +71,7 @@ fn main()
   # bytes that are not text, NUL included, come back unchanged
   var bin = ""
   for i in 0..256
-    bin += char_str(i as uint8_t)
+    bin += char_str(i as u8)
   let bf = join_path(root, "bin")
   must(write_file(bf, bin), "write bin")
   let back = text(read_file(bf))

@@ -1,6 +1,6 @@
 # expect-error: cannot move an `own` value out of this place
 struct P
-  x: double
+  x: f64
 class H
   p: own[P]
   n: int = 0

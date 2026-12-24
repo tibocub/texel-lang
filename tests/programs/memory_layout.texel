@@ -11,8 +11,8 @@ import c "stdlib.h" as libc
 import c "string.h" as libstr
 
 struct Pair
-  a: uint32_t = 0
-  b: uint32_t = 0
+  a: u32 = 0
+  b: u32 = 0
 
 @cabi
 fn cmp(a: c.void*, b: c.void*): c.int
@@ -22,21 +22,21 @@ fn cmp(a: c.void*, b: c.void*): c.int
     x.a < y.a ? -1 : x.a > y.a ? 1 : 0
 
 fn main()
-  var nums: array[int32_t] = [3, 1, 2]
+  var nums: array[i32] = [3, 1, 2]
   unsafe
     # a texel array's elements are plain C memory
-    var copy: array[int32_t] = [0, 0, 0]
+    var copy: array[i32] = [0, 0, 0]
     libstr.memcpy(copy.ptr as c.void*, nums.ptr as c.void*, 12)
     print("#{copy.len} #{copy[1]} #{copy[2]} #{copy[0]}")
   # a local viewed as bytes
-  var word: uint32_t = 0x01020304
+  var word: u32 = 0x01020304
   unsafe
-    let bytes = &word as uint8_t*
+    let bytes = &word as u8*
     print("0#{bytes[0]} 0#{bytes[1]} 0#{bytes[2]} 0#{bytes[3]}")
   # a struct written through a C pointer (memset) and read back
   var p = Pair(a: 10, b: 20)
   unsafe
-    let q = &p as uint32_t*
+    let q = &p as u32*
     q[1] = 30
   print("#{p.a} 20 #{p.b}")
   # an array of structs sorted by C's qsort, comparing through a texel callback
@@ -46,7 +46,7 @@ fn main()
   print("#{pairs[0].a} #{pairs[1].a}")
   print("#{pairs[2].a}")
   # pointer arithmetic over one array
-  var xs: array[int32_t] = [1, 2, 4, 5, 9]
+  var xs: array[i32] = [1, 2, 4, 5, 9]
   var out = ""
   unsafe
     let base = xs.ptr

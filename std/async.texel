@@ -16,7 +16,7 @@ class Runner
   poll: fn(): bool        # polls one top-level task; true once it has finished
 
 struct Timer
-  at: int64_t             # when to wake (now_ms)
+  at: i64             # when to wake (now_ms)
   id: int                 # the top-level task to wake
 
 class Sched
@@ -39,13 +39,13 @@ fn wake(id: int)
     SCHED.queued.set(id, true)
     SCHED.ready.push(id)
 
-fn add_timer(at: int64_t, id: int)
+fn add_timer(at: i64, id: int)
   var i = SCHED.timers.len as int
   SCHED.timers.push(Timer(at: at, id: id))
-  while i > 0 && SCHED.timers[(i - 1) as size_t].at > at
-    SCHED.timers[i as size_t] = SCHED.timers[(i - 1) as size_t]
+  while i > 0 && SCHED.timers[(i - 1) as usize].at > at
+    SCHED.timers[i as usize] = SCHED.timers[(i - 1) as usize]
     i -= 1
-  SCHED.timers[i as size_t] = Timer(at: at, id: id)
+  SCHED.timers[i as usize] = Timer(at: at, id: id)
 
 # wakes the tasks whose time has come; true if any did
 fn fire_timers(): bool
@@ -63,7 +63,7 @@ fn step(): bool
     SCHED.ready = []
     SCHED.head = 0
     return false
-  let id = SCHED.ready[SCHED.head as size_t]
+  let id = SCHED.ready[SCHED.head as usize]
   SCHED.head += 1
   SCHED.queued.remove(id)
   if !SCHED.runners.has(id)
@@ -135,14 +135,14 @@ fn gate_step(g: Gate): Option[Unit]
   return none
 
 # done after `ms` milliseconds, counted from the first time something waits for it
-fn sleep(ms: int64_t): Task[Unit]
+fn sleep(ms: i64): Task[Unit]
   let st = Sleeper.new(ms: ms)
   let f = fn() sleep_step(st)
   return Task[Unit].new(step: f, res: [])
 
 class Sleeper
-  ms: int64_t
-  at: int64_t = -1
+  ms: i64
+  at: i64 = -1
 
 fn sleep_step(st: Sleeper): Option[Unit]
   if st.at < 0
@@ -177,7 +177,7 @@ class Chan[T]
       wake(remove_at(self.waiting, 0))
 
   fn take(self): T
-    let v = self.items[self.head as size_t]
+    let v = self.items[self.head as usize]
     self.head += 1
     if self.head == (self.items.len as int)
       self.items = []

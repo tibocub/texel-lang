@@ -8,7 +8,7 @@
 import std/utf8
 import std/str
 
-fn from_bytes(bs: array[uint8_t]): str
+fn from_bytes(bs: array[u8]): str
   unsafe
     str_from(bs.ptr, bs.len)
 
@@ -18,7 +18,7 @@ fn numbers(rs: array[rune]): array[int]
     out.push(r as int)
   return out
 
-fn bad(bs: array[uint8_t]): str
+fn bad(bs: array[u8]): str
   let s = from_bytes(bs)
   return "#{valid(s)} #{rune_count(s)}"
 

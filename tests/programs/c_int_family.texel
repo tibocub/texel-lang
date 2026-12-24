@@ -6,12 +6,12 @@ import c "stdlib.h" as libc
 fn main()
   unsafe
     let n: c.int = libc.abs(-4)
-    let m: int32_t = 5
+    let m: i32 = 5
     let k = n + m
     let u: c.uint = 14
-    let v: uint32_t = u
+    let v: u32 = u
     let s: c.short = 5
-    let w: int16_t = s
+    let w: i16 = s
     print("#{k} #{v} #{w}")
     let l: c.long = libc.labs(-7)
-    print("#{l as int64_t}")
+    print("#{l as i64}")

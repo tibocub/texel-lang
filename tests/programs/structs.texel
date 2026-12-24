@@ -5,14 +5,14 @@
 # expect: 0 7
 # expect: 1 0 3
 struct Point
-  x: double
-  y: double
-  fn dist(self, other: Point): double
+  x: f64
+  y: f64
+  fn dist(self, other: Point): f64
     let dx = self.x - other.x
     let dy = self.y - other.y
     dx * dx + dy * dy
 
-  fn shift(var self, dx: double)
+  fn shift(var self, dx: f64)
     self.x += dx
 
 struct Pair

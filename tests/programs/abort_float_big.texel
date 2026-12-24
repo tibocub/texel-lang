@@ -4,4 +4,4 @@
 fn main()
   print("ok")
   let x = 1e10
-  let y = x as int32_t
+  let y = x as i32

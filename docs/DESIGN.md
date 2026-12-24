@@ -72,7 +72,7 @@ discussion of December 2026; change them freely, but change them here.
 - **Text (proposal):** `str` is UTF-8 bytes with a length, like C's `char*`; its length
   is the byte count (as `strlen`), and iteration by `rune` is explicit. `'a'` is a `char` (an unsigned byte) and
   `U'é'` is C11's spelling for a code point, a `rune` (32-bit); both print as the character, convert with `as`, and a literal takes the
-  integer type its context wants (`s[i] == 'a'` with a `uint8_t`). `c"..."` is a C string.
+  integer type its context wants (`s[i] == 'a'` with a `u8`). `c"..."` is a C string.
 - **Failure and conditional operators:** postfix `?` propagates an error (C's
   `if (rc != 0) return rc;`). `a ? b : c` is C's ternary (it replaces an inline
   `if..then..else`). `a ?: b` is GNU's elvis, defined here: `a` if it is true, else `b`,
@@ -97,11 +97,10 @@ discussion of December 2026; change them freely, but change them here.
 - **Declarations and pointers (decided):** `name: T` (not C's `T name`, for readability
   and so the parser never needs to know what is a type); pointers are C's `T*`, `&x`,
   `*p`, `p->x`; casts are `x as T`, not `(T)x` (same reason).
-- **Type names (decided):** generated C uses `<stdint.h>` names everywhere. In source,
-  C's names are canonical (`uint8_t`, `int32_t`, `size_t`, `double`, `float`, `bool`);
-  short aliases (`u8`, `i32`) may live in the stdlib as plain `type` aliases, never in
-  the core. `int` is exactly `int32_t` (C's `int` on every mainstream target), lengths
-  are `size_t`, as in C. `long`, `char`, `wchar_t` (platform-dependent) exist only as
+- **Type names (decided; changed 2026-12-24):** generated C uses `<stdint.h>` names everywhere. In source and in every message the
+  short names are canonical (`i8 i16 i32 i64 u8 u16 u32 u64 usize isize f32 f64`, like Zig and Rust); C's spellings (`uint8_t`,
+  `int32_t`, `size_t`, `double`, `float`) are still accepted and are the same types. `int` is exactly `i32` (C's `int` on every
+  mainstream target), lengths are `usize`, as `size_t` in C. `long`, `char`, `wchar_t` (platform-dependent) exist only as
   `c.long`, `c.char`, ... **Why (decided, December 2026, after surveying how Lua, LuaJIT, Revo, Nim, Rust, Zig, Go,
   Swift, .NET, Java, Julia, Odin and Python handle it):** the layout and the generated code match C exactly, but C's *rules* are
   not copied. `int64_t` is `long` on Linux and `long long` on Windows and macOS, `long` is 32 or 64 bits, `char` is signed or
@@ -112,7 +111,7 @@ discussion of December 2026; change them freely, but change them here.
   Languages that alias their C types to fixed-width ones (Rust, Swift, Nim, Julia, Odin) have the target-dependent type error;
   languages with separate types (Zig, Go, Haskell, .NET) pay a cast at the boundary. Texel takes the second for the types that
   differ and the first for the ones that do not (see the next bullet's `c.int`). Not done: `s[i]` and `for ch in text` still give
-  `uint8_t` (the Nim bootstrap compiler and the sources it compiles use that); `char` there needs the Nim compiler retired.
+  `u8`; `char` there is possible now that the Nim compiler is gone.
 - **Block syntax:** indentation stays for now. `end` has real but not decisive benefits
   (multi-clause macros, trivial printer, REPL, closures in parentheses), and the choice
   is surface-only: the AST is identical, so a script can convert the examples. Parser
@@ -386,7 +385,7 @@ rule for user-defined continuations (`catch`, ...); open.
 - **Aborts:** `texel: <what> at <file>:<line>` on stderr, exit status 101, stdout kept.
   Checked: signed `+ - *`, `/` and `%` (also by zero, and `MIN / -1`), negation of the minimum,
   shift counts, negative or overflowing left shifts, float-to-integer casts.
-- **Number literals take their type from context** (`let x: uint8_t = 255`, `x + 1`), default `int`
+- **Number literals take their type from context** (`let x: u8 = 255`, `x + 1`), default `int`
   (`int32_t`); one that does not fit is an error. Suffixes `u`, `ll`, `ull`, `f` as in C.
 - **Strings so far:** `str` is a pointer and byte length; literals only. A string with `#{}`
   works only as the argument of `print` (it writes the pieces, no allocation). Floats print with
@@ -625,7 +624,7 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Top-level `const` (implemented):** `const NAME: T = value` or `const NAME = value`. The value must
   be a number, bool or string literal expression (it may use other constants); it is written out at
   every use, so a constant has no storage, no address and no initialization order. Without a type it
-  takes the one its use needs (`let b: uint8_t = N`). Top-level `var` (global mutable state) exists
+  takes the one its use needs (`let b: u8 = N`). Top-level `var` (global mutable state) exists
   (`var x: T = value`, set by `__init_globals` before `main`); once threads exist each thread gets its own copy.
 
 - **Maps (implemented, PROVISIONAL):** `Map[K, V]` is an ordinary generic class in `std/prelude.texel`

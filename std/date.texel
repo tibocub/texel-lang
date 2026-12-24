@@ -27,22 +27,22 @@ fn days_in_month(y: int, m: int): int
   return 31
 
 # days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid
-fn days_from_civil(year: int, month: int, day: int): int64_t
-  var y = year as int64_t
-  let m = month as int64_t
+fn days_from_civil(year: int, month: int, day: int): i64
+  var y = year as i64
+  let m = month as i64
   if m <= 2
     y -= 1
   let era = (y >= 0 ? y : y - 399) / 400
   let yoe = y - era * 400
-  let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + (day as int64_t) - 1
+  let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + (day as i64) - 1
   let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
   return era * 146097 + doe - 719468
 
 # seconds since 1970-01-01 00:00:00 UTC
-fn to_unix(d: Date): int64_t
-  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as int64_t) * 3600 + (d.minute as int64_t) * 60 + (d.second as int64_t)
+fn to_unix(d: Date): i64
+  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as i64) * 3600 + (d.minute as i64) * 60 + (d.second as i64)
 
-fn from_unix(t: int64_t): Date
+fn from_unix(t: i64): Date
   var days = t / 86400
   var rem = t % 86400
   if rem < 0
@@ -160,4 +160,4 @@ fn parse_iso(s: str): Option[Date]
   return some(d)
 
 # the clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on)
-fn unix_now(): int64_t = now_ms() / 1000
+fn unix_now(): i64 = now_ms() / 1000

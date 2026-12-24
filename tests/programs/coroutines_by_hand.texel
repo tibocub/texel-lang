@@ -29,7 +29,7 @@ class Chan[T]
     return 0
 
   fn take(self): T
-    let v = self.items[self.head as size_t]
+    let v = self.items[self.head as usize]
     self.head += 1
     if self.head == (self.items.len as int)
       self.items = []
@@ -64,7 +64,7 @@ class Sched
 
   fn run(self)
     while self.rhead < (self.ready.len as int)
-      let id = self.ready[self.rhead as size_t]
+      let id = self.ready[self.rhead as usize]
       self.rhead += 1
       let t = self.tasks.at(id)
       let f = t.step
@@ -79,7 +79,7 @@ class Sched
         self.rhead = 0
 
 class Out
-  total: int64_t = 0
+  total: i64 = 0
   last: str = ""
 
 # ---- what `async fn producer` becomes: a frame (state + every local that lives across a suspension) and a resume function
@@ -121,7 +121,7 @@ class ConsumerFrame
   state: int = 0
   ch: Chan[int]
   out: Out
-  total: int64_t = 0
+  total: i64 = 0
   last: str = ""
 
 fn consumer_resume(f: ConsumerFrame, id: int): int
@@ -139,7 +139,7 @@ fn consumer_resume(f: ConsumerFrame, id: int): int
           return 2                       # parked; resumes in state 1 and looks again
       else
         let x = f.ch.take()
-        f.total += x as int64_t
+        f.total += x as i64
         f.last = "v#{x}"
     else if f.state == 3
       f.out.total = f.total

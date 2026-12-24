@@ -10,8 +10,8 @@
 import std/arena
 
 struct Point
-  x: double
-  y: double
+  x: f64
+  y: f64
 
 class Node
   value: int
@@ -21,11 +21,11 @@ class Node
 # reference (class, str, array, closure), nor call anything that does. It may
 # read the objects it is given. Helpers that do none of those need no mark.
 @nogc
-fn sum_raw(data: int32_t*, n: size_t): int64_t
+fn sum_raw(data: i32*, n: usize): i64
   unsafe
-    var total: int64_t = 0
+    var total: i64 = 0
     for i in 0..n
-      total += data[i] as int64_t     # unchecked pointer indexing: only inside unsafe
+      total += data[i] as i64     # unchecked pointer indexing: only inside unsafe
     total
 
 # @nogc
@@ -45,9 +45,9 @@ fn main()
 
   unsafe
     # tier 3: manual
-    let buf = alloc(int32_t, 1000)
+    let buf = alloc(i32, 1000)
     for i in 0..1000
-      buf[i] = i as int32_t
+      buf[i] = i as i32
     print("sum = #{sum_raw(buf, 1000)}")
     free(buf)
 
@@ -57,7 +57,7 @@ fn main()
     var arena = Arena.new(cap: 64 * 1024)
     let pts = arena.alloc(Point, 3)
     for i in 0..3
-      pts[i] = Point(x: (i + 1) as double, y: 0.0)
+      pts[i] = Point(x: (i + 1) as f64, y: 0.0)
     var xs = 0.0
     for i in 0..3
       xs += pts[i].x

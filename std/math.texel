@@ -2,32 +2,32 @@
 # build time (to read math.h) and link with -lm (done automatically).
 import c "math.h" as libm
 
-fn sqrt(x: double): double
+fn sqrt(x: f64): f64
   unsafe
     libm.sqrt(x)
 
-fn pow(x: double, y: double): double
+fn pow(x: f64, y: f64): f64
   unsafe
     libm.pow(x, y)
 
-fn sin(x: double): double
+fn sin(x: f64): f64
   unsafe
     libm.sin(x)
 
-fn cos(x: double): double
+fn cos(x: f64): f64
   unsafe
     libm.cos(x)
 
-fn floor(x: double): double
+fn floor(x: f64): f64
   unsafe
     libm.floor(x)
 
-fn ceil(x: double): double
+fn ceil(x: f64): f64
   unsafe
     libm.ceil(x)
 
-const PI: double = 3.141592653589793
-const E: double = 2.718281828459045
+const PI: f64 = 3.141592653589793
+const E: f64 = 2.718281828459045
 
 fn min[T](a: T, b: T): T = a < b ? a : b
 fn max[T](a: T, b: T): T = a > b ? a : b

@@ -33,8 +33,8 @@ enum MemberKind
 class CMember
   kind: MemberKind
   ty: Ty? = NULL         # Func: a Fn type; Var: the variable's type; Type: the type
-  ival: int64_t = 0      # Int
-  fval: double = 0.0     # Float
+  ival: i64 = 0      # Int
+  fval: f64 = 0.0     # Float
 
 class Header
   name: str
@@ -57,7 +57,7 @@ fn spell(s: cl.CXString): str
   unsafe
     let p = cl.tx_clang_getCString(s)
     if p != NULL
-      r = str_from(p as uint8_t*, cstr.strlen(p))
+      r = str_from(p as u8*, cstr.strlen(p))
     cl.tx_clang_disposeString(s)
   return r
 
@@ -341,10 +341,10 @@ fn macro_tokens(h: Header, cur: cl.CXCursor): array[str]
 
 class ConstVal
   is_float: bool = false
-  i: int64_t = 0
-  f: double = 0.0
+  i: i64 = 0
+  f: f64 = 0.0
 
-fn digit_value(ch: uint8_t): int
+fn digit_value(ch: u8): int
   if ch >= '0' && ch <= '9'
     return (ch as int) - 48
   if ch >= 'a' && ch <= 'f'
@@ -354,9 +354,9 @@ fn digit_value(ch: uint8_t): int
   return -1
 
 # digits of `s` from `from0` in `base`, as the bit pattern of a 64-bit number; -1 flag in `bad` when a digit does not fit
-fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): int64_t
-  var v: uint64_t = 0
-  let b = base as uint64_t
+fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): i64
+  var v: u64 = 0
+  let b = base as u64
   if from0 >= s.length()
     bad.set("x", true)
   for i in from0..s.length()
@@ -364,8 +364,8 @@ fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): int64_t
     if d < 0 || d >= base
       bad.set("x", true)
       return 0
-    v = v *% b +% (d as uint64_t)
-  return v as int64_t
+    v = v *% b +% (d as u64)
+  return v as i64
 
 class ConstParser
   h: Header
@@ -407,7 +407,7 @@ class ConstParser
           s = s.slice(0, s.length() - 1)
         return ok(ConstVal.new(is_float: true, f: parse_float(s)))
       let bad = Map[str, bool].new()
-      var v: int64_t = 0
+      var v: i64 = 0
       if hex
         v = parse_digits(s, 2, 16, bad)
       else if s.length() > 1 && s[0] == '0'
@@ -475,9 +475,9 @@ fn eval_tokens(h: Header, toks: array[str]): Result[ConstVal, str]
 
 fn const_of(h: Header, name: str): Result[ConstVal, str]
   if h.consts.has(name)
-    var v: int64_t = 0
+    var v: i64 = 0
     unsafe
-      v = cl.tx_clang_getEnumConstantDeclValue(h.consts.at(name)) as int64_t
+      v = cl.tx_clang_getEnumConstantDeclValue(h.consts.at(name)) as i64
     return ok(ConstVal.new(i: v))
   if h.macros.has(name)
     if h.macro_depth > 20
@@ -547,7 +547,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   var failure = ""
   unsafe
     let idx = cl.tx_clang_createIndex(0, 0)
-    let cargs = alloc(uint64_t, args.len) as c.char**
+    let cargs = alloc(u64, args.len) as c.char**
     for i in 0..args.len
       cargs[i] = c_str(args[i])
     let unsaved = alloc(cl.CXUnsavedFile, 1)

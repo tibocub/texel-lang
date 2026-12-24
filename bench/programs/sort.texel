@@ -24,12 +24,12 @@ fn quicksort(a: array[int], lo: int, hi: int)
 fn main()
   let n = (parse_int(arg(1)) ?? 1000) as int
   var a: array[int] = []
-  var x = 12345 as int64_t
+  var x = 12345 as i64
   for i in 0..n
     x = (x * 48271) % 2147483647
     a.push((x % 1000000) as int)
   quicksort(a, 0, n - 1)
-  var sum = 0 as int64_t
+  var sum = 0 as i64
   for i in 0..n
-    sum += (a[i] as int64_t) * ((i % 10 + 1) as int64_t)
+    sum += (a[i] as i64) * ((i % 10 + 1) as i64)
   print("#{sum} #{a[0]} #{a[n - 1]}")

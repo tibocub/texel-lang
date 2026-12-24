@@ -1,6 +1,6 @@
 # expect-error: `own[T]` needs a struct or enum
 struct P
-  x: double
+  x: f64
 class H
   p: own[P]
   n: int = 0

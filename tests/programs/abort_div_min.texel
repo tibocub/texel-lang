@@ -3,6 +3,6 @@
 # expect-stderr: integer overflow at abort_div_min.texel:8
 fn main()
   print("ok")
-  let x: int32_t = -2147483648
+  let x: i32 = -2147483648
   let m = -1
   print("#{x / m}")

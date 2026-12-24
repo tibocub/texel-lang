@@ -1,4 +1,4 @@
 # expect-error: `f64` cannot be hashed
 fn main()
-  let m = Map[double, int].new()
+  let m = Map[f64, int].new()
   m.set(1.5, 2)

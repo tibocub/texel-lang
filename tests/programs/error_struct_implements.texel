@@ -1,6 +1,6 @@
 # expect-error: only a class can inherit
 interface Shape
-  fn area(self): double
+  fn area(self): f64
 struct P < Shape
   x: int
 fn main()

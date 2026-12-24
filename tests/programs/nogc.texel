@@ -9,11 +9,11 @@ fn value_of(n: Node): int
   n.value
 
 @nogc
-fn sum(data: int32_t*, n: size_t): int64_t
+fn sum(data: i32*, n: usize): i64
   unsafe
-    var total: int64_t = 0
+    var total: i64 = 0
     for i in 0..n
-      total += data[i] as int64_t
+      total += data[i] as i64
     total
 
 # not marked, but it does not count references either, so a @nogc function may call it
@@ -26,8 +26,8 @@ fn calls_twice(x: int): int
 fn main()
   print("#{value_of(Node.new(value: 3))}")
   unsafe
-    let buf = alloc(int32_t, 10)
+    let buf = alloc(i32, 10)
     for i in 0..10
-      buf[i] = i as int32_t
+      buf[i] = i as i32
     print("#{sum(buf, 10)}")
     free(buf)

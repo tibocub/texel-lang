@@ -7,15 +7,15 @@
 # expect: 1
 fn main()
   let big = 300
-  print("#{big as uint8_t}")
+  print("#{big as u8}")
   let neg = -1
-  print("#{neg as uint32_t}")
+  print("#{neg as u32}")
   let f = 3.99
-  print("#{f as int32_t}")
+  print("#{f as i32}")
   let g = -3.99
-  print("#{g as int32_t}")
+  print("#{g as i32}")
   let i = 5
   print("#{i as double:.4}")
-  let c: uint8_t = 'a'
+  let c: u8 = 'a'
   print("#{c}")
-  print("#{true as int32_t}")
+  print("#{true as i32}")

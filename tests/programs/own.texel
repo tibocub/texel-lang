@@ -8,9 +8,9 @@
 # expect: branch a
 # expect: copy 3.0
 struct Point
-  x: double
-  y: double
-  fn len(self): double = sqrt(self.x * self.x + self.y * self.y)
+  x: f64
+  y: f64
+  fn len(self): f64 = sqrt(self.x * self.x + self.y * self.y)
   fn bump(var self)
     self.x += 1.0
 
@@ -23,11 +23,11 @@ class Holder
 fn consume(p: own[Point]): int
   (p.x + p.y) as int
 
-fn make(x: double): own[Point]
+fn make(x: f64): own[Point]
   let p = box(Point(x: x, y: 0.0))
   p
 
-fn pick(flag: bool, p: own[Point], q: own[Point]): double
+fn pick(flag: bool, p: own[Point], q: own[Point]): f64
   if flag
     consume(p)
     1.0
@@ -53,7 +53,7 @@ fn main()
   arr.push(box(Point(x: 4.0, y: 0.0)))
   var total = 0.0
   for i in 0..arr.len
-    total += arr[i as int64_t].x
+    total += arr[i as i64].x
   print("sum #{total as int}")
   let h = Holder.new(p: box(Point(x: 9.0, y: 0.0)))
   print("kept #{h.p.x:.1}")

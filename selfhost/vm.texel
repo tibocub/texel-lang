@@ -19,117 +19,117 @@ import c "time.h" as ctime
 
 # ---------------------------------------------------------------- raw memory (addresses are uint64_t)
 
-fn ld8(a: uint64_t): uint8_t
-  var v: uint8_t = 0
+fn ld8(a: u64): u8
+  var v: u8 = 0
   unsafe
-    v = *(a as uint8_t*)
+    v = *(a as u8*)
   return v
 
-fn ld16(a: uint64_t): uint16_t
-  var v: uint16_t = 0
+fn ld16(a: u64): u16
+  var v: u16 = 0
   unsafe
-    v = *(a as uint16_t*)
+    v = *(a as u16*)
   return v
 
-fn ld32(a: uint64_t): uint32_t
-  var v: uint32_t = 0
+fn ld32(a: u64): u32
+  var v: u32 = 0
   unsafe
-    v = *(a as uint32_t*)
+    v = *(a as u32*)
   return v
 
-fn ld64(a: uint64_t): uint64_t
-  var v: uint64_t = 0
+fn ld64(a: u64): u64
+  var v: u64 = 0
   unsafe
-    v = *(a as uint64_t*)
+    v = *(a as u64*)
   return v
 
-fn st8(a: uint64_t, v: uint8_t)
+fn st8(a: u64, v: u8)
   unsafe
-    *(a as uint8_t*) = v
+    *(a as u8*) = v
 
-fn st16(a: uint64_t, v: uint16_t)
+fn st16(a: u64, v: u16)
   unsafe
-    *(a as uint16_t*) = v
+    *(a as u16*) = v
 
-fn st32(a: uint64_t, v: uint32_t)
+fn st32(a: u64, v: u32)
   unsafe
-    *(a as uint32_t*) = v
+    *(a as u32*) = v
 
-fn st64(a: uint64_t, v: uint64_t)
+fn st64(a: u64, v: u64)
   unsafe
-    *(a as uint64_t*) = v
+    *(a as u64*) = v
 
-fn ldi32(a: uint64_t): int32_t = ld32(a) as int32_t
-fn ldi64(a: uint64_t): int64_t = ld64(a) as int64_t
-fn sti32(a: uint64_t, v: int32_t)
-  st32(a, v as uint32_t)
-fn sti64(a: uint64_t, v: int64_t)
-  st64(a, v as uint64_t)
+fn ldi32(a: u64): i32 = ld32(a) as i32
+fn ldi64(a: u64): i64 = ld64(a) as i64
+fn sti32(a: u64, v: i32)
+  st32(a, v as u32)
+fn sti64(a: u64, v: i64)
+  st64(a, v as u64)
 
-fn zero_mem(a: uint64_t, n: int)
+fn zero_mem(a: u64, n: int)
   if n > 0
     unsafe
-      cs.memset(a as void*, 0, n as size_t)
+      cs.memset(a as void*, 0, n as usize)
 
-fn copy_mem(dst: uint64_t, src: uint64_t, n: int)
+fn copy_mem(dst: u64, src: u64, n: int)
   if n > 0
     unsafe
-      cs.memmove(dst as void*, src as void*, n as size_t)
+      cs.memmove(dst as void*, src as void*, n as usize)
 
-fn c_calloc(n: int, size: int): uint64_t
-  var p: uint64_t = 0
+fn c_calloc(n: int, size: int): u64
+  var p: u64 = 0
   unsafe
-    p = libc.calloc(n as size_t, size as size_t) as uint64_t
+    p = libc.calloc(n as usize, size as usize) as u64
   return p
 
-fn c_free(a: uint64_t)
+fn c_free(a: u64)
   unsafe
     libc.free(a as void*)
 
-fn c_realloc(a: uint64_t, n: int): uint64_t
-  var p: uint64_t = 0
+fn c_realloc(a: u64, n: int): u64
+  var p: u64 = 0
   unsafe
-    p = libc.realloc(a as void*, n as size_t) as uint64_t
+    p = libc.realloc(a as void*, n as usize) as u64
   return p
 
 # a word: an integer (sign- or zero-extended), a float's bits, or an address
-fn iw(v: int64_t): uint64_t = v as uint64_t
-fn wi(w: uint64_t): int64_t = w as int64_t
-fn bw(b: bool): uint64_t = b ? 1 : 0
+fn iw(v: i64): u64 = v as u64
+fn wi(w: u64): i64 = w as i64
+fn bw(b: bool): u64 = b ? 1 : 0
 
-fn fw(f: double): uint64_t
+fn fw(f: f64): u64
   var x = f
-  var w: uint64_t = 0
+  var w: u64 = 0
   unsafe
-    w = *(&x as uint64_t*)
+    w = *(&x as u64*)
   return w
 
-fn wf(w: uint64_t): double
+fn wf(w: u64): f64
   var x = w
-  var f: double = 0.0
+  var f: f64 = 0.0
   unsafe
-    f = *(&x as double*)
+    f = *(&x as f64*)
   return f
 
-fn f32_of(w: uint64_t): double          # the float stored in the low 32 bits
-  var x = w as uint32_t
-  var f: float = 0.0
+fn f32_of(w: u64): f64          # the float stored in the low 32 bits
+  var x = w as u32
+  var f: f32 = 0.0
   unsafe
-    f = *(&x as float*)
-  return f as double
+    f = *(&x as f32*)
+  return f as f64
 
-fn f32_bits(f: double): uint32_t
-  var x = f as float
-  var w: uint32_t = 0
+fn f32_bits(f: f64): u32
+  var x = f as f32
+  var w: u32 = 0
   unsafe
-    w = *(&x as uint32_t*)
+    w = *(&x as u32*)
   return w
 
 # ---------------------------------------------------------------- output, aborts
 
 var sinks: array[str] = []          # interpolations being built: text goes to the innermost
 var live: int = 0                   # counted objects alive
-var live_sites: Map[uint64_t, str] = Map[uint64_t, str].new()     # with --leakcheck: where each live object was allocated (`file:line`), for the leak report
+var live_sites: Map[u64, str] = Map[u64, str].new()     # with --leakcheck: where each live object was allocated (`file:line`), for the leak report
 
 fn flush_out()
   if capturing
@@ -187,81 +187,81 @@ fn internal(msg: str)
   raise_abort(70)
 
 # C's own formatting, so the digits are the ones the compiled program prints
-fn c_format(digits: int, v: double): str
+fn c_format(digits: int, v: f64): str
   var res = ""
   unsafe
-    let buf = libc.calloc(512, 1) as uint8_t*
+    let buf = libc.calloc(512, 1) as u8*
     var n: c.int = 0
     if digits >= 0
       n = io.snprintf(buf as c.char*, 512, c"%.*f", digits as c.int, v)
     else
       n = io.snprintf(buf as c.char*, 512, c"%g", v)
     if (n as int) < 512
-      res = str_from(buf, n as size_t)
+      res = str_from(buf, n as usize)
       libc.free(buf as void*)
     else
       libc.free(buf as void*)
-      let big = libc.calloc((n as size_t) + 1, 1) as uint8_t*
+      let big = libc.calloc((n as usize) + 1, 1) as u8*
       if digits >= 0
-        io.snprintf(big as c.char*, (n as size_t) + 1, c"%.*f", digits as c.int, v)
+        io.snprintf(big as c.char*, (n as usize) + 1, c"%.*f", digits as c.int, v)
       else
-        io.snprintf(big as c.char*, (n as size_t) + 1, c"%g", v)
-      res = str_from(big, n as size_t)
+        io.snprintf(big as c.char*, (n as usize) + 1, c"%g", v)
+      res = str_from(big, n as usize)
       libc.free(big as void*)
   return res
 
 # ---------------------------------------------------------------- integer rules (the same helpers as rt.h)
 
-fn wrap_int(v: int64_t, t: Ty): int64_t
+fn wrap_int(v: i64, t: Ty): i64
   if t.kind == TyKind.Bool
     return v != 0 ? 1 : 0
   if t.bits >= 64
     return v
-  let m = ((1 as uint64_t) << (t.bits as uint64_t)) - 1
-  let u = (v as uint64_t) & m
+  let m = ((1 as u64) << (t.bits as u64)) - 1
+  let u = (v as u64) & m
   if t.signed
-    let sign = (1 as uint64_t) << ((t.bits as uint64_t) - 1)
+    let sign = (1 as u64) << ((t.bits as u64) - 1)
     if (u & sign) != 0
-      return (u | ~m) as int64_t
-  return u as int64_t
+      return (u | ~m) as i64
+  return u as i64
 
-fn int_min(t: Ty): int64_t
+fn int_min(t: Ty): i64
   if t.bits >= 64
     return -9223372036854775807ll - 1
-  return -(((1 as int64_t) << ((t.bits - 1) as int64_t)))
+  return -(((1 as i64) << ((t.bits - 1) as i64)))
 
-fn int_max(t: Ty): int64_t
+fn int_max(t: Ty): i64
   if t.bits >= 64
     return 9223372036854775807ll
-  return ((1 as int64_t) << ((t.bits - 1) as int64_t)) - 1
+  return ((1 as i64) << ((t.bits - 1) as i64)) - 1
 
-fn f2i(x: double, t: Ty, l: Loc): int64_t
+fn f2i(x: f64, t: Ty, l: Loc): i64
   let bad = "float does not fit the integer type"
   if t.signed
     if t.bits == 64
       if !(x >= -9223372036854775808.0 && x < 9223372036854775808.0)
         vpanic(bad, l)
         return 0
-      return x as int64_t
-    if !(x > (int_min(t) as double) - 1.0 && x < (int_max(t) as double) + 1.0)
+      return x as i64
+    if !(x > (int_min(t) as f64) - 1.0 && x < (int_max(t) as f64) + 1.0)
       vpanic(bad, l)
       return 0
-    return x as int64_t
+    return x as i64
   if t.bits == 64
     if !(x > -1.0 && x < 18446744073709551616.0)
       vpanic(bad, l)
       return 0
-    return (x as uint64_t) as int64_t
-  let hi = (((1 as uint64_t) << (t.bits as uint64_t)) - 1) as double
+    return (x as u64) as i64
+  let hi = (((1 as u64) << (t.bits as u64)) - 1) as f64
   if !(x > -1.0 && x < hi + 1.0)
     vpanic(bad, l)
     return 0
-  return x as int64_t
+  return x as i64
 
 fn ovf(l: Loc)
   vpanic("integer overflow", l)
 
-fn clamp_i(v: int64_t, lo: int64_t, hi: int64_t): int64_t
+fn clamp_i(v: i64, lo: i64, hi: i64): i64
   if v < lo
     return lo
   if v > hi
@@ -269,12 +269,12 @@ fn clamp_i(v: int64_t, lo: int64_t, hi: int64_t): int64_t
   return v
 
 # `+|` `-|` `*|`: the result stops at the type's minimum or maximum (rt.h `tx_sadd_*` and friends)
-fn sat_int(op: Op, a: int64_t, b: int64_t, t: Ty): int64_t
-  let i64_max: int64_t = 9223372036854775807ll
-  let i64_min: int64_t = -9223372036854775807ll - 1
+fn sat_int(op: Op, a: i64, b: i64, t: Ty): i64
+  let i64_max: i64 = 9223372036854775807ll
+  let i64_min: i64 = -9223372036854775807ll - 1
   if t.signed
     if t.bits < 64
-      var r: int64_t = 0
+      var r: i64 = 0
       if op == Op.SAdd
         r = a + b
       else if op == Op.SSub
@@ -302,24 +302,24 @@ fn sat_int(op: Op, a: int64_t, b: int64_t, t: Ty): int64_t
     if ov
       return (a < 0) != (b < 0) ? i64_min : i64_max
     return a * b
-  let ua = a as uint64_t
-  let ub = b as uint64_t
-  let mx: uint64_t = t.bits >= 64 ? 18446744073709551615ull : (((1 as uint64_t) << (t.bits as uint64_t)) - 1)
+  let ua = a as u64
+  let ub = b as u64
+  let mx: u64 = t.bits >= 64 ? 18446744073709551615ull : (((1 as u64) << (t.bits as u64)) - 1)
   if op == Op.SAdd
     let r = ua +% ub
-    return (r < ua || r > mx ? mx : r) as int64_t
+    return (r < ua || r > mx ? mx : r) as i64
   if op == Op.SSub
-    return (ua < ub ? (0 as uint64_t) : ua - ub) as int64_t
-  return (ua != 0 && ub > mx / ua ? mx : ua *% ub) as int64_t
+    return (ua < ub ? (0 as u64) : ua - ub) as i64
+  return (ua != 0 && ub > mx / ua ? mx : ua *% ub) as i64
 
 # integer + - * / % and the shifts, with the checks of rt.h
-fn arith_int(op: Op, a: int64_t, b: int64_t, t: Ty, l: Loc): int64_t
-  let i64_max: int64_t = 9223372036854775807ll
-  let i64_min: int64_t = -9223372036854775807ll - 1
+fn arith_int(op: Op, a: i64, b: i64, t: Ty, l: Loc): i64
+  let i64_max: i64 = 9223372036854775807ll
+  let i64_min: i64 = -9223372036854775807ll - 1
   if t.signed
     if op == Op.Add || op == Op.Sub || op == Op.Mul
       if t.bits == 64
-        var r: int64_t = 0
+        var r: i64 = 0
         if op == Op.Add
           if (b > 0 && a > i64_max - b) || (b < 0 && a < i64_min - b)
             ovf(l)
@@ -337,7 +337,7 @@ fn arith_int(op: Op, a: int64_t, b: int64_t, t: Ty, l: Loc): int64_t
               ovf(l)
             r = p
         return r
-      var r: int64_t = 0
+      var r: i64 = 0
       if op == Op.Add
         r = a + b
       else if op == Op.Sub
@@ -355,21 +355,21 @@ fn arith_int(op: Op, a: int64_t, b: int64_t, t: Ty, l: Loc): int64_t
         ovf(l)
       return op == Op.Div ? a / b : a % b
     if op == Op.Shl
-      if b < 0 || b >= (t.bits as int64_t)
+      if b < 0 || b >= (t.bits as i64)
         vpanic("shift count out of range", l)
       if a < 0
         vpanic("left shift of a negative value", l)
       if a > (int_max(t) >> b)
         ovf(l)
-      return wrap_int(((a as uint64_t) << (b as uint64_t)) as int64_t, t)
+      return wrap_int(((a as u64) << (b as u64)) as i64, t)
     if op == Op.Shr
-      if b < 0 || b >= (t.bits as int64_t)
+      if b < 0 || b >= (t.bits as i64)
         vpanic("shift count out of range", l)
       return a >> b
     internal("bad signed op")
     return 0
-  let ua = a as uint64_t
-  let ub = b as uint64_t
+  let ua = a as u64
+  let ub = b as u64
   if op == Op.Add
     return wrap_int(a +% b, t)
   if op == Op.Sub
@@ -380,31 +380,31 @@ fn arith_int(op: Op, a: int64_t, b: int64_t, t: Ty, l: Loc): int64_t
     if ub == 0
       vpanic("division by zero", l)
       return 0
-    return wrap_int((ua / ub) as int64_t, t)
+    return wrap_int((ua / ub) as i64, t)
   if op == Op.Mod
     if ub == 0
       vpanic("division by zero", l)
       return 0
-    return wrap_int((ua % ub) as int64_t, t)
+    return wrap_int((ua % ub) as i64, t)
   if op == Op.Shl
-    if b < 0 || b >= (t.bits as int64_t)
+    if b < 0 || b >= (t.bits as i64)
       vpanic("shift count out of range", l)
-    return wrap_int((ua << ub) as int64_t, t)
+    return wrap_int((ua << ub) as i64, t)
   if op == Op.Shr
-    if b < 0 || b >= (t.bits as int64_t)
+    if b < 0 || b >= (t.bits as i64)
       vpanic("shift count out of range", l)
-    return wrap_int((ua >> ub) as int64_t, t)
+    return wrap_int((ua >> ub) as i64, t)
   internal("bad unsigned op")
   return 0
 
-fn cmp_ints(op: Op, a: int64_t, b: int64_t, t: Ty): bool
+fn cmp_ints(op: Op, a: i64, b: i64, t: Ty): bool
   let unsigned = t.kind == TyKind.Int && !t.signed
   if op == Op.Eq
     return a == b
   if op == Op.Ne
     return a != b
-  let ua = a as uint64_t
-  let ub = b as uint64_t
+  let ua = a as u64
+  let ub = b as u64
   if op == Op.Lt
     return unsigned ? ua < ub : a < b
   if op == Op.Le
@@ -413,9 +413,9 @@ fn cmp_ints(op: Op, a: int64_t, b: int64_t, t: Ty): bool
     return unsigned ? ua > ub : a > b
   return unsigned ? ua >= ub : a >= b
 
-fn fl(x: double, t: Ty): double = t.bits == 32 ? ((x as float) as double) : x
+fn fl(x: f64, t: Ty): f64 = t.bits == 32 ? ((x as f32) as f64) : x
 
-fn hash_u64(x0: uint64_t): uint64_t
+fn hash_u64(x0: u64): u64
   var x = x0
   x = x ^ (x >> 30)
   x = x *% 0xbf58476d1ce4e5b9ull
@@ -423,11 +423,11 @@ fn hash_u64(x0: uint64_t): uint64_t
   x = x *% 0x94d049bb133111ebull
   return x ^ (x >> 31)
 
-fn hash_str(s: str): uint64_t
-  var h: uint64_t = 1469598103934665603ull
+fn hash_str(s: str): u64
+  var h: u64 = 1469598103934665603ull
   var i = 0
   while i < s.length()
-    h = h ^ (s[i] as uint64_t)
+    h = h ^ (s[i] as u64)
     h = h *% 1099511628211ull
     i += 1
   return h
@@ -436,12 +436,12 @@ fn hash_str(s: str): uint64_t
 
 struct Slot
   name: str
-  a: uint64_t
+  a: u64
   ty: Ty
 
 class Frame
   names: array[Slot] = []
-  ret: uint64_t = 0               # where `return` writes its value (0 for void)
+  ret: u64 = 0               # where `return` writes its value (0 for void)
   env: int = 0                    # a lambda: its closure id
   fn_name: str = ""
   file: str = ""
@@ -462,7 +462,7 @@ enum DropKind
 class DropInfo
   kind: DropKind
   ty: Ty? = NULL                  # Class: the plain class; Array: the array type; otherwise NULL
-  code: uint64_t = 0              # the C function stored in the object's header (C may call it)
+  code: u64 = 0              # the C function stored in the object's header (C may call it)
 
 # ---- the debugger (selfhost/dbg.texel is the prompt; this file does the stopping)
 enum DbgMode
@@ -496,23 +496,23 @@ var s_funcs: Map[str, IFunc] = Map[str, IFunc].new()
 var s_args: array[str] = []
 var s_depth: int = 0
 var s_in_drop: bool = false
-var s_pending: array[uint64_t] = []
+var s_pending: array[u64] = []
 var s_clo_lay: array[Layout] = []
-var s_globals: Map[str, uint64_t] = Map[str, uint64_t].new()
+var s_globals: Map[str, u64] = Map[str, u64].new()
 
-fn w_of(p: void*): uint64_t
-  var w: uint64_t = 0
+fn w_of(p: void*): u64
+  var w: u64 = 0
   unsafe
-    w = p as uint64_t
+    w = p as u64
   return w
 
-fn w_of_pp(p: void**): uint64_t
-  var w: uint64_t = 0
+fn w_of_pp(p: void**): u64
+  var w: u64 = 0
   unsafe
-    w = p as uint64_t
+    w = p as u64
   return w
 
-fn pa(p: uint64_t, off: int): uint64_t = p + (off as uint64_t)
+fn pa(p: u64, off: int): u64 = p + (off as u64)
 
 fn size_of_t(t: Ty): int = layout_of(t).size
 fn align_of_t(t: Ty): int
@@ -531,7 +531,7 @@ fn is_scalar(t: Ty): bool
     return is_plain_enum(t)
   return true
 
-fn load_w(p: uint64_t, t: Ty): uint64_t
+fn load_w(p: u64, t: Ty): u64
   if t.kind == TyKind.Void
     return 0
   if t.kind == TyKind.Bool
@@ -539,19 +539,19 @@ fn load_w(p: uint64_t, t: Ty): uint64_t
   if t.kind == TyKind.Int
     let n = int_size(t)
     if n == 1
-      return t.signed ? iw((ld8(p) as int8_t) as int64_t) : (ld8(p) as uint64_t)
+      return t.signed ? iw((ld8(p) as i8) as i64) : (ld8(p) as u64)
     if n == 2
-      return t.signed ? iw((ld16(p) as int16_t) as int64_t) : (ld16(p) as uint64_t)
+      return t.signed ? iw((ld16(p) as i16) as i64) : (ld16(p) as u64)
     if n == 4
-      return t.signed ? iw((ld32(p) as int32_t) as int64_t) : (ld32(p) as uint64_t)
+      return t.signed ? iw((ld32(p) as i32) as i64) : (ld32(p) as u64)
     return ld64(p)
   if t.kind == TyKind.Float
-    return t.bits == 32 ? fw(f32_of(ld32(p) as uint64_t)) : ld64(p)
+    return t.bits == 32 ? fw(f32_of(ld32(p) as u64)) : ld64(p)
   if t.kind == TyKind.Enum
-    return iw(ldi32(p) as int64_t)
+    return iw(ldi32(p) as i64)
   return ld64(p)
 
-fn store_w(p: uint64_t, t: Ty, w: uint64_t)
+fn store_w(p: u64, t: Ty, w: u64)
   if t.kind == TyKind.Void
     return
   if t.kind == TyKind.Bool
@@ -559,11 +559,11 @@ fn store_w(p: uint64_t, t: Ty, w: uint64_t)
   else if t.kind == TyKind.Int
     let n = int_size(t)
     if n == 1
-      st8(p, (w & 0xff) as uint8_t)
+      st8(p, (w & 0xff) as u8)
     else if n == 2
-      st16(p, (w & 0xffff) as uint16_t)
+      st16(p, (w & 0xffff) as u16)
     else if n == 4
-      st32(p, (w & 0xffffffff) as uint32_t)
+      st32(p, (w & 0xffffffff) as u32)
     else
       st64(p, w)
   else if t.kind == TyKind.Float
@@ -572,16 +572,16 @@ fn store_w(p: uint64_t, t: Ty, w: uint64_t)
     else
       st64(p, w)
   else if t.kind == TyKind.Enum
-    sti32(p, wi(w) as int32_t)
+    sti32(p, wi(w) as i32)
   else
     st64(p, w)
 
 # ---------------------------------------------------------------- the stack: locals, arguments and temporaries
 
 const STK_SIZE = 536870912
-var stk_base: uint64_t = 0
-var stk_end: uint64_t = 0
-var sp: uint64_t = 0
+var stk_base: u64 = 0
+var stk_end: u64 = 0
+var sp: u64 = 0
 
 fn init_stack()
   if stk_base == 0
@@ -589,21 +589,21 @@ fn init_stack()
     if m == 0
       internal("no memory for the stack")
     stk_base = m
-    stk_end = m + (STK_SIZE as uint64_t)
+    stk_end = m + (STK_SIZE as u64)
     sp = m
 
-fn align_up_u(n: uint64_t, a: int): uint64_t = (n + (a as uint64_t) - 1) / (a as uint64_t) * (a as uint64_t)
+fn align_up_u(n: u64, a: int): u64 = (n + (a as u64) - 1) / (a as u64) * (a as u64)
 
 # `n` zeroed bytes on the interpreter's stack (freed by resetting `sp`)
-fn push(n: int, align: int, l: Loc): uint64_t
+fn push(n: int, align: int, l: Loc): u64
   let a = align_up_u(sp, align)
-  if a + (n as uint64_t) > stk_end
+  if a + (n as u64) > stk_end
     panic_at("stack overflow", loc_text(l))
   zero_mem(a, n)
-  sp = a + (n as uint64_t)
+  sp = a + (n as u64)
   return a
 
-fn lookup(f: Frame, name: str): uint64_t
+fn lookup(f: Frame, name: str): u64
   var k = (f.names.len as int) - 1
   while k >= 0
     if f.names[k].name == name
@@ -617,7 +617,7 @@ fn lookup(f: Frame, name: str): uint64_t
 # ---------------------------------------------------------------- raw blocks from alloc() (checked like the sanitizers would)
 
 class Block
-  base: uint64_t
+  base: u64
   size: int
   freed: bool = false
 
@@ -630,11 +630,11 @@ var live_blocks: int = 0
 # land on a tombstone and a correct access to it would be reported as a use after free.) The oldest leave first, when too much is waiting.
 const QUARANTINE_BYTES = 33554432
 const QUARANTINE_BLOCKS = 16384
-var quarantine: array[uint64_t] = []
+var quarantine: array[u64] = []
 var q_head: int = 0
 var q_bytes: int = 0
 
-fn quarantine_add(base: uint64_t, size: int)
+fn quarantine_add(base: u64, size: int)
   quarantine.push(base)
   q_bytes += size + GUARD
   while (q_bytes > QUARANTINE_BYTES || (quarantine.len as int) - q_head > QUARANTINE_BLOCKS) && q_head < (quarantine.len as int)
@@ -646,13 +646,13 @@ fn quarantine_add(base: uint64_t, size: int)
       c_free(ob)
       blocks.remove_at(i)
   if q_head > 4096 && q_head * 2 > (quarantine.len as int)
-    var rest: array[uint64_t] = []
+    var rest: array[u64] = []
     for k in q_head..(quarantine.len as int)
       rest.push(quarantine[k])
     quarantine = rest
     q_head = 0
 
-fn block_at(a: uint64_t): int
+fn block_at(a: u64): int
   var lo = 0
   var hi = (blocks.len as int) - 1
   var res = -1
@@ -665,21 +665,21 @@ fn block_at(a: uint64_t): int
       hi = mid - 1
   return res
 
-fn check_access(a: uint64_t, len: int, l: Loc)
+fn check_access(a: u64, len: int, l: Loc)
   if a < 4096
     vpanic("invalid memory access (NULL pointer)", l)
   let i = block_at(a)
   if i < 0
     return                   # not ours (stack, objects, memory from C): unchecked
   let b = blocks[i]
-  if a >= b.base + (b.size as uint64_t) + (GUARD as uint64_t)
+  if a >= b.base + (b.size as u64) + (GUARD as u64)
     return
   if b.freed
     vpanic("invalid memory access (use after free)", l)
-  if a + (len as uint64_t) > b.base + (b.size as uint64_t)
+  if a + (len as u64) > b.base + (b.size as u64)
     vpanic("invalid memory access (out of bounds)", l)
 
-fn alloc_block(bytes: int): uint64_t
+fn alloc_block(bytes: int): u64
   let m = c_calloc(1, bytes + GUARD)
   if m == 0
     panic_at("out of memory", "alloc")
@@ -691,7 +691,7 @@ fn alloc_block(bytes: int): uint64_t
   live_blocks += 1
   return m
 
-fn free_block(a: uint64_t, l: Loc)
+fn free_block(a: u64, l: Loc)
   if a == 0
     return
   let i = block_at(a)
@@ -701,15 +701,15 @@ fn free_block(a: uint64_t, l: Loc)
     blocks[i].freed = true
     live_blocks -= 1
     quarantine_add(a, blocks[i].size)
-  else if i >= 0 && a < blocks[i].base + (blocks[i].size as uint64_t) + (GUARD as uint64_t) && !blocks[i].freed
+  else if i >= 0 && a < blocks[i].base + (blocks[i].size as u64) + (GUARD as u64) && !blocks[i].freed
     vpanic("invalid free (the pointer is not the start of the block)", l)
   else
     c_free(a)
 
-var cstr_cache: Map[str, uint64_t] = Map[str, uint64_t].new()
+var cstr_cache: Map[str, u64] = Map[str, u64].new()
 
 # A NUL-terminated copy of `s` that stays valid for the whole run (one per distinct text).
-fn cstr_of(s: str): uint64_t
+fn cstr_of(s: str): u64
   if cstr_cache.has(s)
     return cstr_cache.at(s)
   let m = c_calloc(1, s.length() + 1)
@@ -720,21 +720,21 @@ fn cstr_of(s: str): uint64_t
   return m
 
 # the bytes of a texel str held in memory at `p` (a `tx_str`: p, n, own)
-fn str_bytes(p: uint64_t): str
+fn str_bytes(p: u64): str
   let n = ldi64(pa(p, 8)) as int
   var res = ""
   if n > 0
     unsafe
-      res = str_from(ld64(p) as uint8_t*, n as size_t)
+      res = str_from(ld64(p) as u8*, n as usize)
   return res
 
 # ---------------------------------------------------------------- counted objects (rt.h)
 
 var drop_infos: array[DropInfo] = []
 var drop_by_key: Map[str, int] = Map[str, int].new()
-var drop_by_code: Map[uint64_t, int] = Map[uint64_t, int].new()
+var drop_by_code: Map[u64, int] = Map[u64, int].new()
 
-fn ffi_types_of(ts: array[uint64_t]): uint64_t          # a C array of ffi_type pointers
+fn ffi_types_of(ts: array[u64]): u64          # a C array of ffi_type pointers
   let m = c_calloc((ts.len as int) + 1, 8)
   var i = 0
   for t in ts
@@ -742,22 +742,22 @@ fn ffi_types_of(ts: array[uint64_t]): uint64_t          # a C array of ffi_type 
     i += 1
   return m
 
-fn t_ffi_void(): uint64_t
-  var p: uint64_t = 0
+fn t_ffi_void(): u64
+  var p: u64 = 0
   unsafe
-    p = ff.tx_ffi_t_void() as uint64_t
+    p = ff.tx_ffi_t_void() as u64
   return p
 
-fn t_ffi_pointer(): uint64_t
-  var p: uint64_t = 0
+fn t_ffi_pointer(): u64
+  var p: u64 = 0
   unsafe
-    p = ff.tx_ffi_t_pointer() as uint64_t
+    p = ff.tx_ffi_t_pointer() as u64
   return p
 
-fn make_callback(ret: uint64_t, ts: array[uint64_t], cb: fnptr(void*, void**, void*), user: uint64_t): uint64_t
-  var code: uint64_t = 0
+fn make_callback(ret: u64, ts: array[u64], cb: fnptr(void*, void**, void*), user: u64): u64
+  var code: u64 = 0
   unsafe
-    code = ff.tx_ffi_callback(ret as ff.ffi_type*, ts.len as c.int, ffi_types_of(ts) as ff.ffi_type**, cb, user as void*) as uint64_t
+    code = ff.tx_ffi_callback(ret as ff.ffi_type*, ts.len as c.int, ffi_types_of(ts) as ff.ffi_type**, cb, user as void*) as u64
   return code
 
 # C (or jitted texel code) calling an object's drop function
@@ -774,7 +774,7 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
     return drop_by_key.at(key)
   drop_infos.push(DropInfo.new(kind: kind, ty: ty))
   let i = (drop_infos.len as int) - 1
-  let code = make_callback(t_ffi_void(), [t_ffi_pointer()], drop_tramp, ((i + 1) as uint64_t))
+  let code = make_callback(t_ffi_void(), [t_ffi_pointer()], drop_tramp, ((i + 1) as u64))
   drop_infos[i].code = code
   drop_by_key.set(key, i)
   drop_by_code.set(code, i)
@@ -785,23 +785,23 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
 # IR nodes (statements and expressions) it ran. Off unless asked: each hook is one test of `prof_on`.
 var prof_on: bool = false
 var prof_fn: IFunc? = NULL                  # the function running now
-var prof_child: array[int64_t] = []         # per running call: the time its callees took so far (ns)
-var prof_nodes: int64_t = 0
-var prof_obj: int64_t = 0
-var prof_retain: int64_t = 0
-var prof_release: int64_t = 0
-var prof_free: int64_t = 0
-var prof_grow: int64_t = 0
+var prof_child: array[i64] = []         # per running call: the time its callees took so far (ns)
+var prof_nodes: i64 = 0
+var prof_obj: i64 = 0
+var prof_retain: i64 = 0
+var prof_release: i64 = 0
+var prof_free: i64 = 0
+var prof_grow: i64 = 0
 
 fn prof_enable()
   prof_on = true
 
-fn now_ns(): int64_t
-  var ns: int64_t = 0
+fn now_ns(): i64
+  var ns: i64 = 0
   unsafe
     var ts = ctime.timespec(tv_sec: 0, tv_nsec: 0)
     ctime.timespec_get(&ts, ctime.TIME_UTC)
-    ns = (ts.tv_sec as int64_t) * 1000000000 + (ts.tv_nsec as int64_t)
+    ns = (ts.tv_sec as i64) * 1000000000 + (ts.tv_nsec as i64)
   return ns
 
 fn prof_step()
@@ -823,7 +823,7 @@ fn prof_pad_l(s: str, n: int): str
 
 fn prof_report()
   var rows: array[IFunc] = []
-  var self_total: int64_t = 0
+  var self_total: i64 = 0
   for fn_ in s_prog.funcs
     if fn_.pcalls > 0
       rows.push(fn_)
@@ -835,14 +835,14 @@ fn prof_report()
   var shown = 0
   for r in rows
     if shown < 20
-      let pct = self_total > 0 ? (r.pself as double) * 100.0 / (self_total as double) : 0.0
-      eput("  " + prof_pad_r(r.name, 34) + prof_pad_l("#{r.pcalls}", 12) + prof_pad_l("#{(r.pself as double) / 1000000.0:.1}", 11) + prof_pad_l("#{pct:.1}", 8) + prof_pad_l("#{(r.ptotal as double) / 1000000.0:.1}", 11) + prof_pad_l("#{r.psteps}", 13) + "\n")
+      let pct = self_total > 0 ? (r.pself as f64) * 100.0 / (self_total as f64) : 0.0
+      eput("  " + prof_pad_r(r.name, 34) + prof_pad_l("#{r.pcalls}", 12) + prof_pad_l("#{(r.pself as f64) / 1000000.0:.1}", 11) + prof_pad_l("#{pct:.1}", 8) + prof_pad_l("#{(r.ptotal as f64) / 1000000.0:.1}", 11) + prof_pad_l("#{r.psteps}", 13) + "\n")
     shown += 1
   if rows.len > 20
     eput("  ... and #{rows.len - 20} more functions\n")
   eput("  nodes run #{prof_nodes}, objects made #{prof_obj}, retains #{prof_retain}, releases #{prof_release}, objects freed #{prof_free}, array growths #{prof_grow}\n")
 
-fn new_obj(size: int, di: int, l: Loc): uint64_t
+fn new_obj(size: int, di: int, l: Loc): u64
   if prof_on
     prof_obj += 1
   let p = c_calloc(1, size)
@@ -855,7 +855,7 @@ fn new_obj(size: int, di: int, l: Loc): uint64_t
     live_sites.set(p, "#{base_name(l.file)}:#{l.line}")
   return p
 
-fn free_obj(p: uint64_t)
+fn free_obj(p: u64)
   if prof_on
     prof_free += 1
   live -= 1
@@ -863,26 +863,26 @@ fn free_obj(p: uint64_t)
     live_sites.remove(p)
   c_free(p)
 
-fn retain_p(p: uint64_t)
+fn retain_p(p: u64)
   if p != 0
     if prof_on
       prof_retain += 1
     sti32(pa(p, OBJ_RC), ldi32(pa(p, OBJ_RC)) + 1)
 
-fn info_of(p: uint64_t): DropInfo
+fn info_of(p: u64): DropInfo
   let c = ld64(pa(p, OBJ_DROP))
   if !drop_by_code.has(c)
     internal("not a texel object")
   return drop_infos[drop_by_code.at(c)]
 
-fn call_method(fn_: IFunc, selfp: uint64_t)
+fn call_method(fn_: IFunc, selfp: u64)
   let sp0 = sp
   let slot = push(8, 8, fn_.loc)
   st64(slot, selfp)
   invoke(fn_, [slot], 0)
   sp = sp0
 
-fn drop_body(p: uint64_t, info: DropInfo)
+fn drop_body(p: u64, info: DropInfo)
   if info.kind == DropKind.Class
     # `Class__drop` methods run first (base class last), with the object kept alive
     let ity = info.ty as Ty
@@ -933,18 +933,18 @@ fn drop_body(p: uint64_t, info: DropInfo)
         release_at(f.ty, pa(p, lay.offsets[k]))
       k += 1
 
-fn own_free(elem: Ty, p: uint64_t)
+fn own_free(elem: Ty, p: u64)
   if p == 0
     return
   if needs_rc(elem)
     release_at(elem, p)
   c_free(p)
 
-fn release_obj(p: uint64_t)
+fn release_obj(p: u64)
   release_gen(p, false)
 
 # `cyc`: the static type of the value can be part of a reference cycle, so a count that does not reach 0 makes the object a candidate (rt.h, tx_release_c_)
-fn release_gen(p: uint64_t, cyc: bool)
+fn release_gen(p: u64, cyc: bool)
   if p == 0
     return
   if prof_on
@@ -985,11 +985,11 @@ fn release_gen(p: uint64_t, cyc: bool)
       q = s_pending.pop()
   s_in_drop = false
 
-fn weak_retain(p: uint64_t)
+fn weak_retain(p: u64)
   if p != 0
     sti32(pa(p, OBJ_WEAK), ldi32(pa(p, OBJ_WEAK)) + 1)
 
-fn weak_release(p: uint64_t)
+fn weak_release(p: u64)
   if p == 0
     return
   let w = ldi32(pa(p, OBJ_WEAK)) - 1
@@ -1005,14 +1005,14 @@ const GC_GRAY = 0x08000000
 const GC_WHITE = 0x04000000
 const GC_COLOR = 0x0C000000
 
-var gc_cand: array[uint64_t] = []
+var gc_cand: array[u64] = []
 var gc_limit: int = 1024
 var gc_busy: bool = false
 var gc_seen: int = 0
 var gc_mode: int = 0                 # what gc_visit does: 1 gray, 2 scan, 3 black, 4 white, 5 give a reference back
-var gc_s: array[uint64_t] = []
-var gc_b: array[uint64_t] = []
-var gc_w: array[uint64_t] = []
+var gc_s: array[u64] = []
+var gc_b: array[u64] = []
+var gc_w: array[u64] = []
 
 fn gc_reset()
   gc_cand = []
@@ -1023,7 +1023,7 @@ fn gc_reset()
   gc_w = []
 
 # an object that dies while in the candidate list is taken out of it, so it is freed at once; it knows its place (rt.h, tx_cand_remove)
-fn gc_remove(o: uint64_t): bool
+fn gc_remove(o: u64): bool
   let i = ldi32(pa(o, OBJ_CI)) as int
   if i < (gc_cand.len as int) && gc_cand[i] == o
     gc_cand[i] = 0
@@ -1032,14 +1032,14 @@ fn gc_remove(o: uint64_t): bool
     return true
   return false
 
-fn gc_buffer(p: uint64_t)
+fn gc_buffer(p: u64)
   sti32(pa(p, OBJ_WEAK), ldi32(pa(p, OBJ_WEAK)) | GC_BUF)
-  sti32(pa(p, OBJ_CI), gc_cand.len as int32_t)
+  sti32(pa(p, OBJ_CI), gc_cand.len as i32)
   gc_cand.push(p)
   if (gc_cand.len as int) >= gc_limit
     gc_collect()
 
-fn gc_visit(c: uint64_t)
+fn gc_visit(c: u64)
   if c == 0
     return
   let m = gc_mode
@@ -1067,7 +1067,7 @@ fn gc_visit(c: uint64_t)
     sti32(pa(c, OBJ_RC), ldi32(pa(c, OBJ_RC)) + 1)
 
 # visit every counted reference a value of type `t` at `p` holds, when its type is one the collector traces
-fn trace_at(t: Ty, p: uint64_t)
+fn trace_at(t: Ty, p: u64)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
     if slot_c(t)
       gc_visit(ld64(p))
@@ -1089,7 +1089,7 @@ fn trace_at(t: Ty, p: uint64_t)
         j += 1
 
 # the tracing mode of an object's drop function (rt.h: `if (tx_trace) { ...; return; }`)
-fn gc_trace(p: uint64_t, mode: int)
+fn gc_trace(p: u64, mode: int)
   gc_mode = mode
   let info = info_of(p)
   if info.kind == DropKind.Class
@@ -1120,7 +1120,7 @@ fn gc_trace(p: uint64_t, mode: int)
         trace_at(f.ty, pa(p, lay.offsets[k]))
       k += 1
 
-fn gc_black(n: uint64_t)
+fn gc_black(n: u64)
   sti32(pa(n, OBJ_WEAK), ldi32(pa(n, OBJ_WEAK)) & ~GC_COLOR)
   gc_b.push(n)
   while gc_b.len > 0
@@ -1133,7 +1133,7 @@ fn gc_collect()
   gc_busy = true
   let list = gc_cand
   gc_cand = []
-  var roots: array[uint64_t] = []
+  var roots: array[u64] = []
   for o in list
     if o == 0
       continue
@@ -1204,7 +1204,7 @@ fn collect_now(): int
   gc_collect()
   return before - live
 
-fn retain_at(t: Ty, p: uint64_t)
+fn retain_at(t: Ty, p: u64)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
     retain_p(ld64(p))
   else if t.kind == TyKind.Str
@@ -1230,7 +1230,7 @@ fn retain_at(t: Ty, p: uint64_t)
           retain_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
         j += 1
 
-fn release_at(t: Ty, p: uint64_t)
+fn release_at(t: Ty, p: u64)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
     release_gen(ld64(p), slot_c(t))
   else if t.kind == TyKind.Str
@@ -1258,13 +1258,13 @@ fn release_at(t: Ty, p: uint64_t)
 
 # ---------------------------------------------------------------- strings and arrays in memory
 
-fn set_str(dst: uint64_t, data: uint64_t, n: int, own: uint64_t)
+fn set_str(dst: u64, data: u64, n: int, own: u64)
   st64(dst, data)
-  sti64(pa(dst, 8), n as int64_t)
+  sti64(pa(dst, 8), n as i64)
   st64(pa(dst, 16), own)
 
 # tx_str_new: a counted buffer holding a copy of `s` and a NUL
-fn new_str(dst: uint64_t, s: str, l: Loc)
+fn new_str(dst: u64, s: str, l: Loc)
   let di = drop_idx(DropKind.Str, NULL)
   let n = s.length()
   let o = new_obj(OBJ_HEADER + n + 1, di, l)
@@ -1273,9 +1273,9 @@ fn new_str(dst: uint64_t, s: str, l: Loc)
       cs.memcpy(pa(o, OBJ_HEADER) as void*, c_str(s) as void*, s.len)
   set_str(dst, pa(o, OBJ_HEADER), n, o)
 
-fn arr_len_of(a: uint64_t): int = ldi64(pa(a, ARR_LEN)) as int
+fn arr_len_of(a: u64): int = ldi64(pa(a, ARR_LEN)) as int
 
-fn new_array(arr_ty: Ty, cap: int, l: Loc): uint64_t
+fn new_array(arr_ty: Ty, cap: int, l: Loc): u64
   let a = new_obj(ARR_SIZE, drop_idx(DropKind.Array, arr_ty), l)
   if cap > 0
     let es = size_of_t(arr_ty.elem as Ty)
@@ -1283,10 +1283,10 @@ fn new_array(arr_ty: Ty, cap: int, l: Loc): uint64_t
     if d == 0
       vpanic("out of memory", l)
     st64(pa(a, ARR_DATA), d)
-    sti64(pa(a, ARR_CAP), cap as int64_t)
+    sti64(pa(a, ARR_CAP), cap as i64)
   return a
 
-fn arr_push(arr_ty: Ty, a: uint64_t, v: uint64_t, l: Loc)
+fn arr_push(arr_ty: Ty, a: u64, v: u64, l: Loc)
   let es0 = size_of_t(arr_ty.elem as Ty)
   let es = es0 > 1 ? es0 : 1
   let n = arr_len_of(a)
@@ -1302,10 +1302,10 @@ fn arr_push(arr_ty: Ty, a: uint64_t, v: uint64_t, l: Loc)
       vpanic("out of memory", l)
     zero_mem(pa(d, cap * es), (ncap - cap) * es)
     st64(pa(a, ARR_DATA), d)
-    sti64(pa(a, ARR_CAP), ncap as int64_t)
+    sti64(pa(a, ARR_CAP), ncap as i64)
     cap = ncap
   copy_mem(pa(ld64(pa(a, ARR_DATA)), n * es), v, es)
-  sti64(pa(a, ARR_LEN), (n + 1) as int64_t)
+  sti64(pa(a, ARR_LEN), (n + 1) as i64)
 
 
 # ---------------------------------------------------------------- C calls (libffi) and callbacks
@@ -1313,38 +1313,38 @@ fn arr_push(arr_ty: Ty, a: uint64_t, v: uint64_t, l: Loc)
 fn ea(e: IExpr, i: int): IExpr = e.args[i] as IExpr
 fn ety(e: IExpr): Ty = e.ty as Ty
 
-fn ffi_base(k: int): uint64_t
-  var p: uint64_t = 0
+fn ffi_base(k: int): u64
+  var p: u64 = 0
   unsafe
     if k == 0
-      p = ff.tx_ffi_t_void() as uint64_t
+      p = ff.tx_ffi_t_void() as u64
     else if k == 1
-      p = ff.tx_ffi_t_u8() as uint64_t
+      p = ff.tx_ffi_t_u8() as u64
     else if k == 2
-      p = ff.tx_ffi_t_s8() as uint64_t
+      p = ff.tx_ffi_t_s8() as u64
     else if k == 3
-      p = ff.tx_ffi_t_u16() as uint64_t
+      p = ff.tx_ffi_t_u16() as u64
     else if k == 4
-      p = ff.tx_ffi_t_s16() as uint64_t
+      p = ff.tx_ffi_t_s16() as u64
     else if k == 5
-      p = ff.tx_ffi_t_u32() as uint64_t
+      p = ff.tx_ffi_t_u32() as u64
     else if k == 6
-      p = ff.tx_ffi_t_s32() as uint64_t
+      p = ff.tx_ffi_t_s32() as u64
     else if k == 7
-      p = ff.tx_ffi_t_u64() as uint64_t
+      p = ff.tx_ffi_t_u64() as u64
     else if k == 8
-      p = ff.tx_ffi_t_s64() as uint64_t
+      p = ff.tx_ffi_t_s64() as u64
     else if k == 9
-      p = ff.tx_ffi_t_float() as uint64_t
+      p = ff.tx_ffi_t_float() as u64
     else if k == 10
-      p = ff.tx_ffi_t_double() as uint64_t
+      p = ff.tx_ffi_t_double() as u64
     else
-      p = ff.tx_ffi_t_pointer() as uint64_t
+      p = ff.tx_ffi_t_pointer() as u64
   return p
 
-var ffi_structs: Map[str, uint64_t] = Map[str, uint64_t].new()
+var ffi_structs: Map[str, u64] = Map[str, u64].new()
 
-fn ffi_of(t: Ty): uint64_t
+fn ffi_of(t: Ty): u64
   if t.kind == TyKind.Void
     return ffi_base(0)
   if t.kind == TyKind.Bool
@@ -1366,13 +1366,13 @@ fn ffi_of(t: Ty): uint64_t
     let key = "#{t.sname}/#{ty_cname(t)}"
     if ffi_structs.has(key)
       return ffi_structs.at(key)
-    var ms: array[uint64_t] = []
+    var ms: array[u64] = []
     for f in t.fields
       for k in 0..(f.count > 0 ? f.count : 1)      # libffi has no array type: an array member is its elements one after the other
         ms.push(ffi_of(f.ty))
-    var r: uint64_t = 0
+    var r: u64 = 0
     unsafe
-      r = ff.tx_ffi_t_struct(ms.len as c.int, ffi_types_of(ms) as ff.ffi_type**) as uint64_t
+      r = ff.tx_ffi_t_struct(ms.len as c.int, ffi_types_of(ms) as ff.ffi_type**) as u64
     ffi_structs.set(key, r)
     return r
   return ffi_base(11)
@@ -1383,14 +1383,14 @@ class CbRec
   loc: Loc
 
 var cbs: array[CbRec] = []
-var cb_cache: Map[str, uint64_t] = Map[str, uint64_t].new()
-var cb_by_code: Map[uint64_t, str] = Map[uint64_t, str].new()
+var cb_cache: Map[str, u64] = Map[str, u64].new()
+var cb_by_code: Map[u64, str] = Map[u64, str].new()
 
 # C calls a texel function: copy the arguments out of C's registers into a frame, run it, write the result back.
 fn trampoline(ret: void*, args: void**, user: void*)
   let rec = cbs[(w_of(user) as int) - 1]
   let sp0 = sp
-  var slots: array[uint64_t] = []
+  var slots: array[u64] = []
   var i = 0
   let argv = w_of_pp(args)
   for pt in rec.ty.params
@@ -1408,35 +1408,35 @@ fn trampoline(ret: void*, args: void**, user: void*)
     copy_mem(retp, dst, size_of_t(rt))
   sp = sp0
 
-fn callback_for(name: str, t: Ty, l: Loc): uint64_t
+fn callback_for(name: str, t: Ty, l: Loc): u64
   let key = "#{name}/#{ty_cname(t)}"
   if cb_cache.has(key)
     return cb_cache.at(key)
   if !s_funcs.has(name)
     unsupported("passing the function #{name} to C", l)
   cbs.push(CbRec.new(name: name, ty: t, loc: l))
-  var ats: array[uint64_t] = []
+  var ats: array[u64] = []
   for p in t.params
     ats.push(ffi_of(p))
-  let code = make_callback(ffi_of(t.ret as Ty), ats, trampoline, (cbs.len as uint64_t))
+  let code = make_callback(ffi_of(t.ret as Ty), ats, trampoline, (cbs.len as u64))
   if code == 0
     unsupported("libffi could not make a callback for #{name}", l)
   cb_cache.set(key, code)
   cb_by_code.set(code, name)
   return code
 
-var lib_handles: array[uint64_t] = []
+var lib_handles: array[u64] = []
 
-fn dl_open(path: str): uint64_t
-  var h: uint64_t = 0
+fn dl_open(path: str): u64
+  var h: u64 = 0
   unsafe
-    h = ff.tx_dlopen(c_str(path)) as uint64_t
+    h = ff.tx_dlopen(c_str(path)) as u64
   return h
 
-fn dl_sym(h: uint64_t, name: str): uint64_t
-  var p: uint64_t = 0
+fn dl_sym(h: u64, name: str): u64
+  var p: u64 = 0
   unsafe
-    p = ff.tx_dlsym(h as void*, c_str(name)) as uint64_t
+    p = ff.tx_dlsym(h as void*, c_str(name)) as u64
   return p
 
 # `-lfoo`: try libfoo.so, then the common versioned names, in the `-L` directories first.
@@ -1459,7 +1459,7 @@ fn load_libs(names: array[str], dirs: array[str])
           found = true
           break
 
-fn find_symbol(name: str): uint64_t
+fn find_symbol(name: str): u64
   let extra = symbol_addr(name)               # C compiled in this process (tcc.texel) is searched first
   if extra != 0
     return extra
@@ -1467,15 +1467,15 @@ fn find_symbol(name: str): uint64_t
     let p = dl_sym(h, name)
     if p != 0
       return p
-  var me: uint64_t = 0
+  var me: u64 = 0
   unsafe
-    me = ff.tx_dlself() as uint64_t
+    me = ff.tx_dlself() as u64
   if me != 0
     return dl_sym(me, name)
   return 0
 
-fn call_native(fnp: uint64_t, nfixed: int, arg_tys: array[Ty], arg_mem: array[uint64_t], rt: Ty, dst: uint64_t, name: str, l: Loc)
-  var types: array[uint64_t] = []
+fn call_native(fnp: u64, nfixed: int, arg_tys: array[Ty], arg_mem: array[u64], rt: Ty, dst: u64, name: str, l: Loc)
+  var types: array[u64] = []
   var i = 0
   for t in arg_tys
     types.push((t.kind == TyKind.Bool && nfixed >= 0 && i >= nfixed) ? ffi_base(6) : ffi_of(t))
@@ -1495,11 +1495,11 @@ fn call_native(fnp: uint64_t, nfixed: int, arg_tys: array[Ty], arg_mem: array[ui
 
 struct ArgMems
   tys: array[Ty]
-  mem: array[uint64_t]
+  mem: array[u64]
 
 fn eval_arg_mems(f: Frame, args: array[IExpr?], first: int): ArgMems
   var tys: array[Ty] = []
-  var mem: array[uint64_t] = []
+  var mem: array[u64] = []
   var i = first
   while i < (args.len as int)
     let a = args[i] as IExpr
@@ -1508,18 +1508,18 @@ fn eval_arg_mems(f: Frame, args: array[IExpr?], first: int): ArgMems
     let al = align_of_t(ety(a))
     let m = push(n, al > 8 ? al : 8, a.loc)
     eval_into(f, a, m)
-    sp = m + (n as uint64_t)
+    sp = m + (n as u64)
     tys.push(ety(a))
     mem.push(m)
     i += 1
   return ArgMems(tys: tys, mem: mem)
 
-fn c_call(f: Frame, e: IExpr, dst: uint64_t)
+fn c_call(f: Frame, e: IExpr, dst: u64)
   # the few C math functions the interpreter does itself (fast, and no libffi needed)
   let nm = e.sval
   if nm == "sqrt" || nm == "sin" || nm == "cos" || nm == "tan" || nm == "floor" || nm == "ceil" || nm == "fabs"
     let x = wf(eval_w(f, ea(e, 0)))
-    var r: double = 0.0
+    var r: f64 = 0.0
     unsafe
       if nm == "sqrt"
         r = cm.sqrt(x)
@@ -1580,7 +1580,7 @@ fn variant_field_idx(t: Ty, vi: int, name: str): int
   return 0
 
 # The address of an lvalue, or of a temporary holding an rvalue
-fn addr_of_expr(f: Frame, e: IExpr): uint64_t
+fn addr_of_expr(f: Frame, e: IExpr): u64
   if is_place_kind(e.kind)
     return place(f, e)
   let sz = size_of_t(ety(e))
@@ -1589,7 +1589,7 @@ fn addr_of_expr(f: Frame, e: IExpr): uint64_t
   eval_into(f, e, r)
   return r
 
-fn place(f: Frame, e: IExpr): uint64_t
+fn place(f: Frame, e: IExpr): u64
   if e.kind == ExprKind.Var
     return lookup(f, e.sval)
   if e.kind == ExprKind.Field
@@ -1608,7 +1608,7 @@ fn place(f: Frame, e: IExpr): uint64_t
   if e.kind == ExprKind.Index
     let p = eval_w(f, ea(e, 0))
     let n = wi(eval_w(f, ea(e, 1)))
-    let a = p + ((n * (size_of_t(ety(e)) as int64_t)) as uint64_t)
+    let a = p + ((n * (size_of_t(ety(e)) as i64)) as u64)
     let sz = size_of_t(ety(e))
     check_access(a, sz > 1 ? sz : 1, e.loc)
     return a
@@ -1617,7 +1617,7 @@ fn place(f: Frame, e: IExpr): uint64_t
     if a == 0
       vpanic("null reference", e.loc)
     let i = wi(eval_w(f, ea(e, 1)))
-    if i < 0 || (i as uint64_t) >= (arr_len_of(a) as uint64_t)
+    if i < 0 || (i as u64) >= (arr_len_of(a) as u64)
       vpanic("index out of bounds", e.loc)
     return pa(ld64(pa(a, ARR_DATA)), (i as int) * size_of_t(ety(e)))
   if e.kind == ExprKind.EnvField
@@ -1632,7 +1632,7 @@ fn place(f: Frame, e: IExpr): uint64_t
 # ---------------------------------------------------------------- calls
 
 # The version of a method that the receiver's own class runs
-fn dispatch(e: IExpr, recv: uint64_t): IFunc
+fn dispatch(e: IExpr, recv: u64): IFunc
   if recv != 0
     var cur: Ty? = info_of(recv).ty
     while cur != NULL
@@ -1642,17 +1642,17 @@ fn dispatch(e: IExpr, recv: uint64_t): IFunc
       cur = (cur as Ty).super
   return s_funcs.at(e.sval)
 
-fn do_call(f: Frame, e: IExpr, dst: uint64_t)
+fn do_call(f: Frame, e: IExpr, dst: u64)
   let sp0 = sp
   var fn_ = s_funcs.at(e.sval)
   sp = align_up_u(sp, 16)
-  var slots: array[uint64_t] = []
+  var slots: array[u64] = []
   var i = 0
   for p in fn_.params
     let sz = size_of_t(p.ty)
     let slot = push(sz, align_of_t(p.ty), e.loc)
     eval_into(f, ea(e, i), slot)
-    sp = slot + (sz as uint64_t)
+    sp = slot + (sz as u64)
     slots.push(slot)
     i += 1
   if e.vcls.length() > 0
@@ -1660,7 +1660,7 @@ fn do_call(f: Frame, e: IExpr, dst: uint64_t)
   invoke(fn_, slots, dst)
   sp = sp0
 
-fn call_closure(f: Frame, e: IExpr, dst: uint64_t)
+fn call_closure(f: Frame, e: IExpr, dst: u64)
   let sp0 = sp
   let clo = eval_w(f, ea(e, 0))
   if clo == 0
@@ -1668,7 +1668,7 @@ fn call_closure(f: Frame, e: IExpr, dst: uint64_t)
   let id = ld64(pa(clo, CLO_FN)) as int
   let fn_ = s_funcs.at(s_prog.closures[id - 1].lambda)
   sp = align_up_u(sp, 16)
-  var slots: array[uint64_t] = []
+  var slots: array[u64] = []
   var i = 0
   for p in fn_.params
     let sz = size_of_t(p.ty)
@@ -1677,13 +1677,13 @@ fn call_closure(f: Frame, e: IExpr, dst: uint64_t)
       st64(slot, clo)
     else
       eval_into(f, ea(e, i), slot)
-    sp = slot + (sz as uint64_t)
+    sp = slot + (sz as u64)
     slots.push(slot)
     i += 1
   invoke(fn_, slots, dst)
   sp = sp0
 
-fn call_ptr(f: Frame, e: IExpr, dst: uint64_t)
+fn call_ptr(f: Frame, e: IExpr, dst: u64)
   let sp0 = sp
   let fp = eval_w(f, ea(e, 0))
   if fp == 0
@@ -1691,13 +1691,13 @@ fn call_ptr(f: Frame, e: IExpr, dst: uint64_t)
   if cb_by_code.has(fp)
     let fn_ = s_funcs.at(cb_by_code.at(fp))
     sp = align_up_u(sp, 16)
-    var slots: array[uint64_t] = []
+    var slots: array[u64] = []
     var i = 0
     for p in fn_.params
       let sz = size_of_t(p.ty)
       let slot = push(sz, align_of_t(p.ty), e.loc)
       eval_into(f, ea(e, i + 1), slot)
-      sp = slot + (sz as uint64_t)
+      sp = slot + (sz as u64)
       slots.push(slot)
       i += 1
     invoke(fn_, slots, dst)
@@ -1706,7 +1706,7 @@ fn call_ptr(f: Frame, e: IExpr, dst: uint64_t)
     call_native(fp, -1, am.tys, am.mem, ety(e), dst, "a function pointer", e.loc)
   sp = sp0
 
-fn invoke(fn_: IFunc, slots: array[uint64_t], dst: uint64_t)
+fn invoke(fn_: IFunc, slots: array[u64], dst: u64)
   if fn_.abstract
     internal("call of an interface method #{fn_.name}")
   s_depth += 1
@@ -1724,7 +1724,7 @@ fn invoke(fn_: IFunc, slots: array[uint64_t], dst: uint64_t)
     let d = s_dbg as Debugger
     if d.fn_breaks.has(fn_.name)
       d.stop_next = true
-  var prof_t0: int64_t = 0
+  var prof_t0: i64 = 0
   var prof_prev: IFunc? = NULL
   if prof_on
     prof_t0 = now_ns()
@@ -1751,7 +1751,7 @@ fn invoke(fn_: IFunc, slots: array[uint64_t], dst: uint64_t)
 
 # ---------------------------------------------------------------- expressions
 
-fn eval_bin(f: Frame, e: IExpr): uint64_t
+fn eval_bin(f: Frame, e: IExpr): u64
   let t = ety(ea(e, 0))
   if e.op == Op.LAnd
     if eval_w(f, ea(e, 0)) == 0
@@ -1797,7 +1797,7 @@ fn eval_bin(f: Frame, e: IExpr): uint64_t
   if t.kind == TyKind.Float
     let x = wf(a)
     let y = wf(b)
-    var r: double = 0.0
+    var r: f64 = 0.0
     if op == Op.Add
       r = x + y
     else if op == Op.Sub
@@ -1827,7 +1827,7 @@ fn eval_bin(f: Frame, e: IExpr): uint64_t
     return iw(wrap_int(x ^ y, t))
   return 0
 
-fn cast_w(f: Frame, e: IExpr): uint64_t
+fn cast_w(f: Frame, e: IExpr): u64
   let a = ea(e, 0)
   let v = eval_w(f, a)
   let src = ety(a)
@@ -1843,17 +1843,17 @@ fn cast_w(f: Frame, e: IExpr): uint64_t
       return fw(fl(wf(v), dst))
     if src.kind == TyKind.Int
       if !src.signed && src.bits == 64
-        return fw(fl(v as double, dst))
-      return fw(fl(wi(v) as double, dst))
+        return fw(fl(v as f64, dst))
+      return fw(fl(wi(v) as f64, dst))
     return v
   if dst.kind == TyKind.Bool
     return bw(src.kind == TyKind.Float ? wf(v) != 0.0 : v != 0)
   return v
 
-fn is_a(p: uint64_t, target: Ty): bool
+fn is_a(p: u64, target: Ty): bool
   return p != 0 && is_subclass(info_of(p).ty as Ty, target)
 
-fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
+fn eval_builtin(f: Frame, e: IExpr, dst: u64)
   let b = e.builtin
   if b == Builtin.WriteStr
     put_str(str_bytes(addr_of_expr(f, ea(e, 0))))
@@ -1868,8 +1868,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
   else if b == Builtin.WriteBool
     put_str(eval_w(f, ea(e, 0)) != 0 ? "true" : "false")
   else if b == Builtin.WriteChar
-    let v = eval_w(f, ea(e, 0)) as uint32_t
-    put_str(e.ival == 8 ? char_str(v as uint8_t) : utf8_str(v))
+    let v = eval_w(f, ea(e, 0)) as u32
+    put_str(e.ival == 8 ? char_str(v as u8) : utf8_str(v))
   else if b == Builtin.Newline
     put_str("\n")
   else if b == Builtin.StrEq
@@ -1879,7 +1879,7 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     var same = n == ldi64(pa(c, 8))
     if same && n > 0
       unsafe
-        same = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as size_t) == 0
+        same = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) == 0
     store_w(dst, ety(e), bw(same))
   else if b == Builtin.StrCmp
     let a = addr_of_expr(f, ea(e, 0))
@@ -1890,8 +1890,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     var r = 0
     if n > 0
       unsafe
-        r = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as size_t) as int
-    var res: int64_t = 0
+        r = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) as int
+    var res: i64 = 0
     if r != 0
       res = r < 0 ? -1 : 1
     else if na < nb
@@ -1909,7 +1909,7 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     var tmp = ""
     if n > 0
       unsafe
-        tmp = str_from((ld64(s) + (lo as uint64_t)) as uint8_t*, n as size_t)
+        tmp = str_from((ld64(s) + (lo as u64)) as u8*, n as usize)
     new_str(dst, tmp, e.loc)
   else if b == Builtin.StrFrom
     let p = eval_w(f, ea(e, 0))
@@ -1917,19 +1917,19 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     var tmp = ""
     if n > 0
       unsafe
-        tmp = str_from(p as uint8_t*, n as size_t)
+        tmp = str_from(p as u8*, n as usize)
     new_str(dst, tmp, e.loc)
   else if b == Builtin.CharStr
-    let v = eval_w(f, ea(e, 0)) as uint32_t
-    new_str(dst, e.ival == 8 ? char_str(v as uint8_t) : utf8_str(v), e.loc)
+    let v = eval_w(f, ea(e, 0)) as u32
+    new_str(dst, e.ival == 8 ? char_str(v as u8) : utf8_str(v), e.loc)
   else if b == Builtin.StrLen
     store_w(dst, ety(e), ld64(pa(addr_of_expr(f, ea(e, 0)), 8)))
   else if b == Builtin.StrAt
     let s = addr_of_expr(f, ea(e, 0))
     let i = wi(eval_w(f, ea(e, 1)))
-    if i < 0 || (i as uint64_t) >= (ldi64(pa(s, 8)) as uint64_t)
+    if i < 0 || (i as u64) >= (ldi64(pa(s, 8)) as u64)
       vpanic("index out of bounds", e.loc)
-    store_w(dst, ety(e), ld8(ld64(s) + (i as uint64_t)) as uint64_t)
+    store_w(dst, ety(e), ld8(ld64(s) + (i as u64)) as u64)
   else if b == Builtin.StrCat
     let a = addr_of_expr(f, ea(e, 0))
     let c = addr_of_expr(f, ea(e, 1))
@@ -1944,17 +1944,17 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     set_str(dst, pa(o, OBJ_HEADER), na + nb, o)
   else if b == Builtin.ArrLen
     let a = eval_w(f, ea(e, 0))
-    store_w(dst, ety(e), a == 0 ? 0 : (arr_len_of(a) as uint64_t))
+    store_w(dst, ety(e), a == 0 ? 0 : (arr_len_of(a) as u64))
   else if b == Builtin.ArrPtr
     let a = eval_w(f, ea(e, 0))
     store_w(dst, ety(e), (a == 0 || arr_len_of(a) == 0) ? 0 : ld64(pa(a, ARR_DATA)))
   else if b == Builtin.StrCStr
     store_w(dst, ety(e), ld64(addr_of_expr(f, ea(e, 0))))
   else if b == Builtin.ArgCount
-    store_w(dst, ety(e), (s_args.len as uint64_t))
+    store_w(dst, ety(e), (s_args.len as u64))
   else if b == Builtin.Arg
     let i = wi(eval_w(f, ea(e, 0)))
-    if i < 0 || i >= (s_args.len as int64_t)
+    if i < 0 || i >= (s_args.len as i64)
       vpanic("argument number out of range", e.loc)
     set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].length(), 0)
   else if b == Builtin.Hash
@@ -1991,12 +1991,12 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
       vpanic("pop from an empty array", e.loc)
     let es = size_of_t(ety(e))
     copy_mem(dst, pa(ld64(pa(a, ARR_DATA)), (n - 1) * es), es)
-    sti64(pa(a, ARR_LEN), (n - 1) as int64_t)
+    sti64(pa(a, ARR_LEN), (n - 1) as i64)
   else if b == Builtin.Alloc
     let n = eval_w(f, ea(e, 0))
     let s0 = size_of_t(e.ty_arg as Ty)
-    let sz = (s0 > 1 ? s0 : 1) as uint64_t
-    if n > ((1 as uint64_t) << 31) || (n != 0 && sz > ((1 as uint64_t) << 40) / n)
+    let sz = (s0 > 1 ? s0 : 1) as u64
+    if n > ((1 as u64) << 31) || (n != 0 && sz > ((1 as u64) << 40) / n)
       vpanic("out of memory", e.loc)
     store_w(dst, ety(e), alloc_block((n * sz) as int))
   else if b == Builtin.Free
@@ -2007,21 +2007,21 @@ fn eval_builtin(f: Frame, e: IExpr, dst: uint64_t)
     let zc = plain_class(ety(e))
     store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
   else if b == Builtin.RtCall && e.sval == "tx_collect_now"
-    store_w(dst, ety(e), iw(collect_now() as int64_t))
+    store_w(dst, ety(e), iw(collect_now() as i64))
   else if b == Builtin.RtCall && e.sval == "tx_clear_errno"
     store_w(dst, ety(e), iw(0))                   # the interpreter clears errno before each C call itself
   else if b == Builtin.RtCall && e.sval == "tx_errno"
     var en = 0
     unsafe
       en = ff.tx_ffi_last_errno() as int
-    store_w(dst, ety(e), iw(en as int64_t))
+    store_w(dst, ety(e), iw(en as i64))
   else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 
 fn is_dst_kind(k: ExprKind): bool
   return k == ExprKind.Call || k == ExprKind.CallClosure || k == ExprKind.CallPtr || k == ExprKind.CCall || k == ExprKind.Builtin || k == ExprKind.Interp || k == ExprKind.Str || k == ExprKind.VarField || k == ExprKind.CVar
 
-fn eval_w(f: Frame, e: IExpr): uint64_t
+fn eval_w(f: Frame, e: IExpr): u64
   if prof_on
     prof_step()
   let k = e.kind
@@ -2055,14 +2055,14 @@ fn eval_w(f: Frame, e: IExpr): uint64_t
   if k == ExprKind.TagOf
     if is_plain_enum(ety(ea(e, 0)))
       return eval_w(f, ea(e, 0))
-    return iw(ldi32(addr_of_expr(f, ea(e, 0))) as int64_t)
+    return iw(ldi32(addr_of_expr(f, ea(e, 0))) as i64)
   if k == ExprKind.Addr
     return place(f, ea(e, 0))
   if k == ExprKind.Null
     return 0
   if k == ExprKind.Sizeof
     let n = size_of_t(e.ty_arg as Ty)
-    return (n > 1 ? n : 1) as uint64_t
+    return (n > 1 ? n : 1) as u64
   if k == ExprKind.FnRef
     return callback_for(e.sval, ety(e), e.loc)
   if k == ExprKind.CStr
@@ -2080,7 +2080,7 @@ fn eval_w(f: Frame, e: IExpr): uint64_t
     let id = e.ival as int
     let lay = s_clo_lay[id - 1]
     let o = new_obj(lay.size, drop_idx(DropKind.Closure, NULL), e.loc)
-    st64(pa(o, CLO_FN), id as uint64_t)
+    st64(pa(o, CLO_FN), id as u64)
     var i = 0
     for a in e.args
       eval_into(f, a as IExpr, pa(o, lay.offsets[i]))
@@ -2133,7 +2133,7 @@ fn eval_w(f: Frame, e: IExpr): uint64_t
     var i = 0
     for x in e.args
       eval_into(f, x as IExpr, pa(ld64(pa(a, ARR_DATA)), i * es))
-      sti64(pa(a, ARR_LEN), (i + 1) as int64_t)
+      sti64(pa(a, ARR_LEN), (i + 1) as i64)
       i += 1
     return a
   if k == ExprKind.VariantNew
@@ -2151,7 +2151,7 @@ fn eval_w(f: Frame, e: IExpr): uint64_t
 
 fn owns_word(e: IExpr): bool = is_scalar(ety(e)) && !is_dst_kind(e.kind)
 
-fn eval_into(f: Frame, e: IExpr, dst: uint64_t)
+fn eval_into(f: Frame, e: IExpr, dst: u64)
   if owns_word(e)
     store_w(dst, ety(e), eval_w(f, e))
     return
@@ -2197,7 +2197,7 @@ fn eval_into(f: Frame, e: IExpr, dst: uint64_t)
       i += 1
   else if k == ExprKind.VariantNew
     zero_mem(dst, n)
-    sti32(dst, e.ival as int32_t)
+    sti32(dst, e.ival as i32)
     var j = 0
     for a in e.args
       eval_into(f, a as IExpr, pa(dst, variant_field_offset(ety(e), e.ival as int, j)))
@@ -2251,7 +2251,7 @@ fn exec(f: Frame, s: IStmt): Flow
     if s.a != NULL
       eval_into(f, s.a as IExpr, slot)
     f.names.push(Slot(name: s.name, a: slot, ty: ty))
-    sp = slot + (sz as uint64_t)
+    sp = slot + (sz as u64)
     return Flow.Next
   else if s.kind == StmtKind.Assign
     let a = s.a as IExpr
@@ -2355,7 +2355,7 @@ fn new_session(prog: IProgram, args: array[str])
   gc_reset()
   cycles_setup(prog, vm_cycles)
   sinks = []
-  s_globals = Map[str, uint64_t].new()
+  s_globals = Map[str, u64].new()
   s_funcs = Map[str, IFunc].new()
   for fn_ in prog.funcs
     s_funcs.set(fn_.name, fn_)
@@ -2426,11 +2426,11 @@ fn dbg_abort(msg: str, l: Loc)
     top.line = l.line
   dbg_stop("the program aborted: #{msg}")
 
-fn hex_of(a: uint64_t): str
+fn hex_of(a: u64): str
   var out = ""
   var i = 11
   while i >= 0
-    let nib = ((a >> (i * 4) as uint64_t) & 15ull) as int
+    let nib = ((a >> (i * 4) as u64) & 15ull) as int
     if out.length() > 0 || nib != 0
       out += "0123456789ABCDEF".slice(nib, nib + 1)
     i -= 1
@@ -2447,7 +2447,7 @@ fn join_parts(ps: array[str], sep: str): str
   return out
 
 # The value stored at `p`, as the debugger shows it.
-fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
+fn fmt_val(p: u64, t: Ty, depth: int = 0): str
   if t.kind == TyKind.Int
     let w = load_w(p, t)
     if t.signed || t.bits < 64
@@ -2481,7 +2481,7 @@ fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
     let lay = layout_of(t)
     var k = 0
     for f in t.fields
-      parts.push("#{f.name}: #{fmt_val(p + (lay.offsets[k] as uint64_t), f.ty, depth + 1)}")
+      parts.push("#{f.name}: #{fmt_val(p + (lay.offsets[k] as u64), f.ty, depth + 1)}")
       k += 1
     return "#{t.sname}(#{join_parts(parts, ", ")})"
   if t.kind == TyKind.Class || t.kind == TyKind.Weak
@@ -2495,7 +2495,7 @@ fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
     let lay = instance_layout(cls)
     var k = 0
     for f in field_list(cls)
-      parts.push("#{f.name}: #{fmt_val(o + (lay.offsets[k] as uint64_t), f.ty, depth + 1)}")
+      parts.push("#{f.name}: #{fmt_val(o + (lay.offsets[k] as u64), f.ty, depth + 1)}")
       k += 1
     return "#{cls.sname}{#{join_parts(parts, ", ")}}"
   if t.kind == TyKind.Array
@@ -2507,7 +2507,7 @@ fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
     var parts: array[str] = []
     let m = n < 12 ? n : 12
     for i in 0..m
-      parts.push(fmt_val(ld64(pa(a, ARR_DATA)) + ((i * es) as uint64_t), t.elem as Ty, depth + 1))
+      parts.push(fmt_val(ld64(pa(a, ARR_DATA)) + ((i * es) as u64), t.elem as Ty, depth + 1))
     return "[#{join_parts(parts, ", ")}#{n > 12 ? ", ... (#{n} items)" : ""}]"
   if t.kind == TyKind.Enum
     if is_plain_enum(t)
@@ -2522,7 +2522,7 @@ fn fmt_val(p: uint64_t, t: Ty, depth: int = 0): str
     var parts: array[str] = []
     var k = 0
     for f in vr.fields
-      parts.push(fmt_val(p + (variant_field_offset(t, vi, k) as uint64_t), f.ty, depth + 1))
+      parts.push(fmt_val(p + (variant_field_offset(t, vi, k) as u64), f.ty, depth + 1))
       k += 1
     if parts.len == 0
       return vr.name
@@ -2681,7 +2681,7 @@ fn run_capture(prog: IProgram): Captured
 
 class ReplFrame
   frame: Frame = Frame.new()
-  top: uint64_t = 0                # where the frame's variables end on the interpreter stack
+  top: u64 = 0                # where the frame's variables end on the interpreter stack
 
 var repl_run_frame: ReplFrame = ReplFrame.new()
 

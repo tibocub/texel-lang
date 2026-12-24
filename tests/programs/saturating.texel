@@ -9,31 +9,31 @@
 # expect: 255 0
 # Saturating arithmetic `+| -| *|` stops at the type's minimum or maximum instead of aborting (`+`) or wrapping (`+%`).
 fn main()
-  let a: int8_t = 100
-  let b: int8_t = 100
+  let a: i8 = 100
+  let b: i8 = 100
   print("#{a +| b} #{(0 - a) -| b} #{a *| b}")
-  let c: uint8_t = 200
-  let d: uint8_t = 100
+  let c: u8 = 200
+  let d: u8 = 100
   print("#{c +| d} #{d -| c} #{c *| d}")
-  let e: int32_t = 2147483647
+  let e: i32 = 2147483647
   print("#{e +| 1} #{(0 - e - 1) -| 1} #{e *| 2}")
-  let f: int64_t = 9223372036854775807
+  let f: i64 = 9223372036854775807
   print("#{f +| 1} #{(0 - f - 1) -| 1} #{f *| 3}")
-  let g: uint64_t = 18446744073709551615ull
+  let g: u64 = 18446744073709551615ull
   print("#{g +| 1ull} #{(0ull) -| 1ull} #{g *| 2ull}")
   let h: int = 20
   print("#{h +| 10} #{h -| 30} #{h *| 10}")
-  var s: int8_t = -100
+  var s: i8 = -100
   s -|= 100
-  var t: int8_t = 100
+  var t: i8 = 100
   t +|= 100
   print("#{s} #{t}")
-  var u: uint8_t = 250
-  var w: uint8_t = 250
+  var u: u8 = 250
+  var w: u8 = 250
   u +%= 10
   w +|= 10
-  var x: uint8_t = 3
+  var x: u8 = 3
   x *|= 2
   print("#{u} #{w} #{x + 1}")
-  let big: uint8_t = 255
-  print("#{big *| big} #{(0 as uint8_t) -| big}")
+  let big: u8 = 255
+  print("#{big *| big} #{(0 as u8) -| big}")

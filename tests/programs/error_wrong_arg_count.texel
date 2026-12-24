@@ -1,5 +1,5 @@
 # expect-error: takes 1 argument(s)
-fn f(a: int32_t): int32_t = a
+fn f(a: i32): i32 = a
 
 fn main()
   print("#{f(1, 2)}")

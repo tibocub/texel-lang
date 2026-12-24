@@ -75,11 +75,11 @@ fn main()
   print("the #{counts["the"]}")
 
   # integer overflow is never silent: `+` aborts. Say what you want instead:
-  let big: uint8_t = 250
+  let big: u8 = 250
   let wrapped = big +% 10                      # 260 wraps to 4
   let saturated = big +| 10                    # 260 stops at 255
   print("wrapped #{wrapped}, saturated #{saturated}")
-  var u: uint32_t = 0
+  var u: u32 = 0
   u = u - 1                                      # unsigned arithmetic wraps, as in C
   print("unsigned wraps: #{u}")
   print("counter #{ctr.n}")

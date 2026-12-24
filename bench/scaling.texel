@@ -15,132 +15,132 @@ fn words(n: int): array[str]
     xs.push("w#{i}")
   return xs
 
-fn op_sb_add(n: int): int64_t
+fn op_sb_add(n: int): i64
   let b = StringBuilder.new()
   for i in 0..n
     b.add("ab")
-  return b.to_str().length() as int64_t
+  return b.to_str().length() as i64
 
-fn op_repeat(n: int): int64_t = "abc".repeat(n).length() as int64_t
+fn op_repeat(n: int): i64 = "abc".repeat(n).length() as i64
 
-fn op_join(n: int): int64_t = words(n).join(",").length() as int64_t
+fn op_join(n: int): i64 = words(n).join(",").length() as i64
 
-fn op_split(n: int, s: str): int64_t = s.split(",").len as int64_t
+fn op_split(n: int, s: str): i64 = s.split(",").len as i64
 
-fn op_replace(n: int, s: str): int64_t = s.replace(",", ";;").length() as int64_t
+fn op_replace(n: int, s: str): i64 = s.replace(",", ";;").length() as i64
 
-fn op_count(n: int, s: str): int64_t = s.count(",") as int64_t
+fn op_count(n: int, s: str): i64 = s.count(",") as i64
 
-fn op_find_miss(n: int, s: str): int64_t = s.find("zzz") as int64_t
+fn op_find_miss(n: int, s: str): i64 = s.find("zzz") as i64
 
-fn op_trim(n: int): int64_t
+fn op_trim(n: int): i64
   let s = " ".repeat(n) + "x" + " ".repeat(n)
-  return s.trim().length() as int64_t
+  return s.trim().length() as i64
 
-fn op_lower(n: int, s: str): int64_t = s.to_lower().length() as int64_t
+fn op_lower(n: int, s: str): i64 = s.to_lower().length() as i64
 
-fn op_parse_int(n: int): int64_t
-  var t: int64_t = 0
+fn op_parse_int(n: int): i64
+  var t: i64 = 0
   for i in 0..n
     t += (parse_int("12345") ?? 0)
   return t
 
-fn op_interp(n: int): int64_t
+fn op_interp(n: int): i64
   var t = 0
   for i in 0..n
     let s = "item #{i} of #{n}"
     t += s.length()
-  return t as int64_t
+  return t as i64
 
-fn op_array_push_pop(n: int): int64_t
+fn op_array_push_pop(n: int): i64
   var a: array[int] = []
   for i in 0..n
     a.push(i)
-  var t: int64_t = 0
+  var t: i64 = 0
   while a.len > 0
-    t += a.pop() as int64_t
+    t += a.pop() as i64
   return t
 
-fn op_extend(n: int): int64_t
+fn op_extend(n: int): i64
   var a: array[int] = []
   for i in 0..n
     a.push(i)
   var b: array[int] = []
   extend(b, a)
   extend(b, a)
-  return b.len as int64_t
+  return b.len as i64
 
-fn op_sort(n: int): int64_t
+fn op_sort(n: int): i64
   var a: array[int] = []
-  var x: int64_t = 12345
+  var x: i64 = 12345
   for i in 0..n
     x = (x * 48271) % 2147483647
     a.push(x as int)
   sort_by(a, fn(p: int, q: int) p < q)
-  return a[0] as int64_t
+  return a[0] as i64
 
-fn op_filter_fold(n: int): int64_t
+fn op_filter_fold(n: int): i64
   var a: array[int] = []
   for i in 0..n
     a.push(i)
   let ev = filter(a, fn(x: int) x % 2 == 0)
-  return fold(ev, 0, fn(s: int, x: int) s + x % 7) as int64_t
+  return fold(ev, 0, fn(s: int, x: int) s + x % 7) as i64
 
-fn op_map_int(n: int): int64_t
+fn op_map_int(n: int): i64
   let m = Map[int, int].new()
   for i in 0..n
     m.set(i, i)
-  var t: int64_t = 0
+  var t: i64 = 0
   for i in 0..n
-    t += m.at(i) as int64_t
+    t += m.at(i) as i64
   return t
 
-fn op_map_stride(n: int): int64_t
+fn op_map_stride(n: int): i64
   # keys that are all multiples of 4096: a weak hash would put them in a few buckets
-  let m = Map[int64_t, int].new()
+  let m = Map[i64, int].new()
   for i in 0..n
-    m.set((i as int64_t) * 4096, i)
-  var t: int64_t = 0
+    m.set((i as i64) * 4096, i)
+  var t: i64 = 0
   for i in 0..n
-    t += m.at((i as int64_t) * 4096) as int64_t
+    t += m.at((i as i64) * 4096) as i64
   return t
 
-fn op_map_str(n: int): int64_t
+fn op_map_str(n: int): i64
   let m = Map[str, int].new()
   let ks = words(n)
   for i in 0..n
     m.set(ks[i], i)
-  var t: int64_t = 0
+  var t: i64 = 0
   for i in 0..n
-    t += (m.get(ks[i]) ?? 0) as int64_t
+    t += (m.get(ks[i]) ?? 0) as i64
   return t
 
-fn op_map_churn(n: int): int64_t
+fn op_map_churn(n: int): i64
   # one live entry, n different keys added and removed: dead entries must not pile up
   let m = Map[int, int].new()
   m.set(-1, 0)
-  var t: int64_t = 0
+  var t: i64 = 0
   for i in 0..n
     m.set(i, i)
     if m.remove(i)
       t += 1
-  return t + m.count as int64_t
+  return t + m.count as i64
 
-fn op_map_iter(n: int): int64_t
+fn op_map_iter(n: int): i64
   let m = Map[int, int].new()
   for i in 0..n
     m.set(i, i)
-  var t: int64_t = 0
+  var t: i64 = 0
   for k, v in m
-    t += v as int64_t
+    t += v as i64
   return t
 
-fn op_list_drop(n: int): int64_t
+fn op_list_drop(n: int): i64
   # a long chain of objects freed at once: must not recurse once per node
   var head: Node? = NULL
   for i in 0..n
     head = Node.new(v: i, next: head)
-  var t: int64_t = 0
+  var t: i64 = 0
   var p = head
   while p != NULL
     t += 1
@@ -149,18 +149,18 @@ fn op_list_drop(n: int): int64_t
   p = NULL
   return t
 
-fn op_float_repr(n: int): int64_t
+fn op_float_repr(n: int): i64
   var t = 0
   for i in 0..n
-    t += float_repr(i as double / 7.0).length()
-  return t as int64_t
+    t += float_repr(i as f64 / 7.0).length()
+  return t as i64
 
 fn main()
   let op = arg(1)
   let n = (parse_int(arg(2)) ?? 1000) as int
   let csv = ("ab,").repeat(n)
   let t0 = now_ms()
-  var r: int64_t = 0
+  var r: i64 = 0
   if op == "sb_add"
     r = op_sb_add(n)
   else if op == "repeat"

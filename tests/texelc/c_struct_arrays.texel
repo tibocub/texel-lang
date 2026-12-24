@@ -8,7 +8,7 @@
 import c "lib/recs.c" as rc
 import c "string.h" as cstr
 
-fn text(p: uint8_t*): str
+fn text(p: u8*): str
   var out = ""
   unsafe
     out = str_from(p, cstr.strlen(p as c.char*))
@@ -19,12 +19,12 @@ fn main()
     var r = zeroed(rc.rec)
     rc.rec_fill(&r, 7, c"ab")
     let tags = r.tags
-    print("#{r.id} #{text(r.name as uint8_t*)} #{tags[0]} #{tags[1]} #{r.tags[2]} #{r.w}")
+    print("#{r.id} #{text(r.name as u8*)} #{tags[0]} #{tags[1]} #{r.tags[2]} #{r.w}")
     print("#{rc.rec_sum(r)}")
     let p = &r
     cstr.strcpy(p->name, c"xyz")
     p->tags[1] = 99
-    print("#{p->id} #{text(p->name as uint8_t*)} #{r.tags[0]}")
+    print("#{p->id} #{text(p->name as u8*)} #{r.tags[0]}")
     let made = rc.rec_make(7, c"hello")
     print("#{sizeof(rc.rec)} #{made.id}")
     var blank: rc.rec

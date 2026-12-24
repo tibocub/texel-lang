@@ -34,8 +34,8 @@ flags Perm
   Exec
 
 enum Shape
-  Circle(r: double)
-  Rect(w: double, h: double)
+  Circle(r: f64)
+  Rect(w: f64, h: f64)
   Empty
 
 fn name(c: Color): str
@@ -43,7 +43,7 @@ fn name(c: Color): str
     | Red => "red"
     | Green => "green"
 
-fn area(s: Shape): double
+fn area(s: Shape): f64
   match s
     | Circle(r) => 3.14159 * r * r
     | Rect(w, h) => w * h

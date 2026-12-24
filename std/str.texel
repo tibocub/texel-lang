@@ -4,26 +4,26 @@
 fn length(s: str): int = s.len as int
 
 # bytes lo..hi of s (hi not included), as a new string; aborts when out of range
-fn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as int64_t, hi as int64_t)
+fn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as i64, hi as i64)
 
 # the bytes of s from lo to the end
-fn tail(s: str, lo: int): str = str_slice(s, lo as int64_t, s.len as int64_t)
+fn tail(s: str, lo: int): str = str_slice(s, lo as i64, s.len as i64)
 
-fn char_str(c: uint8_t): str
+fn char_str(c: u8): str
   unsafe
     var b = c
     str_from(&b, 1)
 
-fn is_digit(c: uint8_t): bool = c >= '0' && c <= '9'
-fn is_lower(c: uint8_t): bool = c >= 'a' && c <= 'z'
-fn is_upper(c: uint8_t): bool = c >= 'A' && c <= 'Z'
-fn is_alpha(c: uint8_t): bool = is_lower(c) || is_upper(c)
-fn is_alnum(c: uint8_t): bool = is_alpha(c) || is_digit(c)
-fn is_space(c: uint8_t): bool = c == ' ' || c == '\t' || c == '\n' || c == '\r'
-fn is_hex(c: uint8_t): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+fn is_digit(c: u8): bool = c >= '0' && c <= '9'
+fn is_lower(c: u8): bool = c >= 'a' && c <= 'z'
+fn is_upper(c: u8): bool = c >= 'A' && c <= 'Z'
+fn is_alpha(c: u8): bool = is_lower(c) || is_upper(c)
+fn is_alnum(c: u8): bool = is_alpha(c) || is_digit(c)
+fn is_space(c: u8): bool = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+fn is_hex(c: u8): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
-fn to_lower_char(c: uint8_t): uint8_t = is_upper(c) ? c + 32 : c
-fn to_upper_char(c: uint8_t): uint8_t = is_lower(c) ? c - 32 : c
+fn to_lower_char(c: u8): u8 = is_upper(c) ? c + 32 : c
+fn to_upper_char(c: u8): u8 = is_lower(c) ? c - 32 : c
 
 # does s have p at byte `at`?
 fn has_at(s: str, p: str, at: int): bool
@@ -132,7 +132,7 @@ fn to_upper(s: str): str
   return b.to_str()
 
 # the integer written in s (optional leading '-', then decimal digits), or none
-fn parse_int(s: str): Option[int64_t]
+fn parse_int(s: str): Option[i64]
   var i = 0
   var neg = false
   if s.length() > 0 && s[0] == '-'
@@ -140,11 +140,11 @@ fn parse_int(s: str): Option[int64_t]
     i = 1
   if i >= s.length()
     return none
-  var v: int64_t = 0
+  var v: i64 = 0
   while i < s.length()
     if !is_digit(s[i])
       return none
-    let d = (s[i] - '0') as int64_t
+    let d = (s[i] - '0') as i64
     if v > (9223372036854775807 - d) / 10
       return none
     v = v * 10 + d
@@ -152,7 +152,7 @@ fn parse_int(s: str): Option[int64_t]
   return some(neg ? -v : v)
 
 # the value of a hexadecimal digit
-fn hex_value(c: uint8_t): int
+fn hex_value(c: u8): int
   if is_digit(c)
     return (c - '0') as int
   if c >= 'a' && c <= 'f'
@@ -161,13 +161,13 @@ fn hex_value(c: uint8_t): int
 
 # A growing text: add pieces, then take the string.
 class StringBuilder
-  bytes: array[uint8_t] = []
+  bytes: array[u8] = []
 
   fn add(self, s: str)
     for i in 0..s.length()
       self.bytes.push(s[i])
 
-  fn add_byte(self, c: uint8_t)
+  fn add_byte(self, c: u8)
     self.bytes.push(c)
 
   fn length(self): int = self.bytes.len as int

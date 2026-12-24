@@ -228,14 +228,14 @@ var fe_tree: Node = new_node(NodeKind.Block, 0, 0)
 var fe_sm: SourceMap = SourceMap.new()
 
 # The program as IR, or an error message printed and the process ended.
-var phase_mark: int64_t = 0
+var phase_mark: i64 = 0
 
 # `--time`: the time since the previous call, under `name` (the first call only starts the clock)
 fn phase(name: str)
   if g_opts.time
     let now = now_ns()
     if phase_mark > 0
-      eprint("texelc time: #{name} #{(now - phase_mark) as double / 1000000.0:.1} ms")
+      eprint("texelc time: #{name} #{(now - phase_mark) as f64 / 1000000.0:.1} ms")
     phase_mark = now
 
 # --verify: stop at the first broken IR rule, saying which stage made it

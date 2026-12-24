@@ -2,7 +2,7 @@
 # cannot remove: without it gcc -O2 turns this pure recursion into something that is not a call-heavy benchmark any more).
 import std/str
 
-var calls: int64_t = 0
+var calls: i64 = 0
 
 fn fib(n: int): int
   calls += 1

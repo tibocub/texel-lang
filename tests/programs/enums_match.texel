@@ -11,8 +11,8 @@ enum Color
   Blue
 
 enum Shape
-  Circle(r: double)
-  Rect(w: double, h: double)
+  Circle(r: f64)
+  Rect(w: f64, h: f64)
   Empty
 
 enum Tree
@@ -25,7 +25,7 @@ fn name(c: Color): str
     | Green => "green"
     | Blue => "blue"
 
-fn area(s: Shape): double
+fn area(s: Shape): f64
   match s
     | Circle(r) => 3.14 * r * r
     | Rect(w, h) => w * h

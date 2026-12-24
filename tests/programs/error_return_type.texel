@@ -1,5 +1,5 @@
 # expect-error: returned value: expected i32, found bool
-fn f(): int32_t
+fn f(): i32
   return true
 
 fn main()

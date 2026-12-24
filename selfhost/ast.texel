@@ -111,7 +111,7 @@ var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "C
 fn kind_name(k: NodeKind): str = kind_names[k as int]
 
 # Escape a decoded string for source text. `#{` is escaped so it stays literal.
-fn escape_str(s: str, q: uint8_t = '"'): str
+fn escape_str(s: str, q: u8 = '"'): str
   let b = StringBuilder.new()
   let hex = "0123456789ABCDEF"
   for i in 0..s.length()

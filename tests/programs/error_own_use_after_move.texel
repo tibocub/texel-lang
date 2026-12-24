@@ -1,6 +1,6 @@
 # expect-error: was moved earlier
 struct P
-  x: double
+  x: f64
 class H
   p: own[P]
   n: int = 0

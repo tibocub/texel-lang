@@ -12,7 +12,7 @@ fn read_file(path: str): Result[str, str]
     if f == NULL
       return err("cannot open " + path)
     var all = StringBuilder.new()
-    let buf = alloc(uint8_t, 4096)
+    let buf = alloc(u8, 4096)
     var n = io.fread(buf as c.void*, 1, 4096, f)
     while n > 0
       for i in 0..n
@@ -76,7 +76,7 @@ fn getenv(name: str): Option[str]
     let v = libc.getenv(c_str(name))
     if v == NULL
       return none
-    some(str_from(v as uint8_t*, cstr.strlen(v)))
+    some(str_from(v as u8*, cstr.strlen(v)))
 
 # ends the program with this exit status (counted objects still alive are not released)
 fn exit(code: int)

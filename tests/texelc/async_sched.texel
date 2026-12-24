@@ -34,7 +34,7 @@ async fn square(x: int): int
   await yield_now()
   return x * x
 
-async fn pick(log: array[str], name: str, ms: int64_t)
+async fn pick(log: array[str], name: str, ms: i64)
   await sleep(ms)
   log.push(name)
 

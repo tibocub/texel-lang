@@ -31,7 +31,7 @@
 # expect (python): 3.5
 
 @export
-fn dot(a: double*, b: double*, n: int): double
+fn dot(a: f64*, b: f64*, n: int): f64
   unsafe
     var s = 0.0
     for i in 0..n
@@ -42,7 +42,7 @@ fn dot(a: double*, b: double*, n: int): double
 # reference and must call `<name>_release`.                              # ?
 @export
 class Accumulator
-  sum: double = 0.0
-  fn add(self, x: double)
+  sum: f64 = 0.0
+  fn add(self, x: f64)
     self.sum += x
-  fn total(self): double = self.sum
+  fn total(self): f64 = self.sum

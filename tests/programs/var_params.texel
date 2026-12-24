@@ -5,8 +5,8 @@
 # expect: 12
 # expect: 9.0
 struct Point
-  x: double
-  y: double
+  x: f64
+  y: f64
 
 class Box
   p: own[Point]
@@ -20,7 +20,7 @@ fn swap(var a: int, var b: int)
   a = b
   b = t
 
-fn grow(var p: Point, by: double)
+fn grow(var p: Point, by: f64)
   p.x += by
   p.y += by
 
@@ -28,7 +28,7 @@ fn twice(var p: Point)
   grow(p, 1.0)
   grow(p, 1.0)
 
-fn norm1(p: Point): double = p.x + p.y
+fn norm1(p: Point): f64 = p.x + p.y
 
 fn main()
   var a = 10

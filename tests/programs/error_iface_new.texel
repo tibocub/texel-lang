@@ -1,5 +1,5 @@
 # expect-error: is an interface
 interface Shape
-  fn area(self): double
+  fn area(self): f64
 fn main()
   let s = Shape.new()

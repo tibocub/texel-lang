@@ -26,19 +26,19 @@ class Bird < Named
 
 # defaults flow through interface inheritance, and a subclass inherits what its base got
 interface Shape
-  fn area(self): double
+  fn area(self): f64
   fn label(self): str = self.area() > 5.0 ? "big" : "small"
 
 interface Solid < Shape
   fn describe(self): str = "area #{self.area():.1} #{self.label()}"
 
 class Rect < Solid
-  w: double
-  h: double
-  fn area(self): double = self.w * self.h
+  w: f64
+  h: f64
+  fn area(self): f64 = self.w * self.h
 
 class Square < Rect
-  fn area(self): double = self.w * self.w
+  fn area(self): f64 = self.w * self.w
 
 class Hound < Dog
   fn kind(self): str = "a Hound"

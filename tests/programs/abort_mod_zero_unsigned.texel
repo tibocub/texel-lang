@@ -3,5 +3,5 @@
 # expect-stderr: division by zero at abort_mod_zero_unsigned.texel:7
 fn main()
   print("ok")
-  let z: uint32_t = 0
+  let z: u32 = 0
   print("#{5 % z}")

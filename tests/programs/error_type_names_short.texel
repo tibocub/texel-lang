@@ -1,0 +1,7 @@
+# expect-error: expected u8, found i64
+# A type in a message is written with the short name, not the C spelling.
+fn main()
+  let a: u8 = 1
+  let b: i64 = 2
+  let c: u8 = b
+  print("#{a} #{c}")

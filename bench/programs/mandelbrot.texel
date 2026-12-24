@@ -6,8 +6,8 @@ fn main()
   var inside = 0
   for py in 0..n
     for px in 0..n
-      let cr = 2.0 * (px as double) / (n as double) - 1.5
-      let ci = 2.0 * (py as double) / (n as double) - 1.0
+      let cr = 2.0 * (px as f64) / (n as f64) - 1.5
+      let ci = 2.0 * (py as f64) / (n as f64) - 1.0
       var zr = 0.0
       var zi = 0.0
       var i = 0

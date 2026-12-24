@@ -151,7 +151,7 @@ fn lit_kind(n: Node): LitKind
   return LitKind.None
 
 struct IntText
-  val: uint64_t
+  val: u64
   suffix: str
   ok: bool
 
@@ -173,11 +173,11 @@ fn parse_int_text(text: str): IntText
     let ch = text[i]
     var d = 99ull
     if ch >= '0' && ch <= '9'
-      d = (ch - '0') as uint64_t
+      d = (ch - '0') as u64
     else if base == 16ull && ch >= 'a' && ch <= 'f'
-      d = (ch - 'a' + 10) as uint64_t
+      d = (ch - 'a' + 10) as u64
     else if base == 16ull && ch >= 'A' && ch <= 'F'
-      d = (ch - 'A' + 10) as uint64_t
+      d = (ch - 'A' + 10) as u64
     if d >= base
       break
     if v > (18446744073709551615ull - d) / base
@@ -187,7 +187,7 @@ fn parse_int_text(text: str): IntText
     i += 1
   return IntText(val: v, suffix: text.slice(i, text.length()), ok: seen)
 
-fn fits(val: uint64_t, neg: bool, t: Ty): bool
+fn fits(val: u64, neg: bool, t: Ty): bool
   if t.signed
     let max_pos = (1ull << (t.bits - 1)) - 1ull
     if neg
@@ -828,9 +828,9 @@ class Checker
       if p.suffix == "" && ty.bits == 32
         hint2 = "add `ll` for a 64-bit literal"
       return err(bad(whole, "the literal #{neg ? "-" : ""}#{n.text} does not fit in #{ty_name(ty)}", hint2))
-    var bits = p.val as int64_t
+    var bits = p.val as i64
     if neg
-      bits = (0ull -% p.val) as int64_t
+      bits = (0ull -% p.val) as i64
     return ok(int_lit(ty, bits, self.loc_of(whole)))
 
   fn float_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
@@ -975,7 +975,7 @@ class Checker
         h = c_type_named(self.target, fits_int ? "int" : "long")
       if is_float(h as Ty)
         return err(bad(n, "`#{n.text}` is an integer constant, expected #{ty_name(h as Ty)}", "convert with `as`"))
-      let mag = m.ival < 0 ? (0ull - (m.ival as uint64_t)) : (m.ival as uint64_t)
+      let mag = m.ival < 0 ? (0ull - (m.ival as u64)) : (m.ival as u64)
       let node = new_node(NodeKind.Int, n.lo, n.hi, "#{mag}")
       return self.int_literal(node, h, m.ival < 0, n)
     if m.kind == MemberKind.Float
@@ -1054,7 +1054,7 @@ class Checker
     var as_opt: array[IExpr?] = []
     for a in args
       as_opt.push(a)
-    return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as int64_t) : -1))
+    return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as i64) : -1))
 
   # Call through a function-pointer value.
   fn ptr_call(self, n: Node, fn_expr: IExpr): Result[IExpr, TexelError]
@@ -1327,11 +1327,11 @@ class Checker
       let ok_name = at.gname == "Result" ? "ok" : "some"
       let vi = variant_index(at, ok_name)
       let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [a], loc: l)
-      test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), vi as int64_t, l), l)
+      test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), vi as i64, l), l)
       if at.variants[vi].fields.len == 0
         return err(bad(n, "`??` needs a value to fall back from; this #{ty_name(at)} holds nothing"))
       let f = at.variants[vi].fields[0]
-      then_v = IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: vi as int64_t, sval: f.name, args: [a], loc: l)
+      then_v = IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: vi as i64, sval: f.name, args: [a], loc: l)
     else
       return err(bad(n, "`#{n.text}` cannot be applied to #{ty_name(at)}",
                      n.text == "??" ? "`??` works on nullable classes (`T?`), Result and Option" : ""))
@@ -1363,18 +1363,18 @@ class Checker
     if !ty_eq(ef.ty, rf.ty)
       return err(bad(n, "the error type #{ty_name(ef.ty)} does not fit this function's #{ty_name(rf.ty)}"))
     let saved = self.begin()
-    let payload = self.own(IExpr.new(kind: ExprKind.VarField, ty: ef.ty, ival: err_i as int64_t, sval: ef.name, args: [r], loc: l))
-    let rv = IExpr.new(kind: ExprKind.VariantNew, ty: self.ret_ty, ival: r_err_i as int64_t, args: [payload], loc: l, owned: needs_rc(self.ret_ty))
+    let payload = self.own(IExpr.new(kind: ExprKind.VarField, ty: ef.ty, ival: err_i as i64, sval: ef.name, args: [r], loc: l))
+    let rv = IExpr.new(kind: ExprKind.VariantNew, ty: self.ret_ty, ival: r_err_i as i64, args: [payload], loc: l, owned: needs_rc(self.ret_ty))
     self.emit_return(l, rv)
     let then_s = self.finish(saved)
     let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [r], loc: l)
-    self.emit(stmt(StmtKind.If, l, a: binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), err_i as int64_t, l), l), body: then_s))
+    self.emit(stmt(StmtKind.If, l, a: binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), err_i as i64, l), l), body: then_s))
     if rt.variants[ok_i].fields.len == 0
       return ok(void_expr())
     let f = rt.variants[ok_i].fields[0]
     let t = self.new_tmp()
     self.emit(stmt(StmtKind.Var, l, name: t, ty: f.ty,
-                   a: self.own(IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: ok_i as int64_t, sval: f.name, args: [r], loc: l))))
+                   a: self.own(IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: ok_i as i64, sval: f.name, args: [r], loc: l))))
     self.track(t, f.ty)
     return ok(var_ref(t, f.ty, l))
 
@@ -1467,7 +1467,7 @@ class Checker
           continue
         reserved(a, a.text)?
         self.declare(a, a.text, f.ty, false)?
-        let fe = IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: sh.kind as int64_t, sval: f.name, args: [m.sc], loc: l)
+        let fe = IExpr.new(kind: ExprKind.VarField, ty: f.ty, ival: sh.kind as i64, sval: f.name, args: [m.sc], loc: l)
         self.emit(stmt(StmtKind.Var, l, name: a.text, ty: f.ty, a: self.own(fe)))
         self.track(a.text, f.ty)
     return ok(true)
@@ -1478,7 +1478,7 @@ class Checker
     let l = m.loc
     if sh.kind >= 0
       let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [m.sc], loc: l)
-      return ok(binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as int64_t, l), l))
+      return ok(binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as i64, l), l))
     if sh.kind == -1
       let pv = self.expr(sh.lit, m.st)?
       return ok(self.bin_pair(sh.lit, "==", m.sc, pv)?)
@@ -1495,7 +1495,7 @@ class Checker
     let saved = self.begin()
     self.push_scope()
     self.match_bind(m, i)?
-    let choose = stmt(StmtKind.Assign, l, a: var_ref(m.which, i32, l), b: int_lit(i32, i as int64_t, l))
+    let choose = stmt(StmtKind.Assign, l, a: var_ref(m.which, i32, l), b: int_lit(i32, i as i64, l))
     let g = m.arms[i].kids[1]
     if g.kind != NodeKind.Empty
       let gc = self.cond(g)?
@@ -1547,10 +1547,10 @@ class Checker
       # the arm was chosen already; the last one needs no test (the match covers everything, so a number is always set)
       if i < (m.shapes.len as int) - 1
         let i32 = int_ty(32, true)
-        test = binary(Op.Eq, t_bool(), var_ref(m.which, i32, l), int_lit(i32, i as int64_t, l), l)
+        test = binary(Op.Eq, t_bool(), var_ref(m.which, i32, l), int_lit(i32, i as i64, l), l)
     else if sh.kind >= 0 && !(i == (m.shapes.len as int) - 1 && !m.catch_all && m.st.kind == TyKind.Enum)
       let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [m.sc], loc: l)
-      test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as int64_t, l), l)
+      test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as i64, l), l)
     else if sh.kind == -1
       let pv = self.expr(sh.lit, m.st)?
       test = self.bin_pair(sh.lit, "==", m.sc, pv)?
@@ -1671,7 +1671,7 @@ class Checker
   # `'a'` is a `char` (an unsigned byte) and `U'é'` a `rune` (a 32-bit code point); like a number, a character literal takes the integer
   # type its context wants (`let b: uint8_t = 'a'`, `s[i] == 'a'`) when the value fits.
   fn char_literal(self, n: Node, l: Loc, hint: Ty?): Result[IExpr, TexelError]
-    var code = 0 as int64_t
+    var code = 0 as i64
     var ty = char_ty()
     if n.has(FL_WIDE)
       let r = decode_rune(n.text)
@@ -1682,8 +1682,8 @@ class Checker
     else
       if n.text.length() != 1 || n.text[0] > 127
         return err(bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character"))
-      code = n.text[0] as int64_t
-    if hint != NULL && is_int(hint as Ty) && (!n.has(FL_WIDE) || (hint as Ty).bits >= 32) && fits(code as uint64_t, false, hint as Ty)
+      code = n.text[0] as i64
+    if hint != NULL && is_int(hint as Ty) && (!n.has(FL_WIDE) || (hint as Ty).bits >= 32) && fits(code as u64, false, hint as Ty)
       ty = hint as Ty
     return ok(int_lit(ty, code, l))
 
@@ -1784,7 +1784,7 @@ class Checker
         return err(bad(n, "#{ty_name(et)} has no variant `#{n.text}`", "variants: #{variant_names(et)}"))
       if et.variants[vi].fields.len > 0
         return err(bad(n, "#{ty_name(et)}.#{n.text} carries values: write #{ty_name(et)}.#{n.text}(...)"))
-      return ok(IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as int64_t, loc: l))
+      return ok(IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as i64, loc: l))
     var obj = self.expr(n.kids[0], NULL)?
     if n.kind == NodeKind.Arrow
       let ot = obj.ty as Ty
@@ -1933,7 +1933,7 @@ class Checker
     # `c as str` for a char or a rune: the text of that one character (a char is a byte as it is; a rune is written as UTF-8)
     if target.kind == TyKind.Str && et.kind == TyKind.Int && et.chr.length() > 0
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.CharStr, ty: t_str(), args: [cast_to(int_ty(32, false), e, self.loc_of(n))],
-                          loc: self.loc_of(n), owned: true, ival: et.bits as int64_t))
+                          loc: self.loc_of(n), owned: true, ival: et.bits as i64))
     # a class reference through a `void*` (a thread's argument, a C callback's user data), like Rust's Box::into_raw and from_raw:
     # `obj as c.void*` gives one reference to the pointer, and `p as Class` takes that reference back. The pointer is not counted.
     if et.kind == TyKind.Class && !et.nullable && target.kind == TyKind.Ptr && elem_of(target).kind == TyKind.Void
@@ -2107,13 +2107,13 @@ class Checker
     if t.kind == TyKind.Bool
       return ok(builtin_call(Builtin.WriteBool, [e], l))
     if t.kind == TyKind.Int && t.chr.length() > 0
-      return ok(builtin_call(Builtin.WriteChar, [cast_to(int_ty(32, false), e, l)], l, t.bits as int64_t))
+      return ok(builtin_call(Builtin.WriteChar, [cast_to(int_ty(32, false), e, l)], l, t.bits as i64))
     if t.kind == TyKind.Int
       if t.signed
         return ok(builtin_call(Builtin.WriteInt, [t.bits == 64 ? e : cast_to(int_ty(64, true), e, l)], l))
       return ok(builtin_call(Builtin.WriteUint, [t.bits == 64 ? e : cast_to(int_ty(64, false), e, l)], l))
     if t.kind == TyKind.Float
-      return ok(builtin_call(Builtin.WriteFloat, [t.bits == 64 ? e : cast_to(t_f64(), e, l)], l, digits as int64_t))
+      return ok(builtin_call(Builtin.WriteFloat, [t.bits == 64 ? e : cast_to(t_f64(), e, l)], l, digits as i64))
     if t.kind == TyKind.Void
       return err(bad(n, "this has no value to print"))
     if t.kind == TyKind.Array
@@ -2514,7 +2514,7 @@ class Checker
     var args: array[IExpr?] = []
     for v in vals
       args.push(v)
-    return IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as int64_t, args: args, loc: self.loc_of(n), owned: needs_rc(et))
+    return IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as i64, args: args, loc: self.loc_of(n), owned: needs_rc(et))
 
   # Build `Enum.Variant(args)`; `args` are the argument nodes (positional or `name: value`).
   fn variant_value(self, n: Node, et: Ty, vi: int, args: array[Node]): Result[IExpr, TexelError]
@@ -4207,7 +4207,7 @@ class Checker
     let cl = Ty.new(kind: TyKind.Closure, ret: sig.ret)
     for p in sig.params
       cl.params.push(p.ty)
-    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: [], loc: l, owned: true))
+    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as i64, args: [], loc: l, owned: true))
 
   fn lambda_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -4315,7 +4315,7 @@ class Checker
       return ok(IExpr.new(kind: ExprKind.FnRef, ty: hint, sval: fname, loc: l))
     let id = self.add_closure("tx_lam#{self.lam_n}", caps, ptypes, ret as Ty, cat(entry, stmts), l)
     for e in cx.env_refs
-      e.ival = id as int64_t
+      e.ival = id as i64
     let cl = Ty.new(kind: TyKind.Closure, ret: ret)
     for p in ptypes
       cl.params.push(p.ty)
@@ -4323,7 +4323,7 @@ class Checker
     for f in caps
       let info = self.lookup(f.name)
       vals.push(self.own(self.var_of(f.name, info as VarInfo, l)))
-    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: vals, loc: l, owned: true))
+    return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as i64, args: vals, loc: l, owned: true))
 
   # `[a, ...xs, b]`: a new array holding a, then every element of xs, then b.
   fn spread_array(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
@@ -4547,7 +4547,7 @@ class Checker
     let is_async = sig.task_elem != NULL
     let elem = is_async ? sig.task_elem as Ty : sig.gen_elem as Ty
     let opt = self.instantiate_type(n, "Option", [elem])?
-    let none_ret = IExpr.new(kind: ExprKind.VariantNew, ty: opt, ival: variant_index(opt, "none") as int64_t, loc: l)
+    let none_ret = IExpr.new(kind: ExprKind.VariantNew, ty: opt, ival: variant_index(opt, "none") as i64, loc: l)
     let fname = item.key + "__Frame"
     let frame = Ty.new(kind: TyKind.Class, sname: fname)
     var unit_ret: IExpr? = NULL
@@ -4567,7 +4567,7 @@ class Checker
     self.lam_n += 1
     let lam = "tx_lam#{self.lam_n}"
     let id = self.add_closure(lam, [Field(name: "frame", ty: frame)], [], opt, [stmt(StmtKind.Return, l, a: call(resume, opt, [env], l))], l)
-    env.ival = id as int64_t
+    env.ival = id as i64
     let cl = Ty.new(kind: TyKind.Closure, ret: opt)
     var vals: array[IExpr?] = [int_lit(int_ty(32, true), 0, l)]
     for p in sig.params
@@ -4575,7 +4575,7 @@ class Checker
     for i in (sig.params.len as int)..(low.slots.len as int)
       vals.push(null_lit(low.slots[i].ty, l))
     let fr = IExpr.new(kind: ExprKind.New, ty: frame, args: vals, loc: l, owned: true)
-    let clo = IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as int64_t, args: [fr], loc: l, owned: true)
+    let clo = IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as i64, args: [fr], loc: l, owned: true)
     let none_cur = IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: elem), args: [], loc: l, owned: true)
     let g = IExpr.new(kind: ExprKind.New, ty: sig.ret, args: [clo, none_cur], loc: l, owned: true)
     return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: [stmt(StmtKind.Return, l, a: g)], loc: l))
@@ -4607,18 +4607,18 @@ fn release_stmts(items: array[FrameItem], loc: Loc, skip: str): array[IStmt]
   return out
 
 struct Rune
-  code: int64_t
+  code: i64
   len: int
 
 # the code point of the first UTF-8 character of `s`, and how many bytes it took
 fn decode_rune(s: str): Rune
   if s.length() == 0
     return Rune(code: 0, len: 0)
-  let b0 = s[0] as int64_t
+  let b0 = s[0] as i64
   if b0 < 128
     return Rune(code: b0, len: 1)
   var n = 0
-  var code = 0 as int64_t
+  var code = 0 as i64
   if b0 >= 240
     n = 4
     code = b0 & 7
@@ -4631,7 +4631,7 @@ fn decode_rune(s: str): Rune
   for i in 1..n
     if i >= s.length()
       return Rune(code: 0, len: 0)
-    code = (code << 6) | ((s[i] as int64_t) & 63)
+    code = (code << 6) | ((s[i] as i64) & 63)
   return Rune(code: code, len: n)
 
 # Give a parsed node, and everything under it, the span `lo..hi` (code written by the compiler has no source of its own to point at).

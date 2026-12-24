@@ -2,21 +2,21 @@
 import std/str
 
 interface Shape
-  fn area(self): double
+  fn area(self): f64
 
 class Sq < Shape
-  s: double
-  fn area(self): double = self.s * self.s
+  s: f64
+  fn area(self): f64 = self.s * self.s
 
 class Rect < Shape
-  w: double
-  h: double
-  fn area(self): double = self.w * self.h
+  w: f64
+  h: f64
+  fn area(self): f64 = self.w * self.h
 
 class Tri < Shape
-  b: double
-  h: double
-  fn area(self): double = 0.5 * self.b * self.h
+  b: f64
+  h: f64
+  fn area(self): f64 = 0.5 * self.b * self.h
 
 fn main()
   let sweeps = (parse_int(arg(1)) ?? 10) as int
@@ -24,11 +24,11 @@ fn main()
   for i in 0..1000
     let k = i % 3
     if k == 0
-      shapes.push(Sq.new(s: (i % 10 + 1) as double))
+      shapes.push(Sq.new(s: (i % 10 + 1) as f64))
     else if k == 1
-      shapes.push(Rect.new(w: (i % 7 + 1) as double, h: (i % 5 + 1) as double))
+      shapes.push(Rect.new(w: (i % 7 + 1) as f64, h: (i % 5 + 1) as f64))
     else
-      shapes.push(Tri.new(b: (i % 9 + 1) as double, h: (i % 4 + 1) as double))
+      shapes.push(Tri.new(b: (i % 9 + 1) as f64, h: (i % 4 + 1) as f64))
   var total = 0.0
   for r in 0..sweeps
     for s in shapes

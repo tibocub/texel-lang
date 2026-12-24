@@ -3,13 +3,13 @@
 # expect: 8.0
 # expect: 8.0
 struct Acc
-  total: double
-  fn add(var self, v: double)
+  total: f64
+  fn add(var self, v: f64)
     self.total += v
-  fn twice(var self, v: double)
+  fn twice(var self, v: f64)
     self.add(v)
     self.add(v)
-  fn get(self): double = self.total
+  fn get(self): f64 = self.total
 
 struct Box
   acc: Acc

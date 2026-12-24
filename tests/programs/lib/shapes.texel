@@ -2,13 +2,13 @@
 import std/math
 
 struct Vec2
-  x: double
-  y: double
-  fn len(self): double
+  x: f64
+  y: f64
+  fn len(self): f64
     sqrt(self.x * self.x + self.y * self.y)
 
-fn origin_distance(v: Vec2): double
+fn origin_distance(v: Vec2): f64
   v.len()
 
-fn scale(v: Vec2, k: double): Vec2
+fn scale(v: Vec2, k: f64): Vec2
   Vec2(x: v.x * k, y: v.y * k)

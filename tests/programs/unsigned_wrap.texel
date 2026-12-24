@@ -4,17 +4,17 @@
 # expect: 24464
 # expect: 255
 fn main()
-  var a: uint8_t = 255
+  var a: u8 = 255
   a += 1
   print("#{a}")
-  var b: uint32_t = 0
+  var b: u32 = 0
   b -= 1
   print("#{b}")
-  var c: uint64_t = 18446744073709551615
+  var c: u64 = 18446744073709551615
   c += 1
   print("#{c}")
-  var d: uint16_t = 300
+  var d: u16 = 300
   d *= 300
   print("#{d}")
-  let e: uint8_t = 0
+  let e: u8 = 0
   print("#{e - 1}")

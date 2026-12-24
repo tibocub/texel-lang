@@ -9,10 +9,10 @@
 import std/math
 
 struct Point
-  x: double                     # fields: `name: Type [= default]`, mutable by default
-  y: double
+  x: f64                     # fields: `name: Type [= default]`, mutable by default
+  y: f64
 
-  fn dist(self, other: Point): double     # `self` is explicit
+  fn dist(self, other: Point): f64     # `self` is explicit
     let dx = self.x - other.x
     let dy = self.y - other.y
     sqrt(dx * dx + dy * dy)
@@ -23,11 +23,11 @@ class Counter
     self.n += 1
 
 class Shape
-  fn area(self): double = 0.0
+  fn area(self): f64 = 0.0
 
 class Circle < Shape         # single inheritance, virtual methods      # ?
-  r: double
-  fn area(self): double = 3.14159 * self.r * self.r    # `override` keyword wanted?   # ?
+  r: f64
+  fn area(self): f64 = 3.14159 * self.r * self.r    # `override` keyword wanted?   # ?
 
 fn main()
   let p = Point(x: 0.0, y: 0.0)      # structs: named-field literal

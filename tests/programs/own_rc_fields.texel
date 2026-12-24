@@ -22,7 +22,7 @@ fn main()
   r.add(mk("ana", 3))
   r.add(mk("bob", 5))
   for i in 0..r.people.len
-    print("#{r.people[i as int64_t].name}-#{r.people[i as int64_t].tags.len}")
+    print("#{r.people[i as i64].name}-#{r.people[i as i64].tags.len}")
   let last = r.people.pop()
   print("popped #{last.name}")
   print("left #{r.people.len}")
