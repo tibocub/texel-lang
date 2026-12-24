@@ -16,7 +16,7 @@ XEOF
   cat $d/pre.tex
   printf '\\frenchspacing\n\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.6em}\n\\begin{document}\n'
   # pdflatex without a Unicode font stops at letters outside Latin: the examples have some (Greek, Cyrillic, symbols), so those bytes become `?` here
-  (./build/texelc run tests/latex_all.texel build/commonmark-spec.json && ./build/texelc run tests/latex_all.texel build/gfm-spec.json) | LC_ALL=C sed 's/[\x80-\xFF]/?/g' || exit 1
+  (./build/texelc run tests/render_all.texel build/commonmark-spec.json tex && ./build/texelc run tests/render_all.texel build/gfm-spec.json tex) | LC_ALL=C sed 's/[\x80-\xFF]/?/g' || exit 1
   printf '\\end{document}\n'
 } > $d/all.tex
 # the number of list levels or tabular columns of an example can be more than LaTeX allows: those are the only errors that can come from the content, and they stop the run, so the check is on the count

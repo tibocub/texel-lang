@@ -397,7 +397,8 @@ a closure through it; there is no helper for that yet.
   lists (`TaskBox`) are read too and pass the 12 examples of those extensions in GitHub's spec. Not yet: bare-URL links; named entities are a table of about 100 (the others
   stay as written); case folding of link labels covers Latin, Greek and Cyrillic. `std/markdown/md` (`to_md(doc)`) writes a tree as Markdown in one fixed style (`#` headings, `-` bullets, fenced code, escapes only where needed); reading its output gives a tree that is
   written as the same HTML for all CommonMark and GFM examples but one (three nested strong emphases inside a word). `std/markdown/tex` (`to_tex`, `to_tex_with(doc, Opts)`, `PREAMBLE`) writes the body of a LaTeX document using only `article` and `hyperref`; all 664 CommonMark and GFM
-  examples compile together with `pdflatex` (`tests/latex.sh`). Writers for man pages and terminal text come next (`docs/DOCGEN.md`).
+  examples compile together with `pdflatex` (`tests/latex.sh`). `std/markdown/man` (`to_man`, `to_man_with`) writes man(7) macros with no GNU extension (sections, lists, quotes, code, tables through `tbl`); the same 664 examples as one page give no
+  message from `groff -ww` (`tests/man.sh`). A writer for terminal text comes next (`docs/DOCGEN.md`).
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
   `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 - `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),

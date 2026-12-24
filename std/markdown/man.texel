@@ -1,0 +1,197 @@
+## A Markdown tree written as a man page body (roff, `man` macros). `import std/markdown/man`.
+##
+## `to_man(doc)` gives the sections of a page, not the `.TH` title line (the doc tool writes that). A `#` heading starts a section (`.SH`, in capitals as man pages
+## have them), a deeper one a subsection (`.SS`); paragraphs, lists, quotes, code blocks, tables (through `tbl`) and emphasis use the macros every `man` has, no GNU
+## extension, so the page reads the same with groff, mandoc and the BSD tools. A backslash is written `\e`, a line that starts with a dot or an apostrophe gets a
+## `\&` in front, and a hyphen inside code is written `\-` so a copied option stays an option.
+##
+## A link is written as its text followed by the address in parentheses, a raw HTML block or span is dropped, and strikethrough has no roff form, so it is plain text.
+## `to_man_with(doc, opts)` also takes the heading level to start at and the names that `[name]` references resolve to (they are set in bold).
+##
+## # Examples
+## ```texel
+## import std/markdown
+## import std/markdown/man
+## fn main()
+##   print(man.to_man(markdown.parse("# Name\n\nUse `--flag` and *care*.")).trim())
+## # expect: .SH "NAME"
+## # expect: .PP
+## # expect: Use \fB\-\-flag\fP and \fIcare\fP.
+## ```
+import std/str
+import std/markdown
+
+## What `to_man_with` can be told. `base` shifts the heading levels (with 1, a `#` heading is a subsection). `refs` holds the names a `[name]` reference may point to
+## (see `markdown.parse(text, refs: true)`); the value is not used, a name that is in it is set in bold and one that is not is written as the text `[name]`.
+class Opts
+  base: int = 0
+  refs: Map[str, str] = Map.new()
+
+# ---- text
+
+# `code`: the text is a code span or a code block, where a hyphen is a minus
+fn _esc(s: str, code: bool = false): str
+  let sb = StringBuilder.new()
+  for i in 0..s.length()
+    let c = s[i]
+    if c == '\\'
+      sb.add("\\e")
+    else if c == '-' && code
+      sb.add("\\-")
+    else
+      sb.add_byte(c)
+  return sb.to_str()
+
+# the same for the lines of a code block or a table row
+fn _safe_lines(text: str): str
+  let lines = text.split("\n")
+  var out: array[str] = []
+  for l in lines
+    if l.length() > 0 && (l[0] == '.' || l[0] == '\'')
+      out.push("\\&" + l)
+    else
+      out.push(l)
+  return out.join("\n")
+
+fn _quoted(s: str): str = "\"" + s.replace("\"", "\\(dq") + "\""
+
+# ---- inlines
+
+# a line that starts with a dot or an apostrophe would be read as a macro: `\&` (a zero-width space) in front keeps it text
+fn _inlines(kids: array[Node], o: Opts): str
+  let sb = StringBuilder.new()
+  var ls = true
+  for k in kids
+    let t = _inline(k, o)
+    if ls && t.length() > 0 && (t[0] == '.' || t[0] == '\'')
+      sb.add("\\&")
+    sb.add(t)
+    ls = k.kind == Kind.SoftBreak || k.kind == Kind.HardBreak
+  return sb.to_str()
+
+fn _inline(n: Node, o: Opts): str
+  match n.kind
+    Kind.Text => return _esc(n.text)
+    Kind.Code => return "\\fB" + _esc(n.text, true) + "\\fP"
+    Kind.Emph => return "\\fI" + _inlines(n.kids, o) + "\\fP"
+    Kind.Strong => return "\\fB" + _inlines(n.kids, o) + "\\fP"
+    Kind.Strike => return _inlines(n.kids, o)
+    Kind.Link =>
+      if n.ref != ""
+        if o.refs.has(n.ref)
+          return "\\fB" + _inlines(n.kids, o) + "\\fP"
+        return "[" + _inlines(n.kids, o) + "]"
+      let label = _inlines(n.kids, o)
+      if label == _esc(n.dest)
+        return "\\fI" + label + "\\fP"
+      return label + " (\\fI" + _esc(n.dest) + "\\fP)"
+    Kind.Image => return "[image: " + _esc(markdown.plain(n)) + "]"
+    Kind.SoftBreak => return "\n"
+    Kind.HardBreak => return "\n.br\n"
+    Kind.TaskBox => return n.level == 2 ? "[x]" : "[ ]"
+    Kind.HtmlInline => return ""
+    Kind.Doc => return ""
+    Kind.Quote => return ""
+    Kind.List => return ""
+    Kind.Item => return ""
+    Kind.Paragraph => return ""
+    Kind.Heading => return ""
+    Kind.ThematicBreak => return ""
+    Kind.CodeBlock => return ""
+    Kind.HtmlBlock => return ""
+    Kind.Table => return ""
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+# ---- blocks
+
+# a table cell is one line
+fn _cell(c: Node, o: Opts, bold: bool): str
+  let t = _inlines(c.kids, o).replace("\n.br\n", " ").replace("\n", " ")
+  return bold ? "\\fB" + t + "\\fP" : t
+
+fn _table(n: Node, o: Opts): str
+  var fmt: array[str] = []
+  for c in n.kids[0].kids
+    fmt.push(c.info == "right" ? "r" : (c.info == "center" ? "c" : "l"))
+  var lines: array[str] = [".TS", "allbox;", fmt.join(" ") + "."]
+  var first = true
+  for r in n.kids
+    var cells: array[str] = []
+    for c in r.kids
+      cells.push(_cell(c, o, first))
+    lines.push(_safe_lines(cells.join("\t")))
+    first = false
+  lines.push(".TE")
+  return lines.join("\n")
+
+# `item`: a paragraph in a list item continues it (`.IP` with no label) instead of starting a new block (`.PP`, which would drop the indent)
+fn _block(n: Node, o: Opts, deep: bool, item: bool): str
+  match n.kind
+    Kind.Paragraph => return (item ? ".IP\n" : ".PP\n") + _inlines(n.kids, o)
+    Kind.Heading =>
+      let title = markdown.plain(n)
+      if deep
+        return ".PP\n\\fB" + _esc(title) + "\\fP"
+      if n.level + o.base <= 1
+        return ".SH " + _quoted(to_upper(_esc(title)))
+      return ".SS " + _quoted(_esc(title))
+    Kind.ThematicBreak => return ".PP\n\\(em\\(em\\(em"
+    Kind.CodeBlock =>
+      var body = n.text
+      if body.ends_with("\n")
+        body = body.slice(0, body.length() - 1)
+      return ".RS 4\n.nf\n" + _safe_lines(_esc(body, true)) + "\n.fi\n.RE"
+    Kind.HtmlBlock => return ""
+    Kind.Quote => return ".RS 4\n" + _blocks(n.kids, o, true, false) + "\n.RE"
+    Kind.List =>
+      var parts: array[str] = []
+      var num = n.start
+      for it in n.kids
+        let marker = n.ordered ? ".IP \"#{num}.\" 4" : ".IP \\(bu 2"
+        num += 1
+        var body: array[str] = []
+        var first = true
+        for k in it.kids
+          if first && k.kind == Kind.Paragraph
+            body.push(_inlines(k.kids, o))
+          else if k.kind == Kind.List
+            body.push(".RS 2\n" + _block(k, o, true, true) + "\n.RE")
+          else
+            body.push(_block(k, o, true, true))
+          first = false
+        parts.push(marker + "\n" + body.join("\n"))
+      return parts.join("\n")
+    Kind.Table => return _table(n, o)
+    Kind.Doc => return _blocks(n.kids, o, deep, false)
+    Kind.Item => return _blocks(n.kids, o, true, true)
+    Kind.Text => return _inline(n, o)
+    Kind.Code => return _inline(n, o)
+    Kind.Emph => return _inline(n, o)
+    Kind.Strong => return _inline(n, o)
+    Kind.Strike => return _inline(n, o)
+    Kind.Link => return _inline(n, o)
+    Kind.Image => return _inline(n, o)
+    Kind.SoftBreak => return ""
+    Kind.HardBreak => return ""
+    Kind.HtmlInline => return ""
+    Kind.TaskBox => return _inline(n, o)
+    Kind.Row => return ""
+    Kind.Cell => return ""
+
+fn _blocks(kids: array[Node], o: Opts, deep: bool, item: bool): str
+  var parts: array[str] = []
+  for k in kids
+    let t = _block(k, o, deep, item)
+    if t != ""
+      parts.push(t)
+  return parts.join("\n")
+
+## The tree as the body of a man page, ending with a newline.
+fn to_man(doc: Node): str
+  return to_man_with(doc, Opts.new())
+
+## The same with options: where headings start and which references resolve.
+fn to_man_with(doc: Node, opts: Opts): str
+  let t = _blocks(doc.kids, opts, false, false)
+  return t == "" ? "" : t + "\n"

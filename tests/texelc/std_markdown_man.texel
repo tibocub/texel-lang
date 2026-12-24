@@ -1,0 +1,44 @@
+# expect: .SH "TITLE"
+# expect: .PP
+# expect: Some \fIem\fP and \fBstrong\fP and \fB\-\-flag a\eb\fP.
+# expect: \&.dot and \&'quote
+# expect: next
+# expect: .br
+# expect: hard a (\fIhttp://x.org/a-b\fP) \fIhttp://y.org\fP [image: pic]
+# expect: .SS "Sub"
+# expect: .IP \(bu 2
+# expect: a
+# expect: .IP \(bu 2
+# expect: b
+# expect: .IP
+# expect: more of b
+# expect: .RS 2
+# expect: .IP "3." 4
+# expect: three
+# expect: .RE
+# expect: .RS 4
+# expect: .PP
+# expect: quoted
+# expect: .RE
+# expect: .RS 4
+# expect: .nf
+# expect: \&.nf \-x\en
+# expect: .fi
+# expect: .RE
+# expect: .TS
+# expect: allbox;
+# expect: l r.
+# expect: \fBa\fP	\fBb\fP
+# expect: 1	\fB2\fP
+# expect: .TE
+# expect: .SS "Shape Shape"
+import std/markdown
+import std/markdown/man
+
+# The macros that the writer produces: sections, lists, quotes, code, tables, and the escapes (backslash, a leading dot or apostrophe, hyphens in code).
+fn main()
+  let src = "# Title\n\nSome *em* and **strong** and `--flag a\\b`.\n.dot and 'quote\nnext  \nhard [a](http://x.org/a-b) [http://y.org](http://y.org) ![pic](/i.png)\n\n## Sub\n\n- a\n- b\n\n    more of b\n\n    3. three\n\n> quoted\n\n```\n.nf -x\\n\n```\n\n| a | b |\n|:--|--:|\n| 1 | **2** |\n"
+  print(man.to_man(markdown.parse(src)).trim())
+  let o = man.Opts.new(base: 1)
+  o.refs.set("Shape", "")
+  print(man.to_man_with(markdown.parse("# Shape [Shape]\n", refs: true), o).trim())
