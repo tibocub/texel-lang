@@ -60,7 +60,7 @@ syntax tree, which the printer does not have yet.
 | `SAFETY.md` | what "memory safe" means for texel, what Zig, Odin, D, Pony, ARC, Checked C, Cyclone, Fil-C, V and Miri did, the `--safe` switch and the plan |
 | `APPS.md` | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it |
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
-| `SYNTAX_NEXT.md` | the syntax we agreed on and have not built yet, as one reviewable proposal file (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |
+| `SYNTAX_NEXT.md` | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |
 | `SURVEY.md` | what Zig, Odin, D, Go, Pony, Objective-C/Swift and others did, what texel has and lacks (tested), and the checklist of syntax decisions to take before the parser changes again |
 | `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
 | `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow |

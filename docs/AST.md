@@ -61,4 +61,4 @@ re-insert parentheses, so any tree prints to code that parses back to the same t
 
 - Macro hygiene is decided: locals the quote introduces are renamed per expansion (see DESIGN.md, macros).
 - User-defined continuation clauses for block macros (`try` ... `catch`).
-- Comments are not kept in the tree; `texel print` drops them, so it is not a formatter yet.
+- Comments are not kept in the tree; `texelc fmt` keeps them because it only touches whitespace; a printer that rewrites tokens would drop them (`texel print` is gone with the Nim driver).

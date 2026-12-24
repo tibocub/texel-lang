@@ -483,7 +483,7 @@ rule for user-defined continuations (`catch`, ...); open.
   Not yet: methods on enums, nested patterns, guards, `Option` through `?`, `?` on `T?`.
 
 - **Exporting a library (Milestone 7).** `@export` on a function or class, then
-  `texel build --lib x.texel` writes `libx.so` (`.dylib`/`.dll` on macOS/Windows; only the Linux
+  `texelc build --lib x.texel` writes `libx.so` (`.dylib`/`.dll` on macOS/Windows; only the Linux
   path is tested) and `x.h`. Everything not exported stays hidden (`-fvisibility=hidden`). A function
   is exported under its own name. A class becomes an opaque handle with `snake_name_new(fields
   without defaults)`, one `snake_name_<method>(self, ...)` per method (a method starting with `_`
@@ -653,7 +653,7 @@ be the answer for hot paths that today need raw pointers. Not started.
     A macro's output spans point at the invocation, spliced arguments keep their own spans, so
     type errors land on the right line. Output a macro prints goes to stderr.
   - Macro results that are blocks keep a scope of their own; the printer writes such a nested
-    scope as `do` plus an indented block (new statement), so `texel expand FILE` prints valid
+    scope as `do` plus an indented block (new statement), so `texel expand FILE` (to come back) prints valid
     source after expansion.
   - Because macros work on trees, `twice(1 + 2) * 2` is right: there is no textual precedence trap.
   - **Hygiene (done):** a local the quoted code introduces itself (`let`, `var`, `for`/lambda variable, `match` arm
@@ -662,7 +662,7 @@ be the answer for hot paths that today need raw pointers. Not started.
     `let it = ident("it")` in the macro, then `let $it = $value` in the quote. Names the quote only uses
     (functions, the caller's variables) are resolved where the expansion lands, so a quote cannot
     refer to a function the caller has shadowed. Limits: a quote like `let x = x + 1` (shadowing the caller's
-    `x` from inside the quote) renames both; `texel expand` shows the renamed names.
+    `x` from inside the quote) renames both; `texel expand` (to come back, see README) shows the renamed names.
   - **Not done:** macros calling
     functions of the program being compiled, a macro defined in an imported module, type-aware
     macros (they see syntax only), user-defined clauses like `try ... catch`, caching driver
@@ -771,8 +771,8 @@ be the answer for hot paths that today need raw pointers. Not started.
 
 ## Build scripts (implemented, first version)
 
-- `texel build` (no file) runs `build.texel` in the current directory; `texel build STEP` runs one step. A bare
-  word that is not an existing file is a step name; `texel build FILE.texel` still compiles a file.
+- `texelc build` (no file) runs `build.texel` in the current directory; `texelc build STEP` runs one step. A bare
+  word that is not an existing file is a step name; `texelc build FILE.texel` still compiles a file.
 - `std/build`: `builder()`, `b.exe(name, src)`, `b.shared_lib(...)`, `b.system_lib("sqlite3")` (checked with
   `pkg-config --exists`, a clear error naming the dnf/apt package otherwise), `target.link(lib)`, `target.flag(f)`,
   `target.build()`, `.run()`, `.check()` (sanitizers), `b.step(name, fn() ...)`, `b.go()`. Everything shells out to the
@@ -953,7 +953,7 @@ Smalltalk systems are edited live), keeping the interpreter for stepping, `eval`
 - LGPL-2.1: link it dynamically or ship it as a separate library; static embedding has conditions.
 - Not available where JIT is forbidden (iOS, some hardened systems) or where it has no backend (wasm); TinyCC targets
   x86-64, i386, arm, arm64, riscv64. The tree-walking interpreter stays as the portable fallback.
-- No sanitizers or good diagnostics; keep gcc/clang for `--sanitize` and `texel same`.
+- No sanitizers or good diagnostics; keep gcc/clang for `--sanitize` and `texelc same`.
 
 **Other JITs:** *libgccjit* is GCC as a library with a full optimiser, but it takes its own IR API (not C text, as far
 as I know), is large and slow to compile with, so it would be a second backend, not a reuse of ours. *Clang/LLVM

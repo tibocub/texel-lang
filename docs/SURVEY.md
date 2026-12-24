@@ -51,7 +51,7 @@ Borrow: slices `T[]` (the idea Go, Zig and Odin copied), `scope(exit)`/`scope(fa
 Skip: compile-time function evaluation, `pure`/`nothrow` annotations, `with`.
 
 ### Go
-Borrow: one formatter with one style (`gofmt`; we planned that for `texel fmt`), one tool for build, test, doc (`texel test`, `texel doc`), slices, labeled `break`/`continue`,
+Borrow: one formatter with one style (`gofmt`; we planned that for `texelc fmt`), one tool for build, test, doc (`texel test`, `texel doc`), slices, labeled `break`/`continue`,
 `select` for channels (we still lack it), `internal` packages, `go vet`, the race detector (we use ThreadSanitizer).
 Skip: structural (implicit) interfaces: ours are explicit (`class C < I`) which keeps dispatch and error messages simple; capitalised names for visibility; `:=`.
 Note Go's `case 1, 2:` for "one of several": a good model for our or-patterns (a comma, not a pipe).
@@ -129,7 +129,7 @@ Skip: lifetimes, traits, borrow checking.
 - New file `docs/SPEC.md` starts the written specification (names, scope, visibility, closures) and lists three small decisions at its end.
 
 **5.1 Match arms and patterns (row 5).** Today `|` starts an arm and also means bit-or inside a pattern, so `| 1 | 2 =>` silently means 3. My proposal:
-- a leading `|` on an arm is optional (vertical `match` keeps it, `texel fmt` does not touch tokens; a one-line `match { A => 1; B => 2 }` leaves it out);
+- a leading `|` on an arm is optional (vertical `match` keeps it, `texelc fmt` does not touch tokens; a one-line `match { A => 1; B => 2 }` leaves it out);
 - "one of several" is a comma, as in Go and Zig: `| 1, 2 => "low"`;
 - a guard is `if`: `| x if x > 3 => "big"`;
 - a bare `|` inside a pattern is an error that says so.

@@ -67,4 +67,5 @@ Each stage is checked by a test, so the stages cannot drift apart unnoticed:
 function over the ordinary IR (see "Built so far" under Concurrency in `docs/DESIGN.md`), so the backends, the interpreter, the
 JIT and the debugger did not change.
 
-When you change the language in the Nim compiler, change the texel one in the same commit and run these; `tests/run.sh` does.
+When you change the language, change `selfhost/`, the tests and the docs in the same commit and run `tests/run.sh` (add `--quick` for the first configuration only). An intended
+change to what a stage prints needs `python3 tests/golden.py --update`, in the same commit and said in its message.

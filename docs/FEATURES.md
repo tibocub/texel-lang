@@ -1,7 +1,7 @@
 # What texel does that C does not
 
 Every feature that is not plain C, what it does, and what C code it stands for. The compiler
-writes C, so each one has a C meaning; `texel emit-c FILE` shows it. Syntax marked PROVISIONAL is
+writes C, so each one has a C meaning; `texelc emit-c FILE` shows it. Syntax marked PROVISIONAL is
 the compiler author's guess, not a decision (see `DESIGN.md`).
 
 ## Values and types
@@ -116,7 +116,7 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - A statement that only computes a value and does nothing (`- b` on its own line, `a + 1`, a bare name) is an error, "this value is never used", so a flat
   wrapped line cannot silently become a no-op.
 - Parameter lists and named-argument lists may put one item per line and drop the commas; commas still work, also at the end of a line.
-- The debugger and `texel dbg` step by source line, so `a; b; c` on one line is one step. The REPL keeps asking for more lines while a `{` is open.
+- The debugger and `texelc dbg` step by source line, so `a; b; c` on one line is one step. The REPL keeps asking for more lines while a `{` is open.
 - **Fields** whose names start with `_` and a letter (`_cache`) are private to the file that declares them, like private functions and types.
   Tuple members (`_0`) stay public.
 
@@ -310,7 +310,7 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
   libffi call, so the three backends agree. Read it before calling anything else.
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.
-- `@export` on a function or class makes it part of a C library (`texel build --lib` writes
+- `@export` on a function or class makes it part of a C library (`texelc build --lib` writes
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
@@ -331,7 +331,7 @@ a closure through it; there is no helper for that yet.
 ## Compile-time
 
 - `macro name(args)` with `quote` / `$x`: AST in, AST out, written in texel and run at compile time
-  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texel expand FILE` shows
+  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texel expand FILE` (to come back: only the old Nim driver had it) shows
   your program after macros ran.
 - Macros are hygienic about the locals they introduce: `let tmp` inside a `quote` becomes `tmp__h0_3`, so it
   cannot capture or be captured by the caller's `tmp`. `let it = ident("it")` then `let $it = ...` makes a
@@ -351,22 +351,22 @@ a closure through it; there is no helper for that yet.
 
 ## Running without compiling
 
-- `texel repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
-  interpreter. For history and line editing: `rlwrap texel repl`.
-- `texel run --jit FILE`: the same generated C, compiled in memory by TinyCC (about 10 ms, no C compiler needed) and run. Optional:
+- `texelc repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
+  interpreter. For history and line editing: `rlwrap texelc repl`.
+- `texelc run --jit FILE`: the same generated C, compiled in memory by TinyCC (about 10 ms, no C compiler needed) and run. Optional:
   needs a shared `libtcc` (`tools/build-libtcc.sh` builds one next to the texel binary; `TEXEL_LIBTCC` names another). texel loads
-  it at run time and never links it (it is LGPL), so a texel without it still works. `texel same FILE` compares compiled, interpreted
+  it at run time and never links it (it is LGPL), so a texel without it still works. `texelc same FILE` compares compiled, interpreted
   and jitted runs.
 - **C source files:** `import c "lib/mathx.c" as mx` imports a plain `.c` file next to your source (its declarations come from
   libclang like a header's). Compiled, the file is `#include`d into the generated C, so no shared library or link step is
   needed; jitted, the same; in the interpreter and the REPL it is compiled in memory by TinyCC and its functions are called through
   libffi. In the REPL, a changed file is compiled again on the next input (live editing); its global variables start over.
   A `static` function in the file is callable compiled but not from the interpreter (TinyCC does not export it).
-- `texel run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
-  compiled program (`texel same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
+- `texelc run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
+  compiled program (`texelc same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 
-- `texel dbg FILE`: the interpreter under a debugger (break on lines or function entry, `step`, `next`, `finish`,
-  `bt`, `locals`, `print EXPR`, post-mortem at aborts); also `:break` / `:debug on` in the REPL. `texel debug FILE`: gdb on
+- `texelc dbg FILE`: the interpreter under a debugger (break on lines or function entry, `step`, `next`, `finish`,
+  `bt`, `locals`, `print EXPR`, post-mortem at aborts); also `:break` / `:debug on` in the REPL. `texelc debug FILE`: gdb on
   the compiled program with texel's source lines and printers for `str`/`array`. See `DEBUGGING.md`.
 
 ## Building
@@ -443,5 +443,5 @@ Classes, strings, arrays and closures are reference counted (not atomic: an obje
 that you pass to a function are borrowed, values it returns are owned, and the compiler inserts
 the retain/release code. Cycles leak unless you use `weak[T]`; `-DTX_LEAKCHECK` reports what leaked
 at exit. Raw memory (`alloc`/`free`/pointers) is never scanned or counted and only works inside
-`unsafe`. Planned: `own T` (unique owner, no count), `@nogc` functions, arenas, pluggable
-memory profiles.
+`unsafe`. `own T` (a unique owner, no count), `@nogc` functions and arenas exist (see Memory in DESIGN.md); pluggable
+memory profiles are planned.
