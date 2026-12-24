@@ -1,0 +1,5 @@
+# expect-error: an index must be an integer
+fn main()
+  let a = [1, 2, 3]
+  let s = a[..]
+  print("#{s["x"]}")

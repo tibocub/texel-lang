@@ -553,7 +553,7 @@ class Checker
       if base == "array"
         if ty.kind == TyKind.Array
           self.unify(decl.kids[1], ty.elem as Ty, binding, tps)
-      else if ty.gname == base
+      else if ty.gname == base || (base == "slice" && ty.gname == "Slice")
         for i in 1..(decl.kids.len as int)
           if i - 1 < (ty.targs.len as int)
             self.unify(decl.kids[i], ty.targs[i - 1], binding, tps)
@@ -702,6 +702,11 @@ class Checker
         for i in 1..(n.kids.len as int)
           targs.push(self.type_of(n.kids[i])?)
         return self.instantiate_type(n, n.kids[0].text, targs)
+      if n.kids[0].kind == NodeKind.Name && n.kids[0].text == "slice" && n.kids.len == 2 && !self.generics.has("slice")
+        let el = self.type_of(n.kids[1])?
+        if el.kind == TyKind.Void
+          return err(bad(n.kids[1], "a slice of void makes no sense"))
+        return self.instantiate_type(n, "Slice", [el])
       if n.kids[0].kind == NodeKind.Name && n.kids[0].text == "weak" && n.kids.len == 2
         let cls = self.type_of(n.kids[1])?
         if cls.kind != TyKind.Class || cls.nullable
@@ -1828,6 +1833,16 @@ class Checker
       if !is_int(pi.ty as Ty)
         return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(pi.ty as Ty)}"))
       return ok(index_ptr(base, pi, l))
+    if n.kids[1].kind == NodeKind.Range && (bt.kind == TyKind.Str || bt.kind == TyKind.Array || is_slice(bt))
+      return self.range_index(n, base, bt)
+    if is_slice(bt)                   # s[i] is s.base[s.pos(i)]: the same element of the array, so it can be assigned and borrowed like one
+      let ix = self.expr(n.kids[1], NULL)?
+      if !is_int(ix.ty as Ty)
+        return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(ix.ty as Ty)}"))
+      let nm = self.park_name(base, n.kids[0].lo, n.kids[0].hi)
+      let inn = self.park_name(ix, n.kids[1].lo, n.kids[1].hi)
+      let at = method_node(nm, "pos", [cast_node(inn, "int64_t")], n)
+      return self.index_expr(new_node(NodeKind.Index, n.lo, n.hi, "", [new_node(NodeKind.Field, n.lo, n.hi, "base", [nm]), at]), NULL)
     if bt.kind != TyKind.Str && bt.kind != TyKind.Array
       return err(bad(n, "cannot index a #{ty_name(bt)}"))
     let i = self.expr(n.kids[1], NULL)?
@@ -1838,6 +1853,27 @@ class Checker
     if bt.kind == TyKind.Array
       return ok(IExpr.new(kind: ExprKind.ArrAt, ty: bt.elem, args: [self.stable_arg(base), wide], loc: l))
     return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrAt, ty: int_ty(8, false), args: [base, wide], loc: l))
+
+  # `x[lo..hi]`, `x[lo..]`, `x[..hi]`, `x[..]` for an array (a slice of it), a slice (a smaller one) or a str (a copy of that part).
+  fn range_index(self, n: Node, base: IExpr, bt: Ty): Result[IExpr, TexelError]
+    let rg = n.kids[1]
+    let nm = self.park_name(base, n.kids[0].lo, n.kids[0].hi)
+    let has_hi = rg.kids[1].kind != NodeKind.Empty
+    var lo = rg.kids[0].kind == NodeKind.Empty ? new_node(NodeKind.Int, rg.lo, rg.lo, "0") : rg.kids[0]
+    var hi = rg.kids[1]
+    if has_hi && rg.text == "..="
+      hi = new_node(NodeKind.Binary, hi.lo, hi.hi, "+", [hi, new_node(NodeKind.Int, hi.lo, hi.hi, "1")])
+    if bt.kind == TyKind.Str
+      if !has_hi
+        hi = new_node(NodeKind.Field, rg.lo, rg.hi, "len", [nm])
+      return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "str_slice"), nm, cast_node(lo, "int64_t"), cast_node(hi, "int64_t")]), NULL)
+    if is_slice(bt)
+      if has_hi
+        return self.expr_raw(method_node(nm, "sub", [cast_node(lo, "int64_t"), cast_node(hi, "int64_t")], n), NULL)
+      return self.expr_raw(method_node(nm, "sub_tail", [cast_node(lo, "int64_t")], n), NULL)
+    if has_hi
+      return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_of__"), nm, cast_node(lo, "int64_t"), cast_node(hi, "int64_t")]), NULL)
+    return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_tail__"), nm, cast_node(lo, "int64_t")]), NULL)
 
   # Could one object belong to both classes/interfaces (closed world: some class derives from or conforms to both)?
   fn related_classes(self, a: Ty, b: Ty): bool
@@ -3341,6 +3377,31 @@ class Checker
     self.pop_scope()
     return ok(true)
 
+  # `for x in s` / `for i, x in s` over a slice: a loop over `0..s.len` that reads `s.base[s.off + i]`
+  fn slice_for(self, n: Node, s: IExpr): Result[bool, TexelError]
+    let pat = n.kids[0]
+    let it = n.kids[1]
+    self.push_scope()
+    let nm = self.park_name(s, it.lo, it.hi)
+    self.tmp_n += 1
+    let ix = new_node(NodeKind.Name, it.lo, it.hi, "i__sl#{self.tmp_n}")
+    var val_node = pat
+    var body: array[Node] = []
+    if pat.kind == NodeKind.Tuple && pat.kids.len == 2 && pat.kids[0].kind == NodeKind.Name && pat.kids[1].kind == NodeKind.Name
+      body.push(new_node(NodeKind.Let, pat.kids[0].lo, pat.kids[0].hi, "", [pat.kids[0], new_node(NodeKind.Empty, pat.lo, pat.lo), ix]))
+      val_node = pat.kids[1]
+    else if pat.kind != NodeKind.Name
+      return err(unsupported(pat, "this loop pattern over a slice (`x` or `i, x`)"))
+    let at = new_node(NodeKind.Binary, it.lo, it.hi, "+", [new_node(NodeKind.Field, it.lo, it.hi, "off", [nm]), ix])
+    body.push(new_node(NodeKind.Let, val_node.lo, val_node.hi, "", [val_node, new_node(NodeKind.Empty, val_node.lo, val_node.lo),
+                       new_node(NodeKind.Index, it.lo, it.hi, "", [new_node(NodeKind.Field, it.lo, it.hi, "base", [nm]), at])]))
+    for st in n.kids[2].kids
+      body.push(st)
+    let range = new_node(NodeKind.Range, it.lo, it.hi, "..", [new_node(NodeKind.Int, it.lo, it.lo, "0"), new_node(NodeKind.Field, it.lo, it.hi, "len", [nm])])
+    self.stmt(new_node(NodeKind.For, n.lo, n.hi, "", [ix, range, new_node(NodeKind.Block, n.kids[2].lo, n.kids[2].hi, "", body)]))?
+    self.pop_scope()
+    return ok(true)
+
   # `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
@@ -3350,6 +3411,8 @@ class Checker
       return self.map_for(n, arr)
     if at_ty.kind == TyKind.Class && !at_ty.nullable && at_ty.gname == "Gen"
       return self.gen_for(n, arr)
+    if is_slice(at_ty)
+      return self.slice_for(n, arr)
     if at_ty.kind != TyKind.Array && at_ty.kind != TyKind.Str
       return err(unsupported(it, "looping over a #{ty_name(at_ty)} (arrays, strings and ranges `a..b` for now)"))
     let is_str = at_ty.kind == TyKind.Str
@@ -4664,6 +4727,11 @@ fn subst_placeholder(n: Node, name: str): Node
   return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
 
 fn is_map(t: Ty): bool = t.kind == TyKind.Class && !t.nullable && t.gname == "Map"
+
+fn is_slice(t: Ty): bool = t.kind == TyKind.Struct && t.gname == "Slice"
+
+fn cast_node(e: Node, ty: str): Node
+  return new_node(NodeKind.Cast, e.lo, e.hi, "", [e, new_node(NodeKind.Name, e.lo, e.hi, ty)])
 
 fn method_node(obj: Node, meth: str, args: array[Node], at: Node): Node
   var kids: array[Node] = [new_node(NodeKind.Field, at.lo, at.hi, meth, [obj])]

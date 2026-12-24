@@ -1,0 +1,7 @@
+# expect-exit: 101
+# expect-stderr: slice range out of bounds
+fn main()
+  let a = [1, 2, 3, 4]
+  let n = 7
+  let s = a[1..n]
+  print("#{s.len}")

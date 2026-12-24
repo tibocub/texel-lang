@@ -1,7 +1,7 @@
-# The next syntax (agreed 24 December 2026; built 24 December 2026 except `slice[T]`)
+# The next syntax (agreed 24 December 2026; built 24 December 2026, `slice_from(ptr, len)` excepted)
 
 This is the syntax we settled on in the review of docs/SURVEY.md. **Built** in the compiler written in texel (`selfhost/`; the frozen Nim compiler does not have it):
-everything below except Part 8 (`slice[T]`, still to do). The rules are now written down in docs/FEATURES.md; this file keeps the reasoning and the examples.
+everything below except `slice_from(ptr, len)` of Part 8. The rules are now written down in docs/FEATURES.md; this file keeps the reasoning and the examples.
 The code blocks are a proposal file, not one program, so they do not run as they stand. The same inventory program is written in four styles, then each rule has a short section. Part 10 lists what stays as it is.
 
 **Decided:** layout, braces and `;` all optional and mixable (rules L1 to L8, with a new "value never used" error); `|` in match arms optional, a comma for "one of several",

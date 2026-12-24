@@ -48,6 +48,38 @@ fn value_or[T](o: Option[T], fallback: T): T
     | some(v) => v
     | none => fallback
 
+# `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any
+# slice of it does) and shares its elements: `s[i] = v` changes the array. It is checked against the slice's own length, not the array's.
+# The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
+struct Slice[T]
+  base: array[T]
+  off: size_t
+  len: size_t
+
+  # the position in `base` of the slice's element `i`, or a panic when `i` is outside the slice
+  fn pos(self, i: int64_t): size_t
+    if i < 0 || i >= (self.len as int64_t)
+      panic("slice index out of range")
+    return self.off + (i as size_t)
+
+  # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements
+  fn sub(self, lo: int64_t, hi: int64_t): Slice[T]
+    if lo < 0 || hi < lo || hi > (self.len as int64_t)
+      panic("slice range out of bounds")
+    return Slice[T](base: self.base, off: self.off + (lo as size_t), len: ((hi - lo) as size_t))
+
+  fn sub_tail(self, lo: int64_t): Slice[T]
+    return self.sub(lo, self.len as int64_t)
+
+# `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)
+fn slice_of__[T](a: array[T], lo: int64_t, hi: int64_t): Slice[T]
+  if lo < 0 || hi < lo || hi > (a.len as int64_t)
+    panic("slice range out of bounds")
+  return Slice[T](base: a, off: lo as size_t, len: ((hi - lo) as size_t))
+
+fn slice_tail__[T](a: array[T], lo: int64_t): Slice[T]
+  return slice_of__(a, lo, a.len as int64_t)
+
 # What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
 # `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
 class Gen[T]

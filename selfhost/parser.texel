@@ -673,7 +673,7 @@ class Parser
         self.advance()
         self.nest += 1
         var idxs = [result]
-        idxs.push(self.parse_expr()?)
+        idxs.push(self.parse_index_arg()?)
         while self.tk().is_op(",")         # `Pair[int, str]`: several arguments name a generic type
           self.advance()
           idxs.push(self.parse_expr()?)
@@ -733,6 +733,18 @@ class Parser
     let prim = self.parse_primary()?
     return self.parse_postfix(prim)
 
+  # What stands between `[` and `]`: an expression, or a range that may leave out either end: `a[i..j]`, `a[..j]`, `a[i..]`, `a[..]`.
+  fn parse_index_arg(self): Result[Node, TexelError]
+    let t = self.tk()
+    if t.is_op("..") || t.is_op("..=")
+      self.advance()
+      var hi = empty_node(t.hi)
+      if !self.tk().is_op("]")
+        let (prec, rassoc) = bin_info(t)
+        hi = self.parse_expr(prec + 1)?
+      return ok(new_node(NodeKind.Range, t.lo, self.prev_hi(), t.text, [empty_node(t.lo), hi]))
+    return self.parse_expr()
+
   fn parse_expr(self, min_prec: int = 0): Result[Node, TexelError]
     self.enter()?
     var left = self.parse_unary()?
@@ -757,7 +769,9 @@ class Parser
         let els = self.parse_expr(20)?
         left = self.mk(NodeKind.Ternary, left.lo, "", [left, mid, els])
       else if t.text == ".." || t.text == "..="
-        let rhs = self.parse_expr(prec + 1)?
+        var rhs = empty_node(t.hi)
+        if !self.tk().is_op("]")                # `a[i..]`: no end
+          rhs = self.parse_expr(prec + 1)?
         left = self.mk(NodeKind.Range, left.lo, t.text, [left, rhs])
       else
         let rhs = self.parse_expr(rassoc ? prec : prec + 1)?

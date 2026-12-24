@@ -26,6 +26,7 @@ Three rings of types, from everyday to raw:
 | `char`, `rune`                          | `char`: an unsigned byte that prints as a character (`'a'`); `rune`: a 32-bit code point that prints as UTF-8 (`U'é'`). In C: `uint8_t`, `uint32_t`
 | `str`                                   | immutable bytes plus length, UTF-8, counted when it owns a buffer                                                                                                                                                                      | `struct { const char *p; size_t n; obj *own; }` (always NUL-terminated, so `c_str(s)` is free)                       |
 | `array[T]`                              | growable array, a shared reference like a class                                                                                                                                                                                        | a counted struct `{ len, cap, T *data }` generated per element type                                                  |
+| `slice[T]`                              | a view of part of an array: `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]` (a struct of the array, an offset and a length, written in texel in `std/prelude.texel`) |
 | `Map[K, V]`                             | insertion-ordered hash map (written in texel, `std/prelude.texel`)                                                                                                                                                                     | no equivalent; ~100 lines of C if hand-written                                                                       |
 | `struct`                                | value type, copied on assignment                                                                                                                                                                                                       | a C struct                                                                                                           |
 | `class`                                 | shared object, freed when its last reference goes                                                                                                                                                                                      | a heap struct with a reference count in its header                                                                   |
@@ -43,6 +44,18 @@ Three rings of types, from everyday to raw:
 | `fn(A): R`                              | closure: code plus the variables it captured (copies)                                                                                                                                                                                  | a counted struct `{ fn pointer, captured values }` called as `f->fn(f, args)`                                        |
 | `fnptr(A): R`                           | a plain C function pointer, nothing captured                                                                                                                                                                                           | `R (*)(A)`                                                                                                           |
 | generics `[T]`                          | one copy of the code per concrete type                                                                                                                                                                                                 | what C macros or templates would produce                                                                             |
+
+### Slices
+
+- `a[i..j]` (also `a[i..=j]`, `a[i..]`, `a[..j]`, `a[..]`) is a `slice[T]`: **a view of the same elements, not a copy**. It holds the array, so the array stays alive as long as
+  any slice of it does. `s[i]` reads and writes the array's element (`s[i] = v`, `s[i] += 1`, `s[i].x = 1` and `&s[i]` all work), `s.len` is its length, `for x in s` and
+  `for i, x in s` walk it, and `s[lo..hi]` makes a smaller view. A slice is a struct: copying it copies the view, not the elements.
+- Indexes are checked against **the slice's own length**, not the array's (`s[2]` on a 2-element slice aborts even if the array is longer), and so are `lo` and `hi`
+  (`lo <= hi <= len`, else "slice range out of bounds"). The message names `std/prelude.texel` as the place, because that is where the check is written.
+- An array does **not** convert to a slice by itself: pass `a[..]`. Spelling `slice[T]` in a signature infers `T` for a generic function like `array[T]` does.
+- `"text"[i..j]` is a `str` (a copy of that part, as `str_slice` always was); `t[..]`, `t[i..]`, `t[..j]` work too.
+- C meaning: `struct { array* base; size_t off; size_t len; }` and `base->data[off + i]` after a check. No new C feature is used.
+- Not built: `slice_from(ptr, len)` (a view of raw C memory that owns nothing); a slice's base is always a texel array.
 
 ### Writing numbers and text
 

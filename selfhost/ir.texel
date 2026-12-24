@@ -335,6 +335,8 @@ fn ty_name(t: Ty): str
   if k == TyKind.Float
     return t.bits == 64 ? "double" : "float"
   if k == TyKind.Struct
+    if t.gname == "Slice" && t.targs.len == 1
+      return "slice[" + ty_name(t.targs[0]) + "]"      # spelled as the program spells it (the C name is built from `sname`)
     return t.cname.length() > 0 ? "c." + t.sname : t.sname
   if k == TyKind.Class
     return t.sname + (t.nullable ? "?" : "")

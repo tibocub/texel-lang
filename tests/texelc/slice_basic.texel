@@ -1,0 +1,50 @@
+# slice[T]: a view of part of an array. `a[i..j]`, `a[i..]`, `a[..j]`, `a[..]`; reading and writing through it changes the array.
+#
+# expect: 3 3 15
+# expect: 2 3 4 | 0 1 2 | 3 4 5 | 0 1 2 3 4 5
+# expect: 99 99 true
+# expect: 12 99
+# expect: 1 20 3
+# expect: bcd ab cde abcde 4
+struct P
+  x: int
+
+fn sum(s: slice[int]): int
+  var t = 0
+  for v in s
+    t += v
+  return t
+
+fn show(s: slice[int]): str
+  var parts: array[str] = []
+  for v in s
+    parts.push("#{v}")
+  return parts.join(" ")
+
+fn bump(s: slice[int])
+  for i in 0..(s.len as int)
+    s[i] += 10
+
+fn main()
+  let a = [0, 1, 2, 3, 4, 5]
+  let mid = a[2..5]
+  print("#{mid.len} #{mid[1]} #{sum(a[..])}")
+  print("#{show(a[2..5])} | #{show(a[..3])} | #{show(a[3..])} | #{show(a[..])}")
+  # the slice shares the array's elements
+  let w = a[1..4]
+  w[0] = 99
+  let again = a[1..2]
+  print("#{a[1]} #{w[0]} #{again[0] == 99}")
+  # a slice of a slice, `for i, x`, inclusive ranges
+  let inner = a[1..5][1..3]
+  var acc = 0
+  for i, v in inner
+    acc = acc * 10 + (i as int) + 1 + (v == 2 ? 0 : 0)
+  print("#{acc} #{sum(a[0..=1])}")
+  let b = [1, 2, 3]
+  let c = b[..]
+  bump(c[1..2])
+  print("#{b[0]} #{b[1] - 0 + 8} #{b[2]}")
+  # text
+  let t = "abcde"
+  print("#{t[1..4]} #{t[..2]} #{t[2..]} #{t[..]} #{(t[1..4]).len + 1}")

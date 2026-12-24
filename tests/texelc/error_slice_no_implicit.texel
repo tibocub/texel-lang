@@ -1,0 +1,7 @@
+# expect-error: expected
+fn sum(s: slice[int]): int
+  return s[0]
+
+fn main()
+  let a = [1, 2, 3]
+  print("#{sum(a)}")
