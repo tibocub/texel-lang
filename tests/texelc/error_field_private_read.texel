@@ -1,0 +1,6 @@
+# expect-error: field `_secret` is private to module
+import lib/vault
+
+fn main()
+  let v = Vault.new()
+  print("#{v._secret}")

@@ -1,0 +1,35 @@
+# Match arms: the leading `|` is optional, a comma means "one of several", arms can share a line inside braces.
+#
+# expect: low mid high
+# expect: low mid high
+# expect: one two many
+# expect: odd even
+enum Op
+  Add
+  Sub
+  Mul
+
+fn size(n: int): str
+  return match n
+    1, 2 => "low"
+    3, 4 => "mid"
+    _ => "high"
+
+fn size_bar(n: int): str
+  return match n
+    | 1, 2 => "low"
+    | 3, 4 => "mid"
+    | _ => "high"
+
+fn word(n: int): str { return match n { 1 => "one"; 2 => "two"; _ => "many" } }
+
+fn parity(op: Op): str
+  return match op
+    Add, Mul => "odd"
+    Sub => "even"
+
+fn main()
+  print("#{size(1)} #{size(3)} #{size(9)}")
+  print("#{size_bar(2)} #{size_bar(4)} #{size_bar(0)}")
+  print("#{word(1)} #{word(2)} #{word(7)}")
+  print("#{parity(Op.Add)} #{parity(Op.Sub)}")

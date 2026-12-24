@@ -11,6 +11,8 @@ for f in docs/examples/*.texel tests/programs/*.texel tests/programs/lib/*.texel
   got=$(./build/astdump "$f" 2>&1)
   n=$((n + 1))
   if [ "$want" != "$got" ]; then
+    # fixed in selfhost/ only on purpose (the Nim compiler is frozen): listed in tests/same_exceptions.txt
+    if grep -q "^$f[[:space:]]" tests/same_exceptions.txt; then continue; fi
     bad=$((bad + 1))
     echo "DIFFERENT: $f"
     diff <(echo "$want") <(echo "$got") | head -4 | cut -c1-300

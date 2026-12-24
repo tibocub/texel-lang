@@ -1,0 +1,12 @@
+# expect-error: is already matched by an earlier arm
+enum Shape
+  Circle(r: int)
+  Dot
+
+fn main()
+  let s = Shape.Dot
+  let n = match s
+    Circle(r) => r
+    Dot => 0
+    Dot if true => 1
+  print("#{n}")

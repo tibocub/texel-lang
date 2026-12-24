@@ -1,0 +1,3 @@
+# expect-error: is never closed
+fn main() {
+  print("x")

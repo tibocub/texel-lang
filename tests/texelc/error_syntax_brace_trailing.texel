@@ -1,0 +1,4 @@
+# expect-error: expected a newline
+fn main() {
+  let a = 1 print("x")
+}

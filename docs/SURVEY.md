@@ -129,7 +129,7 @@ Skip: lifetimes, traits, borrow checking.
 - New file `docs/SPEC.md` starts the written specification (names, scope, visibility, closures) and lists three small decisions at its end.
 
 **5.1 Match arms and patterns (row 5).** Today `|` starts an arm and also means bit-or inside a pattern, so `| 1 | 2 =>` silently means 3. My proposal:
-- a leading `|` on an arm is optional (vertical `match` keeps it, `texel fmt` writes it; a one-line `match { A => 1; B => 2 }` leaves it out);
+- a leading `|` on an arm is optional (vertical `match` keeps it, `texel fmt` does not touch tokens; a one-line `match { A => 1; B => 2 }` leaves it out);
 - "one of several" is a comma, as in Go and Zig: `| 1, 2 => "low"`;
 - a guard is `if`: `| x if x > 3 => "big"`;
 - a bare `|` inside a pattern is an error that says so.

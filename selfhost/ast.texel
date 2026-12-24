@@ -97,6 +97,13 @@ class Node
 fn new_node(kind: NodeKind, lo: int, hi: int, text: str = "", kids: array[Node] = []): Node
   return Node.new(kind: kind, text: text, kids: kids, lo: lo, hi: hi)
 
+# a copy of the tree (alternatives of a `match` arm share one body, each gets its own copy)
+fn clone_node(n: Node): Node
+  var kids: array[Node] = []
+  for k in n.kids
+    kids.push(clone_node(k))
+  return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+
 fn empty_node(at: int): Node = new_node(NodeKind.Empty, at, at)
 
 var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "Char", "Bool", "Null", "Interp", "Fmt", "Binary", "Unary", "Assign", "Ternary", "Cast", "Is", "Range", "Propagate", "Call", "NamedArg", "Index", "Field", "Arrow", "Array", "Map", "Pair", "Tuple", "Lambda", "Quote", "Unquote", "TyPtr", "TyNullable", "TyFn", "TyGeneric", "Block", "Let", "Var", "Const", "If", "While", "For", "Match", "Arm", "Return", "Break", "Continue", "Defer", "Unsafe", "Comp", "Fn", "Params", "Param", "Struct", "Class", "Interface", "Enum", "Variant", "FieldDecl", "Macro", "Annotated", "Attr", "Import", "ImportC", "Yield", "Await"]

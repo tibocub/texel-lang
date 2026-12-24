@@ -1,0 +1,4 @@
+# expect-error: the body goes in `{ }`
+fn main()
+  let a = true
+  if a print("x")

@@ -398,8 +398,13 @@ class Loader
     return out
 
   fn walk_names(self, key: str, aliases: Map[str, str], private_owner: Map[str, str],
-                clash: Map[str, Map[str, str]], n: Node): Result[bool, TexelError]
+                clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
+    if (n.kind == NodeKind.Field || n.kind == NodeKind.Arrow || n.kind == NodeKind.NamedArg) && is_private_field(n.text) && !fields.at(key).has(n.text)
+      for other, names in fields
+        if other != key && names.has(n.text)
+          return err(new_err("field `#{n.text}` is private to module `#{self.shown_as.at(other)}`", n.lo, n.hi,
+                             "fields starting with `_` can only be used in the file that defines them"))
     if n.kind == NodeKind.Field && n.kids.len == 1 && n.kids[0].kind == NodeKind.Name && aliases.has(n.kids[0].text)
       let target = aliases.at(n.kids[0].text)
       if !self.declared.at(target).has(n.text)
@@ -425,7 +430,7 @@ class Loader
       return err(new_err("`#{n.text}` is private to module `#{self.shown_as.at(private_owner.at(n.text))}`", n.lo, n.hi,
                          "names starting with `_` can only be used in the file that defines them"))
     for k in n.kids
-      self.walk_names(key, aliases, private_owner, clash, k)?
+      self.walk_names(key, aliases, private_owner, clash, fields, k)?
     return ok(true)
 
   # Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
@@ -464,6 +469,13 @@ class Loader
       for nm, flag in names
         if nm.starts_with("_") && !clash.has(nm)
           private_owner.set(nm, key)
+    let fields = Map[str, Map[str, bool]].new()          # module key -> the `_fields` its structs and classes declare
+    for m in self.mods
+      let mine = Map[str, bool].new()
+      if m.key != "std:prelude"
+        for d in m.tree.kids
+          collect_private_fields(d, mine)
+      fields.set(m.key, mine)
     for m in self.mods
       let aliases = Map[str, str].new()
       let vars = Map[str, bool].new()
@@ -471,8 +483,21 @@ class Loader
       for a, target in m.aliases
         if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
-      self.walk_names(m.key, aliases, private_owner, clash, m.tree)?
+      self.walk_names(m.key, aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
+
+# `_x`, but not a tuple member (`_0`)
+fn is_private_field(name: str): bool
+  return name.length() > 1 && name[0] == '_' && !(name[1] >= '0' && name[1] <= '9')
+
+fn collect_private_fields(d: Node, out: Map[str, bool])
+  var dd = d
+  if dd.kind == NodeKind.Annotated
+    dd = dd.kids[dd.kids.len as int - 1]
+  if dd.kind == NodeKind.Struct || dd.kind == NodeKind.Class
+    for k in dd.kids
+      if k.kind == NodeKind.FieldDecl && is_private_field(k.text)
+        out.set(k.text, true)
 
 # The merged top-level declarations of `path` and everything it imports, prelude first.
 fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = []): Result[Node, TexelError]

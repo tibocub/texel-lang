@@ -1,0 +1,18 @@
+# A class with a private field: only this file may touch `_secret`.
+class Vault
+  _secret: int = 0
+  label: str = "vault"
+
+  fn open(self, code: int): int
+    self._secret = code
+    return self._secret + 1
+
+struct Pair
+  _hidden: int
+  shown: int
+
+fn make_pair(a: int, b: int): Pair
+  return Pair(_hidden: a, shown: b)
+
+fn hidden_of(p: Pair): int
+  return p._hidden

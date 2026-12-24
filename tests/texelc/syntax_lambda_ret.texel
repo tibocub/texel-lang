@@ -1,0 +1,21 @@
+# A function written inline can name its result type, and `return` works in a block body once the type is known.
+#
+# expect: 14 9
+# expect: neg pos
+# expect: 6
+fn apply(f: fn(int): int, x: int): int
+  return f(x)
+
+fn main()
+  let double = fn(a: int): int a * 2
+  print("#{double(7)} #{apply(fn(a: int): int a * a, 3)}")
+  let sign = fn(a: int): str
+    if a < 0
+      return "neg"
+    return "pos"
+  print("#{sign(-4)} #{sign(4)}")
+  let keep: fn(int): int = fn(a: int)      # the type comes from the declaration, so `return` works without writing it again
+    if a > 5
+      return a
+    return 0
+  print("#{keep(6) + keep(1)}")

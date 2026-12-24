@@ -1,0 +1,7 @@
+# expect-error: there is no `elif` in texel
+fn main()
+  let a = true
+  if a
+    print("a")
+  elif a
+    print("b")

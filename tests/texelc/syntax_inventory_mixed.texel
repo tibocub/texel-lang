@@ -1,0 +1,60 @@
+# The inventory program mixed: layout everywhere, braces and `;` only to keep several statements on one line.
+#
+# expect: 2 x hammer (tool)
+# expect: 5 x apple (food, 7 days)
+# expect: error: bad quantity in: pear,many
+# expect: total 7
+import std/str
+
+enum Kind
+  Tool
+  Food(days: int)
+
+struct Item
+  name: str
+  qty: int = 1
+  kind: Kind
+
+class Shelf
+  items: array[Item] = []
+
+  fn add(self, it: Item)
+    self.items.push(it)
+
+  fn count(self): int
+    var n = 0
+    for it in self.items
+      n += it.qty
+    return n
+
+## Describes one item on a line.
+fn describe(it: Item): str
+  let tag = match it.kind
+    Tool => "tool"
+    Food(d) => "food, #{d} days"
+  return "#{it.qty} x #{it.name} (#{tag})"
+
+fn parse_line(
+  line: str
+  default_qty: int = 1
+): Result[Item, str]
+  let parts = line.split(",")
+  let name = parts[0].trim()
+  var qty = default_qty
+  if parts.len > 1
+    let n = parse_int(parts[1].trim()) ?? -1
+    if n < 0
+      return err("bad quantity in: #{line}")
+    qty = n as int
+  if parts.len > 2
+    let days = parse_int(parts[2].trim()) ?? 0
+    return ok(Item(name: name, qty: qty, kind: Kind.Food(days: days as int)))
+  return ok(Item(name: name, qty: qty, kind: Kind.Tool))
+
+fn main()
+  let shelf = Shelf.new()
+  for line in ["hammer,2", "apple,5,7", "pear,many"]
+    match parse_line(line)
+      ok(it) => { shelf.add(it); print(describe(it)) }
+      err(msg) => print("error: #{msg}")
+  print("total #{shelf.count()}")

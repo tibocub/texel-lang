@@ -1,0 +1,11 @@
+# A field starting with `_` is private to its file; the file's own methods use it freely, and others use the public API.
+#
+# expect: 8 vault
+# expect: 3 4
+import lib/vault
+
+fn main()
+  let v = Vault.new()
+  print("#{v.open(7)} #{v.label}")
+  let p = make_pair(3, 4)
+  print("#{hidden_of(p)} #{p.shown}")

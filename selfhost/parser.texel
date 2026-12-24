@@ -140,6 +140,8 @@ class Parser
   indent: int = 1        # column of the current block's statements
   nest: int = 0          # > 0 while inside ( [ { of the current block: newlines are insignificant
   depth: int = 0         # how deeply expressions and blocks are nested right now (limited by MAX_DEPTH)
+  deep: bool = false     # parsing a value (the right side of `let`, `=`, `return`...): a deeper line may go on with `+ - * & ?`
+  in_pattern: bool = false   # parsing a `match` pattern, where `|` is an error and not bit-or
 
   fn tk(self): Token = self.toks[self.pos]
 
@@ -195,7 +197,12 @@ class Parser
     if self.nest > 0 || !t.first_on_line
       return true
     # a line starting with `|` is a `match` arm, never a continuation
-    return t.col > self.indent && t.text != "|" && ((t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is"))
+    if t.col <= self.indent || t.text == "|"
+      return false
+    if (t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is")
+      return true
+    # in a value, any binary operator on a deeper line goes on with it (`let x = a` and, deeper, `- b`). Not in a header, where the deeper line is the body.
+    return self.deep && t.kind == TokKind.Op && in_list(t.text, ["+", "-", "*", "&", "?"])
 
   # ------------------------------------------------------------------ strings
 
@@ -342,14 +349,24 @@ class Parser
       kids.push(param)
       if self.tk().is_op(",")
         self.advance()
-      else
+      else if !(self.tk().first_on_line && (self.tk().kind == TokKind.Ident || self.tk().is_kw("var")))     # a new line is a separator too
         break
     self.expect_op(")")?
     self.nest -= 1
     return ok(self.mk(NodeKind.Params, open.lo, "", kids))
 
+  # A value: the right side of `let`, `=`, `return`. A line indented deeper than the statement goes on with it, whatever binary operator it starts with.
+  fn parse_value(self): Result[Node, TexelError]
+    let saved = self.deep
+    self.deep = true
+    let e = self.parse_expr()?
+    self.deep = saved
+    return ok(e)
+
   # Body of a construct that takes either an inline expression or an indented block.
   fn parse_body(self): Result[Node, TexelError]
+    if self.tk().is_op("{")                 # after `=>` and after a lambda's `)`, a `{` opens a block (a map literal there needs parentheses)
+      return self.parse_block()
     if self.tk().first_on_line && self.tk().col > self.toks[self.pos - 1].indent
       return self.parse_block()
     return self.parse_expr()
@@ -370,42 +387,131 @@ class Parser
         kids.push(self.parse_expr()?)
       if self.tk().is_op(",")
         self.advance()
-      else
+      else if !(self.tk().first_on_line && self.tk().kind == TokKind.Ident && self.peek().is_op(":") && !self.peek().space_before)     # a new line, then `name:`
         break
     self.expect_op(")")?
     self.nest -= 1
     return ok(self.mk(NodeKind.Call, callee.lo, "", kids))
 
-  fn parse_if(self): Result[Node, TexelError]
-    let kw = self.advance()
-    let cond = self.parse_expr()?
-    let then = self.parse_block()?
+  # Does an `else` belong to the `if` at `kw`: on its own line under it, or right after the `}` that closed the body?
+  fn else_follows(self, kw: Token): bool
+    let t = self.tk()
+    if !t.is_kw("else")
+      return false
+    return t.first_on_line ? t.col == kw.indent : self.toks[self.pos - 1].is_op("}")
+
+  fn parse_else(self, kw: Token): Result[Node, TexelError]
     var els = empty_node(self.prev_hi())
-    if self.tk().is_kw("else") && self.tk().first_on_line && self.tk().col == kw.indent
+    if self.else_follows(kw)
       self.advance()
       if self.tk().is_kw("if") && !self.tk().first_on_line     # `else if`, not an `if` on the next line
         els = self.parse_if()?
       else
         els = self.parse_block()?
+    return ok(els)
+
+  fn parse_if(self): Result[Node, TexelError]
+    let kw = self.advance()
+    let saved_deep = self.deep
+    self.deep = false                        # the line after the header is its body, whatever it starts with
+    if self.tk().is_kw("let")
+      return self.parse_if_let(kw, saved_deep)
+    let cond = self.parse_expr()?
+    self.deep = saved_deep
+    let then = self.parse_block()?
+    let els = self.parse_else(kw)?
     return ok(self.mk(NodeKind.If, kw.lo, "", [cond, then, els]))
+
+  # `if let pattern = value` is a `match` with the pattern, and a `_` arm for the `else` (an empty one when there is none).
+  fn parse_if_let(self, kw: Token, saved_deep: bool): Result[Node, TexelError]
+    self.advance()      # let
+    let pat = self.parse_pattern()?
+    self.expect_op("=")?
+    let scrut = self.parse_expr()?
+    self.deep = saved_deep
+    let then = self.parse_block()?
+    var els = self.parse_else(kw)?
+    if els.kind == NodeKind.Empty
+      els = new_node(NodeKind.Block, then.hi, then.hi)
+    let wild = new_node(NodeKind.Name, then.hi, then.hi, "_")
+    let a1 = new_node(NodeKind.Arm, pat.lo, then.hi, "", [pat, empty_node(pat.hi), then])
+    let a2 = new_node(NodeKind.Arm, then.hi, els.hi, "", [wild, empty_node(then.hi), els])
+    return ok(self.mk(NodeKind.Match, kw.lo, "", [scrut, a1, a2]))
+
+  # A pattern is an expression where `|` is not "or" (it used to be read as bit-or, silently).
+  fn parse_pattern(self): Result[Node, TexelError]
+    let saved = self.in_pattern
+    self.in_pattern = true
+    let p = self.parse_expr()?
+    self.in_pattern = saved
+    return ok(p)
+
+  # One arm: `pattern => body`, a leading `|` allowed, `1, 2 =>` for several patterns, `if cond` as a guard. Several patterns become several arms with copies of the body.
+  fn parse_arm(self, kids: array[Node]): Result[bool, TexelError]
+    let lead = self.tk()
+    if lead.is_op("|")
+      self.advance()
+    var pats = [self.parse_pattern()?]
+    while self.tk().is_op(",")
+      self.advance()
+      pats.push(self.parse_pattern()?)
+    var guard = empty_node(pats[0].hi)
+    if self.tk().is_kw("if")
+      self.advance()
+      guard = self.parse_expr()?
+    self.expect_op("=>")?
+    let body = self.parse_body()?
+    var first = true
+    for p in pats
+      kids.push(new_node(NodeKind.Arm, lead.lo, body.hi, "", [p, first ? guard : clone_node(guard), first ? body : clone_node(body)]))
+      first = false
+    return ok(true)
 
   fn parse_match(self): Result[Node, TexelError]
     let kw = self.advance()
+    let saved_deep = self.deep
+    self.deep = false
     let scrut = self.parse_expr()?
+    self.deep = saved_deep
     var kids = [scrut]
     let hdr = self.toks[self.pos - 1].indent
-    if !(self.tk().first_on_line && self.tk().col > hdr)
-      return err(fail_at(self.tk(), "expected `| pattern => ...` arms on the next lines"))
     let saved_indent = self.indent
     let saved_nest = self.nest
-    self.indent = self.tk().col
-    self.nest = 0
-    while self.tk().is_op("|") && self.tk().first_on_line && self.tk().col == self.indent
-      let bar = self.advance()
-      let pat = self.parse_expr()?
-      self.expect_op("=>")?
-      let body = self.parse_body()?
-      kids.push(new_node(NodeKind.Arm, bar.lo, body.hi, "", [pat, empty_node(pat.hi), body]))
+    if self.tk().is_op("{")
+      let open = self.advance()
+      self.nest = 0
+      while true
+        let t = self.tk()
+        if t.is_op("}")
+          self.advance()
+          break
+        if t.kind == TokKind.Eof
+          return err(fail_at(open, "this `{` is never closed", "add a `}`"))
+        if t.is_op(";")
+          self.advance()
+          continue
+        self.indent = t.col
+        self.parse_arm(kids)?
+        let n = self.tk()
+        if !(n.is_op(";") || n.is_op("}") || n.first_on_line || n.kind == TokKind.Eof)
+          return err(fail_at(n, "expected a newline, `;` or `}` after the arm, found #{describe(n)}"))
+    else
+      if !(self.tk().first_on_line && self.tk().col > hdr)
+        return err(fail_at(self.tk(), "expected `| pattern => ...` arms on the next lines"))
+      self.indent = self.tk().col
+      self.nest = 0
+      while true
+        self.parse_arm(kids)?
+        var n = self.tk()
+        while n.is_op(";")                  # `a => 1; b => 2`: more arms on the same line
+          self.advance()
+          n = self.tk()
+          if !(n.first_on_line || n.kind == TokKind.Eof || n.is_closer())
+            self.parse_arm(kids)?
+            n = self.tk()
+        if n.first_on_line && n.col == self.indent && n.kind != TokKind.Eof && !n.is_closer()
+          continue
+        break
     self.indent = saved_indent
     self.nest = saved_nest
     if kids.len == 1
@@ -415,8 +521,15 @@ class Parser
   fn parse_lambda(self): Result[Node, TexelError]
     let kw = self.advance()  # fn
     let params = self.parse_params()?
+    var ret = empty_node(self.prev_hi())
+    if self.tk().is_op(":")                    # `fn(a: int): int a * 2`: the result type, written
+      self.advance()
+      ret = self.parse_type()?
     let body = self.parse_body()?
-    return ok(self.mk(NodeKind.Lambda, kw.lo, "", [params, body]))
+    let lam = self.mk(NodeKind.Lambda, kw.lo, "", [params, body])
+    if ret.kind != NodeKind.Empty
+      lam.kids.push(ret)                       # a third child only when a type is written, so every tree without one is unchanged
+    return ok(lam)
 
   fn parse_primary(self): Result[Node, TexelError]
     let t = self.tk()
@@ -469,8 +582,8 @@ class Parser
       if t.text == "return"
         self.advance()
         var v = empty_node(t.hi)
-        if !self.tk().first_on_line && self.tk().kind != TokKind.Eof && !self.tk().is_closer() && !self.tk().is_op(",")
-          v = self.parse_expr()?
+        if !self.tk().first_on_line && self.tk().kind != TokKind.Eof && !self.tk().is_closer() && !self.tk().is_op(",") && !self.tk().is_op(";")
+          v = self.parse_value()?
         return ok(self.mk(NodeKind.Return, t.lo, "", [v]))
       if t.text == "break"
         self.advance()
@@ -614,6 +727,8 @@ class Parser
     var chain = 0
     while true
       let t = self.tk()
+      if self.in_pattern && t.is_op("|") && self.continues(t)
+        return err(fail_at(t, "`|` is not \"or\" in a pattern (it means bit-or)", "write `1, 2 =>` to match one of several"))
       let (prec, rassoc) = bin_info(t)
       if prec < 0 || prec < min_prec || !self.continues(t)
         break
@@ -651,22 +766,34 @@ class Parser
       return self.parse_member()
     return self.parse_variant()
 
-  # Items of an indented block that must start on a new, deeper line.
+  # Items of a block: an indented one (it must start on a new, deeper line) or one in `{ }`.
   fn parse_block_of(self, mode: int): Result[array[Node], TexelError]
+    if self.tk().is_op("{")
+      return self.parse_braced(mode)
     var hdr = self.toks[self.pos - 1].indent
     if self.nest == 0 && self.indent < hdr
       hdr = self.indent       # a header that continues on deeper lines (an array over several lines) is still one statement
     let t = self.tk()
     if !(t.first_on_line && t.col > hdr)
+      if !t.first_on_line && t.kind != TokKind.Eof
+        return err(fail_at(t, "unexpected #{describe(t)}: the body goes in `{ }`, or on the next line, indented", "write `{ ... }` after the header, or move the body to the next line"))
       return err(fail_at(t, "expected an indented block", "indent the next line by two spaces"))
     let saved_indent = self.indent
     let saved_nest = self.nest
+    let saved_deep = self.deep
     self.indent = t.col
     self.nest = 0
+    self.deep = false
     var items: array[Node] = []
     while true
       items.push(self.parse_item(mode)?)
-      let n = self.tk()
+      var n = self.tk()
+      while n.is_op(";")                    # `a; b`: another statement on the same line; a `;` at the end of a line is fine
+        self.advance()
+        n = self.tk()
+        if !(n.first_on_line || n.kind == TokKind.Eof || n.is_closer())
+          items.push(self.parse_item(mode)?)
+          n = self.tk()
       if n.kind == TokKind.Eof || n.is_closer() || n.is_op(",")
         break
       if n.first_on_line
@@ -676,10 +803,43 @@ class Parser
           break
         else
           return err(fail_at(n, "unexpected indent"))
+      else if self.toks[self.pos - 1].is_op("}")
+        continue                            # a block closed by `}` ends its statement
       else
-        return err(fail_at(n, "unexpected #{describe(n)}", "a statement ends at the end of its line"))
+        return err(fail_at(n, "unexpected #{describe(n)}", "a statement ends at the end of its line, or at a `;`"))
     self.indent = saved_indent
     self.nest = saved_nest
+    self.deep = saved_deep
+    return ok(items)
+
+  # `{ ... }`: the same statements, ended by a newline or a `;`, none of them needing either. Only where the block begins and ends changes:
+  # an indented block may sit inside, and its end is the `}`. Each statement's own column is what a deeper line is measured against.
+  fn parse_braced(self, mode: int): Result[array[Node], TexelError]
+    let open = self.advance()
+    let saved_indent = self.indent
+    let saved_nest = self.nest
+    let saved_deep = self.deep
+    self.nest = 0
+    self.deep = false
+    var items: array[Node] = []
+    while true
+      let t = self.tk()
+      if t.is_op("}")
+        self.advance()
+        break
+      if t.kind == TokKind.Eof
+        return err(fail_at(open, "this `{` is never closed", "add a `}`"))
+      if t.is_op(";")
+        self.advance()
+        continue
+      self.indent = t.col
+      items.push(self.parse_item(mode)?)
+      let n = self.tk()
+      if !(n.is_op(";") || n.is_op("}") || n.first_on_line || n.kind == TokKind.Eof || self.toks[self.pos - 1].is_op("}"))
+        return err(fail_at(n, "expected a newline, `;` or `}` after the statement, found #{describe(n)}"))
+    self.indent = saved_indent
+    self.nest = saved_nest
+    self.deep = saved_deep
     return ok(items)
 
   fn parse_block(self): Result[Node, TexelError]
@@ -718,7 +878,7 @@ class Parser
       ty = self.parse_type()?
     if self.tk().is_op("=")
       self.advance()
-      init = self.parse_expr()?
+      init = self.parse_value()?
     let kind = kw.text == "let" ? NodeKind.Let : (kw.text == "var" ? NodeKind.Var : NodeKind.Const)
     return ok(self.mk(kind, kw.lo, "", [target, ty, init]))
 
@@ -755,7 +915,7 @@ class Parser
     if self.tk().is_op("=")
       self.advance()
       body = self.parse_expr()?
-    else if self.tk().first_on_line && self.tk().col > kw.indent
+    else if self.tk().is_op("{") || (self.tk().first_on_line && self.tk().col > kw.indent)
       body = self.parse_block()?
     else if !bare
       return err(fail_at(self.tk(), "function `#{name.text}` has no body", "write `= expression` or an indented block"))
@@ -785,7 +945,7 @@ class Parser
           break
       super = bases.len == 1 ? bases[0] : new_node(NodeKind.Tuple, bases[0].lo, bases[bases.len as int - 1].hi, "", bases)
     var kids = [super]
-    if self.tk().first_on_line && self.tk().col > kw.indent
+    if self.tk().is_op("{") || (self.tk().first_on_line && self.tk().col > kw.indent)
       let members = self.parse_block_of(kw.text == "interface" ? BM_IFACE : BM_MEMBER)?
       for m in members
         kids.push(m)
@@ -805,7 +965,7 @@ class Parser
     let kw = self.advance()
     let name = self.expect_ident("an enum name")?
     let tps = self.parse_type_params()?
-    if !(self.tk().first_on_line && self.tk().col > kw.indent)
+    if !(self.tk().is_op("{") || (self.tk().first_on_line && self.tk().col > kw.indent))
       return err(fail_at(self.tk(), "enum `#{name.text}` needs its variants on the following indented lines"))
     let result = self.mk(NodeKind.Enum, kw.lo, name.text, self.parse_block_of(BM_VARIANT)?)
     result.tparams = tps
@@ -908,8 +1068,11 @@ class Parser
       e = self.parse_expr()?
     if self.tk().kind == TokKind.Op && !self.tk().first_on_line && in_list(self.tk().text, ["=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="])
       let op = self.advance()
-      let rhs = self.parse_expr()?
+      let rhs = self.parse_value()?
       e = self.mk(NodeKind.Assign, e.lo, op.text, [e, rhs])
+    else if e.kind == NodeKind.Call && self.tk().is_op("{") && !self.tk().first_on_line
+      e.kids.push(self.parse_block()?)           # `test "name" { ... }`
+      e.hi = self.prev_hi()
     else if e.kind == NodeKind.Call && self.tk().first_on_line && self.tk().col > start_tok.indent && !(self.tk().kind == TokKind.Op && is_infix_only(self.tk().text))
       e.kids.push(self.parse_block()?)
       e.hi = self.prev_hi()
@@ -919,6 +1082,10 @@ class Parser
     let t = self.tk()
     if t.is_op("@")
       return self.parse_attrs(BM_STMT)
+    if t.is_kw("else")
+      return err(fail_at(t, "`else` has no `if` before it", "an `else` goes right after the body of its `if`, aligned with it"))
+    if t.kind == TokKind.Ident && in_list(t.text, ["elif", "elsif", "elseif"]) && self.is_command_start()
+      return err(fail_at(t, "there is no `#{t.text}` in texel", "write `else if`"))
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)
@@ -985,8 +1152,12 @@ fn parse_module(src: str): Result[Node, TexelError]
   let p = Parser.new(toks: lex(src)?, indent: 1, nest: 0)
   var stmts: array[Node] = []
   while p.tk().kind != TokKind.Eof
-    if !(p.tk().first_on_line && p.tk().col == 1)
+    if !(p.tk().first_on_line && p.tk().col == 1) && !(p.pos > 0 && !p.tk().first_on_line && p.toks[p.pos - 1].is_op("}"))
       return err(fail_at(p.tk(), "unexpected #{describe(p.tk())} at the top level",
-                         p.tk().first_on_line ? "unexpected indent" : "a statement ends at the end of its line"))
+                         p.tk().first_on_line ? "unexpected indent" : "a statement ends at the end of its line, or at a `;`"))
     stmts.push(p.parse_stmt()?)
+    while p.tk().is_op(";")                  # `a; b` at the top level
+      p.advance()
+      if p.tk().kind != TokKind.Eof && !p.tk().first_on_line
+        stmts.push(p.parse_stmt()?)
   return ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))

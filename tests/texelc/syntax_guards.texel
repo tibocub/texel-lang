@@ -1,0 +1,69 @@
+# `pattern if condition => body`: the first arm whose pattern fits and whose guard holds. The guard sees the names the pattern binds
+# (a plain number or text has no name to bind: write `_ if n < 0`).
+#
+# expect: neg zero small big
+# expect: even odd
+# expect: 2x 5 z
+# expect: three first-two fallback
+# expect: 12
+# expect: 7
+enum Shape
+  Circle(r: int)
+  Rect(w: int, h: int)
+  Dot
+
+fn bucket(n: int): str
+  return match n
+    _ if n < 0 => "neg"
+    0 => "zero"
+    _ if n < 10 => "small"
+    _ => "big"
+
+fn parity(n: int): str
+  return match n % 2
+    0 if n > -1000 => "even"
+    _ => "odd"
+
+fn area_name(s: Shape): str
+  return match s
+    Circle(r) if r > 3 => "big circle"
+    Circle(r) => "circle"
+    Rect(w, h) if w == h => "square"
+    Rect(w, h) => "rect"
+    Dot => "dot"
+
+fn words(s: str, n: int): str
+  return match s
+    "a" if n > 1 => "2x"
+    "a" => "1x"
+    "b" if n == 5 => "5"
+    _ if n < 0 => "neg"
+    _ => "z"
+
+fn first(a: int, b: int): str
+  return match a
+    3 if b > 100 => "never"
+    3 => "three"
+    1, 2 if b == 2 => "first-two"
+    _ => "fallback"
+
+var calls: int = 0
+
+fn probe(x: int): bool
+  calls += 1
+  return x > 0
+
+fn main()
+  print("#{bucket(-5)} #{bucket(0)} #{bucket(7)} #{bucket(70)}")
+  print("#{parity(4)} #{parity(7)}")
+  print("#{words("a", 2)} #{words("b", 5)} #{words("q", 1)}")
+  print("#{first(3, 0)} #{first(2, 2)} #{first(2, 9)}")
+  # an arm after a chosen one is not tried: the guards run once each, in order
+  let v = 5
+  let r = match v
+    _ if probe(v - 9) => 1
+    _ if probe(v) => 12
+    _ if probe(v + 100) => 99
+    _ => 0
+  print("#{r}")
+  print("#{calls + 5}")

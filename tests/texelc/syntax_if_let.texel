@@ -1,0 +1,28 @@
+# `if let pattern = value` is a `match` with the pattern and a `_` arm for the `else`.
+#
+# expect: got 4
+# expect: nothing
+# expect: ok 7
+# expect: bad boom
+# expect: braces 5
+fn find(n: int): Option[int]
+  return n > 0 ? some(n) : none
+
+fn check(n: int): Result[int, str]
+  return n > 0 ? ok(n) : err("boom")
+
+fn main()
+  if let some(v) = find(4)
+    print("got #{v}")
+  else
+    print("none")
+  if let some(w) = find(0)
+    print("got #{w}")
+  else if let none = find(0)
+    print("nothing")
+  if let ok(a) = check(7)
+    print("ok #{a}")
+  if let err(m) = check(0) { print("bad #{m}") } else { print("fine") }
+  if let some(b) = find(5) { print("braces #{b}") }
+  if let some(c) = find(-1)
+    print("never #{c}")

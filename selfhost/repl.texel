@@ -309,7 +309,7 @@ fn opens_block(src: str): bool
 fn incomplete(src: str): bool
   match parse_module(src)
     | err(e) =>
-      return e.lo >= src.trim_end().length() - 1 || e.msg.starts_with("expected an indented block")
+      return e.lo >= src.trim_end().length() - 1 || e.msg.starts_with("expected an indented block") || e.msg.starts_with("this `{` is never closed")
     | ok(t) =>
       return false
   return false

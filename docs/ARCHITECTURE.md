@@ -22,6 +22,23 @@ the abort format and exit status 101.
 So adding a backend means writing one module `emit(prog: IProgram): X` (source text, bytecode, or
 an interpreter loop), plus its runtime for the builtins (`bWriteStr`, ... about six today).
 
+## How the parser reads lines and blocks (`selfhost/parser.texel`)
+
+The lexer makes no indent tokens. Each token carries `first_on_line`, `col` and `indent` (the column of its line's first token); the parser keeps `indent` (the column
+of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{` expressions: newlines mean nothing) and `deep` (is it reading a value?).
+
+- `parse_block_of(mode)` reads an indented block, or `parse_braced(mode)` when the next token is `{`. Both end a statement at a newline or a `;`; a `}` also ends one. In
+  braces each statement's own column is the reference for "deeper", so odd indentation in C-style code is fine. `else_follows` accepts an `else` on its own line under the
+  `if` or right after the `}`.
+- `continues(t)`: does a token at the start of a line go on with the statement? Yes after an open bracket or a trailing operator, for an operator that cannot start a statement,
+  and, when `deep` is set (the right side of `let`, `=`, `return`), for any deeper line that starts `+ - * & ?`. `parse_if`, `parse_match` clear `deep` while reading their header, because
+  the next deeper line is the body.
+- `parse_match`/`parse_arm`: arms are lines at the arm column, or `;`-separated in braces; a leading `|` is skipped; `a, b => ...` becomes one `Arm` per pattern with a copy of
+  the body (`clone_node` in `ast.texel`); `if cond` fills the arm's guard slot; patterns go through `parse_pattern`, where a bare `|` is an error.
+- `if let p = e` is desugared here, in the parser, to a `match` (a `_` arm holds the `else`), so the checker never sees it.
+- The checker lowers a `match` with guards in two phases (`match_select`, then the usual chain on the arm number held in a temporary): see `match_expr` in `check.texel`.
+- Names and field privacy are one pass over the merged tree (`modules.texel`, `walk_names`): the same rule for a `_name` and a `_field`.
+
 ## The Nim compiler is frozen, and will be deleted (2026-12-22)
 
 `compiler/` (Nim) is the old bootstrap stage and the reference the `*_same` tests compare against. **Nobody edits it any more, not even for bug
@@ -208,7 +225,7 @@ Each stage is kept equal to its Nim counterpart by a comparison test, so the two
 | `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
 | the seed | `seed.sh` | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources |
 | whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, equal to the Nim compiler's |
-| features only texelc has (`gen fn`; later `async`) | `tests/texelc/*.texel` through `programs.nim` | there is no Nim counterpart to compare with, so each program must give the same output compiled (sanitizers, leak check), interpreted and jitted |
+| features only texelc has (`gen fn`, `async`, the new syntax: braces, `;`, guards, `if let`, `"""`) | `tests/texelc/*.texel` through `programs.nim` | there is no Nim counterpart to compare with, so each program must give the same output compiled (sanitizers, leak check), interpreted and jitted |
 
 `selfhost/coro.texel` is such a feature's lowering pass: it turns a checked `gen fn` body into a frame class and a `resume`
 function over the ordinary IR (see "Built so far" under Concurrency in `docs/DESIGN.md`), so the backends, the interpreter, the

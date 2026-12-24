@@ -1,0 +1,11 @@
+# expect-error: does not cover Dot
+enum Shape
+  Circle(r: int)
+  Dot
+
+fn main()
+  let s = Shape.Dot
+  let n = match s
+    Circle(r) => r
+    Dot if false => 0
+  print("#{n}")

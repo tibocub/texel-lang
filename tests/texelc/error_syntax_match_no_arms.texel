@@ -1,0 +1,5 @@
+# expect-error: arms on the next lines
+fn main()
+  let a = 1
+  match a
+  print("x")

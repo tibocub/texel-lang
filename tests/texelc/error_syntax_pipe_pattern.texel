@@ -1,0 +1,7 @@
+# expect-error: is not "or" in a pattern
+fn main()
+  let n = 3
+  let s = match n
+    | 1 | 2 => "low"
+    | _ => "high"
+  print(s)

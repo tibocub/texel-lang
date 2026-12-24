@@ -1,0 +1,57 @@
+# Braces only move where a block begins and ends: types, functions, loops, `else` after `}`, lambdas, a `test "name" { }` call, indented blocks inside braces.
+#
+# expect: 3 Point(1, 2)
+# expect: big
+# expect: mid
+# expect: 6
+# expect: 21
+# expect: 14
+# expect: inner
+# expect: inner
+struct Point { x: int; y: int }
+
+class Counter {
+  n: int = 0;
+  fn bump(self) { self.n += 1 }
+  fn get(self): int { return self.n }
+}
+
+enum Color { Red; Green; Blue }
+
+fn name(c: Color): str {
+  return match c { Red => "red"; Green => "green"; Blue => "blue" }
+}
+
+fn grade(a: int): str {
+  if a > 10 { return "big" } else if a > 5 { return "mid" } else { return "low" }
+}
+
+fn nested(): int {
+  var t = 0
+  for i in 0..4
+    t += i              # an indented block inside braces: the `}` of the function closes it
+  return t
+}
+
+macro shout(msg, body)
+  quote
+    print($msg)
+    $body
+
+fn main() {
+  let c = Counter.new()
+  c.bump(); c.bump(); c.bump()
+  let p = Point(x: 1, y: 2)
+  print("#{c.get()} Point(#{p.x}, #{p.y})")
+  print(grade(11))
+  print(grade(7))
+  print("#{nested()}")
+  var total = 0
+  for i in [1, 2, 3, 4, 5, 6] { total += i }
+  print("#{total}")
+  let f = fn(a: int) { a * 2 }
+  print("#{f(7)}")
+  shout "inner" {
+    print("inner")
+  }
+}

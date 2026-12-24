@@ -41,6 +41,15 @@ Three rings of types, from everyday to raw:
 | `fnptr(A): R`                           | a plain C function pointer, nothing captured                                                                                                                                                                                           | `R (*)(A)`                                                                                                           |
 | generics `[T]`                          | one copy of the code per concrete type                                                                                                                                                                                                 | what C macros or templates would produce                                                                             |
 
+### Writing numbers and text
+
+- **Digit separators:** `1_000_000`, `0xFF_FF`, `0b1010_0101`, `1_0.5`. A `_` must sit between two digits (`1__0`, `1_`, `0x_F` are errors). The value is the same
+  number without the `_`.
+- **Long strings:** a `\` at the end of a line inside a string joins it to the next line, dropping that line's leading spaces. A `"""` block is raw lines:
+  the newline after the opening quotes and the last newline are dropped, and the indentation of the closing `"""` is removed from every line (a text line
+  indented less than that is an error). `#{...}` holes and escapes work as in a normal string; a hole must close on its own line.
+- **Folded at compile time:** `"a" + "b"` of two string literals is one literal (no run-time concatenation).
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a
@@ -68,8 +77,28 @@ Three rings of types, from everyday to raw:
 
 ## Comments
 
-- `# ...` to the end of the line; `#[ ... ]#` over several lines or inline. Block comments nest, so any block of code can be
+- `# ...` to the end of the line (`## ...` is the same, kept for documentation comments); `#[ ... ]#` over several lines or inline. Block comments nest, so any block of code can be
   commented out whatever it contains. Put a block comment on its own lines or after code, not before code at the start of a line.
+
+## Blocks, braces and lines
+
+C expands to the same blocks, statements and expressions; only how they are written differs. Three ways to write a block, freely mixed:
+
+- **Layout:** the indented lines under a header are its block, a newline ends a statement.
+- **`;`** ends a statement wherever it stands, and is never required: `let a = 1; let b = 2`. At the end of a line it does nothing.
+- **Braces:** a `{` where a block would start opens one, closed by the matching `}`: `fn sq(a: int): int { return a * a }`,
+  `if x { a() } else { b() }` (`else` may follow the `}`), `match n { 1 => "a"; _ => "b" }`, and `test "x" { ... }` for a call that takes a block.
+  Braces only change where a block begins and ends: inside them a newline or a `;` still ends a statement, none is required, and a block may be indented
+  instead of braced (the `}` closes it too). A body on the header's own line without braces is an error that says so.
+- **A statement goes on to the next line** when a bracket is still open, when the line above ends with an operator or `,`, when the next line starts
+  with an operator that cannot start a statement (`&&`, `||`, `==`, `|>`, `.`), or when the next line is indented deeper than the statement's first line
+  and the statement is a value (`let x = a`, `x = a`, `return a`) so that a wrapped `- b` or `* c` can lead it. Not under a block header
+  (`if`, `while`, `for`, `match`, `fn`): there the deeper line is the body.
+- A statement that only computes a value and does nothing (`- b` on its own line, `a + 1`, a bare name) is an error, "this value is never used", so a flat
+  wrapped line cannot silently become a no-op.
+- Parameter lists and named-argument lists may put one item per line and drop the commas; commas still work, also at the end of a line.
+- **Fields** whose names start with `_` and a letter (`_cache`) are private to the file that declares them, like private functions and types.
+  Tuple members (`_0`) stay public.
 
 ## Control flow and errors
 
@@ -81,6 +110,16 @@ Three rings of types, from everyday to raw:
 - Runtime errors (overflow, index out of range, NULL reference, `panic`) print
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
+- `match` arms: a leading `|` is optional (`| 1 => ...` and `1 => ...` are the same), a comma means one of several (`1, 2 => "low"`; each alternative
+  is its own arm with a copy of the body, so they cannot bind names yet), and `pattern if condition => body` is a guard: the first arm whose pattern fits
+  and whose guard holds runs. The guard sees the names the pattern binds. Guards are evaluated in order and only until one holds; an arm with a guard
+  does not count as covering its variant, so the `match` still needs an unguarded arm for it (or `_`). A plain number or text has no name to bind:
+  write `_ if n < 0 => ...`. A bare `|` inside a pattern is an error (it would mean bit-or): write the comma.
+  C meaning: the arm is chosen first, in a variable, by a chain of `if`s; then a `switch`-like chain runs on that number.
+- `if let some(v) = o ... else ...` (also `else if let`) is a `match` on `o` with that pattern and a `_` arm for the `else`.
+- A function written inline may name its result type, `fn(a: int): int a * 2`, and a block body may use `return` once that type is known (written, or
+  given by where the function is passed or stored); without it a `return` with a value is an error that says so. An inline function works on a copy of what it
+  captures, so assigning to a captured name is an error that says so.
 
 ## Generators (`gen fn`, `yield`)
 

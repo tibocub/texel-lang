@@ -1,0 +1,7 @@
+# expect-error: needs a final
+fn main()
+  let n = 3
+  let s = match n
+    _ if n > 1 => "big"
+    _ if n <= 1 => "small"
+  print(s)

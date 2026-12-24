@@ -1,13 +1,15 @@
-# The next syntax (agreed 24 December 2026, not built yet)
+# The next syntax (agreed 24 December 2026; built 24 December 2026 except `slice[T]`)
 
-This is the syntax we settled on in the review of docs/SURVEY.md. It is a **proposal file, not a program**: it uses spellings the compiler does not know yet,
-so it does not run. The same inventory program is written in four styles, then each rule has a short section. Part 10 lists what stays as it is.
+This is the syntax we settled on in the review of docs/SURVEY.md. **Built** in the compiler written in texel (`selfhost/`; the frozen Nim compiler does not have it):
+everything below except Part 8 (`slice[T]`, still to do). The rules are now written down in docs/FEATURES.md; this file keeps the reasoning and the examples.
+The code blocks are a proposal file, not one program, so they do not run as they stand. The same inventory program is written in four styles, then each rule has a short section. Part 10 lists what stays as it is.
 
 **Decided:** layout, braces and `;` all optional and mixable (rules L1 to L8, with a new "value never used" error); `|` in match arms optional, a comma for "one of several",
 `if` guards, a bare `|` in a pattern is an error; newline instead of comma in parameter and named-argument lists; digit separators, `\` at the end of a line inside strings, `"""` blocks,
 `"a" + "b"` folded by the compiler; `if let`; no `a?.b`; lambda result types and `return` in block lambdas; `_` privacy also for fields; `slice[T]` with explicit `a[..]`;
 `##` doc comments; `#{}` interpolation kept; tags (`@posix`...) kept for now; `assert`, `test`, `distinct` in the library, `errdefer`, labeled `break` and `select` later.
-**Still open:** whether a line indented deeper than the statement's first line continues it, also outside braces (L4, third bullet; needed so C-style wrapped lines work inside braces).
+**Decided at the end:** a line indented deeper than the statement's first line continues it when the statement is a value (`let`, `=`, `return`); under a block header
+(`if`, `while`, `for`, `match`, `fn`, a call that takes a block) the deeper line is the body, so there it does not.
 
 ```text
 # SYNTAX PROPOSAL, for review. This file does NOT run: it uses the new spellings. Nothing in the repo has changed.
@@ -73,7 +75,7 @@ class Shelf
 fn describe(it: Item): str
   let tag = match it.kind
     Tool => "tool"                                                # <== NEW: the leading `|` is optional...
-    Food(d) => "food, #{d} days"                                  #     ...`texel fmt` writes it, so old code is already in the formatted style
+    Food(d) => "food, #{d} days"                                  #     ...the old spelling stays valid, so nothing needs migrating
   return "#{it.qty} x #{it.name} (#{tag})"
 
 fn parse_line(                                                    # <== NEW: newline instead of comma in a parameter list
@@ -219,7 +221,7 @@ fn size(n: int): str
     1, 2, 3 => "few"                  # was `| 1 | 2 | 3` (which meant 1 bit-or 2 bit-or 3 = 3). 0 of 440 arms in the repo did that.
     x if x < 100 => "some"            # guard: the arm is taken only if the condition holds
     _ => "many"
-# the `|` still works and `texel fmt` keeps it, so this is also valid:
+# the `|` still works, so this is also valid:
 #     | 0 => "none"
 #     | 1, 2, 3 => "few"
 

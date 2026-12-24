@@ -1,0 +1,6 @@
+# expect-error: this value is never used
+fn main()
+  let a = 5
+  let x = a
+  - 2
+  print("#{x}")

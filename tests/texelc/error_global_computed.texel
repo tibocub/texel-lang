@@ -1,0 +1,7 @@
+# expect-error: starts as a constant
+fn compute(): int = 3
+
+var g = compute()
+
+fn main()
+  print("#{g}")

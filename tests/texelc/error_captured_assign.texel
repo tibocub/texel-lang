@@ -1,0 +1,7 @@
+# expect-error: a closure works on a copy of what it captures
+fn main()
+  var n = 0
+  let bump = fn()
+    n += 1
+  bump()
+  print("#{n}")

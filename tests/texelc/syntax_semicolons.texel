@@ -1,0 +1,18 @@
+# `;` ends a statement anywhere and is never required: at the end of a line it does nothing, in the middle of a line it starts the next statement.
+#
+# expect: 3
+# expect: x
+# expect: y
+# expect: 6
+# expect: 10
+const A = 1; const B = 2
+
+fn add(a: int, b: int): int { return a + b }; fn twice(a: int): int { return a * 2 }
+
+fn main()
+  let a = A; let b = B;
+  print("#{a + b}")
+  print("x"); print("y" + "")
+  var n = 0; n += 1; n += 2;
+  print("#{n * 2}")
+  print("#{add(twice(2), twice(3))}")

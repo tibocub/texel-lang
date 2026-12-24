@@ -1,0 +1,27 @@
+# A newline separates parameters and named arguments; commas still work, also with one item per line.
+#
+# expect: 8 9 11
+fn add(
+  a: int
+  b: int = 2
+  c: int = 0
+): int
+  return a + b + c
+
+fn add2(
+  a: int,
+  b: int,
+): int
+  return a * b
+
+fn main()
+  let x = add(
+    a: 1
+    b: 7
+  )
+  let y = add(
+    a: 4,
+    b: 5,
+  )
+  let z = add(a: 3, b: 4, c: 4)
+  print("#{x} #{y} #{z}")

@@ -8,3 +8,5 @@ tests/programs/closures.texel        # same: `"hello" + " world"`
 tests/programs/enums_match.texel     # same: `"x" + "y"`
 tests/programs/fnptr_owned_arg.texel # same: `"a" + "b"`
 tests/programs/strings.texel         # same: `"[" + "abc" + "]"`
+tests/lexer_errors/mixed.texel       # the hint of "unexpected ... at the top level" now mentions `;` (2026-12-24)
+tests/parser_errors/extra_token.texel # same hint
