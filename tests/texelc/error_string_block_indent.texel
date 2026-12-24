@@ -1,0 +1,7 @@
+# expect-error: this line is indented less than the closing `"""`
+fn main()
+  let s = """
+    ok
+  too far left
+    """
+  print(s)

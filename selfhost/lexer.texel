@@ -121,6 +121,30 @@ fn skip_string(s: str, from: int): int
       i += 1
   return i + 1
 
+# `i` is on the opening `"""` of a block string: where its closing `"""` is, or -1. Steps over escapes and `#{...}` holes.
+fn triple_end(s: str, from: int): int
+  var i = from + 3
+  while i < s.length()
+    if s[i] == '\\'
+      i += 2
+    else if s[i] == '#' && i + 1 < s.length() && s[i + 1] == '{'
+      i += 2
+      var depth = 1
+      while i < s.length() && depth > 0 && s[i] != '\n'
+        if s[i] == '{'
+          depth += 1
+        else if s[i] == '}'
+          depth -= 1
+        else if s[i] == '"'
+          i = skip_string(s, i)
+          i -= 1
+        i += 1
+    else if s.has_at("\"\"\"", i)
+      return i
+    else
+      i += 1
+  return -1
+
 fn operator_at(text: str, i: int): str
   for o in ["...", "..=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]
     if text.has_at(o, i)
@@ -215,6 +239,18 @@ class Lexer
         break
     return ok(true)
 
+  # In a block string, after a newline: drop up to `n` leading spaces (the indentation of the closing quotes); a line that is not
+  # blank must have all of them.
+  fn skip_indent(self, n: int, quote_lo: int): Result[bool, TexelError]
+    let text = self.text
+    var k = 0
+    while k < n && self.i < text.length() && text[self.i] == ' '
+      self.i += 1
+      k += 1
+    if k < n && self.i < text.length() && text[self.i] != '\n'
+      return err(self.fail("this line is indented less than the closing `\"\"\"`", self.i, self.i + 1, "indent it at least as far as the closing quotes"))
+    return ok(true)
+
   fn newline(self)
     self.i += 1
     self.line_start = self.i
@@ -284,12 +320,41 @@ class Lexer
         var parts: array[StrPart] = []
         var s = StringBuilder.new()
         var cont_start = -1       # where the last physical line of this string starts, if a `\` ended a line inside it
-        self.i += 1
+        let triple = text.has_at("\"\"\"", self.i)
+        var close_at = -1         # a block string: where its closing quotes are, the newline that starts their line, their indentation
+        var last_nl = -1
+        var indent = 0
+        if triple
+          close_at = triple_end(text, self.i)
+          if close_at < 0
+            return err(self.fail("unterminated `\"\"\"` string", start, start + 3))
+          var k = close_at - 1
+          while k >= 0 && text[k] == ' '
+            k -= 1
+          if k >= 0 && text[k] == '\n'
+            last_nl = k
+            indent = close_at - k - 1
+          self.i += 3
+          if self.i < text.length() && text[self.i] == '\n'
+            self.i += 1
+            cont_start = self.i
+            self.skip_indent(indent, start)?
+        else
+          self.i += 1
         while true
-          if self.i >= text.length() || text[self.i] == '\n'
+          if self.i >= text.length() || (!triple && text[self.i] == '\n')
             return err(self.fail("unterminated string", start, self.i < text.length() ? self.i : text.length()))
-          if text[self.i] == '"'
+          if (triple && self.i == close_at) || (!triple && text[self.i] == '"')
             break
+          if triple && text[self.i] == '\n'
+            if self.i == last_nl
+              self.i = close_at           # the newline before the closing quotes is not part of the text
+            else
+              s.add_byte('\n')
+              self.i += 1
+              cont_start = self.i
+              self.skip_indent(indent, start)?
+            continue
           if text[self.i] == '\\' && self.i + 1 < text.length() && (text[self.i + 1] == '\n' || (text[self.i + 1] == '\r' && self.i + 2 < text.length() && text[self.i + 2] == '\n'))
             # `\` at the end of a line: the string goes on, without the newline and without the next line's indentation
             self.i += text[self.i + 1] == '\r' ? 3 : 2
@@ -324,7 +389,7 @@ class Lexer
           else
             s.add_byte(text[self.i])
             self.i += 1
-        self.i += 1
+        self.i += triple ? 3 : 1
         if parts.len > 0 && s.length() > 0
           parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i))
         self.add(TokKind.Str, parts.len == 0 ? s.to_str() : "", start, self.i, parts, false)

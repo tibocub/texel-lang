@@ -1,0 +1,38 @@
+# `"""` blocks: the text between the quotes, without the first newline, without the last newline, and without the indentation of the closing quotes.
+# (show() makes spaces and newlines visible: `_` is a space, `|` a newline.)
+#
+# expect: first_line|__second_line,_indented_by_two_more
+# expect: x_is_7,_"quoted"_ok
+# expect: ab
+# expect: no_trim:_a|_b
+# expect: []
+# expect: 3
+import std/str
+
+fn show(s: str): str
+  return s.replace(" ", "_").replace("\n", "|")
+
+fn main()
+  let x = 7
+  let text = """
+    first line
+      second line, indented by two more
+    """
+  print(show(text))
+  let t2 = """
+    x is #{x}, "quoted" ok
+    """
+  print(show(t2))
+  let t3 = """ab
+    """
+  print(show(t3))
+  let t4 = """no trim: a
+ b"""
+  print(show(t4))
+  let t5 = """
+"""
+  print("[#{t5}]")
+  print("#{show("""
+    a
+    b
+    """).length()}")
