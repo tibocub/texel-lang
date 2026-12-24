@@ -52,11 +52,14 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 5. Doc tests; `html`, `man`, `tex`, `json`.
 6. Symbols, references, LSP; C header docs; the site builder.
 
-## Decisions to take before step 1
+## Decisions (taken 2026-12-24)
 
-- **A.** `##` attachment rule and the module doc rule above: ok?
-- **B.** Markdown (CommonMark) as the markup, with conventional headings and no `@param` tags?
-- **C.** Move the front end into `std/syntax` (step 2), or keep the parser private and give the doc tool a compiler builtin? Recommended: move it. It is a mechanical
-  move checked by the existing bootstrap and golden tests, and fmt, doc and the LSP all need it.
-- **D.** Examples run as tests by default (Rust) or only when marked (`texel,test`)?
-- **E.** The command name: the driver is `texelc` today; `texel` as the one user-facing name (`texel run`, `texel doc`, `texel fmt`) with `texelc` kept for the compiler?
+- **A.** The attachment rule and the module doc rule above: accepted.
+- **B.** CommonMark with conventional headings, no `@param` tags: accepted.
+- **C.** The front end moves to `std/syntax` (step 2): accepted. fmt, doc, a linter and an LSP server become ordinary texel programs.
+- **D.** Examples are checked by `texelc test --doc` (compiled and interpreted), which `tests/run.sh` runs over the examples of `std/`, so the docs we ship cannot go
+  stale. They are not run by a normal build. `texel,ignore` opts a block out.
+- **E.** One user-facing binary, `texel` (run, build, doc, fmt, test, repl...), built from the same sources as today's `texelc`. Slim builds of the same sources are
+  extra steps of `build.texel` that leave modules out: compiler only (no libffi, no interpreter), interpreter only (no C compiler needed at run time), doc only
+  (no libclang, no libffi). A binary also acts by the name it is called by (`texel-doc` is a link to `texel` that behaves as `texel doc`), as busybox does.
+  The rename `texelc` to `texel` is one commit of its own, after the renaming branch is merged.
