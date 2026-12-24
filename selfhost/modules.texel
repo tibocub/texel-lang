@@ -9,7 +9,7 @@ import ast
 import parser
 
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -97,6 +97,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/utf8.texel"))
   if name == "testing"
     return ok(embed("../std/testing.texel"))
+  if name == "doc"
+    return ok(embed("../std/doc.texel"))
   if name == "random"
     return ok(embed("../std/random.texel"))
   if name == "json"

@@ -1,0 +1,170 @@
+## The documentation model and what turns it into text. `import std/doc`.
+##
+## A program's documentation is a tree of `Item`s (a module, a function, a class with its fields and methods...), each with a
+## `DocText` read from its `##` comment. Everything here is plain texel over strings and arrays, so it runs wherever texel does.
+## The tree is built by the compiler's front end (`texelc doc`, `doc.gen`); a program can also build one by hand.
+##
+## # Examples
+## ```texel
+## import std/doc
+## fn main()
+##   let d = doc.parse_doc("Adds two numbers.\n\n# Params\n- `a`: the first\n")
+##   print(d.summary)
+##   print(doc.param_doc(d, "a"))
+## ```
+import std/str
+
+# the version of the model; a tool that reads the JSON form checks it
+var MODEL_VERSION: int = 1
+
+## A fenced code block of a doc comment. `lang` is the word after the opening fence (`texel`, `texel,ignore`, ...).
+struct Example
+  lang: str = ""
+  code: str = ""
+
+## A `# Title` heading of a doc comment and the text under it.
+struct Section
+  title: str = ""
+  body: str = ""
+
+## A doc comment, split up: the first paragraph, the rest up to the first heading, the headed sections and the code blocks.
+struct DocText
+  summary: str = ""
+  body: str = ""
+  sections: array[Section] = []
+  examples: array[Example] = []
+
+## One parameter of a function or macro, as written in the source.
+struct Param
+  name: str = ""
+  ty: str = ""
+  default: str = ""
+  mode: str = ""
+
+## Where an item is written.
+struct Span
+  file: str = ""
+  line: int = 0
+  col: int = 0
+
+## One documented thing. `kind` is fn, macro, struct, class, enum, interface, const, var, alias, field, variant or module.
+## `sig` is the declaration's head as written (`fn add(a: int, b: int): int`). Private items start with `_` (see `vis`).
+class Item
+  kind: str = ""
+  name: str = ""
+  path: str = ""
+  sig: str = ""
+  vis: str = "public"
+  tags: array[str] = []
+  params: array[Param] = []
+  result: str = ""
+  doc: DocText = DocText()
+  at: Span = Span()
+  children: array[Item] = []
+
+## Reads the text of a doc comment (the `##` and one space already taken off each line).
+fn parse_doc(text: str): DocText
+  var d = DocText()
+  let lines = text.split("\n")
+  var i = 0
+  var para: array[str] = []
+  var body: array[str] = []
+  var sec = -1
+  var in_summary = true
+  var fence_lang = ""
+  var fence: array[str] = []
+  var in_fence = false
+  while i < lines.len as int
+    let line = lines[i]
+    let t = line.trim_start()
+    if in_fence
+      if t.starts_with("```")
+        d.examples.push(Example(lang: fence_lang, code: fence.join("\n")))
+        in_fence = false
+      else
+        fence.push(line)
+      # the block stays in the text it was written in
+      if sec >= 0
+        d.sections[sec].body += line + "\n"
+      else if !in_summary
+        body.push(line)
+    else if t.starts_with("```")
+      in_fence = true
+      fence_lang = t.tail(3).trim()
+      fence = []
+      if sec >= 0
+        d.sections[sec].body += line + "\n"
+      else if !in_summary
+        body.push(line)
+    else if line.starts_with("# ")
+      in_summary = false
+      d.sections.push(Section(title: line.tail(2).trim(), body: ""))
+      sec = (d.sections.len as int) - 1
+    else if sec >= 0
+      d.sections[sec].body += line + "\n"
+    else if in_summary
+      if line.trim().length() == 0
+        if para.len > 0
+          in_summary = false
+      else
+        para.push(line.trim())
+    else
+      body.push(line)
+    i += 1
+  d.summary = para.join(" ")
+  d.body = body.join("\n").trim()
+  for k in 0..(d.sections.len as int)
+    d.sections[k].body = d.sections[k].body.trim()
+  return d
+
+## The text of the section called `title` (empty when there is none).
+fn section(d: DocText, title: str): str
+  for s in d.sections
+    if s.title == title
+      return s.body
+  return ""
+
+## What the `Params` section says about `name`: a line `- `name`: text`.
+fn param_doc(d: DocText, name: str): str
+  for line in section(d, "Params").split("\n")
+    let t = line.trim()
+    let head = "- `" + name + "`:"
+    if t.starts_with(head)
+      return t.tail(head.length()).trim()
+  return ""
+
+## An item as terminal text: the head, then its summary and body, the sections, then what it contains.
+fn render_text(it: Item): str
+  var out = it.sig.length() > 0 ? it.sig : it.kind + " " + it.name
+  out += "\n"
+  if it.doc.summary.length() > 0
+    out += "\n  " + it.doc.summary + "\n"
+  if it.doc.body.length() > 0
+    out += "\n" + indent(it.doc.body, "  ") + "\n"
+  for s in it.doc.sections
+    out += "\n  " + s.title + ":\n" + indent(s.body, "    ") + "\n"
+  if it.children.len > 0
+    out += "\n"
+    for c in it.children
+      out += "  " + (c.sig.length() > 0 ? c.sig : c.kind + " " + c.name) + (c.doc.summary.length() > 0 ? "    " + c.doc.summary : "") + "\n"
+  return out
+
+## An item as Markdown. `depth` is the heading level of the item (1 to 6).
+fn render_md(it: Item, depth: int = 2): str
+  let hashes = "#".repeat(depth > 6 ? 6 : depth)
+  var out = hashes + " `" + (it.sig.length() > 0 ? it.sig : it.kind + " " + it.name) + "`\n\n"
+  if it.doc.summary.length() > 0
+    out += it.doc.summary + "\n\n"
+  if it.doc.body.length() > 0
+    out += it.doc.body + "\n\n"
+  for s in it.doc.sections
+    out += "#".repeat(depth + 1 > 6 ? 6 : depth + 1) + " " + s.title + "\n\n" + s.body + "\n\n"
+  for c in it.children
+    out += render_md(c, depth + 1)
+  return out
+
+fn indent(text: str, pad: str): str
+  var out: array[str] = []
+  for line in text.split("\n")
+    out.push(line.length() > 0 ? pad + line : line)
+  return out.join("\n")

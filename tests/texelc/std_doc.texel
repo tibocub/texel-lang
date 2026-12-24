@@ -1,0 +1,27 @@
+# expect: Adds two numbers.
+# expect: the first
+# expect: |Longer text.|
+# expect: 2 1 texel
+# expect: ok-sections 2
+# expect: fn add(a: int, b: int): int
+# expect:   Adds two numbers. It is short.
+# expect:     - `b`: the second
+# expect: ## `fn add(a: int, b: int): int`
+# expect: ok
+# The doc model: a `##` comment's text split into summary, body, sections and code blocks, and an Item shown as text and as Markdown.
+import std/doc
+fn main()
+  let text = "Adds two numbers.\nIt is short.\n\nLonger text.\n\n# Params\n- `a`: the first\n- `b`: the second\n\n# Examples\n```texel\nprint(add(1, 2))\n```\n"
+  let d = doc.parse_doc(text)
+  print(d.summary.slice(0, 17))
+  print(doc.param_doc(d, "a").slice(0, 9))
+  print("|#{d.body}|")
+  print("#{d.sections.len} #{d.examples.len} #{d.examples[0].lang}")
+  print("ok-sections #{d.sections.len}")
+  let it = Item.new(kind: "fn", name: "add", sig: "fn add(a: int, b: int): int", doc: d)
+  let t = doc.render_text(it).split("\n")
+  print(t[0])
+  print(t[2])
+  print(t[8])
+  print(doc.render_md(it).split("\n")[0])
+  print("ok")
