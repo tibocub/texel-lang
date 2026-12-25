@@ -20,8 +20,11 @@ import std/math
 
 ## Red, green and blue, each 0 to 255.
 struct Color
+  ## The red part.
   r: u8 = 0
+  ## The green part.
   g: u8 = 0
+  ## The blue part.
   b: u8 = 0
 
 var BLACK: Color = Color(r: 0, g: 0, b: 0)

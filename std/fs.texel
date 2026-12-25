@@ -73,19 +73,33 @@ import c "process.h" as wproc
 
 ## Why an operation failed, in a few portable kinds; `IoError.code` keeps the system's own number. `Other` is anything else.
 enum ErrorKind
+  ## There is no file or directory by that name (`ENOENT`).
   NotFound
+  ## The system does not let this user do it (`EACCES`, `EPERM`).
   PermissionDenied
+  ## Something is already there, and the call would not replace it (`EEXIST`).
   AlreadyExists
+  ## A directory was expected, and the path is something else (`ENOTDIR`).
   NotADirectory
+  ## A file was expected, and the path is a directory (`EISDIR`).
   IsADirectory
+  ## The directory still has entries and cannot be removed (`ENOTEMPTY`).
   DirectoryNotEmpty
+  ## An argument the system does not accept, such as a name with a NUL byte or an empty one (`EINVAL`).
   InvalidInput
+  ## A signal ended the call before it finished (`EINTR`); trying again is safe.
   Interrupted
+  ## The disk or the quota is full (`ENOSPC`, `EDQUOT`).
   NoSpace
+  ## The file system is mounted read-only (`EROFS`).
   ReadOnly
+  ## A rename or a link between two file systems (`EXDEV`); copy and remove instead.
   CrossDevice
+  ## The file has too many links, or a chain of symbolic links is too long (`EMLINK`, `ELOOP`).
   TooManyLinks
+  ## A name or a path is longer than the system allows (`ENAMETOOLONG`).
   NameTooLong
+  ## Any other failure: `IoError.code` has the system's number.
   Other
 
 ## What went wrong: the portable `kind`, the system's `code`, the operation and the path. `message(e)` writes it as a sentence.

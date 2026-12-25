@@ -25,11 +25,17 @@ import std/str
 import std/utf8
 
 ## JSON-RPC error codes a server answers with.
+## The message is not JSON.
 const PARSE_ERROR = -32700
+## The JSON is not a request.
 const INVALID_REQUEST = -32600
+## No such method.
 const METHOD_NOT_FOUND = -32601
+## The method does not take these parameters.
 const INVALID_PARAMS = -32602
+## The server failed while answering.
 const INTERNAL_ERROR = -32603
+## A request came before `initialize`.
 const SERVER_NOT_INITIALIZED = -32002
 ## The request was understood but could not be done (for example, the file does not check).
 const REQUEST_FAILED = -32803

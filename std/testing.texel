@@ -12,8 +12,11 @@ import std/str
 
 ## What a command printed on stdout and stderr, and its exit status.
 struct Output
+  ## Everything written to stdout.
   out: str
+  ## Everything written to stderr.
   err: str
+  ## The exit status of the command, as `os.run` reports it.
   code: int
 
 var _dir: str = ""
@@ -46,8 +49,11 @@ fn exec(cmd: str): Output
 fn with_env(name: str, value: str, cmd: str): str = name + "=" + shell_quote(value) + " " + cmd
 
 class Suite
+  ## Printed in front of every failure and in the summary.
   name: str
+  ## How many `check` calls were made.
   checks: int = 0
+  ## How many of them failed.
   failures: int = 0
 
   ## Counts one check; a failed one is printed with the detail (what was expected, what came out).
