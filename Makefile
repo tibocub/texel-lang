@@ -3,6 +3,11 @@
 # only to compile; libclang itself is loaded when a program imports a C header), and `-ldl` on old glibc. Then `build/texelc` is the compiler.
 CC ?= cc
 CFLAGS ?= -O1
+# Where a system keeps its headers and libraries when they are not on the default path (Homebrew: CPPFLAGS="-I$(brew --prefix libffi)/include -I$(brew --prefix llvm)/include"
+# LDFLAGS="-L$(brew --prefix libffi)/lib"), and the libraries to link (FreeBSD has no libdl: LIBS="-lffi -lm").
+CPPFLAGS ?=
+LDFLAGS ?=
+LIBS ?= -lffi -lm -ldl
 
 all: build/texelc
 
@@ -11,8 +16,8 @@ CCACHE := $(shell command -v ccache 2>/dev/null)
 
 build/texelc: bootstrap/texelc.c runtime/rt.h selfhost/ffi_shim.h selfhost/tcc_shim.h selfhost/clang_shim.h selfhost/host_shim.h
 	mkdir -p build
-	$(CCACHE) $(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -w $(CFLAGS) -I runtime -I selfhost -c bootstrap/texelc.c -o build/texelc.o
-	$(CC) build/texelc.o -o $@ -lffi -lm -ldl
+	$(CCACHE) $(CC) -std=c11 -D_POSIX_C_SOURCE=200809L -w $(CFLAGS) $(CPPFLAGS) -I runtime -I selfhost -c bootstrap/texelc.c -o build/texelc.o
+	$(CC) build/texelc.o $(LDFLAGS) -o $@ $(LIBS)
 
 # After changing selfhost/ in a way that starts using a feature the current seed lacks, write a new seed with the compiler you just built
 # (tests/seed.sh says when it is needed): build/texelc must come from the Nim compiler or the old seed.

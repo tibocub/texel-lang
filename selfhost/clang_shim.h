@@ -21,7 +21,8 @@ static inline int tx_cl_loaded(void) {
   static const char *names[] = {
     "libclang.so", "libclang.so.22.1", "libclang.so.22", "libclang.so.21.1", "libclang.so.21", "libclang.so.20.1", "libclang.so.20",
     "libclang.so.19.1", "libclang.so.19", "libclang.so.18.1", "libclang.so.18", "libclang.so.17", "libclang.so.16", "libclang.so.15",
-    "libclang.so.14", "libclang.dylib", "libclang.dll", NULL };
+    "libclang.so.14", "libclang.dylib", "/opt/homebrew/opt/llvm/lib/libclang.dylib", "/usr/local/opt/llvm/lib/libclang.dylib",
+    "/Library/Developer/CommandLineTools/usr/lib/libclang.dylib", "libclang.dll", NULL };
   static int tried;
   if (!tried) {
     tried = 1;

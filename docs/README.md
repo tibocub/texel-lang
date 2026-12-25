@@ -90,7 +90,8 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 ## Known limits
 
 - Cycles of counted objects are freed by a cycle collector (not at a fixed time: `collect_cycles()` runs it now, `-D TX_LEAKCHECK` runs it at exit); a program whose live data is one big cyclic graph pays about 15% for it (`--no-cycles` turns it off). A `drop` method of an object in a cycle must not touch the other objects of the cycle (`CYCLES.md`).
-- Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS, BSD, Android and iOS are untested.
+- Tested on Linux (gcc and clang) and, as a cross build under wine, on Windows (mingw). macOS and FreeBSD have a CI job that builds the seed and runs a
+  program (written, not run yet); Android and iOS are untested. `Makefile` takes `CPPFLAGS`, `LDFLAGS` and `LIBS` for systems that keep libffi and LLVM elsewhere.
 - Expressions nest at most 200 levels and chain at most 500 operators in a row (parser limits).
 
 ## Licence
