@@ -36,7 +36,7 @@
     },
     "keyword": {
       "patterns": [
-        { "name": "keyword.control.texel", "match": "\\b(if|else|while|for|in|match|return|break|continue|defer|yield|await|do)\\b" },
+        { "name": "keyword.control.texel", "match": "\\b(if|else|elif|while|for|in|match|return|break|continue|defer|yield|await|do)\\b" },
         { "name": "keyword.other.texel", "match": "\\b(let|var|unsafe|comp|quote|import|as|is|async|gen)\\b" },
         { "name": "constant.language.texel", "match": "\\b(true|false|NULL|none)\\b" }
       ]

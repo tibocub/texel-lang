@@ -756,7 +756,7 @@ fn formatting(srv: Server, params: json.Json): json.Json
 
 fn keyword_items(): array[json.Json]
   var out: array[json.Json] = []
-  for k in ["let", "var", "const", "fn", "if", "else", "while", "for", "in", "match", "return", "break", "continue", "defer", "unsafe", "struct", "class", "interface", "enum", "import", "type", "true", "false", "NULL", "self"]
+  for k in ["let", "var", "const", "fn", "if", "else", "elif", "while", "for", "in", "match", "return", "break", "continue", "defer", "unsafe", "struct", "class", "interface", "enum", "import", "type", "auto", "typeof", "true", "false", "NULL", "self"]
     out.push(simple_item(k, 14, ""))
   return out
 

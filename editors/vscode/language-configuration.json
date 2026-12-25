@@ -4,8 +4,8 @@
   "autoClosingPairs": [["(", ")"], ["[", "]"], ["{", "}"], { "open": "\"", "close": "\"", "notIn": ["string"] }],
   "surroundingPairs": [["(", ")"], ["[", "]"], ["{", "}"], ["\"", "\""]],
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*(fn|if|else|while|for|match|struct|class|interface|enum|unsafe|comp|macro|defer|do)\\b.*$|^\\s*\\|.*=>\\s*$",
-    "decreaseIndentPattern": "^\\s*else\\b"
+    "increaseIndentPattern": "^\\s*(fn|if|else|elif|while|for|match|struct|class|interface|enum|unsafe|comp|macro|defer|do)\\b.*$|^\\s*\\|.*=>\\s*$",
+    "decreaseIndentPattern": "^\\s*(else|elif)\\b"
   },
   "onEnterRules": [{ "beforeText": "^\\s*#.*$", "action": { "indent": "none" } }]
 }

@@ -1,7 +1,7 @@
 " Vim syntax for texel. Copy editors/vim/* into ~/.vim (or ~/.config/nvim).
 if exists("b:current_syntax") | finish | endif
 syn keyword texelKeyword let var const fn struct class interface enum macro import as is unsafe comp quote async gen
-syn keyword texelControl if else while for in match return break continue defer yield await do
+syn keyword texelControl if else elif while for in match return break continue defer yield await do
 syn keyword texelConst true false NULL none
 syn keyword texelType int int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t size_t bool double float void str char rune array weak own ref Option Result Map Set fnptr
 syn match texelTypeName "\<[A-Z][A-Za-z0-9_]*\>"
