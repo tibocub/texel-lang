@@ -75,6 +75,8 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 | `ARCHITECTURE.md` | the pipeline, the typed IR, how backends stay equal, which test guards which stage |
 | `AST.md` | the syntax-tree conventions macros see |
 | `SAFETY.md` | what "memory safe" means for texel, what Zig, Odin, D, Pony, ARC, Checked C, Cyclone, Fil-C, V and Miri did, the `--safe` switch and the plan |
+| `MEMORY_SAFETY.md` | proposal: what safety can be promised, the steps from counted to manual memory, the holes measured today, warnings, the order of work |
+| `FROM_C.md` | what stays C, what differs, what happens without you writing it |
 | `APPS.md` | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it |
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
 | `SYNTAX_NEXT.md` | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |

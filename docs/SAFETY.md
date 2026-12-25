@@ -20,6 +20,9 @@ copying a detail.
 Rust does not promise "no leaks" either (`Rc` cycles and `mem::forget` are safe Rust, **(memory)** and widely documented). A cycle collector would let
 texel promise that safe code does not leak garbage.
 
+**Correction (2026-12-26):** "use after free impossible in safe code" holds only for counted objects. A function with no `unsafe` can hold and pass a raw
+pointer and so read freed memory; see `MEMORY_SAFETY.md`, sections 4 and 5.
+
 ## 2. What the others did
 
 | Language | Idea | Checked when | Cost | What texel can take |
