@@ -30,26 +30,36 @@ class Ctx
   file: str = ""
   module: str = ""
   blocks: array[DocBlock] = []
+  starts: array[int] = []
   paths: Map[str, str] = Map.new()      # the names a `[name]` can mean (`area`, `Polygon.sides`) and the paths they stand for
 
-fn line_of(src: str, pos: int): int
-  var line = 1
-  let end = pos < src.length() ? pos : src.length()
-  for i in 0..end
+# where each line of `src` starts (byte offsets); a position is turned into a line by searching these, not by rescanning the text
+fn line_starts(src: str): array[int]
+  var out: array[int] = [0]
+  for i in 0..src.length()
     if src[i] == '\n'
-      line += 1
-  return line
+      out.push(i + 1)
+  return out
 
-fn col_of(src: str, pos: int): int
-  var start = 0
-  for i in 0..pos
-    if src[i] == '\n'
-      start = i + 1
-  return pos - start + 1
+# the 1-based line of byte offset `pos`: how many line starts are at or before it
+fn line_at(starts: array[int], pos: int): int
+  var lo = 0
+  var hi = starts.len as int
+  while lo < hi
+    let mid = (lo + hi) / 2
+    if starts[mid] <= pos
+      lo = mid + 1
+    else
+      hi = mid
+  return lo
+
+fn col_at(starts: array[int], pos: int): int
+  return pos - starts[line_at(starts, pos) - 1] + 1
 
 # the `##` blocks of a source text, found in the gaps between tokens (a `##` after code on the same line is not one)
 fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
   var out: array[DocBlock] = []
+  let starts = line_starts(src)
   var prev = 0
   var cur = DocBlock()
   var open = false
@@ -63,7 +73,7 @@ fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
     if b <= a
       continue
     let parts = src.slice(a, b).split("\n")
-    var line = line_of(src, a)
+    var line = line_at(starts, a)
     var i = 0
     for part in parts
       let at_line_start = i > 0 || a == 0 || src[a - 1] == '\n'
@@ -150,7 +160,7 @@ fn params_of(c: Ctx, params: ast.Node, self_type: str, d: doc.DocText, has_doc: 
 
 fn span_of(c: Ctx, n: ast.Node, col_node: ast.Node): doc.Span
   let last = n.hi > n.lo ? n.hi - 1 : n.lo
-  return doc.Span(file: c.file, line: line_of(c.src, col_node.lo), col: col_of(c.src, col_node.lo), end_line: line_of(c.src, last))
+  return doc.Span(file: c.file, line: line_at(c.starts, col_node.lo), col: col_at(c.starts, col_node.lo), end_line: line_at(c.starts, last))
 
 fn vis_of(name: str): str = name.starts_with("_") ? "private" : "public"
 
@@ -168,9 +178,9 @@ fn head_of(n: ast.Node): ast.Node
 
 # the doc comment above a declaration: above the node itself, or above the `@tag` lines that came with it
 fn doc_for(c: Ctx, outer: ast.Node, inner: ast.Node): Option[DocBlock]
-  match block_above(c, line_of(c.src, outer.lo))
+  match block_above(c, line_at(c.starts, outer.lo))
     | some(b) => return some(b)
-    | none => return block_above(c, line_of(c.src, inner.lo))
+    | none => return block_above(c, line_at(c.starts, inner.lo))
 
 fn new_item(c: Ctx, kind: str, name: str, path: str, outer: ast.Node, inner: ast.Node, tags: array[str]): doc.Item
   let it = doc.Item.new(kind: kind, name: name, path: path, vis: vis_of(name), tags: tags, at: span_of(c, inner, inner))
@@ -247,14 +257,14 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
   let toks = lex(src)?
   let tree = parse_module(src)?
   let name = base_name(file).ends_with(".texel") ? base_name(file).slice(0, base_name(file).length() - 6) : base_name(file)
-  let c = Ctx.new(src: src, file: file, module: name, blocks: find_blocks(src, toks))
+  let c = Ctx.new(src: src, file: file, module: name, blocks: find_blocks(src, toks), starts: line_starts(src))
   scope_names(c, tree.kids)
   let m = doc.Item.new(kind: "module", name: name, path: name)
-  m.at = doc.Span(file: file, line: 1, col: 1, end_line: line_of(src, src.length() > 0 ? src.length() - 1 : 0))
+  m.at = doc.Span(file: file, line: 1, col: 1, end_line: line_at(c.starts, src.length() > 0 ? src.length() - 1 : 0))
   # the block before the first token is the module's doc when a blank line follows it or the first token is an import
   if c.blocks.len > 0 && toks.len > 0
     let b = c.blocks[0]
-    let first_line = line_of(src, toks[0].lo)
+    let first_line = line_at(c.starts, toks[0].lo)
     if b.last < first_line && (toks[0].text == "import" || b.last + 1 < first_line)
       m.doc = read_doc(c, b.text)
       m.has_doc = true

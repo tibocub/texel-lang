@@ -1,0 +1,1054 @@
+# `texelc lsp`: a language server for editors (the Language Server Protocol, over stdio; the protocol layer is std/lsp).
+#
+# It answers from the same front end the compiler uses, so it can never disagree with `texelc check`:
+#   diagnostics     the first error of `texelc check` (the checker stops at the first), on every open, change and save
+#   outline         the declarations of the file, nested (methods, fields, variants under their type)
+#   hover           the signature and the `##` documentation of what is under the cursor
+#   definition      a local (parameter, `let`, loop variable, pattern), a top-level name, `module.name`, or a member
+#   completion      names in scope, `module.` members, `self.` and `typed_variable.` members, keywords
+#   signature help  the parameters of the function being called, with the current one marked
+#   formatting      `texelc fmt`
+# What it knows about a name comes from the file's declarations (the doc model, selfhost/docs.texel) and from the locals of the function the cursor is in;
+# it does not infer the type of an expression. A receiver whose type is not written or obvious (`x.` where `x` came from a call) lists the members of every type it knows.
+# Limits: changes to another open file are seen by the compiler after that file is saved; a column counts UTF-16 units unless the editor agrees on UTF-8.
+import c "stdio.h" as io
+import std/str
+import std/os
+import std/json
+import std/lsp
+import std/doc
+import diag
+import ast
+import lexer
+import parser
+import modules
+import macros
+import check
+import docs
+import fmt
+
+# ---- the files the server knows
+
+# one source file: its text, and what could be built from it the last time it parsed
+class Unit
+  path: str
+  text: str
+  idx: lsp.LineIndex
+  model: doc.Item? = NULL
+  tree: Node? = NULL
+  open: bool = false
+  shown: array[str] = []        # the files this file's last check put a diagnostic in
+
+class Server
+  units: Map[str, Unit] = Map[str, Unit].new()
+  stds: Map[str, Unit] = Map[str, Unit].new()
+  bytes_cols: bool = false
+  drive: fn(str, str): str
+  inc_dirs: array[str]
+  cflags: array[str]
+  tags: array[str]
+  ready: bool = false
+  stopping: bool = false
+
+# ---- text around the cursor
+
+fn word_char(c: u8): bool = is_ident_char(c)
+
+# the identifier that touches `off`: its bytes (lo, hi), or (off, off) when there is none
+fn word_at(text: str, off: int): (int, int)
+  var lo = off
+  var hi = off
+  while lo > 0 && word_char(text[lo - 1])
+    lo -= 1
+  while hi < text.length() && word_char(text[hi])
+    hi += 1
+  return (lo, hi)
+
+# the identifier right before the dot that ends `text[..end]` (skipping spaces), or ""
+fn word_before(text: str, end: int): str
+  var e = end
+  while e > 0 && (text[e - 1] == ' ' || text[e - 1] == '\t')
+    e -= 1
+  let (lo, hi) = word_at(text, e)
+  return hi > lo && hi == e ? text.slice(lo, hi) : ""
+
+# how the cursor sits: the dot-separated qualifier before the word under it, and the word
+struct Spot
+  word: str = ""
+  lo: int = 0
+  hi: int = 0
+  recv: str = ""          # `units` in `units.Seg`; "" when the word has no qualifier
+  dotted: bool = false    # a `.` comes right before the word (even when the word is still empty)
+
+fn spot_at(text: str, off: int): Spot
+  let (lo, hi) = word_at(text, off)
+  var s = Spot(word: text.slice(lo, hi), lo: lo, hi: hi)
+  var p = lo
+  while p > 0 && (text[p - 1] == ' ' || text[p - 1] == '\t')
+    p -= 1
+  if p > 0 && text[p - 1] == '.' && !(p > 1 && text[p - 2] == '.')
+    s.dotted = true
+    s.recv = word_before(text, p - 1)
+  return s
+
+# ---- locals: what the function around a position has bound
+
+struct Local
+  name: str = ""
+  lo: int = 0
+  hi: int = 0
+  ty: str = ""            # the head of the type, when it is written or obvious
+  what: str = ""
+
+# the head name of a written type: `array[T]` is `array`, `T*` and `T?` are `T`, `mod.T` is `T`
+fn type_head(t: Node): str
+  if t.kind == NodeKind.Name
+    return t.text
+  if t.kind == NodeKind.TyGeneric || t.kind == NodeKind.TyPtr || t.kind == NodeKind.TyNullable
+    return t.kids.len > 0 ? type_head(t.kids[0]) : ""
+  if t.kind == NodeKind.Field
+    return t.text
+  return ""
+
+# the type a value expression builds, when it says so: `Pt(x: 1)`, `Pt.new(...)`, `[Type]`
+fn init_type(e: Node): str
+  if e.kind == NodeKind.Call && e.kids.len > 0
+    let c = e.kids[0]
+    if c.kind == NodeKind.Name && c.text.length() > 0 && c.text[0] >= 'A' && c.text[0] <= 'Z'
+      return c.text
+    if c.kind == NodeKind.Field && c.text == "new" && c.kids.len > 0 && c.kids[0].kind == NodeKind.Name
+      return c.kids[0].text
+  return ""
+
+fn add_local(out: array[Local], name: str, lo: int, hi: int, ty: str, what: str)
+  if name == "_" || name == ""
+    return
+  out.push(Local(name: name, lo: lo, hi: hi, ty: ty, what: what))
+
+# the names a pattern binds: a bare name, the arguments of a constructor (`ok(v)`, `Rect(w: w)`), a tuple
+fn bind_pattern(p: Node, what: str, out: array[Local])
+  if p.kind == NodeKind.Name
+    add_local(out, p.text, p.lo, p.hi, "", what)
+  else if p.kind == NodeKind.Tuple
+    for k in p.kids
+      bind_pattern(k, what, out)
+  else if p.kind == NodeKind.Call
+    for i in 1..(p.kids.len as int)
+      bind_pattern(p.kids[i], what, out)
+  else if p.kind == NodeKind.NamedArg
+    for k in p.kids
+      bind_pattern(k, what, out)
+
+fn add_params(params: Node, owner: str, out: array[Local])
+  for p in params.kids
+    if p.kind == NodeKind.Param
+      let ty = p.text == "self" ? owner : type_head(p.kids[0])
+      add_local(out, p.text, p.lo, p.hi, ty, p.text == "self" ? "self" : "parameter")
+
+fn covers(n: Node, off: int): bool = n.lo <= off && off <= n.hi
+
+# collects, into `out`, the locals visible at `off` below `n`
+fn scan(n: Node, off: int, owner: str, out: array[Local])
+  let k = n.kind
+  if k == NodeKind.Block
+    for s in n.kids
+      if s.kind == NodeKind.Let || s.kind == NodeKind.Var || s.kind == NodeKind.Const
+        if s.hi <= off
+          let target = s.kids[0]
+          let ty = s.kids[1].kind != NodeKind.Empty ? type_head(s.kids[1]) : init_type(s.kids[2])
+          if target.kind == NodeKind.Name
+            add_local(out, target.text, target.lo, target.hi, ty, "variable")
+          else
+            bind_pattern(target, "variable", out)
+          continue
+      if covers(s, off)
+        scan(s, off, owner, out)
+    return
+  if k == NodeKind.Fn || k == NodeKind.Lambda
+    if covers(n, off)
+      add_params(n.kids[0], owner, out)
+      scan(n.kids[k == NodeKind.Fn ? 2 : 1], off, owner, out)
+    return
+  if k == NodeKind.For
+    if off > n.kids[0].hi
+      bind_pattern(n.kids[0], "loop variable", out)
+    for kid in n.kids
+      if covers(kid, off)
+        scan(kid, off, owner, out)
+    return
+  if k == NodeKind.Arm
+    if off > n.kids[0].hi
+      bind_pattern(n.kids[0], "pattern", out)
+    for kid in n.kids
+      if covers(kid, off)
+        scan(kid, off, owner, out)
+    return
+  for kid in n.kids
+    if covers(kid, off)
+      scan(kid, off, owner, out)
+
+# the locals in scope at `off`, innermost declaration last
+fn locals_at(tree: Node, off: int): array[Local]
+  var out: array[Local] = []
+  for d0 in tree.kids
+    var d = d0
+    if d.kind == NodeKind.Annotated
+      d = d.kids[d.kids.len as int - 1]
+    if !covers(d, off)
+      continue
+    if d.kind == NodeKind.Fn
+      scan(d, off, "", out)
+    else if d.kind == NodeKind.Struct || d.kind == NodeKind.Class || d.kind == NodeKind.Interface
+      for m in d.kids
+        if m.kind == NodeKind.Fn && covers(m, off)
+          scan(m, off, d.text, out)
+  return out
+
+# the visible local called `name`: the one declared last before `off`
+fn find_local(locals: array[Local], name: str): Option[Local]
+  var best = -1
+  for i in 0..(locals.len as int)
+    if locals[i].name == name
+      best = i
+  if best < 0
+    return none
+  return some(locals[best])
+
+# the locals visible at `off` of a unit (none when its text never parsed)
+fn locals_here(u: Unit, off: int): array[Local]
+  if u.tree == NULL
+    var none_here: array[Local] = []
+    return none_here
+  return locals_at(u.tree as Node, off)
+
+# ---- the server
+
+fn new_server(drive: fn(str, str): str, inc_dirs: array[str], cflags: array[str], tags: array[str]): Server
+  return Server.new(drive: drive, inc_dirs: inc_dirs, cflags: cflags, tags: tags)
+
+# the unit for a text, with its model and tree rebuilt (a text that does not parse keeps the last good ones)
+fn rebuild(srv: Server, u: Unit, text: str)
+  u.text = text
+  u.idx = lsp.line_index(text, srv.bytes_cols)
+  match doc_module(text, u.path)
+    | ok(m) =>
+      u.model = m
+    | err(e) =>
+      u.shown = u.shown                    # a text that does not build keeps the last model and tree
+  match parse_module(text)
+    | ok(t) =>
+      u.tree = t
+    | err(e) =>
+      u.shown = u.shown
+
+fn new_unit(srv: Server, path: str, text: str): Unit
+  let u = Unit.new(path: path, text: text, idx: lsp.line_index(text, srv.bytes_cols))
+  rebuild(srv, u, text)
+  return u
+
+# a file of the program: the open buffer if there is one, else the file as it is on disk
+fn unit_of_path(srv: Server, path: str): Option[Unit]
+  if srv.units.has(path)
+    let u = srv.units.at(path)
+    if u.open
+      return some(u)
+    match read_file(path)
+      | ok(t) =>
+        if t != u.text
+          rebuild(srv, u, t)
+        return some(u)
+      | err(e) =>
+        return none
+  match read_file(path)
+    | ok(t) =>
+      let u = new_unit(srv, path, t)
+      srv.units.set(path, u)
+      return some(u)
+    | err(e) =>
+      return none
+
+# an embedded standard module (`json` for `import std/json`)
+fn unit_of_std(srv: Server, name: str): Option[Unit]
+  if srv.stds.has(name)
+    return some(srv.stds.at(name))
+  match std_source(name)
+    | ok(text) =>
+      let u = new_unit(srv, "std/#{name}.texel", text)
+      srv.stds.set(name, u)
+      return some(u)
+    | err(e) =>
+      return none
+
+# the alias an `import` is known by and the unit it names
+fn import_alias(n: Node): str
+  if n.kids.len > 0 && n.kids[0].kind == NodeKind.Name
+    return n.kids[0].text
+  let parts = n.text.split("/")
+  return parts[parts.len as int - 1]
+
+fn imported_unit(srv: Server, from: Unit, n: Node): Option[Unit]
+  if n.text.starts_with("std/")
+    return unit_of_std(srv, n.text.tail(4))
+  return unit_of_path(srv, modules.join_path(parent_dir(from.path), n.text + ".texel"))
+
+# every module `from` imports, by alias
+fn imports_of(srv: Server, from: Unit): Map[str, Unit]
+  let out = Map[str, Unit].new()
+  if from.tree == NULL
+    return out
+  for n in (from.tree as Node).kids
+    if n.kind == NodeKind.Import
+      match imported_unit(srv, from, n)
+        | some(u) =>
+          out.set(import_alias(n), u)
+        | none =>
+          continue
+  return out
+
+fn module_item(u: Unit): Option[doc.Item]
+  if u.model == NULL
+    return none
+  return some(u.model as doc.Item)
+
+fn child_named(it: doc.Item, name: str): Option[doc.Item]
+  for c in it.children
+    if c.name == name
+      return some(c)
+  return none
+
+# a top-level item called `name`: in this file, then the prelude
+fn top_item(srv: Server, u: Unit, name: str): Option[(Unit, doc.Item)]
+  match module_item(u)
+    | some(m) =>
+      match child_named(m, name)
+        | some(it) =>
+          return some((u, it))
+        | none =>
+          let a = 0
+    | none =>
+      let a = 0
+  match unit_of_std(srv, "prelude")
+    | some(pu) =>
+      match module_item(pu)
+        | some(m) =>
+          match child_named(m, name)
+            | some(it) =>
+              return some((pu, it))
+            | none =>
+              return none
+        | none =>
+          return none
+    | none =>
+      return none
+
+# the members (fields, methods, variants) of the type called `tname`, looking in this file, its imports and the prelude
+fn members_of(srv: Server, u: Unit, tname: str): array[(Unit, doc.Item)]
+  var out: array[(Unit, doc.Item)] = []
+  if tname == ""
+    return out
+  var places: array[Unit] = [u]
+  for alias, iu in imports_of(srv, u)
+    places.push(iu)
+  match unit_of_std(srv, "prelude")
+    | some(pu) =>
+      places.push(pu)
+    | none =>
+      let a = 0
+  for p in places
+    match module_item(p)
+      | some(m) =>
+        for it in m.children
+          if it.name == tname && (it.kind == "struct" || it.kind == "class" || it.kind == "enum" || it.kind == "interface")
+            for c in it.children
+              out.push((p, c))
+            # `fn name(self: T)` written outside the type reads as a method too
+      | none =>
+        continue
+  return out
+
+# ---- what is under the cursor
+
+# where a name leads
+struct Found
+  unit: Unit
+  item: doc.Item
+  member: bool = false
+
+# the declaration `name` (with qualifier `recv`) means at `off` of `u`: an array, because an unqualified member name can match several types
+fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
+  var out: array[Found] = []
+  if sp.word == ""
+    return out
+  let imports = imports_of(srv, u)
+  if sp.dotted
+    if sp.recv != "" && imports.has(sp.recv)
+      let iu = imports.at(sp.recv)
+      match module_item(iu)
+        | some(m) =>
+          match child_named(m, sp.word)
+            | some(it) =>
+              out.push(Found(unit: iu, item: it))
+            | none =>
+              let a = 0
+        | none =>
+          let a = 0
+      return out
+    # a member: of the type the receiver is known to have, else of any type that has one by that name
+    var tname = ""
+    match find_local(locals_here(u, off), sp.recv)
+      | some(l) =>
+        tname = l.ty
+      | none =>
+        let a = 0
+    if tname != ""
+      for pair in members_of(srv, u, tname)
+        let (pu, c) = pair
+        if c.name == sp.word
+          out.push(Found(unit: pu, item: c, member: true))
+    if out.len == 0
+      var places: array[Unit] = [u]
+      for alias, iu in imports
+        places.push(iu)
+      for p in places
+        match module_item(p)
+          | some(m) =>
+            for it in m.children
+              for c in it.children
+                if c.name == sp.word && (it.kind == "struct" || it.kind == "class" || it.kind == "enum" || it.kind == "interface")
+                  out.push(Found(unit: p, item: c, member: true))
+          | none =>
+            continue
+    return out
+  if imports.has(sp.word)
+    match module_item(imports.at(sp.word))
+      | some(m) =>
+        out.push(Found(unit: imports.at(sp.word), item: m))
+      | none =>
+        let a = 0
+    return out
+  match top_item(srv, u, sp.word)
+    | some(pair) =>
+      let (pu, it) = pair
+      out.push(Found(unit: pu, item: it))
+    | none =>
+      let a = 0
+  return out
+
+# ---- LSP shapes
+
+fn uri_of(u: Unit): str = lsp.path_to_uri(u.path)
+
+# the byte range of the name an item declares (the model says where its declaration starts, `fn add` or `x: int`; the name is the first whole word of that name after it)
+fn item_range(u: Unit, it: doc.Item): (int, int)
+  let line = it.at.line - 1
+  if line < 0 || line >= u.idx.starts.len as int
+    return (0, 0)
+  let start = u.idx.starts[line] + it.at.col - 1
+  var at = start
+  while at + it.name.length() <= u.text.length()
+    if u.text.slice(at, at + it.name.length()) == it.name && (at == 0 || !word_char(u.text[at - 1])) && (at + it.name.length() == u.text.length() || !word_char(u.text[at + it.name.length()]))
+      return (at, at + it.name.length())
+    at += 1
+    if at > start + 200
+      break
+  return (start, start + it.name.length())
+
+fn location(u: Unit, lo: int, hi: int): json.Json
+  let l = lsp.jobj()
+  json.put(l, "uri", lsp.jstr(uri_of(u)))
+  json.put(l, "range", u.idx.range(lo, hi))
+  return l
+
+fn item_location(f: Found): json.Json
+  let (lo, hi) = item_range(f.unit, f.item)
+  return location(f.unit, lo, hi)
+
+# Markdown for a hover: the signature, then what the `##` comment says
+fn hover_text(it: doc.Item): str
+  var head = it.sig
+  if head == ""
+    head = it.kind == "field" ? it.name + ": " + it.type : it.kind + " " + it.name
+  var out = "```texel\n" + head + "\n```"
+  if it.has_doc
+    if it.doc.summary != ""
+      out += "\n\n" + it.doc.summary
+    if it.doc.body != ""
+      out += "\n\n" + it.doc.body
+    for p in it.params
+      if p.doc != ""
+        out += "\n\n*" + p.name + "*: " + p.doc
+  if it.deprecated != ""
+    out += "\n\n**Deprecated.** " + it.deprecated
+  return out
+
+fn markup(text: str): json.Json
+  let m = lsp.jobj()
+  json.put(m, "kind", lsp.jstr("markdown"))
+  json.put(m, "value", lsp.jstr(text))
+  return m
+
+# LSP symbol kinds and completion kinds for an item kind
+fn symbol_kind(it: doc.Item): int
+  if it.kind == "fn" || it.kind == "macro"
+    return it.method ? 6 : 12
+  if it.kind == "class"
+    return 5
+  if it.kind == "struct"
+    return 23
+  if it.kind == "enum"
+    return 10
+  if it.kind == "interface"
+    return 11
+  if it.kind == "const"
+    return 14
+  if it.kind == "var"
+    return 13
+  if it.kind == "field"
+    return 8
+  if it.kind == "variant"
+    return 22
+  if it.kind == "alias"
+    return 26
+  return 2
+
+fn completion_kind(it: doc.Item): int
+  if it.kind == "fn" || it.kind == "macro"
+    return it.method ? 2 : 3
+  if it.kind == "class"
+    return 7
+  if it.kind == "struct"
+    return 22
+  if it.kind == "enum"
+    return 13
+  if it.kind == "interface"
+    return 8
+  if it.kind == "const"
+    return 21
+  if it.kind == "var"
+    return 6
+  if it.kind == "field"
+    return 5
+  if it.kind == "variant"
+    return 20
+  if it.kind == "alias"
+    return 25
+  return 9
+
+fn symbol_json(u: Unit, it: doc.Item): json.Json
+  let (lo, hi) = item_range(u, it)
+  var last = it.at.end_line - 1
+  if last < 0 || last >= u.idx.starts.len as int
+    last = u.idx.starts.len as int - 1
+  let whole_lo = u.idx.starts[it.at.line - 1 >= 0 && it.at.line - 1 < u.idx.starts.len as int ? it.at.line - 1 : 0]
+  let whole_hi = u.idx.line_end(last)
+  let s = lsp.jobj()
+  json.put(s, "name", lsp.jstr(it.name))
+  json.put(s, "detail", lsp.jstr(it.sig))
+  json.put(s, "kind", lsp.jnum(symbol_kind(it)))
+  json.put(s, "range", u.idx.range(whole_lo, whole_hi > whole_lo ? whole_hi : hi))
+  json.put(s, "selectionRange", u.idx.range(lo, hi))
+  var kids: array[json.Json] = []
+  for c in it.children
+    kids.push(symbol_json(u, c))
+  json.put(s, "children", lsp.jarr(kids))
+  return s
+
+fn completion_item(it: doc.Item, detail: str): json.Json
+  let c = lsp.jobj()
+  json.put(c, "label", lsp.jstr(it.name))
+  json.put(c, "kind", lsp.jnum(completion_kind(it)))
+  json.put(c, "detail", lsp.jstr(detail != "" ? detail : it.sig))
+  if it.has_doc && it.doc.summary != ""
+    json.put(c, "documentation", markup(it.doc.summary))
+  return c
+
+fn simple_item(label: str, kind: int, detail: str): json.Json
+  let c = lsp.jobj()
+  json.put(c, "label", lsp.jstr(label))
+  json.put(c, "kind", lsp.jnum(kind))
+  if detail != ""
+    json.put(c, "detail", lsp.jstr(detail))
+  return c
+
+# ---- diagnostics
+
+fn diagnostic(u: Unit, e: TexelError, local_lo: int, local_hi: int): json.Json
+  let d = lsp.jobj()
+  var hi = local_hi
+  if hi <= local_lo
+    hi = local_lo + 1
+  json.put(d, "range", u.idx.range(local_lo, hi))
+  json.put(d, "severity", lsp.jnum(1))
+  json.put(d, "source", lsp.jstr("texel"))
+  json.put(d, "message", lsp.jstr(e.hint.length() > 0 ? e.msg + "\nhelp: " + e.hint : e.msg))
+  return d
+
+fn publish(uri: str, list: array[json.Json])
+  let p = lsp.jobj()
+  json.put(p, "uri", lsp.jstr(uri))
+  json.put(p, "diagnostics", lsp.jarr(list))
+  lsp.notify("textDocument/publishDiagnostics", p)
+
+# runs the front end on the open file as `texelc check` would and shows what it reports
+fn check_unit(srv: Server, u: Unit)
+  let sm = SourceMap.new()
+  var failed = false
+  var e0 = new_err("", 0, 0)
+  match load_program(sm, u.path, u.text, srv.tags)
+    | err(e) =>
+      failed = true
+      e0 = e
+    | ok(loaded) =>
+      match expand_macros(sm, loaded, srv.drive)
+        | err(e) =>
+          failed = true
+          e0 = e
+        | ok(tree) =>
+          var dirs = [parent_dir(u.path) == "" ? "." : parent_dir(u.path)]
+          for d in srv.inc_dirs
+            dirs.push(d)
+          match check_module(sm, base_name(u.path), tree, dirs, srv.cflags)
+            | err(e) =>
+              failed = true
+              e0 = e
+            | ok(prog) =>
+              let a = 0
+  var places: array[str] = []
+  if failed
+    let e = e0
+    if true
+      if sm.files.len == 0
+        # raised before any file was read: show it at the top of this one
+        publish(uri_of(u), [diagnostic(u, e, 0, 1)])
+        places.push(uri_of(u))
+      else
+        let f = sm.files[sm.file_at(e.lo)]
+        let lo = e.lo - f.base
+        let hi = e.hi - f.base
+        if f.shown.starts_with("std/")
+          # inside an embedded module: say so on the file that imported it
+          publish(uri_of(u), [diagnostic(u, new_err("in #{f.shown}: #{e.msg}", 0, 1, e.hint), 0, 1)])
+          places.push(uri_of(u))
+        else
+          match unit_of_path(srv, f.shown)
+            | some(fu) =>
+              publish(uri_of(fu), [diagnostic(fu, e, lo, hi)])
+              places.push(uri_of(fu))
+            | none =>
+              publish(uri_of(u), [diagnostic(u, e, 0, 1)])
+              places.push(uri_of(u))
+  # what this file's last check showed and this one does not is cleared, once; the file itself is cleared when nothing is wrong
+  var cleared: array[str] = []
+  for old in u.shown
+    if !places.has(old) && !cleared.has(old)
+      cleared.push(old)
+  if !places.has(uri_of(u)) && !cleared.has(uri_of(u))
+    cleared.push(uri_of(u))
+  for old in cleared
+    publish(old, [])
+  u.shown = places
+
+# ---- requests
+
+fn text_document(params: json.Json): (str, str)
+  let uri = lsp.dig_str(params, ["textDocument", "uri"])
+  return (uri, lsp.uri_to_path(uri))
+
+fn open_unit(srv: Server, params: json.Json): Option[Unit]
+  let (uri, path) = text_document(params)
+  if srv.units.has(path)
+    return some(srv.units.at(path))
+  return unit_of_path(srv, path)
+
+fn cursor(u: Unit, params: json.Json): int
+  match lsp.dig(params, ["position"])
+    | some(p) =>
+      return u.idx.offset_of(p)
+    | none =>
+      return 0
+
+fn hover(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return json.Json.Null
+    | some(u) =>
+      let off = cursor(u, params)
+      let sp = spot_at(u.text, off)
+      if sp.word == ""
+        return json.Json.Null
+      let locals = locals_here(u, off)
+      if !sp.dotted
+        match find_local(locals, sp.word)
+          | some(l) =>
+            let h = lsp.jobj()
+            let ty = l.ty != "" ? ": " + l.ty : ""
+            json.put(h, "contents", markup("```texel\n(" + l.what + ") " + l.name + ty + "\n```"))
+            json.put(h, "range", u.idx.range(sp.lo, sp.hi))
+            return h
+          | none =>
+            let a = 0
+      let found = resolve(srv, u, off, sp)
+      if found.len == 0
+        return json.Json.Null
+      var parts: array[str] = []
+      for f in found
+        parts.push(hover_text(f.item))
+      let h = lsp.jobj()
+      json.put(h, "contents", markup(parts.join("\n\n---\n\n")))
+      json.put(h, "range", u.idx.range(sp.lo, sp.hi))
+      return h
+
+fn definition(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return json.Json.Null
+    | some(u) =>
+      let off = cursor(u, params)
+      let sp = spot_at(u.text, off)
+      if sp.word == ""
+        return json.Json.Null
+      let locals = locals_here(u, off)
+      if !sp.dotted
+        match find_local(locals, sp.word)
+          | some(l) =>
+            return location(u, l.lo, l.hi)
+          | none =>
+            let a = 0
+      var out: array[json.Json] = []
+      for f in resolve(srv, u, off, sp)
+        if f.unit.path.starts_with("std/")
+          continue
+        out.push(item_location(f))
+      if out.len == 0
+        return json.Json.Null
+      return lsp.jarr(out)
+
+fn document_symbols(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return lsp.jarr([])
+    | some(u) =>
+      var out: array[json.Json] = []
+      match module_item(u)
+        | some(m) =>
+          for it in m.children
+            if it.kind != "import"
+              out.push(symbol_json(u, it))
+        | none =>
+          let a = 0
+      return lsp.jarr(out)
+
+fn formatting(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return json.Json.Null
+    | some(u) =>
+      match format_source(u.text)
+        | err(e) =>
+          return lsp.jarr([])
+        | ok(out) =>
+          if out == u.text
+            return lsp.jarr([])
+          let edit = lsp.jobj()
+          json.put(edit, "range", u.idx.range(0, u.text.length()))
+          json.put(edit, "newText", lsp.jstr(out))
+          return lsp.jarr([edit])
+
+fn keyword_items(): array[json.Json]
+  var out: array[json.Json] = []
+  for k in ["let", "var", "const", "fn", "if", "else", "while", "for", "in", "match", "return", "break", "continue", "defer", "unsafe", "struct", "class", "interface", "enum", "import", "type", "true", "false", "NULL", "self"]
+    out.push(simple_item(k, 14, ""))
+  return out
+
+fn completion(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return lsp.jarr([])
+    | some(u) =>
+      let off = cursor(u, params)
+      let sp = spot_at(u.text, off)
+      var out: array[json.Json] = []
+      let locals = locals_here(u, off)
+      let imports = imports_of(srv, u)
+      if sp.dotted
+        if sp.recv != "" && imports.has(sp.recv)
+          match module_item(imports.at(sp.recv))
+            | some(m) =>
+              for it in m.children
+                if it.vis == "public" && it.kind != "import"
+                  out.push(completion_item(it, ""))
+            | none =>
+              let a = 0
+          return lsp.jarr(out)
+        var tname = ""
+        match find_local(locals, sp.recv)
+          | some(l) =>
+            tname = l.ty
+          | none =>
+            let a = 0
+        var seen: Map[str, bool] = Map[str, bool].new()
+        if tname != ""
+          for pair in members_of(srv, u, tname)
+            let (pu, c) = pair
+            if !seen.has(c.name)
+              seen.set(c.name, true)
+              out.push(completion_item(c, ""))
+        if out.len == 0
+          # the receiver's type is not known: every member of every type in sight
+          var places: array[Unit] = [u]
+          for alias, iu in imports
+            places.push(iu)
+          for p in places
+            match module_item(p)
+              | some(m) =>
+                for it in m.children
+                  if it.kind == "struct" || it.kind == "class" || it.kind == "enum" || it.kind == "interface"
+                    for c in it.children
+                      if !seen.has(c.name) && c.vis == "public"
+                        seen.set(c.name, true)
+                        out.push(completion_item(c, it.name))
+              | none =>
+                continue
+        return lsp.jarr(out)
+      # a bare name: locals, this file, imports, the prelude, keywords
+      var seen: Map[str, bool] = Map[str, bool].new()
+      for l in locals
+        out.push(simple_item(l.name, 6, (l.ty != "" ? l.ty + " " : "") + l.what))
+        seen.set(l.name, true)
+      match module_item(u)
+        | some(m) =>
+          for it in m.children
+            if it.kind != "import" && !seen.has(it.name)
+              seen.set(it.name, true)
+              out.push(completion_item(it, ""))
+        | none =>
+          let a = 0
+      for alias, iu in imports
+        out.push(simple_item(alias, 9, iu.path))
+      match unit_of_std(srv, "prelude")
+        | some(pu) =>
+          match module_item(pu)
+            | some(m) =>
+              for it in m.children
+                if it.vis == "public" && !seen.has(it.name)
+                  seen.set(it.name, true)
+                  out.push(completion_item(it, ""))
+            | none =>
+              let a = 0
+        | none =>
+          let a = 0
+      for k in keyword_items()
+        out.push(k)
+      return lsp.jarr(out)
+
+# the call the cursor is inside: its callee word, the qualifier, and how many commas of its argument list come before the cursor
+fn call_at(text: str, off: int): Option[(Spot, int)]
+  var depth = 0
+  var commas = 0
+  var i = off - 1
+  while i >= 0
+    let c = text[i]
+    if c == ')' || c == ']'
+      depth += 1
+    else if c == '(' || c == '['
+      if depth == 0
+        if c == '['
+          return none
+        var j = i
+        while j > 0 && (text[j - 1] == ' ')
+          j -= 1
+        if j == 0 || !word_char(text[j - 1])
+          return none
+        return some((spot_at(text, j), commas))
+      depth -= 1
+    else if c == ',' && depth == 0
+      commas += 1
+    i -= 1
+  return none
+
+fn signature_help(srv: Server, params: json.Json): json.Json
+  match open_unit(srv, params)
+    | none =>
+      return json.Json.Null
+    | some(u) =>
+      let off = cursor(u, params)
+      match call_at(u.text, off)
+        | none =>
+          return json.Json.Null
+        | some(pair) =>
+          let (sp, active) = pair
+          var sigs: array[json.Json] = []
+          var shown_params = 0
+          for f in resolve(srv, u, sp.hi, sp)
+            let it = f.item
+            var labels: array[json.Json] = []
+            var plist: array[doc.Param] = []
+            if it.kind == "fn" || it.kind == "macro"
+              plist = it.params
+            else if it.kind == "struct" || it.kind == "class"
+              for c in it.children
+                if c.kind == "field"
+                  plist.push(doc.Param(name: c.name, ty: c.type, default: c.default))
+            else
+              continue
+            for p in plist
+              if p.name == "self"
+                continue
+              let label = p.name + (p.ty != "" ? ": " + p.ty : "")
+              let pj = lsp.jobj()
+              json.put(pj, "label", lsp.jstr(label))
+              if p.doc != ""
+                json.put(pj, "documentation", markup(p.doc))
+              labels.push(pj)
+            let s = lsp.jobj()
+            json.put(s, "label", lsp.jstr(it.sig != "" ? it.sig : it.name))
+            if it.has_doc && it.doc.summary != ""
+              json.put(s, "documentation", markup(it.doc.summary))
+            json.put(s, "parameters", lsp.jarr(labels))
+            sigs.push(s)
+            shown_params = labels.len as int
+          if sigs.len == 0
+            return json.Json.Null
+          let r = lsp.jobj()
+          json.put(r, "signatures", lsp.jarr(sigs))
+          json.put(r, "activeSignature", lsp.jnum(0))
+          var current = active
+          if current >= shown_params
+            current = shown_params - 1
+          if current < 0
+            current = 0
+          json.put(r, "activeParameter", lsp.jnum(current))
+          return r
+
+fn capabilities(srv: Server): json.Json
+  let sync = lsp.jobj()
+  json.put(sync, "openClose", lsp.jbool(true))
+  json.put(sync, "change", lsp.jnum(1))
+  let save = lsp.jobj()
+  json.put(save, "includeText", lsp.jbool(false))
+  json.put(sync, "save", save)
+  let trigger = lsp.jobj()
+  json.put(trigger, "triggerCharacters", lsp.jarr([lsp.jstr(".")]))
+  let sig = lsp.jobj()
+  json.put(sig, "triggerCharacters", lsp.jarr([lsp.jstr("("), lsp.jstr(",")]))
+  let c = lsp.jobj()
+  json.put(c, "textDocumentSync", sync)
+  json.put(c, "hoverProvider", lsp.jbool(true))
+  json.put(c, "definitionProvider", lsp.jbool(true))
+  json.put(c, "documentSymbolProvider", lsp.jbool(true))
+  json.put(c, "documentFormattingProvider", lsp.jbool(true))
+  json.put(c, "completionProvider", trigger)
+  json.put(c, "signatureHelpProvider", sig)
+  if srv.bytes_cols
+    json.put(c, "positionEncoding", lsp.jstr("utf-8"))
+  return c
+
+fn initialize(srv: Server, params: json.Json): json.Json
+  srv.bytes_cols = lsp.client_offers_utf8(params)
+  srv.ready = true
+  let info = lsp.jobj()
+  json.put(info, "name", lsp.jstr("texelc lsp"))
+  let r = lsp.jobj()
+  json.put(r, "capabilities", capabilities(srv))
+  json.put(r, "serverInfo", info)
+  return r
+
+# the document a didOpen / didChange / didClose names, with the new text
+fn on_text(srv: Server, params: json.Json, text: str): Unit
+  let (uri, path) = text_document(params)
+  if srv.units.has(path)
+    let known = srv.units.at(path)
+    rebuild(srv, known, text)
+    known.open = true
+    return known
+  let u = new_unit(srv, path, text)
+  srv.units.set(path, u)
+  u.open = true
+  return u
+
+# the last element of a JSON array (the whole text, as the server asks the editor to send the full document)
+fn last_of(list: json.Json): Option[json.Json]
+  match list
+    | json.Json.Arr(items) =>
+      return items.len > 0 ? some(items[items.len as int - 1]) : none
+    | _ =>
+      return none
+
+# handles one message; true when the server should stop
+fn handle(srv: Server, msg: json.Json): bool
+  let method = lsp.dig_str(msg, ["method"])
+  let params = json.get(msg, "params").value_or(json.Json.Null)
+  match json.get(msg, "id")
+    | some(id) =>
+      # a request: it gets exactly one answer
+      if method == "initialize"
+        lsp.reply(id, initialize(srv, params))
+      else if method == "shutdown"
+        srv.stopping = true
+        lsp.reply(id, json.Json.Null)
+      else if !srv.ready
+        lsp.reply_error(id, lsp.SERVER_NOT_INITIALIZED, "send `initialize` first")
+      else if srv.stopping
+        lsp.reply_error(id, lsp.INVALID_REQUEST, "the server is shutting down")
+      else if method == "textDocument/hover"
+        lsp.reply(id, hover(srv, params))
+      else if method == "textDocument/definition"
+        lsp.reply(id, definition(srv, params))
+      else if method == "textDocument/documentSymbol"
+        lsp.reply(id, document_symbols(srv, params))
+      else if method == "textDocument/completion"
+        lsp.reply(id, completion(srv, params))
+      else if method == "textDocument/signatureHelp"
+        lsp.reply(id, signature_help(srv, params))
+      else if method == "textDocument/formatting"
+        lsp.reply(id, formatting(srv, params))
+      else
+        lsp.reply_error(id, lsp.METHOD_NOT_FOUND, "texelc lsp does not handle `#{method}`")
+    | none =>
+      if method == "exit"
+        return true
+      if !srv.ready
+        return false
+      if method == "textDocument/didOpen"
+        let u = on_text(srv, params, lsp.dig_str(params, ["textDocument", "text"]))
+        check_unit(srv, u)
+      else if method == "textDocument/didChange"
+        match lsp.dig(params, ["contentChanges"])
+          | some(list) =>
+            match last_of(list)
+              | some(ch) =>
+                let u = on_text(srv, params, lsp.dig_str(ch, ["text"]))
+                check_unit(srv, u)
+              | none =>
+                let a = 0
+          | none =>
+            let a = 0
+      else if method == "textDocument/didSave"
+        match open_unit(srv, params)
+          | some(u) =>
+            check_unit(srv, u)
+          | none =>
+            let a = 0
+      else if method == "textDocument/didClose"
+        let (uri, path) = text_document(params)
+        if srv.units.has(path)
+          let u = srv.units.at(path)
+          u.open = false
+          for s in u.shown
+            publish(s, [])
+          u.shown = []
+  return false
+
+# `texelc lsp`: serves on stdin and stdout until the editor says `exit` (status 0 after a `shutdown`, 1 without) or the input ends
+fn serve_lsp(drive: fn(str, str): str, inc_dirs: array[str], cflags: array[str], tags: array[str]): int
+  let srv = new_server(drive, inc_dirs, cflags, tags)
+  while true
+    match lsp.read_message()
+      | err(e) =>
+        if e == "eof"
+          return srv.stopping ? 0 : 1
+        lsp.reply_error(json.Json.Null, lsp.PARSE_ERROR, e)
+      | ok(msg) =>
+        if handle(srv, msg)
+          return srv.stopping ? 0 : 1
+  return 0

@@ -1,0 +1,338 @@
+## The Language Server Protocol over stdio, for a server written in texel. `import std/lsp`.
+##
+## This is the protocol layer only: reading and writing messages, building the JSON they carry, turning file URIs into paths,
+## and turning byte offsets into the line and column the editor wants. What a server *says* belongs to the server.
+## The messages are JSON-RPC 2.0 with a `Content-Length` header, on stdin and stdout, so a server must never `print`:
+## stdout is the protocol. Log to stderr.
+##
+## ```texel,ignore
+## import std/lsp
+## import std/json
+##
+## fn main()
+##   while true
+##     match lsp.read_message()
+##       | err(e) =>
+##         return
+##       | ok(msg) =>
+##         lsp.reply(json.get(msg, "id").value_or(json.Json.Null), lsp.jobj())
+## ```
+import c "stdio.h" as io
+import std/json
+import std/str
+import std/utf8
+
+## JSON-RPC error codes a server answers with.
+const PARSE_ERROR = -32700
+const INVALID_REQUEST = -32600
+const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
+const INTERNAL_ERROR = -32603
+const SERVER_NOT_INITIALIZED = -32002
+## The request was understood but could not be done (for example, the file does not check).
+const REQUEST_FAILED = -32803
+
+# one line of stdin without its line end; none at the end of the input
+fn _read_line(): Option[str]
+  let sb = StringBuilder.new()
+  var got = false
+  unsafe
+    var ch = io.fgetc(io.stdin)
+    while ch != -1 && ch != 10
+      got = true
+      sb.add_byte(ch as u8)
+      ch = io.fgetc(io.stdin)
+    if ch == 10
+      got = true
+  if !got
+    return none
+  var line = sb.to_str()
+  if line.ends_with("\r")
+    line = line.slice(0, line.length() - 1)
+  return some(line)
+
+## Reads one message from stdin: the headers, then as many bytes of JSON as `Content-Length` says.
+## The error `eof` means the input ended; any other error is a broken message the server may answer with `PARSE_ERROR`.
+fn read_message(): Result[json.Json, str]
+  var length = -1
+  var done = false
+  while !done
+    match _read_line()
+      | none =>
+        return err("eof")
+      | some(line) =>
+        if line == ""
+          done = true
+        else
+          let colon = line.find(":")
+          if colon > 0
+            let name = line.slice(0, colon).trim()
+            if name == "Content-Length" || name == "content-length"
+              match line.slice(colon + 1, line.length()).trim().parse_int()
+                | some(n) =>
+                  length = n as int
+                | none =>
+                  return err("bad Content-Length")
+  if length < 0
+    return err("a message without a Content-Length header")
+  var body = ""
+  unsafe
+    let want = length as usize
+    let buf = alloc(u8, want + 1)
+    var got: usize = 0
+    while got < want
+      let n = io.fread((buf + got) as c.void*, 1, want - got, io.stdin)
+      if n == 0
+        break
+      got += n
+    body = str_from(buf, got)
+    free(buf)
+  if body.length() < length
+    return err("eof")
+  return json.parse(body)
+
+## Writes one message to stdout, with its header.
+fn write_message(v: json.Json)
+  let body = json.stringify(v)
+  let head = "Content-Length: #{body.length()}\r\n\r\n"
+  unsafe
+    io.fwrite(c_str(head) as c.void*, 1, head.len, io.stdout)
+    io.fwrite(c_str(body) as c.void*, 1, body.len, io.stdout)
+    io.fflush(io.stdout)
+
+# ---- JSON values
+
+## A JSON string.
+fn jstr(s: str): json.Json = json.Json.Str(s)
+
+## A JSON number.
+fn jnum(n: int): json.Json = json.Json.Num(n as f64)
+
+## A JSON true or false.
+fn jbool(b: bool): json.Json = json.Json.Bool(b)
+
+## An empty JSON object; add to it with `json.put`.
+fn jobj(): json.Json = json.Json.Obj(keys: [], vals: [])
+
+## A JSON array.
+fn jarr(items: array[json.Json]): json.Json = json.Json.Arr(items)
+
+## The value at `path` (`["textDocument", "uri"]`), or none when a step is missing.
+fn dig(v: json.Json, path: array[str]): Option[json.Json]
+  var cur = v
+  for key in path
+    match json.get(cur, key)
+      | some(next) =>
+        cur = next
+      | none =>
+        return none
+  return some(cur)
+
+## The string at `path`, or `""`.
+fn dig_str(v: json.Json, path: array[str]): str
+  match dig(v, path)
+    | some(x) =>
+      return json.as_str(x).value_or("")
+    | none =>
+      return ""
+
+## The whole number at `path`, or `fallback`.
+fn dig_int(v: json.Json, path: array[str], fallback: int): int
+  match dig(v, path)
+    | some(x) =>
+      match json.as_num(x)
+        | some(n) =>
+          return n as int
+        | none =>
+          return fallback
+    | none =>
+      return fallback
+
+# ---- messages
+
+## Answers the request `id` with `result`.
+fn reply(id: json.Json, result: json.Json)
+  let m = jobj()
+  json.put(m, "jsonrpc", jstr("2.0"))
+  json.put(m, "id", id)
+  json.put(m, "result", result)
+  write_message(m)
+
+## Answers the request `id` with an error (one of the codes above).
+fn reply_error(id: json.Json, code: int, message: str)
+  let e = jobj()
+  json.put(e, "code", jnum(code))
+  json.put(e, "message", jstr(message))
+  let m = jobj()
+  json.put(m, "jsonrpc", jstr("2.0"))
+  json.put(m, "id", id)
+  json.put(m, "error", e)
+  write_message(m)
+
+## Sends a notification (a message nobody answers), such as `textDocument/publishDiagnostics`.
+fn notify(method: str, params: json.Json)
+  let m = jobj()
+  json.put(m, "jsonrpc", jstr("2.0"))
+  json.put(m, "method", jstr(method))
+  json.put(m, "params", params)
+  write_message(m)
+
+# ---- files
+
+# the value of a hexadecimal digit, or -1
+fn _hex(c: u8): int
+  if c >= '0' && c <= '9'
+    return (c - '0') as int
+  if c >= 'a' && c <= 'f'
+    return (c - 'a') as int + 10
+  if c >= 'A' && c <= 'F'
+    return (c - 'A') as int + 10
+  return -1
+
+## The path a `file:` URI names: `file:///home/a%20b/x.texel` is `/home/a b/x.texel`. A Windows drive keeps its letter (`C:/dir/x`).
+## Anything that is not a `file:` URI is returned as it is.
+fn uri_to_path(uri: str): str
+  if !uri.starts_with("file://")
+    return uri
+  let rest = uri.slice(7, uri.length())
+  let sb = StringBuilder.new()
+  var i = 0
+  while i < rest.length()
+    if rest[i] == '%' && i + 2 < rest.length() && _hex(rest[i + 1]) >= 0 && _hex(rest[i + 2]) >= 0
+      sb.add_byte((_hex(rest[i + 1]) * 16 + _hex(rest[i + 2])) as u8)
+      i += 3
+    else
+      sb.add_byte(rest[i])
+      i += 1
+  var path = sb.to_str()
+  # `/C:/dir/x` is a Windows path: the slash before the drive letter is not part of it
+  if path.length() > 2 && path[0] == '/' && path[2] == ':'
+    path = path.slice(1, path.length())
+  return path
+
+## The `file:` URI of a path, with the characters a URI cannot hold written as `%XX`. A backslash path (Windows) becomes slashes.
+fn path_to_uri(path: str): str
+  let hex = "0123456789ABCDEF"
+  let sb = StringBuilder.new()
+  sb.add("file://")
+  let p = path.replace("\\", "/")
+  if !p.starts_with("/")
+    sb.add("/")                          # `C:/dir/x` is `file:///C:/dir/x`
+  for i in 0..p.length()
+    let ch = p[i]
+    let plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~' || ch == '/' || ch == ':'
+    if plain
+      sb.add_byte(ch)
+    else
+      sb.add_byte('%')
+      sb.add_byte(hex[(ch as int) >> 4])
+      sb.add_byte(hex[(ch as int) & 15])
+  return sb.to_str()
+
+# ---- positions
+
+## The lines of one text, to turn a byte offset into the (line, column) the editor uses and back.
+## An editor counts a column in UTF-16 units unless it and the server agreed on UTF-8 (`bytes_cols`): a character outside the
+## Basic Multilingual Plane (an emoji) is two units, an accented letter one, however many bytes each takes.
+class LineIndex
+  text: str
+  starts: array[int]
+  bytes_cols: bool
+
+  ## The line (counted from 0) a byte offset is on.
+  fn line_of(self, offset: int): int
+    var lo = 0
+    var hi = self.starts.len as int - 1
+    while lo < hi
+      let mid = (lo + hi + 1) / 2
+      if self.starts[mid] <= offset
+        lo = mid
+      else
+        hi = mid - 1
+    return lo
+
+  # where line `line` ends: before its line end, `\r\n` included
+  fn line_end(self, line: int): int
+    var e = line + 1 < self.starts.len as int ? self.starts[line + 1] - 1 : self.text.length()
+    if e > self.starts[line] && e <= self.text.length() && self.text[e - 1] == '\r'
+      e -= 1
+    return e
+
+  ## The (line, column) of a byte offset; an offset past the end is the end.
+  fn position(self, offset: int): (int, int)
+    var off = offset
+    if off > self.text.length()
+      off = self.text.length()
+    if off < 0
+      off = 0
+    let line = self.line_of(off)
+    let start = self.starts[line]
+    if self.bytes_cols
+      return (line, off - start)
+    var units = 0
+    var i = start
+    while i < off
+      let (cp, k) = utf8.decode(self.text, i)
+      units += (cp as int) >= 0x10000 ? 2 : 1
+      i += k
+    return (line, units)
+
+  ## The byte offset of a (line, column); a line past the end is the end, a column past the end of its line is the line's end.
+  fn offset(self, line: int, character: int): int
+    if line < 0
+      return 0
+    if line >= self.starts.len as int
+      return self.text.length()
+    let start = self.starts[line]
+    let stop = self.line_end(line)
+    if self.bytes_cols
+      return start + character < stop ? start + character : stop
+    var units = 0
+    var i = start
+    while i < stop && units < character
+      let (cp, k) = utf8.decode(self.text, i)
+      units += (cp as int) >= 0x10000 ? 2 : 1
+      i += k
+    return i < stop ? i : stop
+
+  ## `{line, character}` for a byte offset.
+  fn position_json(self, offset: int): json.Json
+    let (line, col) = self.position(offset)
+    let p = jobj()
+    json.put(p, "line", jnum(line))
+    json.put(p, "character", jnum(col))
+    return p
+
+  ## `{start, end}` for two byte offsets.
+  fn range(self, lo: int, hi: int): json.Json
+    let r = jobj()
+    json.put(r, "start", self.position_json(lo))
+    json.put(r, "end", self.position_json(hi))
+    return r
+
+  ## The byte offset a `{line, character}` object names.
+  fn offset_of(self, p: json.Json): int
+    return self.offset(dig_int(p, ["line"], 0), dig_int(p, ["character"], 0))
+
+## The line index of a text. `bytes_cols` is true when the editor counts columns in UTF-8 bytes.
+fn line_index(text: str, bytes_cols: bool = false): LineIndex
+  var starts: array[int] = [0]
+  for i in 0..text.length()
+    if text[i] == '\n'
+      starts.push(i + 1)
+  return LineIndex.new(text: text, starts: starts, bytes_cols: bytes_cols)
+
+## True when the client says it can count columns in UTF-8 (`general.positionEncodings` of the `initialize` request).
+fn client_offers_utf8(params: json.Json): bool
+  match dig(params, ["capabilities", "general", "positionEncodings"])
+    | some(list) =>
+      match list
+        | json.Json.Arr(items) =>
+          for it in items
+            if json.as_str(it).value_or("") == "utf-8"
+              return true
+          return false
+        | _ =>
+          return false
+    | none =>
+      return false

@@ -624,9 +624,29 @@ fn line_directive(em: Em, l: Loc)
     em.o.add("#line #{l.line} \"" + c_str_bytes(l.file) + "\"\n")
     em.last_line = l.line
 
+# Does control never come out of the bottom of this statement? A `return`, or an `if` with an `else` whose two sides never do, or a block that holds one.
+fn never_falls_through(s: IStmt): bool
+  if s.kind == StmtKind.Return
+    return true
+  if s.kind == StmtKind.If
+    return s.els.len > 0 && list_never_falls_through(s.body) && list_never_falls_through(s.els)
+  if s.kind == StmtKind.Block
+    return list_never_falls_through(s.body)
+  return false
+
+fn list_never_falls_through(body: array[IStmt]): bool
+  for s in body
+    if never_falls_through(s)
+      return true
+  return false
+
+# What follows a statement that never falls through can never run, so it is not written: the cleanup after a `match` whose arms all return would
+# otherwise be code the C compiler warns about ("control reaches the end of a non-void function" under -Werror).
 fn stmts(em: Em, body: array[IStmt])
   for s in body
     stmt1(em, s)
+    if never_falls_through(s)
+      return
 
 fn stmt1(em: Em, s: IStmt)
   line_directive(em, s.loc)

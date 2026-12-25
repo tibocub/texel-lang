@@ -83,6 +83,7 @@ step latex tests/latex.sh
 step man tests/man.sh
 step doc_model tests/doc_model.sh
 step doctest tests/doctest.sh
+step lsp tests/lsp.sh
 step verify tests/verify.sh
 step compiler_leaks tests/compiler_leaks.sh
 [ -n "$QUICK" ] || step scaling tests/scaling.sh

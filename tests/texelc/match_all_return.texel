@@ -1,0 +1,28 @@
+# expect: true false false
+# A function that ends in a `match` whose arms all `return`, with temporaries to release after it: the C compiler must not see a way off the end (-Werror=return-type).
+enum J
+  N
+  A(items: array[int])
+
+fn names(): array[str]
+  return ["a", "b"]
+
+fn has_one(o: Option[J], words: array[str]): bool
+  match o
+    | some(list) =>
+      match list
+        | J.A(items) =>
+          for it in items
+            if it == 1 && words.len > 0
+              return true
+          return false
+        | _ =>
+          return false
+    | none =>
+      return false
+
+fn main()
+  let a = has_one(some(J.A(items: [1])), names())
+  let b = has_one(some(J.A(items: [2])), names())
+  let c = has_one(none, names())
+  print("#{a} #{b} #{c}")

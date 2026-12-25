@@ -1,0 +1,24 @@
+import lib/shapes
+
+## Adds two numbers.
+##
+## # Params
+## - a: the first number
+## - b: the second number
+fn add(a: int, b: int): int
+  return a + b
+
+struct Point
+  x: int
+  y: int
+
+  ## The sum of both coordinates.
+  fn total(self): int
+    return self.x + self.y
+
+fn main()
+  let p = Point(x: 1, y: 2)
+  let n = add(p.x, 3)
+  print("#{n} #{p.total()}")
+  let c = shapes.Circle.new(r: 2)
+  print("#{c.area()} é😀#{n}")

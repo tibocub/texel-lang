@@ -386,6 +386,8 @@ a closure through it; there is no helper for that yet.
 - `texelc dbg FILE`: the interpreter under a debugger (break on lines or function entry, `step`, `next`, `finish`,
   `bt`, `locals`, `print EXPR`, post-mortem at aborts); also `:break` / `:debug on` in the REPL. `texelc debug FILE`: gdb on
   the compiled program with texel's source lines and printers for `str`/`array`. See `DEBUGGING.md`.
+- `texelc lsp`: a language server (LSP over stdio) for editors: diagnostics, hover with the `##` docs, go to definition, outline,
+  completion, signature help, formatting. It is `std/lsp` (the protocol) plus `selfhost/langserver.texel`. See `IDE.md`.
 
 ## Building
 

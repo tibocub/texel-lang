@@ -1,0 +1,32 @@
+# expect: 0,0 0,6 0,8 0,9 0,10 1,0 2,5 2,5
+# expect: 11 11 20 27 0 0
+# expect: 0,11 14
+# expect: /home/a b/x.texel C:/dir/x.texel /x
+# expect: file:///home/a%20b/%C3%A9.texel file:///C:/dir/x.texel
+# expect: 7 true
+import std/lsp
+import std/json
+
+fn at(idx: lsp.LineIndex, off: int): str
+  let (l, c) = idx.position(off)
+  return "#{l},#{c}"
+
+fn parsed(t: str): json.Json
+  match json.parse(t)
+    | ok(v) =>
+      return v
+    | err(e) =>
+      panic(e)
+
+fn main()
+  # line 0 is `héllo 😀 x` (13 bytes: é is two, the emoji four), line 1 ends in \r\n, line 2 is `third`
+  let idx = lsp.line_index("héllo 😀 x\nsecond\r\nthird")
+  print("#{at(idx, 0)} #{at(idx, 7)} #{at(idx, 11)} #{at(idx, 12)} #{at(idx, 13)} #{at(idx, 14)} #{at(idx, 27)} #{at(idx, 99)}")
+  print("#{idx.offset(0, 8)} #{idx.offset(0, 7)} #{idx.offset(1, 99)} #{idx.offset(5, 0)} #{idx.offset(0, 0)} #{idx.offset(-1, 3)}")
+  let b = lsp.line_index("héllo 😀 x\nsecond", true)
+  let (bl, bc) = b.position(11)
+  print("#{bl},#{bc} #{b.offset(1, 0)}")
+  print("#{lsp.uri_to_path("file:///home/a%20b/x.texel")} #{lsp.uri_to_path("file:///C:/dir/x.texel")} #{lsp.uri_to_path("/x")}")
+  print("#{lsp.path_to_uri("/home/a b/é.texel")} #{lsp.path_to_uri("C:\\dir\\x.texel")}")
+  let msg = parsed("{\"params\": {\"capabilities\": {\"general\": {\"positionEncodings\": [\"utf-16\", \"utf-8\"]}}, \"n\": 7}}")
+  print("#{lsp.dig_int(msg, ["params", "n"], 0)} #{lsp.client_offers_utf8(json.get(msg, "params").value_or(json.Json.Null))}")

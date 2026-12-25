@@ -43,6 +43,7 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
     build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
     build/texelc doc FILE [--format text|md|html|man|json]        # the documentation written in the `##` comments (docs/DOCGEN.md); doc.gen(x) prints it from a program
     build/texelc test --doc FILE...                        # run the examples of those comments, compiled and interpreted, and check their `# expect:` lines
+    build/texelc lsp                                       # a language server on stdin and stdout: diagnostics, hover, definition, outline, completion, signatures, formatting (docs/IDE.md)
     build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
     build/texelc build --target wasm FILE -o app.html      # or app.js (+ app.wasm) for node and browsers
     build/texelc run --target windows FILE                 # mingw-w64 builds it, wine runs it (cross-checking Windows without Windows)
@@ -74,6 +75,7 @@ syntax tree, which the printer does not have yet.
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
 | `SYNTAX_NEXT.md` | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |
 | `DOCGEN_STUDY.md` | what rustdoc, Go, Nim, Julia, Elixir, Dart, Zig, JSDoc/TSDoc, odoc, Javadoc and Doxygen do for doc comments, from their own pages, and what we take |
+| `IDE.md` | editors: what `texelc lsp` does and how to set it up, what Clojure/CIDER, SLIME, Pharo and IntelliJ do that texel could take, and a plan, by value for cost |
 | `DOCGEN.md` | the doc generator: `##` comments, the model, the REPL's `doc.gen`, HTML / Markdown / LaTeX / man page / JSON output, editor support; with a worked example in `doc_example/` |
 | `SURVEY.md` | what Zig, Odin, D, Go, Pony, Objective-C/Swift and others did, what texel has and lacks (tested), and the checklist of syntax decisions to take before the parser changes again |
 | `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |

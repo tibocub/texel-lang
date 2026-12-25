@@ -1,0 +1,13 @@
+## Shapes with an area.
+
+## A circle.
+class Circle
+  ## The radius.
+  r: int
+
+  ## The area, roughly (pi is 3).
+  fn area(self): int
+    return self.r * self.r * 3
+
+## How many sides a shape has.
+const SIDES = 0

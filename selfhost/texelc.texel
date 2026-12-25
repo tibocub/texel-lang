@@ -18,6 +18,7 @@ import errout
 import fmt
 import docs
 import doctest
+import langserver
 import std/doc
 import std/doc/html_page
 import std/doc/man_page
@@ -628,6 +629,13 @@ fn main()
     repl_main()
     return
   let o = parse_opts(2)
+  if cmd == "lsp"
+    # a language server for editors, on stdin and stdout (docs/IDE.md)
+    host_interp = false
+    var lsp_dirs: array[str] = []
+    for d in o.inc_dirs
+      lsp_dirs.push(d)
+    exit(serve_lsp(run_driver, lsp_dirs, clang_flags(o), o.tags))
   # `texelc build` or `texelc build STEP` (no source file): run this directory's build.texel (std/build), which gets this compiler's path as its first argument
   if cmd == "build" && (o.rest.len == 0 || (o.rest.len == 1 && !o.rest[0].ends_with(".texel") && !file_exists(o.rest[0])))
     if !file_exists("build.texel")

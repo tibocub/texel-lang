@@ -49,7 +49,7 @@ They stay reachable at the commit tagged `nim-last` (`git show nim-last:compiler
 
 ## The compiler in texel (`selfhost/`)
 
-`selfhost/` holds the front end, checker, C backend and driver written in texel (`texelc`); `docs/SELFHOST.md` has the plan and what is left.
+`selfhost/` holds the front end, checker, C backend and driver written in texel (`texelc`), and the language server (`langserver.texel`, answering from the same front end and the doc model, on top of `std/lsp`); `docs/SELFHOST.md` has the plan and what is left.
 Each stage is checked by a test, so the stages cannot drift apart unnoticed:
 
 | Stage | Test | Checks |
