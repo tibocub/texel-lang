@@ -8838,6 +8838,7 @@ TX_UNUSED static TX_TLS s_arr_s_TyP* arr_types;
 TX_UNUSED static TX_TLS s_arr_s_TyP* fn_types;
 TX_UNUSED static TX_TLS bool uses_threads;
 TX_UNUSED static TX_TLS s_arr_int32_t* kind_values;
+TX_UNUSED static TX_TLS bool _binary_done;
 TX_UNUSED static TX_TLS bool tried;
 TX_UNUSED static TX_TLS bool loaded;
 TX_UNUSED static TX_TLS uint64_t api;
@@ -10000,6 +10001,7 @@ int32_t u_rune_count(tx_str s);
 s_arr_uint32_t* u_runes(tx_str s);
 tx_str u_from_runes(s_arr_uint32_t* rs);
 bool u_valid(tx_str s);
+void u__binary_io(void);
 s_Option__str u__read_line(void);
 s_Result__Json__str u_read_message(void);
 void u_write_message(s_Json v);
@@ -16402,6 +16404,7 @@ void u___init_globals(void) {
   s_arr_int32_t* tx_t55 = kind_values;
   kind_values = tx_t54;
   tx_release_(tx_t55);
+  _binary_done = false;
   tried = false;
   loaded = false;
   api = UINT64_C(0);
@@ -39547,7 +39550,7 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t31;
   }
   if (tx_str_eq(name, TX_STR("lsp"))) {
-    s_Result__str__str tx_t32 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The Language Server Protocol over stdio, for a server written in texel. `import std/lsp`.\n##\n## This is the protocol layer only: reading and writing messages, building the JSON they carry, turning file URIs into paths,\n## and turning byte offsets into the line and column the editor wants. What a server *says* belongs to the server.\n## The messages are JSON-RPC 2.0 with a `Content-Length` header, on stdin and stdout, so a server must never `print`:\n## stdout is the protocol. Log to stderr.\n##\n## ```texel,ignore\n## import std/lsp\n## import std/json\n##\n## fn main()\n##   while true\n##     match lsp.read_message()\n##       | err(e) =>\n##         return\n##       | ok(msg) =>\n##         lsp.reply(json.get(msg, \"id\").value_or(json.Json.Null), lsp.jobj())\n## ```\nimport c \"stdio.h\" as io\nimport std/json\nimport std/str\nimport std/utf8\n\n## JSON-RPC error codes a server answers with.\nconst PARSE_ERROR = -32700\nconst INVALID_REQUEST = -32600\nconst METHOD_NOT_FOUND = -32601\nconst INVALID_PARAMS = -32602\nconst INTERNAL_ERROR = -32603\nconst SERVER_NOT_INITIALIZED = -32002\n## The request was understood but could not be done (for example, the file does not check).\nconst REQUEST_FAILED = -32803\n\n# one line of stdin without its line end; none at the end of the input\nfn _read_line(): Option[str]\n  let sb = StringBuilder.new()\n  var got = false\n  unsafe\n    var ch = io.fgetc(io.stdin)\n    while ch != -1 && ch != 10\n      got = true\n      sb.add_byte(ch as u8)\n      ch = io.fgetc(io.stdin)\n    if ch == 10\n      got = true\n  if !got\n    return none\n  var line = sb.to_str()\n  if line.ends_with(\"\\r\")\n    line = line.slice(0, line.length() - 1)\n  return some(line)\n\n## Reads one message from stdin: the headers, then as many bytes of JSON as `Content-Length` says.\n## The error `eof` means the input ended; any other error is a broken message the server may answer with `PARSE_ERROR`.\nfn read_message(): Result[json.Json, str]\n  var length = -1\n  var done = false\n  while !done\n    match _read_line()\n      | none =>\n        return err(\"eof\")\n      | some(line) =>\n        if line == \"\"\n          done = true\n        else\n          let colon = line.find(\":\")\n          if colon > 0\n            let name = line.slice(0, colon).trim()\n            if name.to_lower() == \"content-length\"                  # header names are not case-sensitive\n              match line.slice(colon + 1, line.length()).trim().parse_int()\n                | some(n) =>\n                  length = n as int\n                | none =>\n                  return err(\"bad Content-Length\")\n  if length < 0\n    return err(\"a message without a Content-Length header\")\n  if length > 268435456\n    return err(\"a message of more than 256 MiB\")                    # not worth allocating for; the stream cannot be read on from here\n  var body = \"\"\n  unsafe\n    let want = length as usize\n    let buf = alloc(u8, want + 1)\n    var got: usize = 0\n    while got < want\n      let n = io.fread((buf + got) as c.void*, 1, want - got, io.stdin)\n      if n == 0\n        break\n      got += n\n    body = str_from(buf, got)\n    free(buf)\n  if body.length() < length\n    return err(\"eof\")\n  return json.parse(body)\n\n## Writes one message to stdout, with its header.\nfn write_message(v: json.Json)\n  let body = json.stringify(v)\n  let head = \"Content-Length: #{body.length()}\\r\\n\\r\\n\"\n  unsafe\n    io.fwrite(c_str(head) as c.void*, 1, head.len, io.stdout)\n    io.fwrite(c_str(body) as c.void*, 1, body.len, io.stdout)\n    io.fflush(io.stdout)\n\n# ---- JSON values\n\n## A JSON string.\nfn jstr(s: str): json.Json = json.Json.Str(s)\n\n## A JSON number.\nfn jnum(n: int): json.Json = json.Json.Num(n as f64)\n\n## A JSON true or false.\nfn jbool(b: bool): json.Json = json.Json.Bool(b)\n\n## An empty JSON object; add to it with `json.put`.\nfn jobj(): json.Json = json.Json.Obj(keys: [], vals: [])\n\n## A JSON array.\nfn jarr(items: array[json.Json]): json.Json = json.Json.Arr(items)\n\n## The value at `path` (`[\"textDocument\", \"uri\"]`), or none when a step is missing.\nfn dig(v: json.Json, path: array[str]): Option[json.Json]\n  var cur = v\n  for key in path\n    match json.get(cur, key)\n      | some(next) =>\n        cur = next\n      | none =>\n        return none\n  return some(cur)\n\n## The string at `path`, or `\"\"`.\nfn dig_str(v: json.Json, path: array[str]): str\n  match dig(v, path)\n    | some(x) =>\n      return json.as_str(x).value_or(\"\")\n    | none =>\n      return \"\"\n\n## The whole number at `path`, or `fallback`.\nfn dig_int(v: json.Json, path: array[str], fallback: int): int\n  match dig(v, path)\n    | some(x) =>\n      match json.as_num(x)\n        | some(n) =>\n          return n as int\n        | none =>\n          return fallback\n    | none =>\n      return fallback\n\n# ---- messages\n\n## Answers the request `id` with `result`.\nfn reply(id: json.Json, result: json.Json)\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"id\", id)\n  json.put(m, \"result\", result)\n  write_message(m)\n\n## Answers the request `id` with an error (one of the codes above).\nfn reply_error(id: json.Json, code: int, message: str)\n  let e = jobj()\n  json.put(e, \"code\", jnum(code))\n  json.put(e, \"message\", jstr(message))\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"id\", id)\n  json.put(m, \"error\", e)\n  write_message(m)\n\n## Sends a notification (a message nobody answers), such as `textDocument/publishDiagnostics`.\nfn notify(method: str, params: json.Json)\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"method\", jstr(method))\n  json.put(m, \"params\", params)\n  write_message(m)\n\n# ---- files\n\n# the value of a hexadecimal digit, or -1\nfn _hex(c: u8): int\n  if c >= '0' && c <= '9'\n    return (c - '0') as int\n  if c >= 'a' && c <= 'f'\n    return (c - 'a') as int + 10\n  if c >= 'A' && c <= 'F'\n    return (c - 'A') as int + 10\n  return -1\n\n## The path a `file:` URI names: `file:///home/a%20b/x.texel` is `/home/a b/x.texel`. A Windows drive keeps its letter (`C:/dir/x`).\n## Anything that is not a `file:` URI is returned as it is.\nfn uri_to_path(uri: str): str\n  if !uri.starts_with(\"file://\")\n    return uri\n  let rest = uri.slice(7, uri.length())\n  let sb = StringBuilder.new()\n  var i = 0\n  while i < rest.length()\n    if rest[i] == '%' && i + 2 < rest.length() && _hex(rest[i + 1]) >= 0 && _hex(rest[i + 2]) >= 0\n      sb.add_byte((_hex(rest[i + 1]) * 16 + _hex(rest[i + 2])) as u8)\n      i += 3\n    else\n      sb.add_byte(rest[i])\n      i += 1\n  var path = sb.to_str()\n  # `/C:/dir/x` is a Windows path: the slash before the drive letter is not part of it\n  if path.length() > 2 && path[0] == '/' && path[2] == ':'\n    path = path.slice(1, path.length())\n  return path\n\n## The `file:` URI of a path, with the characters a URI cannot hold written as `%XX`. A backslash path (Windows) becomes slashes.\nfn path_to_uri(path: str): str\n  let hex = \"0123456789ABCDEF\"\n  let sb = StringBuilder.new()\n  sb.add(\"file://\")\n  let p = path.replace(\"\\\\\", \"/\")\n  if !p.starts_with(\"/\")\n    sb.add(\"/\")                          # `C:/dir/x` is `file:///C:/dir/x`\n  for i in 0..p.length()\n    let ch = p[i]\n    let plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~' || ch == '/' || ch == ':'\n    if plain\n      sb.add_byte(ch)\n    else\n      sb.add_byte('%')\n      sb.add_byte(hex[(ch as int) >> 4])\n      sb.add_byte(hex[(ch as int) & 15])\n  return sb.to_str()\n\n# ---- positions\n\n## The lines of one text, to turn a byte offset into the (line, column) the editor uses and back.\n## An editor counts a column in UTF-16 units unless it and the server agreed on UTF-8 (`bytes_cols`): a character outside the\n## Basic Multilingual Plane (an emoji) is two units, an accented letter one, however many bytes each takes.\nclass LineIndex\n  text: str\n  starts: array[int]\n  bytes_cols: bool\n\n  ## The line (counted from 0) a byte offset is on.\n  fn line_of(self, offset: int): int\n    var lo = 0\n    var hi = self.starts.len as int - 1\n    while lo < hi\n      let mid = (lo + hi + 1) / 2\n      if self.starts[mid] <= offset\n        lo = mid\n      else\n        hi = mid - 1\n    return lo\n\n  ## Where line `line` ends: before its line end, `\\r\\n` included.\n  fn line_end(self, line: int): int\n    var e = line + 1 < self.starts.len as int \? self.starts[line + 1] - 1 : self.text.length()\n    if e > self.starts[line] && e <= self.text.length() && self.text[e - 1] == '\\r'\n      e -= 1\n    return e\n\n  ## The (line, column) of a byte offset; an offset past the end is the end.\n  fn position(self, offset: int): (int, int)\n    var off = offset\n    if off > self.text.length()\n      off = self.text.length()\n    if off < 0\n      off = 0\n    let line = self.line_of(off)\n    let start = self.starts[line]\n    if self.bytes_cols\n      return (line, off - start)\n    var units = 0\n    var i = start\n    while i < off\n      let (cp, k) = utf8.decode(self.text, i)\n      units += (cp as int) >= 0x10000 \? 2 : 1\n      i += k\n    return (line, units)\n\n  ## The byte offset of a (line, column); a line past the end is the end, a column past the end of its line is the line's end.\n  fn offset(self, line: int, character: int): int\n    if line < 0\n      return 0\n    if line >= self.starts.len as int\n      return self.text.length()\n    let start = self.starts[line]\n    let stop = self.line_end(line)\n    if self.bytes_cols\n      return start + character < stop \? start + character : stop\n    var units = 0\n    var i = start\n    while i < stop && units < character\n      let (cp, k) = utf8.decode(self.text, i)\n      units += (cp as int) >= 0x10000 \? 2 : 1\n      i += k\n    return i < stop \? i : stop\n\n  ## `{line, character}` for a byte offset.\n  fn position_json(self, offset: int): json.Json\n    let (line, col) = self.position(offset)\n    let p = jobj()\n    json.put(p, \"line\", jnum(line))\n    json.put(p, \"character\", jnum(col))\n    return p\n\n  ## `{start, end}` for two byte offsets.\n  fn range(self, lo: int, hi: int): json.Json\n    let r = jobj()\n    json.put(r, \"start\", self.position_json(lo))\n    json.put(r, \"end\", self.position_json(hi))\n    return r\n\n  ## The byte offset a `{line, character}` object names.\n  fn offset_of(self, p: json.Json): int\n    return self.offset(dig_int(p, [\"line\"], 0), dig_int(p, [\"character\"], 0))\n\n## The line index of a text. `bytes_cols` is true when the editor counts columns in UTF-8 bytes.\nfn line_index(text: str, bytes_cols: bool = false): LineIndex\n  var starts: array[int] = [0]\n  for i in 0..text.length()\n    if text[i] == '\\n'\n      starts.push(i + 1)\n  return LineIndex.new(text: text, starts: starts, bytes_cols: bytes_cols)\n\n## True when the client says it can count columns in UTF-8 (`general.positionEncodings` of the `initialize` request).\nfn client_offers_utf8(params: json.Json): bool\n  match dig(params, [\"capabilities\", \"general\", \"positionEncodings\"])\n    | some(list) =>\n      match list\n        | json.Json.Arr(items) =>\n          for it in items\n            if json.as_str(it).value_or(\"\") == \"utf-8\"\n              return true\n          return false\n        | _ =>\n          return false\n    | none =>\n      return false\n")) } });
+    s_Result__str__str tx_t32 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The Language Server Protocol over stdio, for a server written in texel. `import std/lsp`.\n##\n## This is the protocol layer only: reading and writing messages, building the JSON they carry, turning file URIs into paths,\n## and turning byte offsets into the line and column the editor wants. What a server *says* belongs to the server.\n## The messages are JSON-RPC 2.0 with a `Content-Length` header, on stdin and stdout, so a server must never `print`:\n## stdout is the protocol. Log to stderr.\n##\n## ```texel,ignore\n## import std/lsp\n## import std/json\n##\n## fn main()\n##   while true\n##     match lsp.read_message()\n##       | err(e) =>\n##         return\n##       | ok(msg) =>\n##         lsp.reply(json.get(msg, \"id\").value_or(json.Json.Null), lsp.jobj())\n## ```\nimport c \"stdio.h\" as io\n@windows\nimport c \"io.h\" as wio\nimport std/json\nimport std/str\nimport std/utf8\n\n## JSON-RPC error codes a server answers with.\nconst PARSE_ERROR = -32700\nconst INVALID_REQUEST = -32600\nconst METHOD_NOT_FOUND = -32601\nconst INVALID_PARAMS = -32602\nconst INTERNAL_ERROR = -32603\nconst SERVER_NOT_INITIALIZED = -32002\n## The request was understood but could not be done (for example, the file does not check).\nconst REQUEST_FAILED = -32803\n\n# The protocol counts bytes, so standard input and output must not translate line ends. POSIX never does; the Windows C library does unless told\n# not to (descriptors 0 and 1 are stdin and stdout; 0x8000 is _O_BINARY). `getchar` and `printf` are used because mingw's `stdin` and `stdout`\n# are function calls, which the C import cannot take as values.\nvar _binary_done: bool = false\n\n@posix\nfn _binary_io()\n  _binary_done = true\n\n@windows\nfn _binary_io()\n  if !_binary_done\n    unsafe\n      wio._setmode(0, 0x8000)\n      wio._setmode(1, 0x8000)\n  _binary_done = true\n\n# one line of stdin without its line end; none at the end of the input\nfn _read_line(): Option[str]\n  _binary_io()\n  let sb = StringBuilder.new()\n  var got = false\n  unsafe\n    var ch = io.getchar()\n    while ch != -1 && ch != 10\n      got = true\n      sb.add_byte(ch as u8)\n      ch = io.getchar()\n    if ch == 10\n      got = true\n  if !got\n    return none\n  var line = sb.to_str()\n  if line.ends_with(\"\\r\")\n    line = line.slice(0, line.length() - 1)\n  return some(line)\n\n## Reads one message from stdin: the headers, then as many bytes of JSON as `Content-Length` says.\n## The error `eof` means the input ended; any other error is a broken message the server may answer with `PARSE_ERROR`.\nfn read_message(): Result[json.Json, str]\n  var length = -1\n  var done = false\n  while !done\n    match _read_line()\n      | none =>\n        return err(\"eof\")\n      | some(line) =>\n        if line == \"\"\n          done = true\n        else\n          let colon = line.find(\":\")\n          if colon > 0\n            let name = line.slice(0, colon).trim()\n            if name.to_lower() == \"content-length\"                  # header names are not case-sensitive\n              match line.slice(colon + 1, line.length()).trim().parse_int()\n                | some(n) =>\n                  length = n as int\n                | none =>\n                  return err(\"bad Content-Length\")\n  if length < 0\n    return err(\"a message without a Content-Length header\")\n  if length > 268435456\n    return err(\"a message of more than 256 MiB\")                    # not worth allocating for; the stream cannot be read on from here\n  var body = \"\"\n  unsafe\n    let want = length as usize\n    let buf = alloc(u8, want + 1)\n    var got: usize = 0\n    while got < want\n      let ch = io.getchar()\n      if ch == -1\n        break\n      buf[got] = ch as u8\n      got += 1\n    body = str_from(buf, got)\n    free(buf)\n  if body.length() < length\n    return err(\"eof\")\n  return json.parse(body)\n\n## Writes one message to stdout, with its header.\nfn write_message(v: json.Json)\n  let body = json.stringify(v)\n  let head = \"Content-Length: #{body.length()}\\r\\n\\r\\n\"\n  _binary_io()\n  unsafe\n    io.printf(c\"%s%s\", c_str(head), c_str(body))       # a JSON text has no NUL byte (it is written as \\u0000)\n    io.fflush(NULL)\n\n# ---- JSON values\n\n## A JSON string.\nfn jstr(s: str): json.Json = json.Json.Str(s)\n\n## A JSON number.\nfn jnum(n: int): json.Json = json.Json.Num(n as f64)\n\n## A JSON true or false.\nfn jbool(b: bool): json.Json = json.Json.Bool(b)\n\n## An empty JSON object; add to it with `json.put`.\nfn jobj(): json.Json = json.Json.Obj(keys: [], vals: [])\n\n## A JSON array.\nfn jarr(items: array[json.Json]): json.Json = json.Json.Arr(items)\n\n## The value at `path` (`[\"textDocument\", \"uri\"]`), or none when a step is missing.\nfn dig(v: json.Json, path: array[str]): Option[json.Json]\n  var cur = v\n  for key in path\n    match json.get(cur, key)\n      | some(next) =>\n        cur = next\n      | none =>\n        return none\n  return some(cur)\n\n## The string at `path`, or `\"\"`.\nfn dig_str(v: json.Json, path: array[str]): str\n  match dig(v, path)\n    | some(x) =>\n      return json.as_str(x).value_or(\"\")\n    | none =>\n      return \"\"\n\n## The whole number at `path`, or `fallback`.\nfn dig_int(v: json.Json, path: array[str], fallback: int): int\n  match dig(v, path)\n    | some(x) =>\n      match json.as_num(x)\n        | some(n) =>\n          return n as int\n        | none =>\n          return fallback\n    | none =>\n      return fallback\n\n# ---- messages\n\n## Answers the request `id` with `result`.\nfn reply(id: json.Json, result: json.Json)\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"id\", id)\n  json.put(m, \"result\", result)\n  write_message(m)\n\n## Answers the request `id` with an error (one of the codes above).\nfn reply_error(id: json.Json, code: int, message: str)\n  let e = jobj()\n  json.put(e, \"code\", jnum(code))\n  json.put(e, \"message\", jstr(message))\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"id\", id)\n  json.put(m, \"error\", e)\n  write_message(m)\n\n## Sends a notification (a message nobody answers), such as `textDocument/publishDiagnostics`.\nfn notify(method: str, params: json.Json)\n  let m = jobj()\n  json.put(m, \"jsonrpc\", jstr(\"2.0\"))\n  json.put(m, \"method\", jstr(method))\n  json.put(m, \"params\", params)\n  write_message(m)\n\n# ---- files\n\n# the value of a hexadecimal digit, or -1\nfn _hex(c: u8): int\n  if c >= '0' && c <= '9'\n    return (c - '0') as int\n  if c >= 'a' && c <= 'f'\n    return (c - 'a') as int + 10\n  if c >= 'A' && c <= 'F'\n    return (c - 'A') as int + 10\n  return -1\n\n## The path a `file:` URI names: `file:///home/a%20b/x.texel` is `/home/a b/x.texel`. A Windows drive keeps its letter (`C:/dir/x`).\n## Anything that is not a `file:` URI is returned as it is.\nfn uri_to_path(uri: str): str\n  if !uri.starts_with(\"file://\")\n    return uri\n  let rest = uri.slice(7, uri.length())\n  let sb = StringBuilder.new()\n  var i = 0\n  while i < rest.length()\n    if rest[i] == '%' && i + 2 < rest.length() && _hex(rest[i + 1]) >= 0 && _hex(rest[i + 2]) >= 0\n      sb.add_byte((_hex(rest[i + 1]) * 16 + _hex(rest[i + 2])) as u8)\n      i += 3\n    else\n      sb.add_byte(rest[i])\n      i += 1\n  var path = sb.to_str()\n  # `/C:/dir/x` is a Windows path: the slash before the drive letter is not part of it\n  if path.length() > 2 && path[0] == '/' && path[2] == ':'\n    path = path.slice(1, path.length())\n  return path\n\n## The `file:` URI of a path, with the characters a URI cannot hold written as `%XX`. A backslash path (Windows) becomes slashes.\nfn path_to_uri(path: str): str\n  let hex = \"0123456789ABCDEF\"\n  let sb = StringBuilder.new()\n  sb.add(\"file://\")\n  let p = path.replace(\"\\\\\", \"/\")\n  if !p.starts_with(\"/\")\n    sb.add(\"/\")                          # `C:/dir/x` is `file:///C:/dir/x`\n  for i in 0..p.length()\n    let ch = p[i]\n    let plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~' || ch == '/' || ch == ':'\n    if plain\n      sb.add_byte(ch)\n    else\n      sb.add_byte('%')\n      sb.add_byte(hex[(ch as int) >> 4])\n      sb.add_byte(hex[(ch as int) & 15])\n  return sb.to_str()\n\n# ---- positions\n\n## The lines of one text, to turn a byte offset into the (line, column) the editor uses and back.\n## An editor counts a column in UTF-16 units unless it and the server agreed on UTF-8 (`bytes_cols`): a character outside the\n## Basic Multilingual Plane (an emoji) is two units, an accented letter one, however many bytes each takes.\nclass LineIndex\n  text: str\n  starts: array[int]\n  bytes_cols: bool\n\n  ## The line (counted from 0) a byte offset is on.\n  fn line_of(self, offset: int): int\n    var lo = 0\n    var hi = self.starts.len as int - 1\n    while lo < hi\n      let mid = (lo + hi + 1) / 2\n      if self.starts[mid] <= offset\n        lo = mid\n      else\n        hi = mid - 1\n    return lo\n\n  ## Where line `line` ends: before its line end, `\\r\\n` included.\n  fn line_end(self, line: int): int\n    var e = line + 1 < self.starts.len as int \? self.starts[line + 1] - 1 : self.text.length()\n    if e > self.starts[line] && e <= self.text.length() && self.text[e - 1] == '\\r'\n      e -= 1\n    return e\n\n  ## The (line, column) of a byte offset; an offset past the end is the end.\n  fn position(self, offset: int): (int, int)\n    var off = offset\n    if off > self.text.length()\n      off = self.text.length()\n    if off < 0\n      off = 0\n    let line = self.line_of(off)\n    let start = self.starts[line]\n    if self.bytes_cols\n      return (line, off - start)\n    var units = 0\n    var i = start\n    while i < off\n      let (cp, k) = utf8.decode(self.text, i)\n      units += (cp as int) >= 0x10000 \? 2 : 1\n      i += k\n    return (line, units)\n\n  ## The byte offset of a (line, column); a line past the end is the end, a column past the end of its line is the line's end.\n  fn offset(self, line: int, character: int): int\n    if line < 0\n      return 0\n    if line >= self.starts.len as int\n      return self.text.length()\n    let start = self.starts[line]\n    let stop = self.line_end(line)\n    if self.bytes_cols\n      return start + character < stop \? start + character : stop\n    var units = 0\n    var i = start\n    while i < stop && units < character\n      let (cp, k) = utf8.decode(self.text, i)\n      units += (cp as int) >= 0x10000 \? 2 : 1\n      i += k\n    return i < stop \? i : stop\n\n  ## `{line, character}` for a byte offset.\n  fn position_json(self, offset: int): json.Json\n    let (line, col) = self.position(offset)\n    let p = jobj()\n    json.put(p, \"line\", jnum(line))\n    json.put(p, \"character\", jnum(col))\n    return p\n\n  ## `{start, end}` for two byte offsets.\n  fn range(self, lo: int, hi: int): json.Json\n    let r = jobj()\n    json.put(r, \"start\", self.position_json(lo))\n    json.put(r, \"end\", self.position_json(hi))\n    return r\n\n  ## The byte offset a `{line, character}` object names.\n  fn offset_of(self, p: json.Json): int\n    return self.offset(dig_int(p, [\"line\"], 0), dig_int(p, [\"character\"], 0))\n\n## The line index of a text. `bytes_cols` is true when the editor counts columns in UTF-8 bytes.\nfn line_index(text: str, bytes_cols: bool = false): LineIndex\n  var starts: array[int] = [0]\n  for i in 0..text.length()\n    if text[i] == '\\n'\n      starts.push(i + 1)\n  return LineIndex.new(text: text, starts: starts, bytes_cols: bytes_cols)\n\n## True when the client says it can count columns in UTF-8 (`general.positionEncodings` of the `initialize` request).\nfn client_offers_utf8(params: json.Json): bool\n  match dig(params, [\"capabilities\", \"general\", \"positionEncodings\"])\n    | some(list) =>\n      match list\n        | json.Json.Arr(items) =>\n          for it in items\n            if json.as_str(it).value_or(\"\") == \"utf-8\"\n              return true\n          return false\n        | _ =>\n          return false\n    | none =>\n      return false\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -88312,14 +88315,19 @@ bool u_valid(tx_str s) {
   return true;
 }
 
+void u__binary_io(void) {
+  _binary_done = true;
+}
+
 s_Option__str u__read_line(void) {
-  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:37");
+  u__binary_io();
+  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:57");
   bool got = false;
-  int32_t ch = fgetc(stdin);
+  int32_t ch = getchar();
   while ((ch != INT32_C(-1)) && (ch != INT32_C(10))) {
     got = true;
     u_StringBuilder__add_byte(((s_StringBuilder *)sb), ((uint8_t)ch));
-    ch = fgetc(stdin);
+    ch = getchar();
   }
   if (ch == INT32_C(10)) {
     got = true;
@@ -88333,7 +88341,7 @@ s_Option__str u__read_line(void) {
   tx_str tx_t2 = tx_retain_str(TX_STR("\r"));
   bool tx_t3 = u_ends_with(line, tx_t2);
   if (tx_t3) {
-    tx_str tx_t4 = u_slice(line, INT32_C(0), tx_sub_i32(u_length(line), INT32_C(1), "std/lsp.texel:51"));
+    tx_str tx_t4 = u_slice(line, INT32_C(0), tx_sub_i32(u_length(line), INT32_C(1), "std/lsp.texel:71"));
     tx_str tx_t5 = tx_retain_str(tx_t4);
     tx_str tx_t6 = line;
     line = tx_t5;
@@ -88371,7 +88379,7 @@ s_Result__Json__str u_read_message(void) {
           tx_str tx_t7 = u_to_lower(name);
           bool tx_t8 = tx_str_eq(tx_t7, TX_STR("content-length"));
           if (tx_t8) {
-            tx_str tx_t9 = u_slice(line, tx_add_i32(colon, INT32_C(1), "std/lsp.texel:71"), u_length(line));
+            tx_str tx_t9 = u_slice(line, tx_add_i32(colon, INT32_C(1), "std/lsp.texel:91"), u_length(line));
             tx_str tx_t10 = tx_retain_str(tx_t9);
             tx_str tx_t11 = u_trim(tx_t10);
             tx_str tx_t12 = tx_retain_str(tx_t11);
@@ -88420,16 +88428,17 @@ s_Result__Json__str u_read_message(void) {
   }
   tx_str body = tx_retain_str(TX_STR(""));
   size_t want = ((size_t)length);
-  uint8_t* buf = ((uint8_t*)tx_alloc(((size_t)(want + ((size_t)UINT64_C(1)))), sizeof(uint8_t), "std/lsp.texel:83"));
+  uint8_t* buf = ((uint8_t*)tx_alloc(((size_t)(want + ((size_t)UINT64_C(1)))), sizeof(uint8_t), "std/lsp.texel:103"));
   size_t got = ((size_t)UINT64_C(0));
   while (got < want) {
-    size_t n = fread(((void*)(&buf[((int64_t)got)])), ((size_t)UINT64_C(1)), ((size_t)(want - got)), stdin);
-    if (n == ((size_t)UINT64_C(0))) {
+    int32_t ch = getchar();
+    if (ch == INT32_C(-1)) {
       break;
     }
-    got = ((size_t)(got + n));
+    buf[got] = ((uint8_t)ch);
+    got = ((size_t)(got + ((size_t)UINT64_C(1))));
   }
-  tx_str tx_t15 = tx_str_new((const char *)(buf), got, "std/lsp.texel:90");
+  tx_str tx_t15 = tx_str_new((const char *)(buf), got, "std/lsp.texel:111");
   tx_str tx_t16 = body;
   body = tx_t15;
   tx_release_str(tx_t16);
@@ -88446,16 +88455,13 @@ s_Result__Json__str u_read_message(void) {
 
 void u_write_message(s_Json v) {
   tx_str body = u_stringify(v);
-  tx_str head = (tx_sink_push(), tx_write_str(TX_STR("Content-Length: ")), tx_write_i64(((int64_t)u_length(body))), tx_write_str(TX_STR("\r\n\r\n")), tx_sink_pop("std/lsp.texel:99"));
-  struct _IO_FILE* tx_t1 = stdout;
-  size_t tx_t2 = (head).n;
-  const void * tx_t3 = ((const void *)((void*)((char *)(head).p)));
-  fwrite(tx_t3, ((size_t)UINT64_C(1)), tx_t2, tx_t1);
-  struct _IO_FILE* tx_t4 = stdout;
-  size_t tx_t5 = (body).n;
-  const void * tx_t6 = ((const void *)((void*)((char *)(body).p)));
-  fwrite(tx_t6, ((size_t)UINT64_C(1)), tx_t5, tx_t4);
-  fflush(stdout);
+  tx_str head = (tx_sink_push(), tx_write_str(TX_STR("Content-Length: ")), tx_write_i64(((int64_t)u_length(body))), tx_write_str(TX_STR("\r\n\r\n")), tx_sink_pop("std/lsp.texel:120"));
+  u__binary_io();
+  char* tx_t1 = ((char *)(body).p);
+  char* tx_t2 = ((char *)(head).p);
+  const char * tx_t3 = ((const char *)((char*)"%s%s"));
+  printf(tx_t3, tx_t2, tx_t1);
+  fflush(((struct _IO_FILE*)NULL));
   tx_release_str(head);
   tx_release_str(body);
 }
@@ -88473,7 +88479,7 @@ s_Json u_jbool(bool b) {
 }
 
 s_Json u_jobj(void) {
-  return ((s_Json){ .tag = s_Json_Obj, .u.v_Obj = { tx_arr_new_tx_str(0, "std/lsp.texel:117"), tx_arr_new_s_Json(0, "std/lsp.texel:117") } });
+  return ((s_Json){ .tag = s_Json_Obj, .u.v_Obj = { tx_arr_new_tx_str(0, "std/lsp.texel:138"), tx_arr_new_s_Json(0, "std/lsp.texel:138") } });
 }
 
 s_Json u_jarr(s_arr_s_Json* items) {
@@ -88487,7 +88493,7 @@ s_Option__Json u_dig(s_Json v, s_arr_tx_str* path) {
   while (tx_t2 < (tx_t1)->len) {
     size_t tx_t3 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "std/lsp.texel:125")));
+    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t3), "std/lsp.texel:146")));
     s_Option__Json tx_t4 = u_get(cur, key);
     if ((tx_t4).tag == INT32_C(0)) {
       s_Json next = tx_retain_s_Json((tx_t4).u.v_some.value);
@@ -88542,7 +88548,7 @@ int32_t u_dig_int(s_Json v, s_arr_tx_str* path, int32_t fallback) {
     s_Option__double tx_t2 = u_as_num(x);
     if ((tx_t2).tag == INT32_C(0)) {
       double n = (tx_t2).u.v_some.value;
-      int32_t tx_t3 = tx_f2i_i32(n, "std/lsp.texel:147");
+      int32_t tx_t3 = tx_f2i_i32(n, "std/lsp.texel:168");
       tx_release_s_Json(x);
       tx_release_s_Option__Json(tx_t1);
       return tx_t3;
@@ -88635,10 +88641,10 @@ int32_t u__hex(uint8_t c) {
     return ((int32_t)((uint8_t)(c - UINT8_C(48))));
   }
   if ((c >= UINT8_C(97)) && (c <= UINT8_C(102))) {
-    return tx_add_i32(((int32_t)((uint8_t)(c - UINT8_C(97)))), INT32_C(10), "std/lsp.texel:189");
+    return tx_add_i32(((int32_t)((uint8_t)(c - UINT8_C(97)))), INT32_C(10), "std/lsp.texel:210");
   }
   if ((c >= UINT8_C(65)) && (c <= UINT8_C(70))) {
-    return tx_add_i32(((int32_t)((uint8_t)(c - UINT8_C(65)))), INT32_C(10), "std/lsp.texel:191");
+    return tx_add_i32(((int32_t)((uint8_t)(c - UINT8_C(65)))), INT32_C(10), "std/lsp.texel:212");
   }
   return INT32_C(-1);
 }
@@ -88654,21 +88660,21 @@ tx_str u_uri_to_path(tx_str uri) {
   }
   tx_str tx_t5 = u_slice(uri, INT32_C(7), u_length(uri));
   tx_str rest = tx_retain_str(tx_t5);
-  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:200");
+  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:221");
   int32_t i = INT32_C(0);
   while (i < u_length(rest)) {
-    if ((((tx_str_at(rest, ((int64_t)i), "std/lsp.texel:203") == UINT8_C(37)) && (tx_add_i32(i, INT32_C(2), "std/lsp.texel:203") < u_length(rest))) && (u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(1), "std/lsp.texel:203")), "std/lsp.texel:203")) >= INT32_C(0))) && (u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(2), "std/lsp.texel:203")), "std/lsp.texel:203")) >= INT32_C(0))) {
-      int32_t tx_t7 = tx_mul_i32(u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(1), "std/lsp.texel:204")), "std/lsp.texel:204")), INT32_C(16), "std/lsp.texel:204");
-      int32_t tx_t6 = u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(2), "std/lsp.texel:204")), "std/lsp.texel:204"));
-      u_StringBuilder__add_byte(((s_StringBuilder *)sb), ((uint8_t)tx_add_i32(tx_t7, tx_t6, "std/lsp.texel:204")));
-      i = tx_add_i32(i, INT32_C(3), "std/lsp.texel:205");
+    if ((((tx_str_at(rest, ((int64_t)i), "std/lsp.texel:224") == UINT8_C(37)) && (tx_add_i32(i, INT32_C(2), "std/lsp.texel:224") < u_length(rest))) && (u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(1), "std/lsp.texel:224")), "std/lsp.texel:224")) >= INT32_C(0))) && (u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(2), "std/lsp.texel:224")), "std/lsp.texel:224")) >= INT32_C(0))) {
+      int32_t tx_t7 = tx_mul_i32(u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(1), "std/lsp.texel:225")), "std/lsp.texel:225")), INT32_C(16), "std/lsp.texel:225");
+      int32_t tx_t6 = u__hex(tx_str_at(rest, ((int64_t)tx_add_i32(i, INT32_C(2), "std/lsp.texel:225")), "std/lsp.texel:225"));
+      u_StringBuilder__add_byte(((s_StringBuilder *)sb), ((uint8_t)tx_add_i32(tx_t7, tx_t6, "std/lsp.texel:225")));
+      i = tx_add_i32(i, INT32_C(3), "std/lsp.texel:226");
     } else {
-      u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(rest, ((int64_t)i), "std/lsp.texel:207"));
-      i = tx_add_i32(i, INT32_C(1), "std/lsp.texel:208");
+      u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(rest, ((int64_t)i), "std/lsp.texel:228"));
+      i = tx_add_i32(i, INT32_C(1), "std/lsp.texel:229");
     }
   }
   tx_str path = u_StringBuilder__to_str(((s_StringBuilder *)sb));
-  if (((u_length(path) > INT32_C(2)) && (tx_str_at(path, ((int64_t)INT32_C(0)), "std/lsp.texel:211") == UINT8_C(47))) && (tx_str_at(path, ((int64_t)INT32_C(2)), "std/lsp.texel:211") == UINT8_C(58))) {
+  if (((u_length(path) > INT32_C(2)) && (tx_str_at(path, ((int64_t)INT32_C(0)), "std/lsp.texel:232") == UINT8_C(47))) && (tx_str_at(path, ((int64_t)INT32_C(2)), "std/lsp.texel:232") == UINT8_C(58))) {
     tx_str tx_t8 = u_slice(path, INT32_C(1), u_length(path));
     tx_str tx_t9 = tx_retain_str(tx_t8);
     tx_str tx_t10 = path;
@@ -88686,7 +88692,7 @@ tx_str u_uri_to_path(tx_str uri) {
 
 tx_str u_path_to_uri(tx_str path) {
   tx_str hex = tx_retain_str(TX_STR("0123456789ABCDEF"));
-  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:218");
+  s_StringBuilder* sb = tx_new_s_StringBuilder(tx_arr_new_uint8_t(0, "std/str.texel:195"), "std/lsp.texel:239");
   tx_str tx_t1 = tx_retain_str(TX_STR("file://"));
   u_StringBuilder__add(((s_StringBuilder *)sb), tx_t1);
   tx_str tx_t2 = tx_retain_str(TX_STR("\\"));
@@ -88705,14 +88711,14 @@ tx_str u_path_to_uri(tx_str path) {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = u_length(p);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      uint8_t ch = tx_str_at(p, ((int64_t)i), "std/lsp.texel:224");
+      uint8_t ch = tx_str_at(p, ((int64_t)i), "std/lsp.texel:245");
       bool plain = ((((((((((ch >= UINT8_C(97)) && (ch <= UINT8_C(122))) || ((ch >= UINT8_C(65)) && (ch <= UINT8_C(90)))) || ((ch >= UINT8_C(48)) && (ch <= UINT8_C(57)))) || (ch == UINT8_C(45))) || (ch == UINT8_C(46))) || (ch == UINT8_C(95))) || (ch == UINT8_C(126))) || (ch == UINT8_C(47))) || (ch == UINT8_C(58)));
       if (plain) {
         u_StringBuilder__add_byte(((s_StringBuilder *)sb), ch);
       } else {
         u_StringBuilder__add_byte(((s_StringBuilder *)sb), UINT8_C(37));
-        u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(hex, ((int64_t)tx_shr_i32(((int32_t)ch), (int64_t)(INT32_C(4)), "std/lsp.texel:230")), "std/lsp.texel:230"));
-        u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(hex, ((int64_t)((int32_t)(((int32_t)ch) & INT32_C(15)))), "std/lsp.texel:231"));
+        u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(hex, ((int64_t)tx_shr_i32(((int32_t)ch), (int64_t)(INT32_C(4)), "std/lsp.texel:251")), "std/lsp.texel:251"));
+        u_StringBuilder__add_byte(((s_StringBuilder *)sb), tx_str_at(hex, ((int64_t)((int32_t)(((int32_t)ch) & INT32_C(15)))), "std/lsp.texel:252"));
       }
     }
   }
@@ -88730,15 +88736,15 @@ tx_str u_path_to_uri(tx_str path) {
 
 int32_t u_LineIndex__line_of(s_LineIndex* self, int32_t offset) {
   int32_t lo = INT32_C(0);
-  int32_t hi = tx_sub_i32(((int32_t)(self->starts)->len), INT32_C(1), "std/lsp.texel:247");
+  int32_t hi = tx_sub_i32(((int32_t)(self->starts)->len), INT32_C(1), "std/lsp.texel:268");
   while (lo < hi) {
-    int32_t mid = tx_div_i32(tx_add_i32(tx_add_i32(lo, hi, "std/lsp.texel:249"), INT32_C(1), "std/lsp.texel:249"), INT32_C(2), "std/lsp.texel:249");
+    int32_t mid = tx_div_i32(tx_add_i32(tx_add_i32(lo, hi, "std/lsp.texel:270"), INT32_C(1), "std/lsp.texel:270"), INT32_C(2), "std/lsp.texel:270");
     s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->starts));
-    bool tx_t2 = ((*tx_arr_at_int32_t(tx_t1, ((int64_t)mid), "std/lsp.texel:250")) <= offset);
+    bool tx_t2 = ((*tx_arr_at_int32_t(tx_t1, ((int64_t)mid), "std/lsp.texel:271")) <= offset);
     if (tx_t2) {
       lo = mid;
     } else {
-      hi = tx_sub_i32(mid, INT32_C(1), "std/lsp.texel:253");
+      hi = tx_sub_i32(mid, INT32_C(1), "std/lsp.texel:274");
     }
     tx_release_(tx_t1);
   }
@@ -88747,9 +88753,9 @@ int32_t u_LineIndex__line_of(s_LineIndex* self, int32_t offset) {
 
 int32_t u_LineIndex__line_end(s_LineIndex* self, int32_t line) {
   int32_t tx_t3;
-  if (tx_add_i32(line, INT32_C(1), "std/lsp.texel:258") < ((int32_t)(self->starts)->len)) {
+  if (tx_add_i32(line, INT32_C(1), "std/lsp.texel:279") < ((int32_t)(self->starts)->len)) {
     s_arr_int32_t* tx_t1 = ((s_arr_int32_t*)tx_retain_(self->starts));
-    tx_t3 = tx_sub_i32((*tx_arr_at_int32_t(tx_t1, ((int64_t)tx_add_i32(line, INT32_C(1), "std/lsp.texel:258")), "std/lsp.texel:258")), INT32_C(1), "std/lsp.texel:258");
+    tx_t3 = tx_sub_i32((*tx_arr_at_int32_t(tx_t1, ((int64_t)tx_add_i32(line, INT32_C(1), "std/lsp.texel:279")), "std/lsp.texel:279")), INT32_C(1), "std/lsp.texel:279");
     tx_release_(tx_t1);
   } else {
     tx_str tx_t2 = tx_retain_str(self->text);
@@ -88758,7 +88764,7 @@ int32_t u_LineIndex__line_end(s_LineIndex* self, int32_t line) {
   }
   int32_t e = tx_t3;
   s_arr_int32_t* tx_t4 = ((s_arr_int32_t*)tx_retain_(self->starts));
-  bool tx_t5 = (e > (*tx_arr_at_int32_t(tx_t4, ((int64_t)line), "std/lsp.texel:259")));
+  bool tx_t5 = (e > (*tx_arr_at_int32_t(tx_t4, ((int64_t)line), "std/lsp.texel:280")));
   bool tx_t8 = tx_t5;
   if (tx_t8) {
     tx_str tx_t6 = tx_retain_str(self->text);
@@ -88767,9 +88773,9 @@ int32_t u_LineIndex__line_end(s_LineIndex* self, int32_t line) {
     tx_release_str(tx_t6);
   }
   bool tx_t9 = tx_t8;
-  bool tx_t10 = (tx_t9 && (tx_str_at(self->text, ((int64_t)tx_sub_i32(e, INT32_C(1), "std/lsp.texel:259")), "std/lsp.texel:259") == UINT8_C(13)));
+  bool tx_t10 = (tx_t9 && (tx_str_at(self->text, ((int64_t)tx_sub_i32(e, INT32_C(1), "std/lsp.texel:280")), "std/lsp.texel:280") == UINT8_C(13)));
   if (tx_t10) {
-    e = tx_sub_i32(e, INT32_C(1), "std/lsp.texel:260");
+    e = tx_sub_i32(e, INT32_C(1), "std/lsp.texel:281");
   }
   int32_t tx_t11 = e;
   tx_release_(tx_t4);
@@ -88790,9 +88796,9 @@ s_Tuple2__int32_t__int32_t u_LineIndex__position(s_LineIndex* self, int32_t offs
   }
   int32_t line = u_LineIndex__line_of(((s_LineIndex *)self), off);
   s_arr_int32_t* tx_t4 = ((s_arr_int32_t*)tx_retain_(self->starts));
-  int32_t start = (*tx_arr_at_int32_t(tx_t4, ((int64_t)line), "std/lsp.texel:271"));
+  int32_t start = (*tx_arr_at_int32_t(tx_t4, ((int64_t)line), "std/lsp.texel:292"));
   if (self->bytes_cols) {
-    s_Tuple2__int32_t__int32_t tx_t5 = ((s_Tuple2__int32_t__int32_t){ ._0 = line, ._1 = tx_sub_i32(off, start, "std/lsp.texel:273") });
+    s_Tuple2__int32_t__int32_t tx_t5 = ((s_Tuple2__int32_t__int32_t){ ._0 = line, ._1 = tx_sub_i32(off, start, "std/lsp.texel:294") });
     tx_release_(tx_t4);
     tx_release_str(tx_t1);
     return tx_t5;
@@ -88804,8 +88810,8 @@ s_Tuple2__int32_t__int32_t u_LineIndex__position(s_LineIndex* self, int32_t offs
     s_Tuple2__rune__int32_t tx_t7 = u_decode(tx_t6, i);
     uint32_t cp = tx_t7._0;
     int32_t k = tx_t7._1;
-    units = tx_add_i32(units, ((((int32_t)cp) >= INT32_C(65536)) ? INT32_C(2) : INT32_C(1)), "std/lsp.texel:278");
-    i = tx_add_i32(i, k, "std/lsp.texel:279");
+    units = tx_add_i32(units, ((((int32_t)cp) >= INT32_C(65536)) ? INT32_C(2) : INT32_C(1)), "std/lsp.texel:299");
+    i = tx_add_i32(i, k, "std/lsp.texel:300");
     tx_release_str(tx_t6);
   }
   s_Tuple2__int32_t__int32_t tx_t8 = ((s_Tuple2__int32_t__int32_t){ ._0 = line, ._1 = units });
@@ -88825,10 +88831,10 @@ int32_t u_LineIndex__offset(s_LineIndex* self, int32_t line, int32_t character) 
     return tx_t2;
   }
   s_arr_int32_t* tx_t3 = ((s_arr_int32_t*)tx_retain_(self->starts));
-  int32_t start = (*tx_arr_at_int32_t(tx_t3, ((int64_t)line), "std/lsp.texel:288"));
+  int32_t start = (*tx_arr_at_int32_t(tx_t3, ((int64_t)line), "std/lsp.texel:309"));
   int32_t stop = u_LineIndex__line_end(((s_LineIndex *)self), line);
   if (self->bytes_cols) {
-    int32_t tx_t4 = ((tx_add_i32(start, character, "std/lsp.texel:291") < stop) ? tx_add_i32(start, character, "std/lsp.texel:291") : stop);
+    int32_t tx_t4 = ((tx_add_i32(start, character, "std/lsp.texel:312") < stop) ? tx_add_i32(start, character, "std/lsp.texel:312") : stop);
     tx_release_(tx_t3);
     return tx_t4;
   }
@@ -88839,8 +88845,8 @@ int32_t u_LineIndex__offset(s_LineIndex* self, int32_t line, int32_t character) 
     s_Tuple2__rune__int32_t tx_t6 = u_decode(tx_t5, i);
     uint32_t cp = tx_t6._0;
     int32_t k = tx_t6._1;
-    units = tx_add_i32(units, ((((int32_t)cp) >= INT32_C(65536)) ? INT32_C(2) : INT32_C(1)), "std/lsp.texel:296");
-    i = tx_add_i32(i, k, "std/lsp.texel:297");
+    units = tx_add_i32(units, ((((int32_t)cp) >= INT32_C(65536)) ? INT32_C(2) : INT32_C(1)), "std/lsp.texel:317");
+    i = tx_add_i32(i, k, "std/lsp.texel:318");
     tx_release_str(tx_t5);
   }
   int32_t tx_t7 = ((i < stop) ? i : stop);
@@ -88885,9 +88891,9 @@ s_Json u_LineIndex__range(s_LineIndex* self, int32_t lo, int32_t hi) {
 
 int32_t u_LineIndex__offset_of(s_LineIndex* self, s_Json p) {
   s_LineIndex* tx_t5 = self;
-  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(TX_STR("line")) }, "std/lsp.texel:317");
+  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(TX_STR("line")) }, "std/lsp.texel:338");
   int32_t tx_t4 = u_dig_int(p, tx_t1, INT32_C(0));
-  s_arr_tx_str* tx_t2 = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(TX_STR("character")) }, "std/lsp.texel:317");
+  s_arr_tx_str* tx_t2 = tx_arr_lit_tx_str(1, (tx_str[]){ tx_retain_str(TX_STR("character")) }, "std/lsp.texel:338");
   int32_t tx_t3 = u_dig_int(p, tx_t2, INT32_C(0));
   int32_t tx_t6 = u_LineIndex__offset(((s_LineIndex *)tx_t5), tx_t4, tx_t3);
   tx_release_(tx_t2);
@@ -88896,23 +88902,23 @@ int32_t u_LineIndex__offset_of(s_LineIndex* self, s_Json p) {
 }
 
 s_LineIndex* u_line_index(tx_str text, bool bytes_cols) {
-  s_arr_int32_t* starts = tx_arr_lit_int32_t(1, (int32_t[]){ INT32_C(0) }, "std/lsp.texel:321");
+  s_arr_int32_t* starts = tx_arr_lit_int32_t(1, (int32_t[]){ INT32_C(0) }, "std/lsp.texel:342");
   {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = u_length(text);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      if (tx_str_at(text, ((int64_t)i), "std/lsp.texel:323") == UINT8_C(10)) {
-        tx_arr_push_int32_t(starts, tx_add_i32(i, INT32_C(1), "std/lsp.texel:324"), "std/lsp.texel:324");
+      if (tx_str_at(text, ((int64_t)i), "std/lsp.texel:344") == UINT8_C(10)) {
+        tx_arr_push_int32_t(starts, tx_add_i32(i, INT32_C(1), "std/lsp.texel:345"), "std/lsp.texel:345");
       }
     }
   }
-  s_LineIndex* tx_t1 = tx_new_s_LineIndex(tx_retain_str(text), ((s_arr_int32_t*)tx_retain_(starts)), bytes_cols, "std/lsp.texel:325");
+  s_LineIndex* tx_t1 = tx_new_s_LineIndex(tx_retain_str(text), ((s_arr_int32_t*)tx_retain_(starts)), bytes_cols, "std/lsp.texel:346");
   tx_release_(starts);
   return tx_t1;
 }
 
 bool u_client_offers_utf8(s_Json params) {
-  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(3, (tx_str[]){ tx_retain_str(TX_STR("capabilities")), tx_retain_str(TX_STR("general")), tx_retain_str(TX_STR("positionEncodings")) }, "std/lsp.texel:329");
+  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(3, (tx_str[]){ tx_retain_str(TX_STR("capabilities")), tx_retain_str(TX_STR("general")), tx_retain_str(TX_STR("positionEncodings")) }, "std/lsp.texel:350");
   s_Option__Json tx_t2 = u_dig(params, tx_t1);
   if ((tx_t2).tag == INT32_C(0)) {
     s_Json list = tx_retain_s_Json((tx_t2).u.v_some.value);
@@ -88923,7 +88929,7 @@ bool u_client_offers_utf8(s_Json params) {
       while (tx_t4 < (tx_t3)->len) {
         size_t tx_t5 = tx_t4;
         tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
-        s_Json it = tx_retain_s_Json((*tx_arr_at_s_Json(tx_t3, ((int64_t)tx_t5), "std/lsp.texel:333")));
+        s_Json it = tx_retain_s_Json((*tx_arr_at_s_Json(tx_t3, ((int64_t)tx_t5), "std/lsp.texel:354")));
         s_Option__str tx_t6 = u_as_str(it);
         s_Option__str tx_t7 = tx_retain_s_Option__str(tx_t6);
         tx_str tx_t8 = tx_retain_str(TX_STR(""));

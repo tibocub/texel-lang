@@ -1,0 +1,10 @@
+# Reads one protocol message from standard input and writes it back: a Windows build of this must not translate line ends (tests/lsp_win.py).
+import std/lsp
+import std/json
+
+fn main()
+  match lsp.read_message()
+    | ok(v) =>
+      lsp.write_message(v)
+    | err(e) =>
+      print(e)
