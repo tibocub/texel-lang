@@ -32,6 +32,7 @@ import opt
 import verify
 
 class Opts
+  wrap: int = 0                # fmt: break lines longer than this (0: never)
   cc: str = "cc"
   sanitize: bool = false
   keep_c: bool = false
@@ -110,7 +111,7 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
-    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--format" || a == "--item" || a == "--runner" || a == "--target"
+    if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--wrap" || a == "--format" || a == "--item" || a == "--runner" || a == "--target"
       i += 1
       if i >= arg_count()
         die("option #{a} needs a value")
@@ -119,6 +120,8 @@ fn parse_opts(first: int): Opts
         o.cc = v
       else if a == "--runner"
         o.runner = v
+      else if a == "--wrap"
+        o.wrap = v.parse_int().value_or(0 as i64) as int
       else if a == "--format"
         o.format = v
       else if a == "--item"
@@ -546,7 +549,7 @@ fn fmt_main(path: str, o: Opts): int
         eprint("texelc: cannot read #{f}: #{e}")
         status = 1
       | ok(text) =>
-        match format_source(text)
+        match format_source(text, o.wrap)
           | err(e) =>
             eprint("texelc: #{f}: #{e}")
             status = 1

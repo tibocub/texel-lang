@@ -1,14 +1,169 @@
-## `texelc fmt`: the whitespace rules of the style, applied without touching what the program says.
+## `texelc fmt`: the style of the language, applied without changing what a program says.
 ##   - no trailing spaces or tabs, Windows line ends become Unix ones, the file ends with exactly one newline
 ##   - no blank line at the start, and never more than two in a row
-## It does not move, wrap or respace code (that would need the comments carried along with the tree, which the printer does not do), and it keeps
-## every comment where it is. As a safeguard it lexes the text before and after and refuses to change the file if the two token streams differ at
-## all (in text, kind or column), so a formatting run can never alter a program, even one whose strings span lines.
+##   - spaces where a token needs one and none where none belongs: after `,` and `:`, around binary operators (`a+b` -> `a + b`), none before `,`
+##     or `)`, none inside `( )` and `[ ]`, none around `.` and `->`. A space that is already there is never taken away where it may be one of
+##     several (`x = 1      # aligned` keeps its alignment), and `*` and `&` are left alone (a pointer type, a dereference or a product).
+##   - with a width (`--wrap N`), a line longer than N characters is broken after a comma that is inside brackets, onto a line indented four
+##     more; comments stay where they are.
+## Every comment stays where it is. The formatted file is checked before it is returned: it must lex to the same tokens, and, when the original
+## parses, to the same program (the two trees print identically), so a formatting run can never alter what a program does.
 import std/str
 import lexer
+import parser
+import printer
 
-## The formatted text, or the reason it cannot be formatted (the file does not lex, or the change would alter its tokens).
-fn format_source(text: str): Result[str, str]
+# --------------------------------------------------------------------------------------------------------------------------------------
+# spaces between the tokens of one line
+
+fn is_value_end(toks: array[Token], i: int): bool
+  let t = toks[i]
+  if t.kind == TokKind.Ident || t.kind == TokKind.Int || t.kind == TokKind.Float || t.kind == TokKind.Str || t.kind == TokKind.CStr || t.kind == TokKind.Char
+    return true
+  if t.kind == TokKind.Kw
+    return t.text == "true" || t.text == "false" || t.text == "NULL" || t.text == "self"
+  if t.kind == TokKind.Op
+    return t.text == ")" || t.text == "]" || t.text == "}" || (t.text == "?" && !t.space_before)       # `f()?`: the try operator ends an operand
+  return false
+
+const BINARY = ["+", "-", "/", "%", "==", "!=", "<", "<=", ">", ">=", "&&", "||", "|", "^", "<<", ">>", "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=",
+                "<<=", ">>=", "=>", "??", "?:", "|>", "+%", "-%", "*%", "+|", "-|", "*|"]
+
+fn is_binary_op(s: str): bool
+  for b in BINARY
+    if b == s
+      return true
+  return false
+
+## Is token `j` an operator with an operand on each side? (`-` and `+` are also prefixes: after a value they are binary.)
+fn is_binary(toks: array[Token], j: int): bool
+  let t = toks[j]
+  if j == 0 || t.kind != TokKind.Op || t.first_on_line || !is_binary_op(t.text)
+    return false
+  if toks[j - 1].kind == TokKind.Kw && toks[j - 1].text == "fn"
+    return false                               # `fn <(a: P, b: P)`: the operator is the function's name
+  if t.text == "-" || t.text == "+"
+    return is_value_end(toks, j - 1)
+  return true
+
+## How many spaces belong between token `k - 1` and token `k` on one line: 0 none, 1 one (more are kept), 2 whatever is there.
+fn want(toks: array[Token], k: int): int
+  let p = toks[k - 1]
+  let c = toks[k]
+  if c.kind == TokKind.Op
+    if c.text == "," || c.text == ";" || c.text == ")" || c.text == "]" || c.text == "." || c.text == "->"
+      return 0
+    if is_binary(toks, k)
+      return 1
+  if p.kind == TokKind.Op
+    if p.text == "(" || p.text == "[" || p.text == "." || p.text == "->"
+      return 0
+    if p.text == "," || p.text == ";" || p.text == ":"
+      return 1
+    if is_binary(toks, k - 1)
+      return 1
+  return 2
+
+fn only_blanks(s: str): bool
+  for i in 0..s.length()
+    if s[i] != ' ' && s[i] != '\t'
+      return false
+  return true
+
+## `text` with the spaces between the tokens of a line fixed. A gap that holds a newline or a comment is left alone.
+fn tighten(text: str, toks: array[Token]): str
+  let sb = StringBuilder.new()
+  let n = toks.len as int
+  if n == 0
+    return text
+  sb.add(text.slice(0, toks[0].lo))
+  var in_import = false                         # `import std/str`: the `/` is part of a path, not a division
+  for i in 0..(n - 1)
+    let t = toks[i]
+    if t.first_on_line
+      in_import = t.text == "import"
+    sb.add(text.slice(t.lo, t.hi))
+    let next = toks[i + 1]
+    var gap = text.slice(t.hi, next.lo)
+    if next.kind != TokKind.Eof && !next.first_on_line && !in_import && only_blanks(gap)
+      let w = want(toks, i + 1)
+      if w == 0
+        gap = ""
+      else if w == 1 && gap.length() == 0
+        gap = " "
+    sb.add(gap)
+  return sb.to_str()
+
+# --------------------------------------------------------------------------------------------------------------------------------------
+# breaking long lines
+
+## Breaks a line longer than `width` after commas that are inside a bracket opened on that line: at the last one that still fits (or the first
+## one, when none does). The new lines are indented four more than the line. A line that starts inside a string, or whose comma is followed by
+## nothing but a comment, is left alone.
+fn wrap(text: str, toks: array[Token], width: int): str
+  if width <= 0
+    return text
+  let lines = text.split("\n")
+  var out: array[str] = []
+  var line_start = 0
+  var ti = 0
+  let n = toks.len as int
+  for raw in lines
+    let line_end = line_start + raw.length()
+    var cuts: array[int] = []                    # offsets inside `raw`, right after a comma
+    var depth = 0
+    var starts_here = false
+    while ti < n && toks[ti].kind != TokKind.Eof && toks[ti].lo <= line_end
+      let t = toks[ti]
+      if t.lo >= line_start && t.kind == TokKind.Op
+        if t.text == "(" || t.text == "[" || t.text == "{"
+          depth += 1
+        else if t.text == ")" || t.text == "]" || t.text == "}"
+          depth -= 1
+        else if t.text == "," && depth > 0 && t.hi <= line_end
+          var after = t.hi - line_start
+          while after < raw.length() && raw[after] == ' '
+            after += 1
+          if after < raw.length() && raw[after] != '#'
+            cuts.push(after)
+      if t.lo >= line_start && t.lo < line_end
+        starts_here = true
+      ti += 1
+    var indent = 0
+    while indent < raw.length() && raw[indent] == ' '
+      indent += 1
+    if raw.length() <= width || cuts.len == 0 || !starts_here
+      out.push(raw)
+    else
+      let pad = " ".repeat(indent + 4)
+      var begin = 0
+      var prefix = 0
+      var pieces: array[str] = []
+      var again = true
+      while again
+        again = false
+        if raw.length() - begin + prefix > width
+          var best = -1
+          for c in cuts
+            if c > begin && c - begin + prefix <= width
+              best = c
+          if best < 0
+            for c in cuts
+              if best < 0 && c > begin
+                best = c
+          if best > begin
+            pieces.push((prefix > 0 ? pad : "") + raw.slice(begin, best).trim_end())
+            begin = best
+            prefix = indent + 4
+            again = true
+      pieces.push((prefix > 0 ? pad : "") + raw.slice(begin, raw.length()))
+      out.push(pieces.join("\n"))
+    line_start = line_end + 1
+  return out.join("\n")
+
+# --------------------------------------------------------------------------------------------------------------------------------------
+
+fn clean_lines(text: str): str
   var lines = text.replace("\r\n", "\n").split("\n")
   var out: array[str] = []
   var blank = 0
@@ -24,18 +179,50 @@ fn format_source(text: str): Result[str, str]
         k += 1
     blank = 0
     out.push(line)
-  let result = out.len == 0 ? "" : out.join("\n") + "\n"
-  match lex(text)
+  return out.len == 0 ? "" : out.join("\n") + "\n"
+
+fn same_tokens(a: array[Token], b: array[Token]): Result[bool, str]
+  if a.len != b.len
+    return err("formatting would change the token count")
+  for i in 0..(a.len as int)
+    if a[i].kind != b[i].kind || a[i].text != b[i].text
+      return err("formatting would change a token near byte #{a[i].lo}")
+  return ok(true)
+
+## The formatted text, or the reason it cannot be formatted (the file does not lex, or the change would alter its tokens or its meaning).
+## `width`: break lines longer than this (0: never).
+fn format_source(text: str, width: int = 0): Result[str, str]
+  match lex(text.replace("\r\n", "\n"))
     | err(e) =>
       return err("the file does not lex: #{e.msg}")
     | ok(a) =>
+      var result = clean_lines(text)
+      var spaced = false
+      var tree_before = ""
+      match parse_module(text.replace("\r\n", "\n"))
+        | ok(tree) =>
+          spaced = true
+          tree_before = print_node(tree)
+        | err(e) =>
+          spaced = false
+      if spaced
+        result = clean_lines(tighten(text.replace("\r\n", "\n"), a))
+        if width > 0
+          match lex(result)
+            | err(e) =>
+              return err("formatting would break the file: #{e.msg}")
+            | ok(b2) =>
+              result = clean_lines(wrap(result, b2, width))
       match lex(result)
         | err(e) =>
           return err("formatting would break the file: #{e.msg}")
         | ok(b) =>
-          if a.len != b.len
-            return err("formatting would change the token count")
-          for i in 0..(a.len as int)
-            if a[i].kind != b[i].kind || a[i].text != b[i].text || a[i].col != b[i].col
-              return err("formatting would change a token near byte #{a[i].lo}")
-  return ok(result)
+          same_tokens(a, b)?
+          if spaced
+            match parse_module(result)
+              | err(e) =>
+                return err("formatting would break the file: #{e.msg}")
+              | ok(tree2) =>
+                if print_node(tree2) != tree_before
+                  return err("formatting would change the program (the two trees differ)")
+          return ok(result)

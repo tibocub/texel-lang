@@ -40,7 +40,7 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
     build/texelc run --safe FILE                           # the sanitizers, the leak check with sites and the IR rules in one switch (docs/SAFETY.md)
     build/texelc check --unsafe-report FILE                # every `unsafe` block, to audit
     build/texelc check FILE                                # errors only, one line each (file:line:col: error: ...), silent when fine
-    build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
+    build/texelc fmt [--check] [--wrap N] FILE...          # the style, in place; --check says which files would change; --wrap breaks long lines
     build/texelc doc FILE [--format text|md|html|man|json]        # the documentation written in the `##` comments (docs/DOCGEN.md); doc.gen(x) prints it from a program
     build/texelc test --doc FILE...                        # run the examples of those comments, compiled and interpreted, and check their `# expect:` lines
     build/texelc tokens|ast|expand FILE                    # what the lexer, the parser and the macros make of a file (glass box)
@@ -58,9 +58,12 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
 (or `~/.config/nvim`). For error markers, point the editor's build or lint command at `texelc check FILE`: its output is the `file:line:col: error:` form
 that editors and `make` already parse.
 
-`texelc fmt` only normalizes whitespace (trailing spaces, line ends, blank-line runs, the final newline) and checks that the token stream is
-unchanged, so it never alters a program. It does not respace or wrap code: moving code around while keeping comments attached needs comments in the
-syntax tree, which the printer does not have yet.
+`texelc fmt` fixes whitespace (trailing spaces, line ends, blank-line runs, the final newline) and the spaces between the tokens of a line (after `,`
+and `:`, around binary operators, none inside brackets or before `,`); a space that is already there is kept where it may be alignment, and `*` and
+`&` are left alone (a product, a pointer type and a dereference look the same to a token reader). `--wrap N` breaks a line longer than N after a
+comma inside a bracket, onto a line indented four more. It works on tokens and the text between them, so every comment stays exactly where it is, and
+before it returns a file it checks that the new text lexes to the same tokens and parses to a tree that prints identically to the old one: a run
+cannot change a program (a file that does not parse gets the whitespace rules only).
 
 ## Documents
 

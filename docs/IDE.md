@@ -16,7 +16,7 @@ A language server (the Language Server Protocol over stdio) written in texel: th
 | `documentSymbol` | the outline: types with their fields, methods and variants nested |
 | `completion` | in scope: locals, this file, imports, the prelude, keywords; after `.`: members of a module, of `self`, of a local whose type is written or obvious (`let p = Point(...)`, `x: Point`); with no known type, the members of every type in sight |
 | `signatureHelp` | the parameters of the function or method being called, the current one marked; the fields of a struct for `Point(x: 1, ...)` (not yet for `Class.new(...)`) |
-| `formatting` | `texelc fmt` (whitespace only, never changes a token) |
+| `formatting` | `texelc fmt` (whitespace and token spacing; the result must lex and parse to the same program) |
 
 Columns are counted in UTF-16 units as the protocol says, or in UTF-8 bytes when the editor offers `utf-8` (Neovim does; the server accepts).
 

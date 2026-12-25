@@ -82,6 +82,50 @@ $TEXELC run "$T/t.texel" > "$T/out" 2>&1
 if [ "$(cat "$T/out")" = "2" ]; then ok "tabs between the things of a line, and a blank line of tabs"; else bad "tabbed program"; fi
 cp "$T/t.texel" "$T/t0.texel"; $TEXELC fmt "$T/t.texel" > /dev/null 2>&1
 if [ "$(diff "$T/t0.texel" "$T/t.texel" | grep -c '^[<>]')" = 2 ] && grep -q 'let	x	=	2	# two' "$T/t.texel"; then ok "fmt keeps inline tabs, empties a blank line of tabs"; else bad "fmt and tabs: $(cat -A "$T/t.texel")"; fi
+# `fmt` spacing: tokens get the spaces the style wants, nothing else moves, the program means the same, and the result is a fixpoint
+cat > "$T/sp0.texel" <<'TX'
+import std/str
+struct P
+  x:int
+  y:int
+fn <(a: P, b: P): bool = a.x<b.x
+fn add(a:int,b:int):int
+  return a+b*2-1
+fn main()
+  let p = P(x:1,y:2)
+  let s = add( 1 ,2 )
+  let t = s-1
+  let u = -s
+  let v = [ 1,2 , 3 ]
+  let w = p . x
+  let ok = (s>t&&u<t)||false
+  let z:int=5
+  let aligned = 1      # kept
+  print( "#{s} #{t} #{u} #{v[0]} #{w} #{ok} #{z}" ) ; print("done")
+TX
+cp "$T/sp0.texel" "$T/sp.texel"
+$TEXELC run "$T/sp0.texel" > "$T/sp0.out" 2>&1
+$TEXELC fmt "$T/sp.texel" > /dev/null 2>&1
+$TEXELC run "$T/sp.texel" > "$T/sp.out" 2>&1
+if cmp -s "$T/sp0.out" "$T/sp.out" && [ "$(head -1 "$T/sp.out")" = "4 3 -4 1 1 true 5" ]; then ok "fmt spacing: the program prints the same"; else bad "fmt spacing changed the program: $(cat "$T/sp.out")"; fi
+for want in 'import std/str' '  x: int' 'fn add(a: int, b: int): int' 'fn <(a: P, b: P): bool = a.x < b.x' '  return a + b*2 - 1' '  let p = P(x: 1, y: 2)' '  let s = add(1, 2)' '  let t = s - 1' '  let u = -s' '  let v = [1, 2, 3]' '  let w = p.x' '  let ok = (s > t && u < t) || false' '  let z: int = 5' '  let aligned = 1      # kept'; do
+  if ! grep -qxF -- "$want" "$T/sp.texel"; then bad "fmt spacing: missing the line  $want"; fi
+done
+if $TEXELC fmt --check "$T/sp.texel" > /dev/null 2>&1; then ok "fmt spacing (lines as the style wants them, idempotent)"; else bad "fmt spacing not idempotent"; fi
+# `fmt --wrap N` breaks a long line after a comma inside brackets, indented four more, keeps a trailing comment, and changes nothing else
+cat > "$T/wr0.texel" <<'TX'
+fn total(a: int, b: int, c: int, d: int, e: int, f: int): int
+  return a + b + c + d + e + f
+fn main()
+  let r = total(1000000, 2000000, 3000000, 4000000, 5000000, 6000000)    # a comment that stays
+  print("#{r}")
+TX
+cp "$T/wr0.texel" "$T/wr.texel"
+$TEXELC fmt --wrap 70 "$T/wr.texel" > /dev/null 2>&1
+$TEXELC run "$T/wr.texel" > "$T/wr.out" 2>&1
+if [ "$(cat "$T/wr.out")" = "21000000" ] && grep -qxF '      6000000)    # a comment that stays' "$T/wr.texel" && [ "$(wc -l < "$T/wr.texel")" = 6 ] && ! awk 'length > 70 && !/#/' "$T/wr.texel" | grep -q .; then ok "fmt --wrap (breaks after a comma, keeps the comment, same result)"; else bad "fmt --wrap: $(cat "$T/wr.texel")"; fi
+cp "$T/wr.texel" "$T/wr1.texel"; $TEXELC fmt --wrap 70 "$T/wr.texel" > /dev/null 2>&1
+if cmp -s "$T/wr.texel" "$T/wr1.texel"; then ok "fmt --wrap (idempotent)"; else bad "fmt --wrap not idempotent"; fi
 # the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
 if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
 # the glass-box commands: `tokens`, `ast` and `expand` show what each front-end stage sees, and fail on a bad file the way the checker does
