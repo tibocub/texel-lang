@@ -79,6 +79,7 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
 | `SYNTAX_NEXT.md` | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |
 | `DOCGEN_STUDY.md` | what rustdoc, Go, Nim, Julia, Elixir, Dart, Zig, JSDoc/TSDoc, odoc, Javadoc and Doxygen do for doc comments, from their own pages, and what we take |
+| `TYPE_STUDY.md` | types as values: what Zig, Nim, Odin, Jai, Rust, Go and Mojo do (Zig, Rust and Go run here), what texel has and lacks, and a staged proposal for `type` and compile-time type information |
 | `IDE.md` | editors: what `texelc lsp` does and how to set it up, what Clojure/CIDER, SLIME, Pharo and IntelliJ do that texel could take, and a plan, by value for cost |
 | `DOCGEN.md` | the doc generator: `##` comments, the model, the REPL's `doc.gen`, HTML / Markdown / LaTeX / man page / JSON output, editor support; with a worked example in `doc_example/` |
 | `SURVEY.md` | what Zig, Odin, D, Go, Pony, Objective-C/Swift and others did, what texel has and lacks (tested), and the checklist of syntax decisions to take before the parser changes again |
