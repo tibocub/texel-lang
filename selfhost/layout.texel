@@ -65,17 +65,12 @@ fn layout_of(t: Ty): Layout
   if cache.has(key)
     return cache.at(key)
   var res = Layout.new()
-  if t.kind == TyKind.Struct && t.is_union
-    # a C union: every member starts at offset 0; the size is that of the largest, padded to the largest alignment
-    var size = 0
-    var al = 1
+  if t.kind == TyKind.Struct && t.csize >= 0
+    # imported from C: the C compiler's own numbers (a union's members all start at 0, bit-fields have a byte to start in, `#pragma pack`)
     var offs: array[int] = []
     for f in t.fields
-      let l = layout_of(f.ty)
-      size = imax(size, l.size * (f.count > 0 ? f.count : 1))
-      al = imax(al, l.align)
-      offs.push(0)
-    res = Layout.new(size: align_up(size, al), align: al, offsets: offs)
+      offs.push(f.coff)
+    res = Layout.new(size: t.csize, align: t.calign, offsets: offs)
   else if t.kind == TyKind.Struct
     res = struct_of(types_of(t.fields), 0, 1, counts_of(t.fields))
     if t.fields.len == 0

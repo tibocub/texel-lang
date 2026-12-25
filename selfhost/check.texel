@@ -1470,6 +1470,8 @@ class Checker
       let e = self.expr(k, NULL)?
       if !self.is_lvalue(e)
         return err(bad(n, "cannot take the address of this expression"))
+      if bitfield_index(e) >= 0
+        return err(bad(n, "cannot take the address of the bit-field `#{e.sval}`", "a bit-field has no address of its own: read it into a variable"))
       return ok(addr_of(e, l))
     if n.text == "*"
       let e = self.expr(k, NULL)?
@@ -1871,6 +1873,17 @@ class Checker
     var o = obj
     if t.kind == TyKind.Class && t.nullable
       o = IExpr.new(kind: ExprKind.NullCheck, ty: nullable_of(t, false), args: [obj], loc: l)
+    let found = self.struct_member(o, n, l)?
+    if found != NULL
+      return ok(found as IExpr)
+    let ot = o.ty as Ty
+    if ot.kind == TyKind.Struct && ot.opaque
+      return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}` that texel can see#{ot.opaque_why.length() > 0 ? " (" + ot.opaque_why + ")" : ""}", "a C function can still take a pointer to it"))
+    return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}`"))
+
+  ## `o.name` for a member of the struct `o`, also one that belongs to a nameless struct or union member of a C struct (reached like in C: as if
+  ## it were a member of `o`); NULL when there is none.
+  fn struct_member(self, o: IExpr, n: Node, l: Loc): Result[IExpr?, TexelError]
     for f in field_list(o.ty as Ty)
       if f.name == n.text
         if f.count > 0
@@ -1879,10 +1892,12 @@ class Checker
           let place = field(o, f.name, ptr_to(f.ty), l)
           return ok(IExpr.new(kind: ExprKind.Cast, ty: ptr_to(f.ty), args: [addr_of(place, l)], loc: l))
         return ok(field(o, f.name, f.ty, l))
-    let ot = o.ty as Ty
-    if ot.kind == TyKind.Struct && ot.opaque
-      return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}` that texel can see#{ot.opaque_why.length() > 0 ? " (" + ot.opaque_why + ")" : ""}", "a C function can still take a pointer to it"))
-    return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}`"))
+    for f in field_list(o.ty as Ty)
+      if is_anon_name(f.name)
+        let inner = self.struct_member(field(o, f.name, f.ty, l), n, l)?
+        if inner != NULL
+          return ok(inner)
+    return ok(NULL)
 
   fn index_expr(self, n: Node, pre: IExpr?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -2389,6 +2404,11 @@ class Checker
         if fl[k].name == a.text
           f = k
       if f < 0
+        for af in fl
+          if is_anon_name(af.name) && af.ty.fields.len > 0
+            for g in af.ty.fields
+              if g.name == a.text
+                return err(bad(a, "`#{a.text}` belongs to a nameless member of #{st.sname}, which a literal cannot set", "build it without `#{a.text}`, then assign: `v.#{a.text} = ...`"))
         return err(bad(a, "#{st.sname} has no field `#{a.text}`"))
       if seen[f]
         return err(bad(a, "field `#{a.text}` is given twice"))

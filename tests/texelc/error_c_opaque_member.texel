@@ -1,0 +1,7 @@
+# expect-error: has fields texel cannot see (the member `inner`: an anonymous C struct without a typedef name cannot be used)
+import c "lib/bits.c" as b
+
+fn main()
+  unsafe
+    let v = b.Boxed(kind: 1)
+    print("#{v.kind}")

@@ -531,6 +531,32 @@ fn is_scalar(t: Ty): bool
     return is_plain_enum(t)
   return true
 
+## A C bit-field lives in the bytes from its field's `coff`: `bshift` bits above the first, `bits` wide (at most 64 bits in all). Little-endian, as
+## every machine texel runs on (layout.texel is 64-bit only).
+fn bit_mask(bits: int): u64 = bits >= 64 ? 0xffffffffffffffff : ((1 as u64) << (bits as u64)) - 1
+
+fn load_bits(p: u64, fld: Field, t: Ty): u64
+  let nb = (fld.bshift + fld.bits + 7) / 8
+  var raw: u64 = 0
+  for i in 0..nb
+    raw |= (ld8(pa(p, i)) as u64) << ((i * 8) as u64)
+  let v = (raw >> (fld.bshift as u64)) & bit_mask(fld.bits)
+  if t.kind == TyKind.Bool
+    return bw(v != 0)
+  if t.kind == TyKind.Int && t.signed && fld.bits < 64 && ((v >> ((fld.bits - 1) as u64)) & 1) != 0
+    return iw((v | ~bit_mask(fld.bits)) as i64)                     # sign-extend from the field's top bit
+  return v
+
+fn store_bits(p: u64, fld: Field, w: u64)
+  let nb = (fld.bshift + fld.bits + 7) / 8
+  var raw: u64 = 0
+  for i in 0..nb
+    raw |= (ld8(pa(p, i)) as u64) << ((i * 8) as u64)
+  let m = bit_mask(fld.bits) << (fld.bshift as u64)
+  raw = (raw & ~m) | ((w << (fld.bshift as u64)) & m)
+  for i in 0..nb
+    st8(pa(p, i), ((raw >> ((i * 8) as u64)) & 0xff) as u8)
+
 fn load_w(p: u64, t: Ty): u64
   if t.kind == TyKind.Void
     return 0
@@ -1356,8 +1382,11 @@ fn leaves_of(t: Ty, base: int, out: array[Leaf])
     var i = 0
     for f in t.fields
       let each = size_of_t(f.ty)
-      for k in 0..(f.count > 0 ? f.count : 1)
-        leaves_of(f.ty, base + lay.offsets[i] + k * each, out)
+      if f.bits > 0
+        out.push(Leaf.new(off: base + lay.offsets[i], size: (f.bshift + f.bits + 7) / 8, flt: false))     # the bytes a bit-field is in
+      else
+        for k in 0..(f.count > 0 ? f.count : 1)
+          leaves_of(f.ty, base + lay.offsets[i] + k * each, out)
       i += 1
   else
     out.push(Leaf.new(off: base, size: size_of_t(t), flt: t.kind == TyKind.Float))
@@ -1400,6 +1429,13 @@ fn union_ffi(t: Ty): u64
     r = ff.tx_ffi_t_struct(ms.len as c.int, ffi_types_of(ms) as ff.ffi_type**) as u64
   return r
 
+## A C struct whose members libffi cannot be given one by one: bit-fields share bytes, a nameless member's own members are laid over it.
+fn needs_chunks(t: Ty): bool
+  for f in t.fields
+    if f.bits > 0 || is_anon_name(f.name)
+      return true
+  return false
+
 fn ffi_of(t: Ty): u64
   if t.kind == TyKind.Void
     return ffi_base(0)
@@ -1422,7 +1458,7 @@ fn ffi_of(t: Ty): u64
     let key = "#{t.sname}/#{ty_cname(t)}"
     if ffi_structs.has(key)
       return ffi_structs.at(key)
-    if t.is_union
+    if t.is_union || needs_chunks(t)
       let u = union_ffi(t)
       ffi_structs.set(key, u)
       return u
@@ -2098,6 +2134,8 @@ fn eval_w(f: Frame, e: IExpr): u64
     return iw(e.ival)
   if k == ExprKind.Float
     return fw(fl(e.fval, ety(e)))
+  if k == ExprKind.Field && bitfield_index(e) >= 0
+    return load_bits(place(f, e), ety(ea(e, 0)).fields[bitfield_index(e)], ety(e))
   if k == ExprKind.Var || k == ExprKind.Field || k == ExprKind.Deref || k == ExprKind.Index || k == ExprKind.ArrAt || k == ExprKind.EnvField
     return load_w(place(f, e), ety(e))
   if k == ExprKind.Unary
@@ -2260,7 +2298,10 @@ fn eval_into(f: Frame, e: IExpr, dst: u64)
     var i = 0
     for ft in ety(e).fields
       if i < (e.args.len as int) && e.args[i] != NULL
-        eval_into(f, ea(e, i), pa(dst, lay.offsets[i]))
+        if ft.bits > 0
+          store_bits(pa(dst, lay.offsets[i]), ft, eval_w(f, ea(e, i)))
+        else
+          eval_into(f, ea(e, i), pa(dst, lay.offsets[i]))
       i += 1
   else if k == ExprKind.VariantNew
     zero_mem(dst, n)
@@ -2325,7 +2366,11 @@ fn exec(f: Frame, s: IStmt): Flow
     let ty = ety(a)
     if is_scalar(ty)
       let w = eval_w(f, s.b as IExpr)
-      store_w(place(f, a), ty, w)
+      let bi = bitfield_index(a)
+      if bi >= 0
+        store_bits(place(f, a), ety(ea(a, 0)).fields[bi], w)
+      else
+        store_w(place(f, a), ty, w)
     else
       let sz = size_of_t(ty)
       let tmp = push(sz > 8 ? sz : 8, 16, s.loc)

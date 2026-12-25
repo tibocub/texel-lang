@@ -1,7 +1,0 @@
-# expect-error: has fields texel cannot see (an anonymous union member)
-import c "lib/unions.c" as u
-
-fn main()
-  unsafe
-    let t = u.Tagged(kind: 1)
-    print("#{t.kind}")

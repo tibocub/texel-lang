@@ -1,9 +1,9 @@
-# expect-error: has no field `plain` that texel can see (the bit-field `a`)
-import c "lib/unions.c" as u
+# expect-error: has no field `kind` that texel can see (the member `inner`: an anonymous C struct without a typedef name cannot be used)
+import c "lib/bits.c" as b
 
-fn show(b: u.Bits*)
+fn show(v: b.Boxed*)
   unsafe
-    print("#{b->plain}")
+    print("#{v->kind}")
 
 fn main()
   print("never built")

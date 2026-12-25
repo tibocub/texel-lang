@@ -167,6 +167,9 @@ struct Field
   name: str
   ty: Ty
   count: int = 0         # a C struct's array member `T name[count]`: `ty` is T (reading the field gives a pointer to its first element)
+  coff: int = -1         # a field of an imported C struct: its byte offset, as the C compiler lays it out (for a bit-field, of the byte it starts in)
+  bits: int = 0          # a C bit-field: its width in bits (0 for an ordinary field)
+  bshift: int = 0        # a C bit-field: how many bits above the start of byte `coff` it begins (0 to 7)
 
 struct Variant
   name: str
@@ -192,6 +195,8 @@ class Ty
   chr: str = ""          # Int: "char" (an unsigned byte that prints as a character) or "rune" (a 32-bit code point); in C they are uint8_t and uint32_t
   opaque: bool = false   # Struct from C whose fields texel does not know
   is_union: bool = false # Struct from C that is a `union`: its fields share the same bytes (every offset is 0)
+  csize: int = -1        # Struct imported from C: its size and alignment as the C compiler (libclang) reports them; -1 for a struct written in texel
+  calign: int = 1
   opaque_why: str = ""   # opaque: what keeps the fields from being listed ("a bit-field", "an anonymous union member", ...)
   nullable: bool = false # Class: may be NULL (`T?`)
   base: Ty? = NULL       # Class, nullable form: the plain class, which owns the field list
@@ -581,7 +586,7 @@ fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
     # a copy of the void pointer type that remembers what it pointed to
     t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, isize: ty.isize, sname: ty.sname, shown: ty.shown,
                variants: ty.variants, gname: ty.gname, targs: ty.targs, fields: ty.fields, elem: ty.elem,
-               cname: ty.cname, chr: ty.chr, opaque: ty.opaque, is_union: ty.is_union, opaque_why: ty.opaque_why, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
+               cname: ty.cname, chr: ty.chr, opaque: ty.opaque, is_union: ty.is_union, csize: ty.csize, calign: ty.calign, opaque_why: ty.opaque_why, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
                ifaces: ty.ifaces, params: ty.params, ret: ty.ret, variadic: ty.variadic, pspell: ty.pspell)
     t.origin = elem_of(aty).kind == TyKind.Void ? aty.origin : aty.elem
   return IExpr.new(kind: ExprKind.Cast, ty: t, args: [a], loc: loc)
@@ -594,6 +599,25 @@ fn builtin_call(b: Builtin, args: array[IExpr?], loc: Loc, ival: i64 = 0): IExpr
 
 fn select(ty: Ty, c: IExpr, a: IExpr, b: IExpr, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Select, ty: ty, args: [c, a, b], loc: loc)
+
+## The name of the nameless member of a C struct (`struct { int kind; union { int i; float f; }; }`); no texel name can be spelled like it.
+fn anon_name(i: int): str = "<anon#{i}>"
+
+fn is_anon_name(s: str): bool = s.starts_with("<anon")
+
+## For a field access `s.name` of a C bit-field: the field's index in the struct; otherwise -1.
+fn bitfield_index(e: IExpr): int
+  if e.kind != ExprKind.Field
+    return -1
+  let bt = (e.args[0] as IExpr).ty as Ty
+  if bt.kind != TyKind.Struct
+    return -1
+  var i = 0
+  for f in bt.fields
+    if f.name == e.sval
+      return f.bits > 0 ? i : -1
+    i += 1
+  return -1
 
 fn field(obj: IExpr, name: str, ty: Ty, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Field, ty: ty, sval: name, args: [obj], loc: loc)

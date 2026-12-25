@@ -1,0 +1,54 @@
+# expect: flags 5 17 -3 5 17 19
+# expect: changed 1 20 1
+# expect: made 7 31 100
+# expect: sgn -5 -2000 65535 -2005
+# expect: sgn2 -8 2047
+# expect: mix 9 5 12 301259
+# expect: tagged 4 40 44
+# expect: tagged2 2 1.5 1069547520
+# expect: tagged3 77 77
+# expect: vec3 1.5 2.5 3 2.5 7
+# expect: deep 1 2 772 3
+# expect: deep2 2574 10
+# expect: sizes 8 4 4 8 12 6
+# C bit-fields (`unsigned a : 3;`) and nameless struct or union members (`struct { int kind; union { int i; float f; }; }`) of imported
+# structs: read and written like any member (a bit-field wraps to its width, as in C; its address cannot be taken), inside literals, by pointer
+# and by value. The interpreter takes every offset from the C compiler (libclang) and does the shifting and masking itself; compiled code uses
+# C's own syntax. The expected numbers come from the same statements in plain C.
+import c "lib/bits.c" as b
+
+fn main()
+  unsafe
+    var f = b.Flags(a: 5, b: 17, plain: -3)
+    print("flags #{f.a} #{f.b} #{f.plain} #{b.flags_a(&f)} #{b.flags_b(&f)} #{b.flags_sum(f)}")
+    f.a = 2
+    f.b += 3
+    f.a += 1
+    f.a = f.a + 6
+    print("changed #{f.a} #{f.b} #{b.flags_a(&f)}")
+    let g = b.flags_make(7, 31, 100)
+    print("made #{g.a} #{g.b} #{g.plain}")
+    var s = b.Sgn()
+    b.sgn_set(&s, -5, -2000, 65535)
+    print("sgn #{s.x} #{s.y} #{s.z} #{b.sgn_x(&s) + b.sgn_y(&s)}")
+    s.x = 7
+    s.y = 2047
+    s.x = s.x + 1
+    print("sgn2 #{s.x} #{s.y}")
+    let m = b.mix_make(9, 5, 12, 300)
+    print("mix #{m.k} #{m.lo} #{m.hi} #{b.mix_sum(m)}")
+    var t = b.tagged_make(4, 40)
+    print("tagged #{t.kind} #{t.i} #{b.tagged_sum(t)}")
+    b.tagged_set_float(&t, 1.5)
+    print("tagged2 #{t.kind} #{t.f} #{b.tagged_i(&t)}")
+    t.i = 77
+    print("tagged3 #{t.i} #{b.tagged_i(&t)}")
+    var v = b.Vec3()
+    b.vec3_set(&v, 1.5, 2.5, 3.0)
+    print("vec3 #{v.x} #{v.y} #{v.z} #{b.vec3_second(&v)} #{b.vec3_sum(&v)}")
+    var d = b.Deep()
+    b.deep_set(&d, 1, 2, 0x0304)
+    print("deep #{d.tag} #{d.a} #{d.w} #{b.deep_byte1(&d)}")
+    d.w = 0x0a0b
+    print("deep2 #{b.deep_total(&d)} #{d.b[1]}")
+    print("sizes #{sizeof(b.Flags)} #{sizeof(b.Sgn)} #{sizeof(b.Mix)} #{sizeof(b.Tagged)} #{sizeof(b.Vec3)} #{sizeof(b.Deep)}")

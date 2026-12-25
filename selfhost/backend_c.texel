@@ -413,6 +413,8 @@ fn ex(e: IExpr): str
   if k == ExprKind.Field
     if ty_of(arg_of(e, 0)).kind == TyKind.Class
       return ex(arg_of(e, 0)) + "->" + fpath(ty_of(arg_of(e, 0)), e.sval)
+    if is_anon_name(e.sval)
+      return ex(arg_of(e, 0))                  # the nameless member of a C struct: C reaches its members directly
     return ex(arg_of(e, 0)) + "." + c_name(e.sval)
   if k == ExprKind.IsA
     note_is(e.ty_arg as Ty)
@@ -475,6 +477,8 @@ fn ex(e: IExpr): str
     for i in 0..(e.args.len as int)
       if e.args[i] != NULL
         parts.push("." + c_name(ty_of(e).fields[i].name) + " = " + ex(e.args[i] as IExpr))
+    if parts.len == 0
+      return "((" + c_type(ty_of(e)) + "){ 0 })"          # `{ }` is C23; `{ 0 }` is zero for every member, as C says
     return "((" + c_type(ty_of(e)) + "){ " + parts.join(", ") + " })"
   if k == ExprKind.Addr
     return "(&" + ex(arg_of(e, 0)) + ")"
@@ -1200,7 +1204,14 @@ fn layout_check_text(prog: IProgram): str
     o += lc_eq("#{st.cname} align", "_Alignof(#{st.cname})", cl.align)
     var ci = 0
     for f in st.fields
-      o += lc_eq("#{st.cname}.#{f.name}", "offsetof(#{st.cname}, #{f.name})", cl.offsets[ci])
+      if f.bits > 0
+        ci += 1
+        continue                            # `offsetof` does not take a bit-field
+      var g = f
+      while is_anon_name(g.name) && g.ty.fields.len > 0
+        g = g.ty.fields[0]                  # a nameless member is named by its first member
+      let path = g.name
+      o += lc_eq("#{st.cname}.#{f.name}", "offsetof(#{st.cname}, #{path})", cl.offsets[ci])
       ci += 1
   for st in prog.structs
     if st.cname.length() > 0 || st.opaque

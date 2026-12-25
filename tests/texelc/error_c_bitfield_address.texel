@@ -1,0 +1,8 @@
+# expect-error: cannot take the address of the bit-field `a`
+import c "lib/bits.c" as b
+
+fn main()
+  unsafe
+    var f = b.Flags(a: 1)
+    let p = &f.a
+    print("#{*p}")

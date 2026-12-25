@@ -312,7 +312,8 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - A C struct is a texel struct with the same layout (checked against the C compiler's `sizeof` and `offsetof`). A member that is a C array
   (`char name[12]`) reads as a pointer to its first element, as in C, and needs `unsafe`. A C struct can be declared without a value
   (`var s: st.stat`) or made with `zeroed(st.stat)`: all bytes 0, like `= {0}`. Both are allowed only for C structs. A C `union` is a struct whose
-  members share their bytes: `Num(i: 5)` sets one member, any can be read. Bit-fields and anonymous members hide a struct's fields (pointers still work).
+  members share their bytes: `Num(i: 5)` sets one member, any can be read. Bit-fields (`s.a`, wrapping to their width) and nameless struct or union
+  members (`s.i`) work like ordinary members; a struct with a member of an unnamed type stays opaque (pointers still work, and the error says why).
 - `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
   libffi call, so the three backends agree. Read it before calling anything else.
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.

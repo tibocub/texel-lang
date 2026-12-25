@@ -167,43 +167,117 @@ var fa_h: Header? = NULL
 var fa_ok = true
 var fa_fields: array[Field] = []
 var fa_why = ""
+## An anonymous struct or union declaration just seen: it is a nameless member unless the next member is a field declared with it
+## (`union { ... } u;`, which is named, and is then a member of an unnamed type).
+var fa_pending = false
+var fa_parent_ty: cl.CXType = null_type()           # the record being listed: a member's offset in it is asked of libclang by name
+var fa_pend_cur: cl.CXCursor = null_cursor()
+
+## Does the field `cur` have the type declared by `decl`, possibly as an array of it or a pointer to it?
+fn declared_with(cur: cl.CXCursor, decl: cl.CXCursor): bool
+  var same = false
+  unsafe
+    var t = cl.tx_clang_getCursorType(cur)
+    var more = true
+    while more
+      more = false
+      if type_kind(t) == 112
+        t = cl.tx_clang_getArrayElementType(t)
+        more = true
+      else if type_kind(t) == 101
+        t = cl.tx_clang_getPointeeType(t)
+        more = true
+    same = cl.tx_clang_equalCursors(cl.tx_clang_getTypeDeclaration(t), decl) != 0
+  return same
+
+## The pending anonymous record is a nameless member: add it as a field named `<anonN>`.
+fn flush_pending()
+  if !fa_pending
+    return
+  fa_pending = false
+  if !fa_ok
+    return
+  unsafe
+    match record_ty(fa_h as Header, cl.tx_clang_getCursorType(fa_pend_cur), "", true)
+      | ok(t) =>
+        if t.fields.len == 0
+          fa_ok = false
+          fa_why = "a nameless member whose own members texel cannot see"
+          return
+        # libclang cannot say where the nameless member starts, but it can say where a member of it is in the parent (`i` in `s.i`): take the
+        # first member that has a name, and subtract where that member is inside the nameless one
+        var leaf = t.fields[0]
+        var rel = leaf.coff * 8 + leaf.bshift
+        while is_anon_name(leaf.name) && leaf.ty.fields.len > 0
+          leaf = leaf.ty.fields[0]
+          rel += leaf.coff * 8 + leaf.bshift
+        let at = cl.tx_clang_Type_getOffsetOf(fa_parent_ty, c_str(leaf.name)) as int
+        if at < 0
+          fa_ok = false
+          fa_why = "the offset of the nameless member's `" + leaf.name + "` is not known"
+          return
+        fa_fields.push(Field(name: anon_name(fa_fields.len as int), ty: t, coff: (at - rel) / 8))
+      | err(e) =>
+        fa_ok = false
+        fa_why = "a nameless member: " + e
 
 fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   unsafe
     let k = cl.tx_clang_getCursorKind(cur) as int
-    if k != CK_FIELD
-      # anonymous struct/union members, static asserts, ...: fields we cannot list
-      if (k == CK_STRUCT || k == CK_UNION) && cl.tx_clang_Cursor_isAnonymous(cur) != 0
+    if fa_pending && !(k == CK_FIELD && declared_with(cur, fa_pend_cur))
+      flush_pending()
+    else if fa_pending
+      fa_pending = false                         # a named member of that type: it is reported by its own field
+    if (k == CK_STRUCT || k == CK_UNION) && cl.tx_clang_Cursor_isAnonymous(cur) != 0
+      fa_pending = true
+      fa_pend_cur = cur
+      return cl.CXChildVisit_Continue
+    if k != CK_FIELD || !fa_ok
+      return cl.CXChildVisit_Continue            # a nested type declaration, a static assert, ...: not a member
+    let name = spell(cl.tx_clang_getCursorSpelling(cur))
+    let ft = cl.tx_clang_getCursorType(cur)
+    let bitoff = cl.tx_clang_Cursor_getOffsetOfField(cur) as int         # bits from the start of the struct; negative when C cannot say
+    if bitoff < 0
+      fa_ok = false
+      fa_why = "the layout of `" + name + "` is not known"
+    else if cl.tx_clang_Cursor_isBitField(cur) != 0
+      let w = cl.tx_clang_getFieldDeclBitWidth(cur) as int
+      if name.length() == 0
+        return cl.CXChildVisit_Continue            # `int : 3;` is padding
+      if w <= 0 || bitoff % 8 + w > 64
         fa_ok = false
-        fa_why = "an anonymous " + (k == CK_UNION ? "union" : "struct") + " member"
-    else if fa_ok
-      if cl.tx_clang_Cursor_isBitField(cur) != 0
-        fa_ok = false
-        fa_why = "the bit-field `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`"
+        fa_why = "the bit-field `" + name + "` does not fit in 8 bytes"
       else
-        let ft = cl.tx_clang_getCursorType(cur)
-        if type_kind(ft) == 112                # `char name[256]`: kept as an array member (a multi-dimensional one has an array as its element: not supported)
-          let n = cl.tx_clang_getArraySize(ft) as int
-          match cvt(fa_h as Header, cl.tx_clang_getArrayElementType(ft), "")
-            | ok(t) =>
-              if n > 0
-                fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t, count: n))
-              else
-                fa_ok = false
-                fa_why = "the array `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "` has no size"
-            | err(e) =>
-              fa_ok = false
-              fa_why = "the array `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`: " + e
-        else
-          match cvt(fa_h as Header, ft, "")
-            | ok(t) =>
-              fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t))
-            | err(e) =>
-              fa_ok = false
-              fa_why = "the member `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`: " + e
+        match cvt(fa_h as Header, ft, "")
+          | ok(t) =>
+            fa_fields.push(Field(name: name, ty: t, coff: bitoff / 8, bits: w, bshift: bitoff % 8))
+          | err(e) =>
+            fa_ok = false
+            fa_why = "the bit-field `" + name + "`: " + e
+    else if type_kind(ft) == 112                # `char name[256]`: kept as an array member (a multi-dimensional one has an array as its element: not supported)
+      let n = cl.tx_clang_getArraySize(ft) as int
+      match cvt(fa_h as Header, cl.tx_clang_getArrayElementType(ft), "")
+        | ok(t) =>
+          if n > 0
+            fa_fields.push(Field(name: name, ty: t, count: n, coff: bitoff / 8))
+          else
+            fa_ok = false
+            fa_why = "the array `" + name + "` has no size"
+        | err(e) =>
+          fa_ok = false
+          fa_why = "the array `" + name + "`: " + e
+    else
+      match cvt(fa_h as Header, ft, "")
+        | ok(t) =>
+          fa_fields.push(Field(name: name, ty: t, coff: bitoff / 8))
+        | err(e) =>
+          fa_ok = false
+          fa_why = "the member `" + name + "`: " + e
   return cl.CXChildVisit_Continue
 
-fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
+## A C struct or union as a type. `unnamed`: the record has no name at all (a nameless member of another struct); it is reached only through
+## the member that holds it, so it needs no C spelling.
+fn record_ty(h: Header, t: cl.CXType, hint: str, unnamed: bool = false): Result[Ty, str]
   var decl = null_cursor()
   var anon = false
   var canon = ""
@@ -211,6 +285,7 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   var is_union = false
   var sp = ""
   var size = 0
+  var align = 1
   unsafe
     decl = cl.tx_clang_getTypeDeclaration(t)
     anon = cl.tx_clang_Cursor_isAnonymous(decl) != 0
@@ -219,6 +294,7 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
     is_union = (cl.tx_clang_getCursorKind(decl) as int) == CK_UNION
     sp = spell(cl.tx_clang_getTypeSpelling(t))
     size = cl.tx_clang_Type_getSizeOf(t) as int
+    align = cl.tx_clang_Type_getAlignOf(t) as int
   # `const struct tm`: the qualifiers are not part of the type's name (a `const T *` parameter is still a pointer to T)
   while sp.starts_with("const ") || sp.starts_with("volatile ")
     sp = sp.slice(sp.starts_with("const ") ? 6 : 9, sp.length())
@@ -229,9 +305,9 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   var cname = hint
   if tag != hint && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
     cname = sp
-  if cname.length() == 0
+  if cname.length() == 0 && !unnamed
     return err("an anonymous C struct without a typedef name cannot be used")
-  let r = Ty.new(kind: TyKind.Struct, sname: hint.length() > 0 ? hint : tag, cname: cname)
+  let r = Ty.new(kind: TyKind.Struct, sname: unnamed ? canon : (hint.length() > 0 ? hint : tag), cname: cname)
   h.records.set(key, r)
   if size < 0
     r.opaque = true
@@ -245,8 +321,14 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   fa_ok = true
   fa_fields = []
   fa_why = ""
+  let saved_pending = fa_pending
+  let saved_pend_cur = fa_pend_cur
+  let saved_parent = fa_parent_ty
+  fa_pending = false
+  fa_parent_ty = t
   unsafe
     cl.tx_clang_visitChildren(decl, field_visitor, NULL)
+  flush_pending()                       # a nameless member that is the last thing in the record
   let fields = fa_fields
   let all_ok = fa_ok
   let why = fa_why
@@ -254,6 +336,11 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   fa_ok = saved_ok
   fa_fields = saved_fields
   fa_why = saved_why
+  fa_pending = saved_pending
+  fa_pend_cur = saved_pend_cur
+  fa_parent_ty = saved_parent
+  r.csize = size                      # the C compiler's own numbers, whether or not the fields are visible
+  r.calign = align > 0 ? align : 1
   if all_ok && fields.len > 0
     r.fields = fields
     r.is_union = is_union

@@ -46,9 +46,3 @@ int32_t seven_sum(union Seven s) { int32_t t = 0; for (int i = 0; i < 7; i++) t 
 struct Holder holder_make(int32_t tag, union Num n) { struct Holder h; h.tag = tag; h.n = n; return h; }
 int32_t holder_total(struct Holder h) { return h.tag + h.n.i; }
 int32_t holder_ptr_total(const struct Holder *h) { return h->tag + h->n.i; }
-
-/* Structs texel cannot list the members of: it can still pass pointers to them (and says why it cannot build or read one). */
-struct Bits   { unsigned a : 3; unsigned b : 5; int32_t plain; };
-struct Tagged { int32_t kind; union { int32_t i; float f; }; };
-int32_t bits_plain(const struct Bits *b) { return b->plain; }
-int32_t tagged_kind(const struct Tagged *t) { return t->kind; }

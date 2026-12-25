@@ -431,8 +431,13 @@ rule for user-defined continuations (`catch`, ...); open.
     `libc.div_t(quot: 1, rem: 2)` (fields left out are zero). A `union` exposes its members too: they share the same bytes, so one value is
     built from one member (`Num(i: 5)`; naming two is an error) and read through any. Unions go by value and inside structs, compiled and
     interpreted (the interpreter describes one to libffi by the x86-64 System V rule: each 8 bytes is an integer or a float chunk).
-    Bit-fields and anonymous struct or union members make a struct opaque: pointers to it still work, and the error for building or reading
-    one says which member is the cause. `const struct T *` is a pointer to `T`.
+    A nameless struct or union member (`struct { int kind; union { int i; float f; }; }`) is reached as if its members belonged to the outer
+    struct (`s.i`); a literal cannot set them (build it, then assign). A bit-field reads and writes like any member and wraps to its width as in
+    C; its address cannot be taken. The sizes, alignments and offsets of imported structs are the C compiler's own (libclang), so `#pragma pack`,
+    bit-fields and nameless members need no rules of texel's own; `texelc layout-check` has the C compiler verify them. The interpreter does the
+    shifting and masking for a bit-field itself (little-endian machines only). What stays opaque (pointers to it still work) is a struct with a
+    member whose type has no name (`struct { int x; } inner;`), a bit-field that spans more than 8 bytes, or a type that is not defined in the
+    header; the error for building or reading one says which. `const struct T *` is a pointer to `T`.
   - Variadic functions (`printf`) work; extra arguments must be pointers, `double`, or integers of
     at least 32 bits, so no C default promotion is ever silent.
   - Function pointers: `fn(c.int, c.int): c.int` is a type; a texel function can be passed where C

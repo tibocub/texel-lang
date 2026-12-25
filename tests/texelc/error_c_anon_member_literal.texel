@@ -1,0 +1,7 @@
+# expect-error: `i` belongs to a nameless member of Tagged, which a literal cannot set
+import c "lib/bits.c" as b
+
+fn main()
+  unsafe
+    let t = b.Tagged(kind: 1, i: 5)
+    print("#{t.kind}")
