@@ -216,6 +216,19 @@ def main():
     code = c.p.wait(timeout=10)
     check("exit after shutdown is status 0", code == 0, str(code))
 
+    # header names are not case-sensitive, and other headers (Content-Type) may come first
+    c4 = Client(proj)
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"capabilities": {}}}).encode()
+    c4.p.stdin.write(b"content-type: application/vscode-jsonrpc; charset=utf-8\r\nCONTENT-LENGTH: %d\r\n\r\n" % len(body) + body)
+    c4.p.stdin.flush()
+    r = c4.read()
+    check("header names in any case, other headers allowed", r is not None and r.get("id") == 1 and "result" in r, str(r))
+    c4.notify("exit", None)
+    try:
+        c4.p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        c4.p.kill()
+
     # without shutdown, exit is status 1; a request before initialize is refused
     c2 = Client(proj)
     r = c2.request("textDocument/hover", {**td, "position": {"line": 0, "character": 0}})

@@ -67,7 +67,7 @@ fn read_message(): Result[json.Json, str]
           let colon = line.find(":")
           if colon > 0
             let name = line.slice(0, colon).trim()
-            if name == "Content-Length" || name == "content-length"
+            if name.to_lower() == "content-length"                  # header names are not case-sensitive
               match line.slice(colon + 1, line.length()).trim().parse_int()
                 | some(n) =>
                   length = n as int
@@ -75,6 +75,8 @@ fn read_message(): Result[json.Json, str]
                   return err("bad Content-Length")
   if length < 0
     return err("a message without a Content-Length header")
+  if length > 268435456
+    return err("a message of more than 256 MiB")                    # not worth allocating for; the stream cannot be read on from here
   var body = ""
   unsafe
     let want = length as usize

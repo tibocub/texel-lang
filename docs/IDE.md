@@ -27,7 +27,8 @@ every change runs a full check (no debounce yet). Memory is 10 to 70 MB for ordi
 between 41 and 73 MB as the collector ran and did not climb.
 
 **Set-up.** The command is `texelc lsp`, with no arguments. Only Neovim (0.12, with the built-in client) has been run against it, plus a script that speaks the protocol
-(`tests/lsp.sh` runs both; the Neovim part is skipped when `nvim` is not installed). The others are the usual shapes of an LSP entry and have not been tried:
+and a fuzz script that sends malformed and hostile messages (bad JSON, wrong parameter types, unopened files, out-of-range positions, a 200 KB line,
+5,000 open parentheses, header names in any case, a closed input); `tests/lsp.sh` runs all three, and skips the Neovim part when `nvim` is not installed. The others are the usual shapes of an LSP entry and have not been tried:
 
 ```lua
 -- Neovim
