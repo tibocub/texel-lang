@@ -1,0 +1,43 @@
+# expect: num 1065353216 1 63 0
+# expect: numf 1075838976 2.5
+# expect: set -7 -7
+# expect: wide 4609434218613702656 1.5
+# expect: pair 3.75
+# expect: vec 6.5 1.5 2
+# expect: mixed 42
+# expect: big 123
+# expect: seven 91
+# expect: holder 42 42
+# expect: sizes 4 8 8 16 16 24 7 8
+# expect: built 12 3.5 9
+# A C union imported with its members: they share the same bytes. A value is built from one member (`Num(i: 5)`) and read through any; it is
+# passed and returned by value (the interpreter describes it to libffi by the System V rule: tests/texelc/lib/unions.c has one of each kind),
+# by pointer, and inside a struct. The expected numbers come from the same calls in plain C.
+import c "lib/unions.c" as u
+
+fn main()
+  unsafe
+    var n = u.num_from_int(0x3f800000)
+    print("num #{u.num_int(n)} #{n.f} #{n.b[3]} #{n.b[0]}")
+    let f = u.num_from_float(2.5)
+    print("numf #{f.i} #{u.num_float(f)}")
+    u.num_set_int(&n, -7)
+    print("set #{u.num_int(n)} #{n.i}")
+    let w = u.wide_from_double(1.5)
+    print("wide #{u.wide_long(w)} #{u.wide_double(w)}")
+    print("pair #{u.pair_sum(u.pair_from_floats(1.25, 2.5))}")
+    let v = u.vec_make(1.5, 2.0)
+    print("vec #{u.vec_dot(v, u.vec_make(4.0, 0.25))} #{v.r.y} #{v.r.x}")       # the same 16 bytes, seen as `Yx`: y is where x was
+    print("mixed #{u.mixed_sum(u.mixed_from_longs(40, 2))}")
+    print("big #{u.big_sum(u.big_make(100, 20, 3))}")
+    print("seven #{u.seven_sum(u.seven_make(10))}")
+    let h = u.holder_make(5, u.num_from_int(37))
+    var hp = h
+    print("holder #{u.holder_total(h)} #{u.holder_ptr_total(&hp)}")
+    print("sizes #{sizeof(u.Num)} #{sizeof(u.Wide)} #{sizeof(u.Pair)} #{sizeof(u.Vec)} #{sizeof(u.Mixed)} #{sizeof(u.Big)} #{sizeof(u.Seven)} #{sizeof(u.Holder)}")
+    # built in texel: one member set, another read; a member written later replaces the bytes
+    var m = u.Num(i: 12)
+    var k = u.Num(f: 3.5)
+    var q = u.Holder(tag: 9, n: u.Num(i: 0))
+    q.n.i = 3
+    print("built #{u.num_int(m)} #{k.f} #{q.tag + q.n.i - 3}")

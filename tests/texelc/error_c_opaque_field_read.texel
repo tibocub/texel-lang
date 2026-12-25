@@ -1,0 +1,9 @@
+# expect-error: has no field `plain` that texel can see (the bit-field `a`)
+import c "lib/unions.c" as u
+
+fn show(b: u.Bits*)
+  unsafe
+    print("#{b->plain}")
+
+fn main()
+  print("never built")

@@ -1344,6 +1344,62 @@ fn ffi_base(k: int): u64
 
 var ffi_structs: Map[str, u64] = Map[str, u64].new()
 
+## One scalar inside a value that C passes by value: where it starts, how big it is, and whether it is a float.
+class Leaf
+  off: int
+  size: int
+  flt: bool
+
+fn leaves_of(t: Ty, base: int, out: array[Leaf])
+  if t.kind == TyKind.Struct && t.fields.len > 0
+    let lay = layout_of(t)
+    var i = 0
+    for f in t.fields
+      let each = size_of_t(f.ty)
+      for k in 0..(f.count > 0 ? f.count : 1)
+        leaves_of(f.ty, base + lay.offsets[i] + k * each, out)
+      i += 1
+  else
+    out.push(Leaf.new(off: base, size: size_of_t(t), flt: t.kind == TyKind.Float))
+
+## libffi has no union type, and the x86-64 System V ABI passes each 8 bytes of a small struct in an integer or a floating-point register: INTEGER
+## if any member that touches those 8 bytes is not a float, else SSE. A union is therefore described to libffi as a struct of the same size made of
+## one element per 8 bytes (a double for an SSE chunk, an integer of the chunk's size otherwise), which C passes the same way.
+## shortcut: this is the x86-64 System V rule (what Linux and the BSDs on x86-64 use); other ABIs classify differently.
+fn union_ffi(t: Ty): u64
+  var ls: array[Leaf] = []
+  leaves_of(t, 0, ls)
+  let total = size_of_t(t)
+  var ms: array[u64] = []
+  var off = 0
+  while off < total
+    let n = total - off < 8 ? total - off : 8
+    var touched = false
+    var all_float = true
+    for l in ls
+      if l.off < off + n && l.off + l.size > off
+        touched = true
+        if !l.flt
+          all_float = false
+    if touched && all_float && n == 8
+      ms.push(ffi_base(10))
+    else if touched && all_float && n == 4
+      ms.push(ffi_base(9))
+    else if n == 8
+      ms.push(ffi_base(7))
+    else if n == 4
+      ms.push(ffi_base(5))
+    else if n == 2
+      ms.push(ffi_base(3))
+    else
+      for k in 0..n
+        ms.push(ffi_base(1))
+    off += 8
+  var r: u64 = 0
+  unsafe
+    r = ff.tx_ffi_t_struct(ms.len as c.int, ffi_types_of(ms) as ff.ffi_type**) as u64
+  return r
+
 fn ffi_of(t: Ty): u64
   if t.kind == TyKind.Void
     return ffi_base(0)
@@ -1366,6 +1422,10 @@ fn ffi_of(t: Ty): u64
     let key = "#{t.sname}/#{ty_cname(t)}"
     if ffi_structs.has(key)
       return ffi_structs.at(key)
+    if t.is_union
+      let u = union_ffi(t)
+      ffi_structs.set(key, u)
+      return u
     var ms: array[u64] = []
     for f in t.fields
       for k in 0..(f.count > 0 ? f.count : 1)      # libffi has no array type: an array member is its elements one after the other

@@ -191,6 +191,8 @@ class Ty
   cname: str = ""        # Int: C's spelling for a `c.*` type; Struct: the spelling of an imported C type; Fn: exact C spelling
   chr: str = ""          # Int: "char" (an unsigned byte that prints as a character) or "rune" (a 32-bit code point); in C they are uint8_t and uint32_t
   opaque: bool = false   # Struct from C whose fields texel does not know
+  is_union: bool = false # Struct from C that is a `union`: its fields share the same bytes (every offset is 0)
+  opaque_why: str = ""   # opaque: what keeps the fields from being listed ("a bit-field", "an anonymous union member", ...)
   nullable: bool = false # Class: may be NULL (`T?`)
   base: Ty? = NULL       # Class, nullable form: the plain class, which owns the field list
   super: Ty? = NULL      # Class, plain form: the class it inherits from
@@ -273,6 +275,7 @@ class IProgram
   file: str = ""
   target: Target = Target()
   structs: array[Ty] = []     # struct types in dependency order
+  c_structs: array[Ty] = []   # the C structs and unions of the imported headers whose fields texel knows (`texelc layout-check` verifies their layout)
   ifaces: array[Ty] = []
   includes: array[Include] = []
   funcs: array[IFunc] = []
@@ -578,7 +581,7 @@ fn cast_to(ty: Ty, a: IExpr, loc: Loc): IExpr
     # a copy of the void pointer type that remembers what it pointed to
     t = Ty.new(kind: ty.kind, bits: ty.bits, signed: ty.signed, size_t: ty.size_t, isize: ty.isize, sname: ty.sname, shown: ty.shown,
                variants: ty.variants, gname: ty.gname, targs: ty.targs, fields: ty.fields, elem: ty.elem,
-               cname: ty.cname, chr: ty.chr, opaque: ty.opaque, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
+               cname: ty.cname, chr: ty.chr, opaque: ty.opaque, is_union: ty.is_union, opaque_why: ty.opaque_why, nullable: ty.nullable, base: ty.base, super: ty.super, iface: ty.iface,
                ifaces: ty.ifaces, params: ty.params, ret: ty.ret, variadic: ty.variadic, pspell: ty.pspell)
     t.origin = elem_of(aty).kind == TyKind.Void ? aty.origin : aty.elem
   return IExpr.new(kind: ExprKind.Cast, ty: t, args: [a], loc: loc)

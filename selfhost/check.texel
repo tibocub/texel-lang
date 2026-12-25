@@ -1056,7 +1056,7 @@ class Checker
       if t != NULL && (t as Ty).kind == TyKind.Struct
         let st = t as Ty
         if st.opaque
-          return err(bad(callee, "#{ty_name(st)} has fields texel cannot see, so it cannot be built here"))
+          return err(bad(callee, "#{ty_name(st)} has fields texel cannot see#{st.opaque_why.length() > 0 ? " (" + st.opaque_why + ")" : ""}, so it cannot be built here", "pass a pointer to it, or fill it in with a C function"))
         return self.struct_literal(n, st)
       return err(bad(callee, failure.length() > 0 ? failure : "`#{callee.text}` is not a function"))
     self.need_unsafe(callee, "calling a C function")?
@@ -1879,7 +1879,10 @@ class Checker
           let place = field(o, f.name, ptr_to(f.ty), l)
           return ok(IExpr.new(kind: ExprKind.Cast, ty: ptr_to(f.ty), args: [addr_of(place, l)], loc: l))
         return ok(field(o, f.name, f.ty, l))
-    return err(bad(n, "#{ty_name(o.ty as Ty)} has no field `#{n.text}`"))
+    let ot = o.ty as Ty
+    if ot.kind == TyKind.Struct && ot.opaque
+      return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}` that texel can see#{ot.opaque_why.length() > 0 ? " (" + ot.opaque_why + ")" : ""}", "a C function can still take a pointer to it"))
+    return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}`"))
 
   fn index_expr(self, n: Node, pre: IExpr?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -2390,6 +2393,8 @@ class Checker
       if seen[f]
         return err(bad(a, "field `#{a.text}` is given twice"))
       seen[f] = true
+      if st.is_union && vals.len > 0
+        return err(bad(a, "a union holds one field at a time: `#{st.sname}` is built from `#{fl[idx[0]].name}` or from `#{a.text}`, not from both", "give the one field you want to set"))
       let want = fl[f].ty
       let v0 = self.owned_expr(a.kids[0], want)?
       let v = self.coerce(v0, want)
@@ -5351,6 +5356,12 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   prog.globals = c.globals
   prog.includes = c.includes
   prog.structs = c.out_structs
+  var seen_c = Map[str, bool].new()
+  for alias, h in c.imports
+    for key, rec in h.records
+      if is_c_struct(rec) && !seen_c.has(rec.cname)
+        seen_c.set(rec.cname, true)
+        prog.c_structs.push(rec)
   prog.ifaces = c.out_ifaces
   prog.closures = c.closures
   if repl != NULL

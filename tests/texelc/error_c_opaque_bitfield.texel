@@ -1,0 +1,7 @@
+# expect-error: has fields texel cannot see (the bit-field `a`)
+import c "lib/unions.c" as u
+
+fn main()
+  unsafe
+    let b = u.Bits(plain: 1)
+    print("#{b.plain}")

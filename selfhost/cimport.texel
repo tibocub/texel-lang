@@ -166,6 +166,7 @@ fn fn_ty(h: Header, ft: cl.CXType): Result[Ty, str]
 var fa_h: Header? = NULL
 var fa_ok = true
 var fa_fields: array[Field] = []
+var fa_why = ""
 
 fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   unsafe
@@ -174,9 +175,11 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       # anonymous struct/union members, static asserts, ...: fields we cannot list
       if (k == CK_STRUCT || k == CK_UNION) && cl.tx_clang_Cursor_isAnonymous(cur) != 0
         fa_ok = false
+        fa_why = "an anonymous " + (k == CK_UNION ? "union" : "struct") + " member"
     else if fa_ok
       if cl.tx_clang_Cursor_isBitField(cur) != 0
         fa_ok = false
+        fa_why = "the bit-field `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`"
       else
         let ft = cl.tx_clang_getCursorType(cur)
         if type_kind(ft) == 112                # `char name[256]`: kept as an array member (a multi-dimensional one has an array as its element: not supported)
@@ -187,14 +190,17 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
                 fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t, count: n))
               else
                 fa_ok = false
+                fa_why = "the array `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "` has no size"
             | err(e) =>
               fa_ok = false
+              fa_why = "the array `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`: " + e
         else
           match cvt(fa_h as Header, ft, "")
             | ok(t) =>
               fa_fields.push(Field(name: spell(cl.tx_clang_getCursorSpelling(cur)), ty: t))
             | err(e) =>
               fa_ok = false
+              fa_why = "the member `" + spell(cl.tx_clang_getCursorSpelling(cur)) + "`: " + e
   return cl.CXChildVisit_Continue
 
 fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
@@ -213,6 +219,9 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
     is_union = (cl.tx_clang_getCursorKind(decl) as int) == CK_UNION
     sp = spell(cl.tx_clang_getTypeSpelling(t))
     size = cl.tx_clang_Type_getSizeOf(t) as int
+  # `const struct tm`: the qualifiers are not part of the type's name (a `const T *` parameter is still a pointer to T)
+  while sp.starts_with("const ") || sp.starts_with("volatile ")
+    sp = sp.slice(sp.starts_with("const ") ? 6 : 9, sp.length())
   let key = anon ? "anon:#{hint}:#{canon}" : canon
   if h.records.has(key)
     return ok(h.records.at(key))
@@ -224,26 +233,33 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
     return err("an anonymous C struct without a typedef name cannot be used")
   let r = Ty.new(kind: TyKind.Struct, sname: hint.length() > 0 ? hint : tag, cname: cname)
   h.records.set(key, r)
-  if is_union || size < 0
+  if size < 0
     r.opaque = true
+    r.opaque_why = "its definition is not in the header"
     return ok(r)
   let saved_h = fa_h
   let saved_ok = fa_ok
   let saved_fields = fa_fields
+  let saved_why = fa_why
   fa_h = h
   fa_ok = true
   fa_fields = []
+  fa_why = ""
   unsafe
     cl.tx_clang_visitChildren(decl, field_visitor, NULL)
   let fields = fa_fields
   let all_ok = fa_ok
+  let why = fa_why
   fa_h = saved_h
   fa_ok = saved_ok
   fa_fields = saved_fields
+  fa_why = saved_why
   if all_ok && fields.len > 0
     r.fields = fields
+    r.is_union = is_union
   else
     r.opaque = true
+    r.opaque_why = all_ok ? "it has no members" : why
   return ok(r)
 
 fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]

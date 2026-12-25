@@ -1,0 +1,7 @@
+# expect-error: a union holds one field at a time
+import c "lib/unions.c" as u
+
+fn main()
+  unsafe
+    let n = u.Num(i: 1, f: 2.0)
+    print("#{u.num_int(n)}")

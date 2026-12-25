@@ -56,7 +56,7 @@ Each stage is checked by a test, so the stages cannot drift apart unnoticed:
 |---|---|---|
 | lexer, parser, printer, modules, checker (IR), C backend, REPL, debugger | `golden.py` | SHA-256 of each stage's output per file against `tests/golden/*.txt`, recorded while the Nim compiler agreed (`nim-last`); `--update` records new results after an intended change |
 | lexer, parser, printer | `roundtrip` and `syntax_cases` (`selfhost/*.texel`) | print then parse gives the same tree, on all of `std/`, `selfhost/` and the tests |
-| layout | `layout.sh` | the `_Static_assert`s of `layout-check` compile against `rt.h` |
+| layout | `layout.sh` | the `_Static_assert`s of `layout-check` compile against `rt.h`, for texel's own structs and for every C struct or union an import brought in |
 | interpreter, jit | `programs.texel`, configs "interpreter" and "tcc jit" | every test program's output and exit status under `texelc run --interp` and `--jit` |
 | `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
 | the seed | `seed.sh` | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources |

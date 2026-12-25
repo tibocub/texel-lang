@@ -1192,16 +1192,17 @@ fn layout_check_text(prog: IProgram): str
   o += lc_eq("tx_str size", "sizeof(tx_str)", layout_of(Ty.new(kind: TyKind.Str)).size)
   o += lc_eq("tx_clo.fn", "offsetof(tx_clo, fn)", CLO_FN)
   o += lc_eq("tx_clo size", "sizeof(tx_clo)", CLO_HEADER)
+  for st in prog.c_structs
+    # imported from C: the C compiler's own layout is the truth, and the interpreter computed its own from the fields (with array members, and
+    # with the members of a union all at offset 0)
+    let cl = layout_of(st)
+    o += lc_eq("#{st.cname} size", "sizeof(#{st.cname})", cl.size)
+    o += lc_eq("#{st.cname} align", "_Alignof(#{st.cname})", cl.align)
+    var ci = 0
+    for f in st.fields
+      o += lc_eq("#{st.cname}.#{f.name}", "offsetof(#{st.cname}, #{f.name})", cl.offsets[ci])
+      ci += 1
   for st in prog.structs
-    if is_c_struct(st) && st.kind == TyKind.Struct
-      # imported from C: the C compiler's own layout is the truth, and the interpreter computed its own from the fields (with array members)
-      let cl = layout_of(st)
-      o += lc_eq("#{st.cname} size", "sizeof(#{st.cname})", cl.size)
-      var ci = 0
-      for f in st.fields
-        o += lc_eq("#{st.cname}.#{f.name}", "offsetof(#{st.cname}, #{f.name})", cl.offsets[ci])
-        ci += 1
-      continue
     if st.cname.length() > 0 || st.opaque
       continue
     if st.kind == TyKind.Struct && st.fields.len == 0
