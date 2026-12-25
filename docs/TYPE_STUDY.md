@@ -74,3 +74,19 @@ Staged, each stage useful alone, none needing a second evaluator:
 
 Not proposed: run-time type information (Odin's `typeid`/`any`, Go's `reflect`): it costs speed and size, and C has no equivalent. Not proposed: a general compile-time evaluator
 (`comptime` blocks running any code): `docs/SURVEY.md` skipped it and stage 1 and 2 do not need it.
+
+## Same name, different code per type (open question, discussed)
+
+`to_json[T](v: T)` suggests a table of functions keyed by type. That is **specialization** (C++ `template<> f<int>`, Rust `impl Trait for i32`, Julia's dispatch,
+Odin's explicit `proc{a, b}` groups, Nim's overloading). Two needs hide in it:
+
+1. **Pick the code by the argument types.** Writing the argument's type already does it, so a bracket key is redundant (`to_ascii[int](n: int)`). texel does not overload ordinary
+   functions (`docs/DESIGN.md`, "Function overloading: decided against, for now": literals need a tie-break rule, C has one name per function, messages get longer; revisit if
+   real programs keep writing `print_int`-style names). std has a little of that today (`to_lower_char` and `to_lower`, `parse_int`), not much.
+2. **Name a type that is not in the arguments:** `parse[i32](text)`, `zero[f64]()`, or a marker that is not an argument's type at all (`to_ascii[Utf8](s)` against
+   `to_ascii[Latin1](s)`, both taking a `str`). This is the one place the bracket does work that argument types cannot; it is what stage 1 of the proposal builds.
+
+A chain `if T == i32 ... else if T == f64 ...` is *closed*: the function's author lists every type. Specializations (or a compile-time check for a method of the type, as Zig's
+convention `@hasDecl(T, "jsonStringify")` does) are *open*: a user adds `to_json[MyType]` without editing the library. If we want open sets, specialization of a generic is cheaper than
+free overloading: it reuses the generic's rule for literals (`add(1, 2)` already gives `T = i32`), so there is no new tie-break, and a specialization is an instance of a generic, so
+it already gets its own C name. The rule would be exact match on `T` (no partial ordering), declared in the module of the generic or of the type. Not decided; not built.
