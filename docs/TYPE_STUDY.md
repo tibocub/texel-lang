@@ -50,6 +50,49 @@ time** (`A int`, `B float64`), which costs speed and loses the compile-time chec
 **Mojo** (docs page for `std.reflection.type_info`). It has `reflect[T].name()` and function-name introspection; the page covers no fields, sizes or type
 creation, so nothing more is claimed.
 
+**D** (dlang.org/spec/template.html and traits.html, read through a subagent: the type-trait lines and `template t(T : int)` are verbatim, the rest of the
+pages was cut off, so constraints and IFTI come from a summary). `template t(T) { ... }`; a caller names the types with `!`: `square!(int)(3)`, or `TFoo!int.Ptr`.
+Function templates infer the arguments when they can (IFTI: `square(3)`), and a type that appears in no parameter must be given with `!`. Constraints go after
+the parameter list: `void foo(int N)() if (N & 1)`. Specialization is written in the parameter: `template t(T : int)`, and "the template picked is the one that is most
+specialized that fits"; ambiguity is an error. Reflection is `__traits(allMembers, S)`, `__traits(getMember, s, "x")`, `__traits(hasMember, S, "m")`,
+`__traits(isIntegral, T)`, `.tupleof` for the fields as a sequence, and `static foreach` to unroll. "Semantic analysis is not done until instantiation": a template
+body is only parsed until it is used (the same thing texel's generics do). D keeps ordinary overloading next to templates.
+
+**C3** (c3-lang.org/generic-programming/*, through a subagent; short extracts). Generics are a module parameter: `module stack <Type>;` and the user writes
+`Stack{int}`; functions and methods inside are generic, and a method can target one instance (`fn int Foo{int}.add(self, int b)`). The pages show inference only from the
+assignment target. Constraints: `@require $defined(...)` on the module, `$assert(...)`, `@if(...)` on a member. Compile-time control is a second set of keywords:
+`$if`/`$else`/`$endif`, `$switch`, `$for`, `$foreach $field : $Type::members:` with `$field.name`, `$field.offset`, `$field.size`; properties of a type are written
+`Foo::size`, `Foo::name`, `Foo::members`, `int::kind`, `Foo::typeid`; `$Typeof(expr)` takes a type without evaluating, `$Typefrom("float")` goes the other way. Runtime:
+`any` is "a typed `void*`" and its `.type` compares with `Foo::typeid`; "a much smaller set" of properties exists at run time than at compile time. The pages read do not mention
+function overloading (the FAQ was not read).
+
+**Pony** (`~/Code/ponyc`, `design/PONY_LANGUAGE_DESIGN.md` and `packages/`). Generics are written `class Foo[A: Comparable[A] #read]`, `fun apply[X](x: X)`, `Sort[Array[String], String](array)`;
+the design doc calls a generic's expansion "reified", and `Name(get())` shows the type argument being inferred. A bound is an **interface, and interfaces are
+structural** (`interface Comparable[A: ...]` in `packages/builtin/compare.pony`: any type with `lt`, `eq` fits without declaring it). A compile-time type test is
+`iftype X <: U64 then "u64" else "other" end`. There is **no reflection**, and no function overloading (a method name is unique in its type). Pony's own weight sits
+elsewhere: *reference capabilities* (`iso`, `val`, `ref`, `box`, `tag`) are part of every type and of every bound (`[A: Any val]`), which is how it proves data-race freedom between actors. That
+is a memory/threading model, not a way to name types, and it does not transfer to texel (`own T`, copy-between-threads) without becoming the whole language.
+
+## How they line up (this is what decides the syntax)
+
+| | name a type at the call | inferred from the arguments | compile-time test on a type | walk the fields | constraint | overloading |
+|---|---|---|---|---|---|---|
+| Zig (run) | `f(i32)`: an ordinary argument of type `type` | `anytype` | plain `if (T == i32)`; dead branch not checked (run) | `inline for (@typeInfo(T)...)` | none; error shows the call chain (run) | no |
+| Odin | `f(i32)` with `$T: typeid` | `x: $T` | `when` | runtime `reflect`, intrinsics | `where` | explicit groups |
+| D | `f!int()` | yes (IFTI) | `static if`, `is(...)` | `__traits`, `.tupleof`, `static foreach` | `if (cond)` after the parameters | yes, plus specialization |
+| C3 | `f{int}()` | assignment target | `$if`, `$switch` | `$foreach $f : $T::members` | `@require`, `$defined` | not mentioned |
+| Pony | `f[U64]()` | yes | `iftype X <: U64` | none | structural interface | no |
+| Nim | `f(int)` with `T: typedesc` | yes | `when T is int` | `fields`/`fieldPairs` | `typedesc[SomeInteger]`, concepts | yes |
+| Rust / Go | `f::<i32>()` / `f[int]()` | yes | traits (no test) / no | derive macros / run-time `reflect` | traits / interfaces | no |
+
+Two families. **The type is an ordinary argument** (Zig, Odin, Nim): `zero(i32)`, one argument list, no second syntax at the call. **A separate list at the call** (D `!`, C3 `{}`, Pony and
+Rust and Go `[]`): `zero[i32]()`. texel's first idea (`f[T](x)` at the call) sits in the second family, and that is what the user found unclear: it adds a second list
+to learn, and it is redundant whenever the arguments already say the type. The first family needs nothing new at the call.
+
+Another pattern: only Zig reuses the ordinary `if` for the compile-time test. Odin, D, C3, Pony and Nim each add a keyword (`when`, `static if`, `$if`, `iftype`). And
+all five that offer a field walk (Zig, D, C3, Nim, Odin's reflect) need a loop that is unrolled at compile time, because each field can have another type; Zig and C3 spell it differently from the
+ordinary loop (`inline for`, `$foreach`), D reuses `foreach` under `static`.
+
 ## What this means for the three examples
 
 The point is right: reflection at compile time maps to C *because the result is ordinary code*. Whatever the loop over `fields` produces is expanded before the
@@ -84,9 +127,56 @@ Odin's explicit `proc{a, b}` groups, Nim's overloading). Two needs hide in it:
    functions (`docs/DESIGN.md`, "Function overloading: decided against, for now": literals need a tie-break rule, C has one name per function, messages get longer; revisit if
    real programs keep writing `print_int`-style names). std has a little of that today (`to_lower_char` and `to_lower`, `parse_int`), not much.
 2. **Name a type that is not in the arguments:** `parse[i32](text)`, `zero[f64]()`, or a marker that is not an argument's type at all (`to_ascii[Utf8](s)` against
-   `to_ascii[Latin1](s)`, both taking a `str`). This is the one place the bracket does work that argument types cannot; it is what stage 1 of the proposal builds.
+   `to_ascii[Latin1](s)`, both taking a `str`). This is the one place the bracket does work that argument types cannot. **Superseded:** see "Revised after review" below, which names such a type as an ordinary argument.
 
 A chain `if T == i32 ... else if T == f64 ...` is *closed*: the function's author lists every type. Specializations (or a compile-time check for a method of the type, as Zig's
 convention `@hasDecl(T, "jsonStringify")` does) are *open*: a user adds `to_json[MyType]` without editing the library. If we want open sets, specialization of a generic is cheaper than
 free overloading: it reuses the generic's rule for literals (`add(1, 2)` already gives `T = i32`), so there is no new tie-break, and a specialization is an instance of a generic, so
 it already gets its own C name. The rule would be exact match on `T` (no partial ordering), declared in the module of the generic or of the type. Not decided; not built.
+
+## Revised after review: types are ordinary arguments (proposal, nothing built)
+
+The user dropped the `f[T](x)` call form. The tables above point to the Zig/Odin family, and it fits texel better than the staged proposal above did.
+
+**1. One rule for type parameters.**
+- `fn f[T](x: T)` (today's form): `T` is *worked out from the arguments*. The brackets live only on declarations (and on type applications such as `Box[i32]`, `array[T]`, as now), never on a call.
+- `fn zero(T: type): T`: `T` is a normal parameter of the type `type`, and the caller passes it: `zero(i32)`. Any later parameter or the result may use `T`. This is how a type that no argument carries is named.
+- If `[T]` cannot be worked out, the error says how to fix it: "cannot work out `T` from the arguments; make it a parameter: `fn zero(T: type): T`".
+- `type` is compile-time only: it cannot be stored in a variable, an array or a field at run time (`let t = int` is allowed only as a constant). A call that passes a type is resolved by the checker, as generics are today.
+
+**2. The ordinary `if` does the compile-time test.** `if T == i32 ... else if T == f64 ... else compile_error("no parser for #{T.name}")`. When the condition is built only from compile-time
+values, the checker takes the branch that applies and *does not check the others* (verified in Zig: the same body compiles for `i32` and fails for `f64`, with a "referenced by" chain). No `when`, `static if` or `$if`
+to learn. The rule is mechanical, and `texelc ast` would show the instance after pruning.
+
+**3. Facts about a type are properties of the type value:** `T.name`, `T.size`, `T.kind`, `T.fields` (and `sizeof(T)` stays, as C). Properties rather than a function so that the REPL and an editor can complete after `T.`. Each field has
+`name`, `type`, `offset`. A field is read with `field(x, f.name)`.
+
+**4. A loop over compile-time things is unrolled, and is written so you can see it:** `inline for f in T.fields`. (A plain `for` over a compile-time list would be unrolled silently: the cost is "what does this loop become?" and C programmers cannot
+guess it; `inline` is the C word for "expanded here".)
+
+**5. Open sets without specialization:** a type opts in by *having a method*. `if has_method(T, "to_json") return v.to_json()`, and a chain for the primitives. Zig, D (`hasMember`), C3 (`$defined`) and Odin (`type_has_field`) all do this.
+It needs no overloading and no table of specializations; a user type adds `to_json` as a normal method.
+
+**6. Constraints: start with none.** The body is checked per instance, as today; `compile_error("...")` gives the message; the error names the call ("`parse(f64, ...)` called from main.texel:12"). A `where` clause (Odin) or an interface bound
+(`fn total[T: Shape]`, Pony, Go) is a possible later step if real messages are not good enough. Pony shows why a bound would be *structural* for texel: a C struct cannot declare `< Shape`.
+
+**7. Functions that return a type: last.** `fn Pair(A: type, B: type): type` needs the checker to *run* the function while checking its caller. Zig and Jai wrote a second evaluator for this. texel already has one, the interpreter
+(macros are compiled and run by it today), so this stage can reuse the interpreter on the typed IR of the function. That is a real project, so a small closed set of builtins
+(`slice(T)`, `pointer(T)`) comes before it.
+
+### Interpreter and JIT
+
+Every step above is finished by the checker, as monomorphization is today: after it, the IR contains no `type` value, no `T`, no reflection, only the instance's plain code. So **backend_c, the interpreter and the JIT need no change**,
+and the three tiers run the same instance. For the JIT this is also the best case: the type of every value is known per instance, so there are no type guards to emit (a tracing JIT for a dynamic language spends most of its effort
+discovering them), and only the *hot* instances need compiling. What it costs: (a) one copy per type (code size, check time), (b) a first call with a new type in the REPL pays for checking and lowering
+that instance (cached by function version and type arguments, and dropped when the generic is redefined), (c) nothing about types can depend on run-time data: a plugin loaded at run time, or a type read from a file, needs the run-time `any`/tag story,
+which this does not propose. Macros run before type checking and cannot see types; anything type-driven lives in the checker, not in macros.
+
+### Decisions needed
+
+a. Rule 1: brackets only at declarations, `T: type` for an explicit type? (or keep a call-site form after all)
+b. Rule 2: plain `if` pruned at compile time, or a separate keyword?
+c. Rule 3: `T.name` properties, or functions `type_name(T)`?
+d. Rule 4: `inline for`, or an unrolled plain `for`?
+e. Rule 6: no constraint syntax at first, or `where` now?
+f. Is a function that returns a type wanted soon, or is the closed set enough for now?
