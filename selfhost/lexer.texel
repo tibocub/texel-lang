@@ -474,6 +474,8 @@ class Lexer
                          indent: 1, first_on_line: true, space_before: true, space_after: true))
     return ok(self.toks)
 
+## The tokens of `text`, ending with an `Eof` token, or the first lexical error. Positions are byte offsets. `base` is where `text` starts in its
+## file and `sub` is true for the inside of a `#{}` hole, which the parser lexes again on its own.
 fn lex(text: str, base: int = 0, sub: bool = false): Result[array[Token], TexelError]
   let lx = Lexer.new(text: text, base: base, sub: sub, first: !sub)
   return lx.run()

@@ -2638,7 +2638,7 @@ fn catch_run(body: fnptr(void*)): bool
     aborted = ff.tx_catch(body, NULL) as int
   return aborted == 0
 
-## Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
+## Runs `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
 fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = NULL): int
   init_stack()
   let sp0 = sp

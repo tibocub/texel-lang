@@ -93,7 +93,7 @@ What they share, in the order it pays off:
 | A source-level debugger (break on lines and functions, step, next, finish, backtrace, locals, print, post-mortem at aborts) | `selfhost/dbg.texel`, `texelc dbg` | a DAP front for it |
 | A fast front end (0.1 s for an ordinary file) | `texelc check` | incremental checking of one function |
 | The documentation as data, with positions | `texelc doc`, `std/doc` | cross references (who calls what) |
-| Macros that can be expanded | `comp`, the macro driver | `texelc expand` is not back yet, and no "expand in place" request |
+| Macros that can be expanded | `comp`, the macro driver | `texelc expand` prints the result for a file; there is no "expand in place" request |
 | Typed IR with positions | `ir`, the checker | a map from source position to type, for hover on expressions and inlay hints |
 
 One gap that blocks several ideas at once: **a struct, class or enum cannot be printed** (`a P cannot be printed yet`). An inspector, `print` in the debugger, an inline

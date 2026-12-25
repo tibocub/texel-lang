@@ -84,6 +84,27 @@ cp "$T/t.texel" "$T/t0.texel"; $TEXELC fmt "$T/t.texel" > /dev/null 2>&1
 if [ "$(diff "$T/t0.texel" "$T/t.texel" | grep -c '^[<>]')" = 2 ] && grep -q 'let	x	=	2	# two' "$T/t.texel"; then ok "fmt keeps inline tabs, empties a blank line of tabs"; else bad "fmt and tabs: $(cat -A "$T/t.texel")"; fi
 # the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
 if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
+# the glass-box commands: `tokens`, `ast` and `expand` show what each front-end stage sees, and fail on a bad file the way the checker does
+cat > "$T/gb.texel" <<'TX'
+macro twice(e)
+  quote
+    $e
+    $e
+fn main()
+  let s = "n=#{1 + 2}"
+  twice(print(s))
+TX
+$TEXELC tokens "$T/gb.texel" > "$T/out" 2>&1
+if grep -q '^1:1  Kw  "macro"  (starts a line, indent 1)$' "$T/out" && grep -q '^6:11  Str  ""  \[T"n=" E"1 + 2"\]$' "$T/out"; then ok "tokens (layout and string holes)"; else bad "tokens"; fi
+$TEXELC ast "$T/gb.texel" > "$T/out" 2>&1
+if grep -q '^  Macro twice  @1:1$' "$T/out" && grep -q '^    Block  @6:3$' "$T/out" && grep -q '^      Call  @7:3$' "$T/out" && grep -q '^            Binary +  @6:16$' "$T/out"; then ok "ast (one node per line, with positions)"; else bad "ast"; fi
+$TEXELC expand "$T/gb.texel" > "$T/out" 2>&1
+if [ "$(grep -c '^    print(s)$' "$T/out")" = 2 ] && ! grep -q 'macro' "$T/out"; then ok "expand (the macro is gone, its code is in)"; else bad "expand"; fi
+printf 'fn main()\n  let x = (1 +\n' > "$T/gbbad.texel"
+$TEXELC ast "$T/gbbad.texel" > "$T/out" 2>&1; rc1=$?
+$TEXELC expand "$T/gbbad.texel" > "$T/out2" 2>&1; rc2=$?
+$TEXELC tokens "$T/nothing.texel" > "$T/out3" 2>&1; rc3=$?
+if [ $rc1 = 1 ] && [ $rc2 = 1 ] && [ $rc3 = 2 ] && grep -q 'expected an expression' "$T/out" && grep -q 'expected an expression' "$T/out2" && grep -q 'cannot read' "$T/out3"; then ok "tokens, ast, expand: errors and status"; else bad "glass-box errors: $rc1 $rc2 $rc3"; fi
 # `--safe`: the one-line summary on a clean run, the leak report (exit 102) on a leaking one, and the unsafe report
 $TEXELC run --safe "$T/g.texel" > "$T/out" 2>&1
 if grep -q '^x$' "$T/out" && grep -q 'texelc: --safe: ran clean with the IR rules' "$T/out"; then ok "run --safe (clean)"; else bad "run --safe: $(cat "$T/out")"; fi

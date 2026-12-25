@@ -43,6 +43,7 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
     build/texelc fmt FILE...                               # whitespace style, in place; --check says which files would change
     build/texelc doc FILE [--format text|md|html|man|json]        # the documentation written in the `##` comments (docs/DOCGEN.md); doc.gen(x) prints it from a program
     build/texelc test --doc FILE...                        # run the examples of those comments, compiled and interpreted, and check their `# expect:` lines
+    build/texelc tokens|ast|expand FILE                    # what the lexer, the parser and the macros make of a file (glass box)
     build/texelc lsp                                       # a language server on stdin and stdout: diagnostics, hover, definition, outline, completion, signatures, formatting (docs/IDE.md)
     build/texelc run --target wasm FILE                    # WebAssembly: emscripten's emcc builds it, node runs it
     build/texelc build --target wasm FILE -o app.html      # or app.js (+ app.wasm) for node and browsers

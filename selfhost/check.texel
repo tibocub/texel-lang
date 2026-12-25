@@ -5176,6 +5176,8 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
   tree.kids = decls
   return ok(true)
 
+## Checks a whole program, whose modules the loader has joined into `tree`, and lowers it to the IR; the first error stops it. `include_dirs`
+## and `cflags` are where C headers are looked for and with which flags; `repl` carries what earlier REPL inputs defined.
 fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL): Result[IProgram, TexelError]
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()

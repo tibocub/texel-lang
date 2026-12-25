@@ -47,6 +47,7 @@ fn counts_of(fs: array[Field]): array[int]
     out.push(f.count)
   return out
 
+## The size, alignment and field offsets that C gives a value of type `t` on this machine; `layout-check` compares them with the C compiler.
 fn layout_of(t: Ty): Layout
   if t.kind == TyKind.Void
     return Layout.new(size: 0, align: 1)

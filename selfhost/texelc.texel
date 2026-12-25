@@ -19,6 +19,7 @@ import fmt
 import docs
 import doctest
 import langserver
+import inspect
 import std/doc
 import std/doc/html_page
 import std/doc/man_page
@@ -623,7 +624,7 @@ fn main()
   if arg_count() >= 2 && arg(1) == "jit-available"       # exit status 0 when libtcc is there (`run --jit` works), 1 when it is not
     exit(jit_available() ? 0 : 1)
   if arg_count() < 2
-    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|tokens|ast|expand|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc lsp   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   var cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -664,6 +665,12 @@ fn main()
     exit(fmt_main(path, o))
   if cmd == "doc"
     exit(doc_main(o))
+  if cmd == "tokens"
+    exit(tokens_main(path))
+  if cmd == "ast"
+    exit(ast_main(path))
+  if cmd == "expand"
+    exit(expand_main(path, o.tags, run_driver))
   if cmd == "check" && o.unsafe_report
     exit(unsafe_report_main(path, o))
   if cmd == "check"

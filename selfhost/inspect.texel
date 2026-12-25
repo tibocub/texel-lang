@@ -1,0 +1,134 @@
+## The glass-box commands: what each front-end stage sees of a file.
+##
+##   texelc tokens FILE    the tokens the lexer makes, with line, column and the layout the parser reads
+##   texelc ast FILE       the tree the parser builds (before imports and macros), one node per line
+##   texelc expand FILE    the program after imports and macros are in, printed back as source
+##
+## They read and print only; nothing is checked or run, so they work on a file the checker would refuse. `expand` is the one that answers
+## "what did my macro turn into?".
+import std/str
+import std/os
+import lexer
+import parser
+import ast
+import diag
+import printer
+import modules
+import macros
+
+fn kind_text(k: TokKind): str
+  return match k
+    | Eof => "Eof"
+    | Ident => "Ident"
+    | Kw => "Kw"
+    | Int => "Int"
+    | Float => "Float"
+    | Str => "Str"
+    | CStr => "CStr"
+    | Char => "Char"
+    | Op => "Op"
+
+fn read_source(path: str): Result[str, str]
+  match read_file(path)
+    | ok(text) =>
+      return ok(text)
+    | err(e) =>
+      return err("cannot read #{path}")
+
+fn fail(path: str, src: str, e: TexelError): int
+  print(render(path, src, e))
+  return 1
+
+## Prints one line per token: `line:col  Kind  "text"`. A token that starts a line also shows the column its line is indented to, because
+## that is what the parser reads blocks from; a string with `#{}` holes shows its parts (`T` for text, `E` for an expression).
+fn tokens_main(path: str): int
+  let src = read_source(path)
+  match src
+    | err(m) =>
+      print(m)
+      return 2
+    | ok(text) =>
+      match lex(text)
+        | err(e) =>
+          return fail(path, text, e)
+        | ok(toks) =>
+          for t in toks
+            let (line, col) = line_col(text, t.lo)
+            var s = "#{line}:#{col}  #{kind_text(t.kind)}"
+            if t.kind != TokKind.Eof
+              s = s + "  \"#{escape_str(t.text)}\""
+            if t.first_on_line && t.kind != TokKind.Eof
+              s = s + "  (starts a line, indent #{t.indent})"
+            if t.parts.len > 0
+              var ps: array[str] = []
+              for p in t.parts
+                ps.push((p.is_expr ? "E\"" : "T\"") + escape_str(p.text) + "\"")
+              s = s + "  [" + ps.join(" ") + "]"
+            print(s)
+          return 0
+
+fn show_node(src: str, n: Node, depth: int)
+  let (line, col) = line_col(src, n.lo)
+  var s = "  ".repeat(depth) + kind_name(n.kind)
+  if n.kind == NodeKind.Str || n.kind == NodeKind.CStr || n.kind == NodeKind.Char
+    s = s + " \"" + escape_str(n.text) + "\""
+  else if n.text.length() > 0
+    s = s + " " + n.text
+  if n.tparams.len > 0
+    s = s + " <" + n.tparams.join(", ") + ">"
+  if n.flags != 0
+    s = s + " flags=#{n.flags}"
+  print(s + "  @#{line}:#{col}")
+  for k in n.kids
+    show_node(src, k, depth + 1)
+
+## Prints the tree the parser builds for the file alone: one node per line, indented under its parent, with the line and column it starts at.
+fn ast_main(path: str): int
+  let src = read_source(path)
+  match src
+    | err(m) =>
+      print(m)
+      return 2
+    | ok(text) =>
+      match parse_module(text)
+        | err(e) =>
+          return fail(path, text, e)
+        | ok(tree) =>
+          show_node(text, tree, 0)
+          return 0
+
+## Prints the program as the checker receives it: imports loaded, macros expanded, and the result written back as source (without comments).
+## Only what the file itself declares is shown, not the modules it imports.
+fn expand_main(path: str, tags: array[str], run: fn(str, str): str): int
+  if !file_exists(path)
+    print("cannot read #{path}")
+    return 2
+  let sm = SourceMap.new()
+  match load_program(sm, path, "", tags)
+    | err(e) =>
+      return fail_in(sm, path, e)
+    | ok(loaded) =>
+      match expand_macros(sm, loaded, run)
+        | err(e) =>
+          return fail_in(sm, path, e)
+        | ok(tree) =>
+          var mine: array[Node] = []
+          for d in tree.kids
+            if in_file(sm, path, d)
+              mine.push(d)
+          print(print_node(new_node(NodeKind.Block, 0, 0, "", mine)))
+          return 0
+
+fn in_file(sm: SourceMap, path: str, n: Node): bool
+  if n.lo == 0 && n.hi == 0
+    return true                      # made by a macro, with no place of its own
+  let i = sm.file_at(n.lo)
+  return i >= 0 && sm.files[i].shown == path
+
+fn fail_in(sm: SourceMap, path: str, e: TexelError): int
+  if sm.files.len == 0
+    print("error: #{e.msg}")
+    return 1
+  let f = sm.files[sm.file_at(e.lo)]
+  print(render(f.shown, f.src, new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint)))
+  return 1

@@ -346,8 +346,8 @@ a closure through it; there is no helper for that yet.
 ## Compile-time
 
 - `macro name(args)` with `quote` / `$x`: AST in, AST out, written in texel and run at compile time
-  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texel expand FILE` (to come back: only the old Nim driver had it) shows
-  your program after macros ran.
+  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texelc expand FILE` prints your program after imports and macros
+  (what the checker receives, without comments); `texelc tokens FILE` and `texelc ast FILE` show what the lexer and the parser make of a file.
 - Macros are hygienic about the locals they introduce: `let tmp` inside a `quote` becomes `tmp__h0_3`, so it
   cannot capture or be captured by the caller's `tmp`. `let it = ident("it")` then `let $it = ...` makes a
   name on purpose.

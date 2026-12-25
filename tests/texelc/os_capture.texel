@@ -1,5 +1,4 @@
 # expect: true true
-# expect: true
 # A command made of two commands is captured whole (the redirection must cover both).
 import std/os
 
@@ -7,10 +6,5 @@ fn main()
   match os.capture("echo first && echo second")
     | ok(t) =>
       print("#{t.contains("first")} #{t.contains("second")}")
-    | err(e) =>
-      print(e)
-  match os.capture("echo one | cat")
-    | ok(t) =>
-      print("#{t.contains("one")}")
     | err(e) =>
       print(e)

@@ -652,7 +652,7 @@ be the answer for hot paths that today need raw pointers. Not started.
     A macro's output spans point at the invocation, spliced arguments keep their own spans, so
     type errors land on the right line. Output a macro prints goes to stderr.
   - Macro results that are blocks keep a scope of their own; the printer writes such a nested
-    scope as `do` plus an indented block (new statement), so `texel expand FILE` (to come back) prints valid
+    scope as `do` plus an indented block (new statement), so `texelc expand FILE` prints valid
     source after expansion.
   - Because macros work on trees, `twice(1 + 2) * 2` is right: there is no textual precedence trap.
   - **Hygiene (done):** a local the quoted code introduces itself (`let`, `var`, `for`/lambda variable, `match` arm
@@ -661,7 +661,7 @@ be the answer for hot paths that today need raw pointers. Not started.
     `let it = ident("it")` in the macro, then `let $it = $value` in the quote. Names the quote only uses
     (functions, the caller's variables) are resolved where the expansion lands, so a quote cannot
     refer to a function the caller has shadowed. Limits: a quote like `let x = x + 1` (shadowing the caller's
-    `x` from inside the quote) renames both; `texel expand` (to come back, see README) shows the renamed names.
+    `x` from inside the quote) renames both; `texelc expand` shows the renamed names.
   - **Not done:** macros calling
     functions of the program being compiled, a macro defined in an imported module, type-aware
     macros (they see syntax only), user-defined clauses like `try ... catch`, caching driver
