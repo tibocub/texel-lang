@@ -1,8 +1,8 @@
-# The type checker and lowering to the IR, written in texel: a port of compiler/check.nim, grown in layers.
-# Layer 1 (this file so far): functions over the scalar types (integers, floats, bool), locals, assignment, `if`, `while`,
-# `for a..b`, `return`, `break`, `continue`, calls with default and named arguments, `print` with `#{}`. Anything else is
-# reported as "not supported by the texel checker yet", so tests/check_same.sh compares exactly what both checkers accept.
-# Errors are `Result` values, as in the parser.
+## The type checker and lowering to the IR, written in texel. It began as a port of the Nim version (git tag `nim-last`) and grew in layers.
+## Layer 1 (this file so far): functions over the scalar types (integers, floats, bool), locals, assignment, `if`, `while`,
+## `for a..b`, `return`, `break`, `continue`, calls with default and named arguments, `print` with `#{}`. Anything else is
+## reported as "not supported by the texel checker yet", so tests/check_same.sh compares exactly what both checkers accept.
+## Errors are `Result` values, as in the parser.
 import std/str
 import std/fmt
 import std/os
@@ -99,7 +99,7 @@ fn bad_at(loc: Loc, msg: str, hint: str = ""): TexelError
 fn unsupported(n: Node, what: str): TexelError
   return bad(n, what + " is not supported by the compiler yet")
 
-# A statement that only reads values and has no effect: `a`, `-a`, `a + 1`, `p.x`. Calls, assignments, `?` and `await` are effects, so they are not here.
+## A statement that only reads values and has no effect: `a`, `-a`, `a + 1`, `p.x`. Calls, assignments, `?` and `await` are effects, so they are not here.
 fn is_pure_value(n: Node): bool
   let k = n.kind
   if k == NodeKind.Name || k == NodeKind.Int || k == NodeKind.Float || k == NodeKind.Str || k == NodeKind.CStr || k == NodeKind.Char || k == NodeKind.Bool || k == NodeKind.Null
@@ -199,8 +199,8 @@ fn fits(val: u64, neg: bool, t: Ty): bool
 
 # ------------------------------------------------------------------ the checker
 
-# The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables earlier inputs left (`vars`, in) are
-# visible, the ones this input leaves are reported (`vars`, out) and its own top-level variables are not released at its end.
+## The REPL runs each input as the body of `repl_input`, in a frame that outlives it: the variables earlier inputs left (`vars`, in) are
+## visible, the ones this input leaves are reported (`vars`, out) and its own top-level variables are not released at its end.
 struct ReplVar
   name: str
   ty: Ty
@@ -214,7 +214,7 @@ class ReplInfo
   lams: array[IFunc] = []
   lam_n: int = 0
 
-# The variable a place (`x`, `x.f`, `x[i]`, `*x`) is part of, or "".
+## The variable a place (`x`, `x.f`, `x[i]`, `*x`) is part of, or "".
 fn root_var_name(e: IExpr): str
   var x = e
   while (x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.Index || x.kind == ExprKind.Deref || x.kind == ExprKind.VarField) && x.args.len > 0
@@ -337,7 +337,7 @@ class Checker
       i -= 1
     return NULL
 
-  # run `body`-style code with a fresh statement list: the caller swaps outp itself
+  ## Run `body`-style code with a fresh statement list: the caller swaps outp itself.
   fn push_frame(self)
     self.frames.push([])
 
@@ -350,7 +350,7 @@ class Checker
     if needs_rc(ty)
       self.frames[(self.frames.len as int) - 1].push(FrameItem(name: name, ty: ty, code: []))
 
-  # Collect the statements emitted until `finish`; the temporaries they own are released at the end of them.
+  ## Collect the statements emitted until `finish`; the temporaries they own are released at the end of them.
   fn begin(self): Saved
     let s = Saved(outp: self.outp)
     self.outp = []
@@ -365,7 +365,7 @@ class Checker
     self.outp = s.outp
     return got
 
-  # Like `finish`, but the caller releases the temporaries itself, after it has used the value the code computed.
+  ## Like `finish`, but the caller releases the temporaries itself, after it has used the value the code computed.
   fn finish_open(self, s: Saved): (array[IStmt], array[FrameItem])
     let items = self.frames[(self.frames.len as int) - 1]
     self.frames.pop()
@@ -373,8 +373,8 @@ class Checker
     self.outp = s.outp
     return (got, items)
 
-  # A value of a counted type is BORROWED (a variable, a field) or OWNED (`IExpr.owned`: a call result or a `new`, carrying
-  # one reference the receiver must take or release). See the long comment in check.nim.
+  ## A value of a counted type is BORROWED (a variable, a field) or OWNED (`IExpr.owned`: a call result or a `new`, carrying
+  ## one reference the receiver must take or release). See the long comment in check.nim.
   fn own(self, e: IExpr): IExpr
     let t = e.ty as Ty
     if e.owned || !needs_rc(t) || t.kind == TyKind.Void
@@ -387,8 +387,8 @@ class Checker
     if self.move_err.len == 0
       self.move_err.push(new_err(msg, loc.lo, loc.hi, hint))
 
-  # An `own[T]` has one owner, so using one as a value moves it: only a variable can be moved from, and it is not
-  # readable again until it is assigned.
+  ## An `own[T]` has one owner, so using one as a value moves it: only a variable can be moved from, and it is not
+  ## readable again until it is assigned.
   fn take_own(self, e: IExpr): IExpr
     var root = e
     if e.kind == ExprKind.VarField && (e.args[0] as IExpr).kind == ExprKind.Var
@@ -409,7 +409,7 @@ class Checker
         i -= 1
     return IExpr.new(kind: ExprKind.Take, ty: e.ty, args: [e], loc: e.loc, owned: true)
 
-  # Which `own` variables are moved right now, so the two arms of a branch can start from the same state.
+  ## Which `own` variables are moved right now, so the two arms of a branch can start from the same state.
   fn move_snap(self): array[MoveKey]
     var out: array[MoveKey] = []
     var i = 0
@@ -438,7 +438,7 @@ class Checker
     self.track(t, e.ty as Ty)
     return var_ref(t, e.ty as Ty, e.loc)
 
-  # Evaluate `e` now, into a temporary, before scope-end releases can invalidate what it reads.
+  ## Evaluate `e` now, into a temporary, before scope-end releases can invalidate what it reads.
   fn settle(self, e: IExpr): IExpr
     let k = e.kind
     if k == ExprKind.None || k == ExprKind.Int || k == ExprKind.Float || k == ExprKind.Bool || k == ExprKind.Str || k == ExprKind.Null || (e.ty as Ty).kind == TyKind.Void
@@ -450,7 +450,7 @@ class Checker
     r.owned = needs_rc(e.ty as Ty)
     return r
 
-  # A reference of our own to `e` for the duration of the call (released with the scope).
+  ## A reference of our own to `e` for the duration of the call (released with the scope).
   fn hold_arg(self, e: IExpr): IExpr
     let t0 = e.ty as Ty
     let t = self.new_tmp()
@@ -460,7 +460,7 @@ class Checker
     r.at = self.outp.len as int + 1
     return r
 
-  # Does `name` mean a top-level variable here (not a local that happens to share its name)?
+  ## Does `name` mean a top-level variable here (not a local that happens to share its name)?
   fn is_global_var(self, name: str): bool
     var i = self.scopes.len as int - 1
     while i >= 0
@@ -469,16 +469,16 @@ class Checker
       i -= 1
     return false
 
-  # A counted argument that is not a plain local variable (a field or a global, say) could be released by the very call it is passed to:
-  # hold a reference of our own. A local is safe: only this function assigns it.
+  ## A counted argument that is not a plain local variable (a field or a global, say) could be released by the very call it is passed to:
+  ## hold a reference of our own. A local is safe: only this function assigns it.
   fn stable_arg(self, e: IExpr): IExpr
     let t0 = e.ty as Ty
     if !needs_rc(t0) || e.kind == ExprKind.Null || (e.kind == ExprKind.Var && !self.is_global_var(e.sval)) || moves_only(t0)
       return e
     return self.hold_arg(e)
 
-  # Return `v` (NULL: nothing). The value is evaluated first, then every counted local of every open scope is released,
-  # then the function returns. `return x` of a counted local hands its reference over instead of retaining a second one.
+  ## Return `v` (NULL: nothing). The value is evaluated first, then every counted local of every open scope is released,
+  ## then the function returns. `return x` of a counted local hands its reference over instead of retaining a second one.
   fn emit_return(self, l: Loc, v: IExpr?)
     var skip = ""
     var rv = v
@@ -543,7 +543,7 @@ class Checker
     self.out_structs.push(ty)
     return ok(ty)
 
-  # Match a declared type (`decl`, mentioning type parameters `tps`) against a real type, recording what each parameter must be.
+  ## Match a declared type (`decl`, mentioning type parameters `tps`) against a real type, recording what each parameter must be.
   fn unify(self, decl: Node, ty: Ty, binding: Map[str, Ty], tps: array[str])
     let k = decl.kind
     if k == NodeKind.Name
@@ -576,7 +576,7 @@ class Checker
       if ty.kind == TyKind.Ptr
         self.unify(decl.kids[0], ty.elem as Ty, binding, tps)
 
-  # The type `type Name = T` stands for. It is the same type, not a new one: `Meters` and `f64` mix freely, as a typedef's do in C.
+  ## The type `type Name = T` stands for. It is the same type, not a new one: `Meters` and `f64` mix freely, as a typedef's do in C.
   fn alias_target(self, name: str, at: Node): Result[Ty, TexelError]
     if self.alias_done.has(name)
       return ok(self.alias_done.at(name))
@@ -591,8 +591,8 @@ class Checker
     self.alias_done.set(name, target)
     return ok(target)
 
-  # The struct, class or enum an alias stands for, as the name node the rest of the checker knows (`type Pt = Point`, then `Pt(x: 1)`, `Pt.new()`, `Dir.North`).
-  # NULL when `n` is not such a name: a variable of that name wins, as it does over a type.
+  ## The struct, class or enum an alias stands for, as the name node the rest of the checker knows (`type Pt = Point`, then `Pt(x: 1)`, `Pt.new()`, `Dir.North`).
+  ## NULL when `n` is not such a name: a variable of that name wins, as it does over a type.
   fn alias_nominal(self, n: Node): Node?
     if n.kind != NodeKind.Name || !self.aliases.has(n.text) || self.lookup(n.text) != NULL
       return NULL
@@ -604,7 +604,7 @@ class Checker
           return new_node(NodeKind.Name, n.lo, n.hi, t.sname)
         return NULL
 
-  # `n` with its first child replaced
+  ## `n` with its first child replaced.
   fn with_head(self, n: Node, head: Node): Node
     var kids: array[Node] = [head]
     for i in 1..(n.kids.len as int)
@@ -630,7 +630,7 @@ class Checker
       self.out_structs.push(self.structs.at(name))
     return ok(true)
 
-  # Resolve the fields of the struct declaration `n` into `st`.
+  ## Resolve the fields of the struct declaration `n` into `st`.
   fn fill_enum(self, n: Node, st: Ty): Result[bool, TexelError]
     for v in n.kids
       reserved(v, v.text)?
@@ -951,7 +951,7 @@ class Checker
       return IExpr.new(kind: ExprKind.Cast, ty: want, args: [e], loc: e.loc, owned: e.owned, at: e.at)
     return NULL
 
-  # Is `n` the name of an enum type (not shadowed by a variable)?
+  ## Is `n` the name of an enum type (not shadowed by a variable)?
   fn is_enum_name(self, n: Node): bool
     if n.kind != NodeKind.Name || !self.structs.has(n.text) || self.structs.at(n.text).kind != TyKind.Enum
       return false
@@ -960,7 +960,7 @@ class Checker
         return false
     return true
 
-  # A top-level `const` is its value written out at the use, so it has no storage and no order.
+  ## A top-level `const` is its value written out at the use, so it has no storage and no order.
   fn const_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let d = self.consts.at(n.text)
     if self.const_depth > 16
@@ -984,7 +984,7 @@ class Checker
       return err(bad(d.kids[2], "a top-level constant must be a number, bool, string or array of those", "its value is copied into every use"))
     return ok(v)
 
-  # Is `n` the name of an imported header (and not shadowed by a variable)?
+  ## Is `n` the name of an imported header (and not shadowed by a variable)?
   fn is_ns(self, n: Node): bool
     if n.kind != NodeKind.Name || !self.imports.has(n.text)
       return false
@@ -1005,7 +1005,7 @@ class Checker
           return false
     return false
 
-  # `ns.NAME` where ns is an imported header: a constant or a global variable.
+  ## `ns.NAME` where ns is an imported header: a constant or a global variable.
   fn ns_member(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     var m: CMember = CMember.new(kind: MemberKind.Type)
@@ -1034,7 +1034,7 @@ class Checker
       return err(bad(n, "`#{n.text}` is a C function; call it with (...)"))
     return err(bad(n, "`#{n.text}` is a type, not a value"))
 
-  # `ns.name(args)`: a C function, or construction of a C struct.
+  ## `ns.name(args)`: a C function, or construction of a C struct.
   fn c_call(self, n: Node): Result[IExpr, TexelError]
     let callee = n.kids[0]
     let l = self.loc_of(n)
@@ -1102,7 +1102,7 @@ class Checker
       as_opt.push(a)
     return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as i64) : -1))
 
-  # Call through a function-pointer value.
+  ## Call through a function-pointer value.
   fn ptr_call(self, n: Node, fn_expr: IExpr): Result[IExpr, TexelError]
     let ft = fn_expr.ty as Ty
     let given = (n.kids.len as int) - 1
@@ -1170,7 +1170,7 @@ class Checker
         return true
     return false
 
-  # C leaves the order of evaluation of operands unspecified; texel defines it as left to right. See check.nim `sequenced`.
+  ## C leaves the order of evaluation of operands unspecified; texel defines it as left to right. See check.nim `sequenced`.
   fn sequenced(self, es: array[IExpr], ordered: bool = false)
     var calls = 0
     var max_at = 0
@@ -1309,7 +1309,7 @@ class Checker
     self.emit(stmt(StmtKind.If, l, a: is_and ? tv : unary(UnOp.Not, t_bool(), tv, l), body: body))
     return ok(tv)
 
-  # `x |> f(a)` is `f(x, a)`; `x |> f` is `f(x)`; `x |> g(a, _)` or `x |> _ * 2` put x where `_` is.
+  ## `x |> f(a)` is `f(x, a)`; `x |> f` is `f(x)`; `x |> g(a, _)` or `x |> _ * 2` put x where `_` is.
   fn pipe_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let lhs = n.kids[0]
     let rhs = n.kids[1]
@@ -1359,7 +1359,7 @@ class Checker
     self.sequenced(pair)
     return self.bin_pair(n, op, pair[0], pair[1])
 
-  # `a ?? b` (b when a is NULL, an err or a none) and `a ?: b` (b when a is false or zero).
+  ## `a ?? b` (b when a is NULL, an err or a none) and `a ?: b` (b when a is false or zero).
   fn fallback_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     var a = self.expr_raw(n.kids[0], NULL)?
@@ -1396,7 +1396,7 @@ class Checker
     let e = self.value_of(n.kids[1], then_v.ty)?
     return self.finish_select(n, test, t, e)
 
-  # `r?`: on an err, return it from this function; otherwise the ok value.
+  ## `r?`: on an err, return it from this function; otherwise the ok value.
   fn propagate_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     var r = self.expr_raw(n.kids[0], NULL)?
@@ -1509,7 +1509,7 @@ class Checker
       args.push(v)
     return ok(IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: want), args: args, loc: l, owned: true))
 
-  # The names a variant arm binds, each a copy of the matching field.
+  ## The names a variant arm binds, each a copy of the matching field.
   fn match_bind(self, m: MatchCtx, i: int): Result[bool, TexelError]
     let l = m.loc
     let sh = m.shapes[i]
@@ -1527,7 +1527,7 @@ class Checker
         self.track(a.text, f.ty)
     return ok(true)
 
-  # Does arm `i`'s pattern fit the value? NULL when it always does (`_`).
+  ## Does arm `i`'s pattern fit the value? NULL when it always does (`_`).
   fn match_test(self, m: MatchCtx, i: int): Result[IExpr?, TexelError]
     let sh = m.shapes[i]
     let l = m.loc
@@ -1539,7 +1539,7 @@ class Checker
       return ok(self.bin_pair(sh.lit, "==", m.sc, pv)?)
     return ok(NULL)
 
-  # Phase one of a `match` with guards: `if which < 0 && pattern fits { bind the names; if guard { which = i } }`. A later arm is not tried once one is chosen.
+  ## Phase one of a `match` with guards: `if which < 0 && pattern fits { bind the names; if guard { which = i } }`. A later arm is not tried once one is chosen.
   fn match_select(self, m: MatchCtx, i: int): Result[bool, TexelError]
     let l = m.loc
     let i32 = int_ty(32, true)
@@ -1562,7 +1562,7 @@ class Checker
     self.emit(stmt(StmtKind.If, l, a: cond, body: body))
     return ok(true)
 
-  # Bindings, then the arm's body; the value is settled before the arm's locals are released.
+  ## Bindings, then the arm's body; the value is settled before the arm's locals are released.
   fn match_arm(self, m: MatchCtx, i: int): Result[IExpr, TexelError]
     let arm = m.arms[i]
     let l = m.loc
@@ -1723,8 +1723,8 @@ class Checker
         self.match_select(mc, i)?
     return self.match_build(mc, 0)
 
-  # `'a'` is a `char` (an unsigned byte) and `U'é'` a `rune` (a 32-bit code point); like a number, a character literal takes the integer
-  # type its context wants (`let b: uint8_t = 'a'`, `s[i] == 'a'`) when the value fits.
+  ## `'a'` is a `char` (an unsigned byte) and `U'é'` a `rune` (a 32-bit code point); like a number, a character literal takes the integer
+  ## type its context wants (`let b: uint8_t = 'a'`, `s[i] == 'a'`) when the value fits.
   fn char_literal(self, n: Node, l: Loc, hint: Ty?): Result[IExpr, TexelError]
     var code = 0 as i64
     var ty = char_ty()
@@ -1742,7 +1742,7 @@ class Checker
       ty = hint as Ty
     return ok(int_lit(ty, code, l))
 
-  # `"a #{x} b"` as a value: the pieces are written into a new string
+  ## `"a #{x} b"` as a value: the pieces are written into a new string.
   fn interp_expr(self, n: Node, l: Loc): Result[IExpr, TexelError]
     var vals: array[IExpr] = []
     for part in n.kids
@@ -1773,7 +1773,7 @@ class Checker
       return (b.ty as Ty).kind == TyKind.Class || self.is_lvalue(b)
     return false
 
-  # No side effects and no checked operation: safe to evaluate twice.
+  ## No side effects and no checked operation: safe to evaluate twice.
   fn is_pure(self, e: IExpr): bool
     if e.kind == ExprKind.Var || e.kind == ExprKind.Int
       return true
@@ -1783,7 +1783,7 @@ class Checker
       return self.is_pure(e.args[0] as IExpr) && self.is_pure(e.args[1] as IExpr)
     return false
 
-  # May the place `e` be changed? Variables must be `var`; a struct inside is as mutable as its owner.
+  ## May the place `e` be changed? Variables must be `var`; a struct inside is as mutable as its owner.
   fn check_mutable(self, e: IExpr, at: Node): Result[bool, TexelError]
     if e.kind == ExprKind.Var
       let info = self.lookup(e.sval)
@@ -1807,8 +1807,8 @@ class Checker
           return err(bad(at, "cannot assign to `#{p.sval}`, which is not mutable"))
     return ok(true)
 
-  # A name for a lowered value, so synthesized syntax can mention it: the variable itself, or a temporary that lives to
-  # the end of the scope.
+  ## A name for a lowered value, so synthesized syntax can mention it: the variable itself, or a temporary that lives to
+  ## the end of the scope.
   fn park_name(self, e: IExpr, lo: int, hi: int): Node
     if e.kind == ExprKind.Var && self.lookup(e.sval) != NULL
       return new_node(NodeKind.Name, lo, hi, e.sval)
@@ -1921,7 +1921,7 @@ class Checker
       return ok(IExpr.new(kind: ExprKind.ArrAt, ty: bt.elem, args: [self.stable_arg(base), wide], loc: l))
     return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrAt, ty: int_ty(8, false), args: [base, wide], loc: l))
 
-  # `x[lo..hi]`, `x[lo..]`, `x[..hi]`, `x[..]` for an array (a slice of it), a slice (a smaller one) or a str (a copy of that part).
+  ## `x[lo..hi]`, `x[lo..]`, `x[..hi]`, `x[..]` for an array (a slice of it), a slice (a smaller one) or a str (a copy of that part).
   fn range_index(self, n: Node, base: IExpr, bt: Ty): Result[IExpr, TexelError]
     let rg = n.kids[1]
     let nm = self.park_name(base, n.kids[0].lo, n.kids[0].hi)
@@ -1943,7 +1943,7 @@ class Checker
       return self.expr_raw(method_node(nm, "sub", [plo, checked], n), NULL)
     return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "slice_of__"), nm, plo, checked]), NULL)
 
-  # Could one object belong to both classes/interfaces (closed world: some class derives from or conforms to both)?
+  ## Could one object belong to both classes/interfaces (closed world: some class derives from or conforms to both)?
   fn related_classes(self, a: Ty, b: Ty): bool
     if is_subclass(a, b) || is_subclass(b, a)
       return true
@@ -1952,8 +1952,8 @@ class Checker
         return true
     return false
 
-  # A cast only looks at the object; if it is a fresh owned reference, keep it in a temporary so it is released even when
-  # the cast fails or yields NULL.
+  ## A cast only looks at the object; if it is a fresh owned reference, keep it in a temporary so it is released even when
+  ## the cast fails or yields NULL.
   fn hold_for_cast(self, e: IExpr): IExpr
     if !e.owned
       return e
@@ -1962,7 +1962,7 @@ class Checker
     self.track(t, e.ty as Ty)
     return var_ref(t, e.ty as Ty, e.loc)
 
-  # `x is T`: is the object (not NULL) a T, or something derived from / conforming to T?
+  ## `x is T`: is the object (not NULL) a T, or something derived from / conforming to T?
   fn is_expr(self, n: Node): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     let target = self.type_of(n.kids[1])?
@@ -2024,7 +2024,7 @@ class Checker
       return ok(e)
     return ok(cast_to(target, e, self.loc_of(n)))
 
-  # Join two branches: a `select` when both are plain values, otherwise a temporary assigned in an `if`.
+  ## Join two branches: a `select` when both are plain values, otherwise a temporary assigned in an `if`.
   fn finish_select(self, n: Node, cnd: IExpr, t: Branch, e: Branch): Result[IExpr, TexelError]
     let l = cnd.loc
     let t_rel = release_stmts(t.items, l, "")
@@ -2185,7 +2185,7 @@ class Checker
       return self.write_call(self.expr(held, NULL)?, spec, n)
     return err(bad(n, "a #{ty_name(t)} cannot be printed yet"))
 
-  # The name of a generated function that prints an array of this type as `[a, b, c]`.
+  ## The name of a generated function that prints an array of this type as `[a, b, c]`.
   fn array_writer(self, ty: Ty, n: Node): Result[str, TexelError]
     var m = ""
     let tn = ty_cname(ty)             # C's spelling: it is part of a C function name
@@ -2250,7 +2250,7 @@ class Checker
       if a.kind == NodeKind.NamedArg
         named = true
     if named
-      # `f(1, c: 3)`: positional arguments first, then parameters by name; a parameter left out takes its default
+      ## `f(1, c: 3)`: positional arguments first, then parameters by name; a parameter left out takes its default.
       var slots: array[Node?] = []
       for k in 0..want
         slots.push(NULL)
@@ -2437,8 +2437,8 @@ class Checker
     r.owned = needs_rc(st)
     return ok(r)
 
-  # Key of the method `name` of the struct `t`; "" if none.
-  # Key of the method `name` of struct or class `t`, looking in its base classes too; "" if none.
+  ## Key of the method `name` of the struct `t`; "" if none.
+  ## Key of the method `name` of struct or class `t`, looking in its base classes too; "" if none.
   fn find_method(self, t: Ty, name: str): str
     var cur: Ty? = plain_class(t)
     while cur != NULL
@@ -2452,7 +2452,7 @@ class Checker
           return p.sname + "__" + name
     return ""
 
-  # `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`.
+  ## `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`.
   fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
     let callee = n.kids[0]
     if !self.funcs.has(callee.text) && !self.generic_fns.has(callee.text)
@@ -2520,6 +2520,8 @@ class Checker
       let u = self.ufcs(n, obj)?
       if u != NULL
         return ok(u as IExpr)
+      if ot.kind == TyKind.Str
+        return err(bad(callee, "`#{callee.text}` is not a method of a str here", "the text methods (length, split, trim, ...) come from `import std/str`"))
       return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
     if ot.kind == TyKind.Class
       if ot.nullable
@@ -2580,7 +2582,7 @@ class Checker
       args.push(v)
     return IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as i64, args: args, loc: self.loc_of(n), owned: needs_rc(et))
 
-  # Build `Enum.Variant(args)`; `args` are the argument nodes (positional or `name: value`).
+  ## Build `Enum.Variant(args)`; `args` are the argument nodes (positional or `name: value`).
   fn variant_value(self, n: Node, et: Ty, vi: int, args: array[Node]): Result[IExpr, TexelError]
     let v = et.variants[vi]
     let declared = v.voids.len as int
@@ -2621,8 +2623,8 @@ class Checker
       vals.push(cv as IExpr)
     return ok(self.variant_finish(n, et, vi, vals))
 
-  # `Opt[int].Some(3)` / `Opt.Some(3)`: construct a variant of a generic enum, taking the type arguments from the expected
-  # type, or else from the values.
+  ## `Opt[int].Some(3)` / `Opt.Some(3)`: construct a variant of a generic enum, taking the type arguments from the expected
+  ## type, or else from the values.
   fn generic_variant(self, n: Node, gname: str, vname: str, args: array[Node], hint: Ty?): Result[IExpr, TexelError]
     let decl = self.generics.at(gname)
     var vdecl: Node? = NULL
@@ -2672,8 +2674,8 @@ class Checker
       stored += 1
     return ok(self.variant_finish(n, et, vi, vals))
 
-  # `first(xs)` where `fn first[T](a: array[T]): T`: work out T from the arguments (and the expected result), make a copy
-  # of the function for those types, and call it.
+  ## `first(xs)` where `fn first[T](a: array[T]): T`: work out T from the arguments (and the expected result), make a copy
+  ## of the function for those types, and call it.
   fn generic_call(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let decl = self.generic_fns.at(n.kids[0].text)
     let l = self.loc_of(n)
@@ -2752,8 +2754,8 @@ class Checker
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
-  # Does copying a value of type `t` reach a class? Then the copy functions carry a `memo` (object address to its copy), so that an
-  # object reached twice is copied once (shared nodes stay shared, a cycle comes back to its own copy).
+  ## Does copying a value of type `t` reach a class? Then the copy functions carry a `memo` (object address to its copy), so that an
+  ## object reached twice is copied once (shared nodes stay shared, a cycle comes back to its own copy).
   fn send_reach(self, t: Ty, seen: Map[str, bool]): bool
     let k = t.kind
     if k == TyKind.Class
@@ -2782,13 +2784,13 @@ class Checker
   fn send_memo(self, t: Ty): bool
     return self.send_reach(t, Map[str, bool].new())
 
-  # The name of a function that copies a value of type `t` so that the copy shares nothing with the original: what a thread is
-  # given and what crosses between threads (counts are not atomic, so an object may belong to one thread only). "" means the value
-  # is plain data and is its own copy. The functions are written as texel source, parsed, and checked like any other function.
-  # A class is copied field by field (shared objects stay shared, cycles are kept), unless it has its own `fn thread_copy(self): T`,
-  # which then does the copying (a handle that wraps something shared on purpose, such as a channel end).
-  # Not sendable (yet): classes in an inheritance hierarchy or interfaces, enums with payloads, pointers, functions, `weak`, `own`,
-  # C structs; the error names the type.
+  ## The name of a function that copies a value of type `t` so that the copy shares nothing with the original: what a thread is
+  ## given and what crosses between threads (counts are not atomic, so an object may belong to one thread only). "" means the value
+  ## is plain data and is its own copy. The functions are written as texel source, parsed, and checked like any other function.
+  ## A class is copied field by field (shared objects stay shared, cycles are kept), unless it has its own `fn thread_copy(self): T`,
+  ## which then does the copying (a handle that wraps something shared on purpose, such as a channel end).
+  ## Not sendable (yet): classes in an inheritance hierarchy or interfaces, enums with payloads, pointers, functions, `weak`, `own`,
+  ## C structs; the error names the type.
   fn send_key(self, t: Ty, at: Node): Result[str, TexelError]
     let k = t.kind
     if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || (k == TyKind.Enum && is_plain_enum(t))
@@ -2875,14 +2877,14 @@ class Checker
     self.send_busy.remove(key)
     return ok(key)
 
-  # Is some other class derived from `t`? (a copy would then lose the extra fields of the objects that are really the subclass)
+  ## Is some other class derived from `t`? (a copy would then lose the extra fields of the objects that are really the subclass).
   fn has_subclass(self, t: Ty): bool
     for name, k in self.structs
       if k.kind == TyKind.Class && !k.iface && k.sname != t.sname && is_subclass(k, t)
         return true
     return false
 
-  # The function `sendable_copy` calls: the copy function itself, or for a type that reaches a class a wrapper that makes the memo.
+  ## The function `sendable_copy` calls: the copy function itself, or for a type that reaches a class a wrapper that makes the memo.
   fn send_root(self, t: Ty, at: Node): Result[str, TexelError]
     let k = self.send_key(t, at)?
     if k.length() == 0 || !self.send_memo(t)
@@ -2901,7 +2903,7 @@ class Checker
       self.register_fn(fnode as Node, rk, NULL)?
     return ok(rk)
 
-  # `f[A, B]` as a value: the instance of generic function `f` for those types, as a function pointer (so `fnptr` parameters can take it).
+  ## `f[A, B]` as a value: the instance of generic function `f` for those types, as a function pointer (so `fnptr` parameters can take it).
   fn generic_fn_value(self, n: Node): Result[IExpr, TexelError]
     let decl = self.generic_fns.at(n.kids[0].text)
     let l = self.loc_of(n)
@@ -3021,7 +3023,7 @@ class Checker
         pos.push(v)
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrSlice, ty: t_str(), args: [sv, pos[0], pos[1]], loc: l, owned: true))
     if callee.text == "range_ck__" && !self.funcs.has("range_ck__")
-      # the check of a slice range, written by the compiler: (length, lo, hi), all i64; panics at the line of the range and gives hi back
+      ## The check of a slice range, written by the compiler: (length, lo, hi), all i64; panics at the line of the range and gives hi back.
       var ck: array[IExpr] = []
       for k in 1..4
         let v = self.expr(n.kids[k], int_ty(64, true))?
@@ -3407,7 +3409,7 @@ class Checker
 
   # ---------------------------------------------------------------- statements
 
-  # `for k, v in m` (or `for k in m`) walks the entries in insertion order; it is a loop over the key array that skips removed entries.
+  ## `for k, v in m` (or `for k in m`) walks the entries in insertion order; it is a loop over the key array that skips removed entries.
   fn map_for(self, n: Node, m: IExpr): Result[bool, TexelError]
     let pat = n.kids[0]
     var k_name: Node? = NULL
@@ -3445,8 +3447,8 @@ class Checker
     self.pop_scope()
     return ok(true)
 
-  # What a generator or task must let go of if it is dropped while waiting here: the counted values pending release in every open
-  # scope, innermost first (a `defer` does not run when a waiting function is dropped). coro.texel turns it into the frame's drop hook.
+  ## What a generator or task must let go of if it is dropped while waiting here: the counted values pending release in every open
+  ## scope, innermost first (a `defer` does not run when a waiting function is dropped). coro.texel turns it into the frame's drop hook.
   fn cancel_list(self, l: Loc): IStmt
     var out: array[IStmt] = []
     var i = (self.frames.len as int) - 1
@@ -3460,7 +3462,7 @@ class Checker
       i -= 1
     return stmt(StmtKind.Block, l, name: "__cancel", body: out)
 
-  # `for x in g` over a generator: `while g.advance()`, with `x` bound to `g.value()` in each pass
+  ## `for x in g` over a generator: `while g.advance()`, with `x` bound to `g.value()` in each pass.
   fn gen_for(self, n: Node, g: IExpr): Result[bool, TexelError]
     let pat = n.kids[0]
     if pat.kind != NodeKind.Name
@@ -3477,7 +3479,7 @@ class Checker
     self.pop_scope()
     return ok(true)
 
-  # `for x in s` / `for i, x in s` over a slice: a loop over `0..s.len` that reads `s.base[s.off + i]`
+  ## `for x in s` / `for i, x in s` over a slice: a loop over `0..s.len` that reads `s.base[s.off + i]`.
   fn slice_for(self, n: Node, s: IExpr): Result[bool, TexelError]
     let pat = n.kids[0]
     let it = n.kids[1]
@@ -3502,7 +3504,7 @@ class Checker
     self.pop_scope()
     return ok(true)
 
-  # `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array
+  ## `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array.
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
     let arr = self.expr(it, NULL)?
@@ -3976,7 +3978,7 @@ class Checker
       self.items.push(Item(node: n, key: key, self_ty: self_ty, tp: self.tp))
     return ok(true)
 
-  # `@export` wrappers: a public C function that calls the texel one (or builds / releases an object).
+  ## `@export` wrappers: a public C function that calls the texel one (or builds / releases an object).
   fn add_wrapper(self, prog: IProgram, taken: Map[str, bool], at: Node, cname: str, params: array[Param], ret: Ty, target: str, release: bool, ctor: Ty?): Result[bool, TexelError]
     let l = Loc(file: prog.file, line: 1)
     if taken.has(cname)
@@ -4027,7 +4029,7 @@ class Checker
     prog.funcs.push(IFunc.new(name: "export:" + cname, cname: cname, params: params, ret: ret, body: body, loc: l))
     return ok(true)
 
-  # `@export`: public C wrappers around functions, and around classes as opaque handles (`name_new`, `name_<method>`, `name_release`).
+  ## `@export`: public C wrappers around functions, and around classes as opaque handles (`name_new`, `name_<method>`, `name_release`).
   fn build_exports(self, prog: IProgram, nodes: array[Node]): Result[bool, TexelError]
     let taken = Map[str, bool].new()
     for n in nodes
@@ -4063,8 +4065,8 @@ class Checker
         i += 1
     return same
 
-  # An override must have the signature of what it overrides; an interface that extends others takes each method name from
-  # one place; a class must provide every method of the interfaces it lists.
+  ## An override must have the signature of what it overrides; an interface that extends others takes each method name from
+  ## one place; a class must provide every method of the interfaces it lists.
   fn check_hierarchy(self, tree: Node): Result[bool, TexelError]
     for n in tree.kids
       if n.kind != NodeKind.Class || n.tparams.len > 0 || n.kids[0].kind == NodeKind.Empty || self.structs.at(n.text).super == NULL
@@ -4116,8 +4118,8 @@ class Checker
             return err(bad(n, "`#{m}` in class #{n.text} does not match #{ifc.sname}.#{m}", "the interface asks for `#{hint}`"))
     return ok(true)
 
-  # `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand types, so several can
-  # coexist; `bin_pair` and `unary_expr` look them up in `user_ops`.
+  ## `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand types, so several can
+  ## coexist; `bin_pair` and `unary_expr` look them up in `user_ops`.
   fn register_operator(self, n: Node): Result[bool, TexelError]
     let op = n.text
     let ps = n.kids[0].kids
@@ -4163,7 +4165,7 @@ class Checker
     self.register_fn(n, key, NULL)?
     return ok(true)
 
-  # `a <op> b` (or `<op> a` when b is NULL) through a user-defined operator, or NULL if there is none.
+  ## `a <op> b` (or `<op> a` when b is NULL) through a user-defined operator, or NULL if there is none.
   fn user_op(self, n: Node, op: str, a: IExpr, b: IExpr?): Result[IExpr?, TexelError]
     if !self.user_ops.has(op)
       return ok(NULL)
@@ -4176,9 +4178,9 @@ class Checker
         return ok(r)
     return ok(NULL)
 
-  # `flags Perm` (names on the lines below) is a struct holding a `uint32_t` of bits, with operators `| & ^ ~ ==` and the
-  # methods `has`, `any`, `is_empty` and `names`; `Perm.Read` is the value with that flag's bit set. Written as texel source
-  # and parsed, so both backends need nothing new.
+  ## `flags Perm` (names on the lines below) is a struct holding a `uint32_t` of bits, with operators `| & ^ ~ ==` and the
+  ## methods `has`, `any`, `is_empty` and `names`; `Perm.Read` is the value with that flag's bit set. Written as texel source
+  ## and parsed, so both backends need nothing new.
   fn desugar_flags(self, tree: Node): Result[bool, TexelError]
     var res: array[Node] = []
     for n in tree.kids
@@ -4220,7 +4222,7 @@ class Checker
     tree.kids = res
     return ok(true)
 
-  # A small piece of syntax written as text, with the position of `at` (for error messages).
+  ## A small piece of syntax written as text, with the position of `at` (for error messages).
   fn synth(self, src: str, at: Node): Result[Node, TexelError]
     let m = parse_module(src + "\n")?
     let r = m.kids[0]
@@ -4255,7 +4257,7 @@ class Checker
     r.owned = needs_rc(ft.ret as Ty)
     return ok(r)
 
-  # Register a lambda function and its environment layout; returns the closure id.
+  ## Register a lambda function and its environment layout; returns the closure id.
   fn add_closure(self, lam_name: str, caps: array[Field], params: array[Param], ret: Ty, body: array[IStmt], loc: Loc): int
     self.closures.push(IClosure.new(lambda: lam_name, captures: caps, params: params, ret: ret))
     let id = self.closures.len as int
@@ -4265,7 +4267,7 @@ class Checker
     self.lambdas.push(IFunc.new(name: lam_name, env: id, params: ps, ret: ret, body: body, loc: loc))
     return id
 
-  # A named function used where a closure is expected: a closure with nothing captured.
+  ## A named function used where a closure is expected: a closure with nothing captured.
   fn fn_ref_closure(self, n: Node, name: str, want: Ty): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     let sig = self.funcs.at(name)
@@ -4412,7 +4414,7 @@ class Checker
       vals.push(self.own(self.var_of(f.name, info as VarInfo, l)))
     return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as i64, args: vals, loc: l, owned: true))
 
-  # `[a, ...xs, b]`: a new array holding a, then every element of xs, then b.
+  ## `[a, ...xs, b]`: a new array holding a, then every element of xs, then b.
   fn spread_array(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     var want: Ty? = NULL
@@ -4468,11 +4470,11 @@ class Checker
       j += 1
     return self.expr_raw(res, NULL)
 
-  # Odin-style array arithmetic: `[1, 2] + [3, 4]` is `[4, 6]` (same length, or it aborts), `xs * 2` and `2 * xs` apply the
-  # operator to every element, `==` compares lengths and elements. All of it is the prelude's `zip_with`, `map` and
-  # `array_eq` with a lambda written here.
-  # C's pointer arithmetic, counted in elements of the pointed type, inside `unsafe`: `p + n`, `n + p`, `p - n`, `p - q` (an isize) and `p < q` (and `<=`, `>`, `>=`).
-  # `p + n` is `&p[n]`. NULL when this is not one of those (`p == q` and the errors for the rest are the ordinary ones).
+  ## Odin-style array arithmetic: `[1, 2] + [3, 4]` is `[4, 6]` (same length, or it aborts), `xs * 2` and `2 * xs` apply the
+  ## operator to every element, `==` compares lengths and elements. All of it is the prelude's `zip_with`, `map` and
+  ## `array_eq` with a lambda written here.
+  ## C's pointer arithmetic, counted in elements of the pointed type, inside `unsafe`: `p + n`, `n + p`, `p - n`, `p - q` (an isize) and `p < q` (and `<=`, `>`, `>=`).
+  ## `p + n` is `&p[n]`. NULL when this is not one of those (`p == q` and the errors for the rest are the ordinary ones).
   fn ptr_arith(self, n: Node, op: str, a: IExpr, b: IExpr): Result[IExpr?, TexelError]
     let at = a.ty as Ty
     let bt = b.ty as Ty
@@ -4656,9 +4658,9 @@ class Checker
       return self.lower_gen(item, sig, n, stmts)
     return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, never: sig.ret.never, loc: self.loc_of(n)))
 
-  # A generator becomes three things: a frame class (the parameters, the locals that live across a yield, and a `tx_state`), a
-  # `resume` function that runs the body up to the next `yield` (see coro.texel), and the function itself, which builds the frame and
-  # wraps `resume` in the closure a `Gen[T]` calls. Nothing after this point knows what a generator is.
+  ## A generator becomes three things: a frame class (the parameters, the locals that live across a yield, and a `tx_state`), a
+  ## `resume` function that runs the body up to the next `yield` (see coro.texel), and the function itself, which builds the frame and
+  ## wraps `resume` in the closure a `Gen[T]` calls. Nothing after this point knows what a generator is.
   fn lower_gen(self, item: Item, sig: Sig, n: Node, stmts: array[IStmt]): Result[IFunc, TexelError]
     let l = self.loc_of(n)
     let is_async = sig.task_elem != NULL
@@ -4727,7 +4729,7 @@ struct Rune
   code: i64
   len: int
 
-# the code point of the first UTF-8 character of `s`, and how many bytes it took
+## The code point of the first UTF-8 character of `s`, and how many bytes it took.
 fn decode_rune(s: str): Rune
   if s.length() == 0
     return Rune(code: 0, len: 0)
@@ -4751,7 +4753,7 @@ fn decode_rune(s: str): Rune
     code = (code << 6) | ((s[i] as i64) & 63)
   return Rune(code: code, len: n)
 
-# Give a parsed node, and everything under it, the span `lo..hi` (code written by the compiler has no source of its own to point at).
+## Give a parsed node, and everything under it, the span `lo..hi` (code written by the compiler has no source of its own to point at).
 fn respan(n: Node, lo: int, hi: int)
   n.lo = lo
   n.hi = hi
@@ -4773,8 +4775,8 @@ fn mangle_ty(t: Ty): str
       m = m + "_"
   return m
 
-# `ok`, `err`, `some`, `none` are the prelude's variants, usable without `Result.` / `Option.`
-# Is `e` made only of literals (numbers, bools, strings, arrays of those)?
+## `ok`, `err`, `some`, `none` are the prelude's variants, usable without `Result.` / `Option.`
+## Is `e` made only of literals (numbers, bools, strings, arrays of those)?
 fn const_literal(e: IExpr): bool
   if e.kind == ExprKind.Int || e.kind == ExprKind.Float || e.kind == ExprKind.Bool || e.kind == ExprKind.Str
     return true
@@ -4837,7 +4839,7 @@ fn divergent(n: Node): bool
     return n.kids.len > 1               # every arm ends in `return`: nothing follows the match
   return false
 
-# Does the body contain `return value` (not counting the functions written inside it)?
+## Does the body contain `return value` (not counting the functions written inside it)?
 fn has_return_value(n: Node): bool
   if n.kind == NodeKind.Lambda
     return false
@@ -4899,7 +4901,7 @@ fn type_names(): array[str]
 fn builtin_names(): array[str]
   return ["print", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "array_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 
-# Check one parsed program. For now: top-level functions and structs.
+## Check one parsed program. For now: top-level functions and structs.
 fn bases_of(n: Node): array[str]
   var out: array[str] = []
   if n.kids[0].kind == NodeKind.Empty
@@ -4965,9 +4967,9 @@ fn fill_defaults(name: str, classes: Map[str, Node], ifaces: Map[str, Node], don
       n.kids.push(clone_node(m))
   return ok(true)
 
-# An interface method written with a body is a default: every class that lists the interface (directly, or through an
-# interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the rest of
-# the compiler sees an ordinary method. A class that defines the method keeps its own.
+## An interface method written with a body is a default: every class that lists the interface (directly, or through an
+## interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the rest of
+## the compiler sees an ordinary method. A class that defines the method keeps its own.
 fn add_interface_defaults(tree: Node): Result[bool, TexelError]
   let classes = Map[str, Node].new()
   let ifaces = Map[str, Node].new()
@@ -4981,16 +4983,16 @@ fn add_interface_defaults(tree: Node): Result[bool, TexelError]
     fill_defaults(name, classes, ifaces, done)?
   return ok(true)
 
-# A function declared inside another is an ordinary top-level function named `outer__inner`; every use of its name inside the
-# outer function (and inside itself) is renamed. It cannot see the outer function's variables: for that, write a closure.
-# shortcut: the rename is by name, so a local variable called like a nested function is renamed too.
+## A function declared inside another is an ordinary top-level function named `outer__inner`; every use of its name inside the
+## outer function (and inside itself) is renamed. It cannot see the outer function's variables: for that, write a closure.
+## shortcut: the rename is by name, so a local variable called like a nested function is renamed too.
 fn rename_name(n: Node, from0: str, to: str)
   if n.kind == NodeKind.Name && n.text == from0
     n.text = to
   for k in n.kids
     rename_name(k, from0, to)
 
-# take each nested function out of `n` (any depth of blocks)
+## Take each nested function out of `n` (any depth of blocks).
 fn walk_nested(n: Node, found: array[Node])
   var i = 0
   while i < (n.kids.len as int)
@@ -5099,7 +5101,7 @@ fn snake_case(s: str): str
     i += 1
   return out.to_str()
 
-# "" when `t` can cross the C ABI as it is, else why not.
+## "" when `t` can cross the C ABI as it is, else why not.
 fn exportable(t: Ty, is_ret: bool): str
   let k = t.kind
   if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || k == TyKind.Class
@@ -5118,8 +5120,8 @@ fn exportable(t: Ty, is_ret: bool): str
     return t.cname.length() > 0 ? "" : "a struct passed by value cannot cross the C ABI yet; pass a pointer"
   return "this type cannot cross the C ABI"
 
-# Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
-# The tree comes back without the `Annotated` wrappers.
+## Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
+## The tree comes back without the `Annotated` wrappers.
 fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nogc_generic: array[str]): Result[bool, TexelError]
   var decls: array[Node] = []
   for n in tree.kids
@@ -5265,7 +5267,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
       c.ensure_resolved(n.text)?
   for aname, anode in c.aliases
     c.alias_target(aname, anode)?                # a bad alias is an error even when nothing uses it yet
-  # top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values
+  ## Top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values.
   var init_body: array[Node] = []
   for n in c.global_decls
     let name = n.kids[0].text

@@ -1,9 +1,9 @@
-# `texelc test --doc FILE...`: runs the examples written in the `##` comments of the given files, so the documentation cannot go stale (docs/DOCGEN.md).
-#
-# An example is a fenced block marked `texel`; its `# expect:` lines are what it must print. `texel,ignore` and every other language are only shown.
-# A block that has a `fn main` is a whole program. Any other block is run inside a `fn main` written after the module's own source, so the names of the
-# module (private ones too) are in scope. Each example runs compiled and interpreted and the two outputs must be the expected one.
-# shortcut: the program is written to a hidden file next to the module (so its relative imports resolve) and removed afterwards; a read-only folder fails the run.
+## `texelc test --doc FILE...`: runs the examples written in the `##` comments of the given files, so the documentation cannot go stale (docs/DOCGEN.md).
+##
+## An example is a fenced block marked `texel`; its `# expect:` lines are what it must print. `texel,ignore` and every other language are only shown.
+## A block that has a `fn main` is a whole program. Any other block is run inside a `fn main` written after the module's own source, so the names of the
+## module (private ones too) are in scope. Each example runs compiled and interpreted and the two outputs must be the expected one.
+## shortcut: the program is written to a hidden file next to the module (so its relative imports resolve) and removed afterwards; a read-only folder fails the run.
 import std/str
 import std/os
 import std/doc
@@ -35,7 +35,7 @@ fn indent_code(code: str): str
     out.push(line.length() == 0 ? "" : "  " + line)
   return out.join("\n")
 
-# the lines of what a program printed, without the empty line a final newline leaves
+## The lines of what a program printed, without the empty line a final newline leaves.
 fn lines_of(text: str): array[str]
   var parts = text.split("\n")
   if parts.len > 0 && parts[parts.len as int - 1] == ""
@@ -48,7 +48,7 @@ fn first_lines(text: str, n: int): str
     parts = parts.sub(0, n)
   return parts.join("\n    ")
 
-# runs one program in one mode; "" when it printed what was expected, else why not
+## Runs one program in one mode; "" when it printed what was expected, else why not.
 fn run_once(texelc: str, file: str, mode: str, want: array[str], tag: str): str
   let out_file = "#{file}.out"
   let err_file = "#{file}.err"

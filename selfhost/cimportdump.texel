@@ -1,5 +1,5 @@
-# Opens a C header and prints what `ns.name` means for each name given: a smoke test of selfhost/cimport.texel.
-#   cimportdump stdio.h fopen BUFSIZ FILE
+## Opens a C header and prints what `ns.name` means for each name given: a smoke test of selfhost/cimport.texel.
+##   cimportdump stdio.h fopen BUFSIZ FILE.
 import std/str
 import std/os
 import ir

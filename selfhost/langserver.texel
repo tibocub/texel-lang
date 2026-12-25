@@ -1,16 +1,16 @@
-# `texelc lsp`: a language server for editors (the Language Server Protocol, over stdio; the protocol layer is std/lsp).
-#
-# It answers from the same front end the compiler uses, so it can never disagree with `texelc check`:
-#   diagnostics     the first error of `texelc check` (the checker stops at the first), on every open, change and save
-#   outline         the declarations of the file, nested (methods, fields, variants under their type)
-#   hover           the signature and the `##` documentation of what is under the cursor
-#   definition      a local (parameter, `let`, loop variable, pattern), a top-level name, `module.name`, or a member
-#   completion      names in scope, `module.` members, `self.` and `typed_variable.` members, keywords
-#   signature help  the parameters of the function being called, with the current one marked
-#   formatting      `texelc fmt`
-# What it knows about a name comes from the file's declarations (the doc model, selfhost/docs.texel) and from the locals of the function the cursor is in;
-# it does not infer the type of an expression. A receiver whose type is not written or obvious (`x.` where `x` came from a call) lists the members of every type it knows.
-# Limits: changes to another open file are seen by the compiler after that file is saved; a column counts UTF-16 units unless the editor agrees on UTF-8.
+## `texelc lsp`: a language server for editors (the Language Server Protocol, over stdio; the protocol layer is std/lsp).
+##
+## It answers from the same front end the compiler uses, so it can never disagree with `texelc check`:
+##   diagnostics     the first error of `texelc check` (the checker stops at the first), on every open, change and save
+##   outline         the declarations of the file, nested (methods, fields, variants under their type)
+##   hover           the signature and the `##` documentation of what is under the cursor
+##   definition      a local (parameter, `let`, loop variable, pattern), a top-level name, `module.name`, or a member
+##   completion      names in scope, `module.` members, `self.` and `typed_variable.` members, keywords
+##   signature help  the parameters of the function being called, with the current one marked
+##   formatting      `texelc fmt`
+## What it knows about a name comes from the file's declarations (the doc model, selfhost/docs.texel) and from the locals of the function the cursor is in;
+## it does not infer the type of an expression. A receiver whose type is not written or obvious (`x.` where `x` came from a call) lists the members of every type it knows.
+## Limits: changes to another open file are seen by the compiler after that file is saved; a column counts UTF-16 units unless the editor agrees on UTF-8.
 import c "stdio.h" as io
 import std/str
 import std/os
@@ -29,7 +29,7 @@ import fmt
 
 # ---- the files the server knows
 
-# one source file: its text, and what could be built from it the last time it parsed
+## One source file: its text, and what could be built from it the last time it parsed.
 class Unit
   path: str
   text: str
@@ -54,7 +54,7 @@ class Server
 
 fn word_char(c: u8): bool = is_ident_char(c)
 
-# the identifier that touches `off`: its bytes (lo, hi), or (off, off) when there is none
+## The identifier that touches `off`: its bytes (lo, hi), or (off, off) when there is none.
 fn word_at(text: str, off: int): (int, int)
   var lo = off
   var hi = off
@@ -64,7 +64,7 @@ fn word_at(text: str, off: int): (int, int)
     hi += 1
   return (lo, hi)
 
-# the identifier right before the dot that ends `text[..end]` (skipping spaces), or ""
+## The identifier right before the dot that ends `text[..end]` (skipping spaces), or "".
 fn word_before(text: str, end: int): str
   var e = end
   while e > 0 && (text[e - 1] == ' ' || text[e - 1] == '\t')
@@ -72,7 +72,7 @@ fn word_before(text: str, end: int): str
   let (lo, hi) = word_at(text, e)
   return hi > lo && hi == e ? text.slice(lo, hi) : ""
 
-# how the cursor sits: the dot-separated qualifier before the word under it, and the word
+## How the cursor sits: the dot-separated qualifier before the word under it, and the word.
 struct Spot
   word: str = ""
   lo: int = 0
@@ -100,7 +100,7 @@ struct Local
   ty: str = ""            # the head of the type, when it is written or obvious
   what: str = ""
 
-# the head name of a written type: `array[T]` is `array`, `T*` and `T?` are `T`, `mod.T` is `T`
+## The head name of a written type: `array[T]` is `array`, `T*` and `T?` are `T`, `mod.T` is `T`.
 fn type_head(t: Node): str
   if t.kind == NodeKind.Name
     return t.text
@@ -110,7 +110,7 @@ fn type_head(t: Node): str
     return t.text
   return ""
 
-# the type a value expression builds, when it says so: `Pt(x: 1)`, `Pt.new(...)`, `[Type]`
+## The type a value expression builds, when it says so: `Pt(x: 1)`, `Pt.new(...)`, `[Type]`.
 fn init_type(e: Node): str
   if e.kind == NodeKind.Call && e.kids.len > 0
     let c = e.kids[0]
@@ -125,7 +125,7 @@ fn add_local(out: array[Local], name: str, lo: int, hi: int, ty: str, what: str)
     return
   out.push(Local(name: name, lo: lo, hi: hi, ty: ty, what: what))
 
-# the names a pattern binds: a bare name, the arguments of a constructor (`ok(v)`, `Rect(w: w)`), a tuple
+## The names a pattern binds: a bare name, the arguments of a constructor (`ok(v)`, `Rect(w: w)`), a tuple.
 fn bind_pattern(p: Node, what: str, out: array[Local])
   if p.kind == NodeKind.Name
     add_local(out, p.text, p.lo, p.hi, "", what)
@@ -147,7 +147,7 @@ fn add_params(params: Node, owner: str, out: array[Local])
 
 fn covers(n: Node, off: int): bool = n.lo <= off && off <= n.hi
 
-# collects, into `out`, the locals visible at `off` below `n`
+## Collects, into `out`, the locals visible at `off` below `n`.
 fn scan(n: Node, off: int, owner: str, out: array[Local])
   let k = n.kind
   if k == NodeKind.Block
@@ -187,7 +187,7 @@ fn scan(n: Node, off: int, owner: str, out: array[Local])
     if covers(kid, off)
       scan(kid, off, owner, out)
 
-# the locals in scope at `off`, innermost declaration last
+## The locals in scope at `off`, innermost declaration last.
 fn locals_at(tree: Node, off: int): array[Local]
   var out: array[Local] = []
   for d0 in tree.kids
@@ -204,7 +204,7 @@ fn locals_at(tree: Node, off: int): array[Local]
           scan(m, off, d.text, out)
   return out
 
-# the visible local called `name`: the one declared last before `off`
+## The visible local called `name`: the one declared last before `off`.
 fn find_local(locals: array[Local], name: str): Option[Local]
   var best = -1
   for i in 0..(locals.len as int)
@@ -214,7 +214,7 @@ fn find_local(locals: array[Local], name: str): Option[Local]
     return none
   return some(locals[best])
 
-# the locals visible at `off` of a unit (none when its text never parsed)
+## The locals visible at `off` of a unit (none when its text never parsed).
 fn locals_here(u: Unit, off: int): array[Local]
   if u.tree == NULL
     var none_here: array[Local] = []
@@ -226,7 +226,7 @@ fn locals_here(u: Unit, off: int): array[Local]
 fn new_server(drive: fn(str, str): str, inc_dirs: array[str], cflags: array[str], tags: array[str]): Server
   return Server.new(drive: drive, inc_dirs: inc_dirs, cflags: cflags, tags: tags)
 
-# the unit for a text, with its model and tree rebuilt (a text that does not parse keeps the last good ones)
+## The unit for a text, with its model and tree rebuilt (a text that does not parse keeps the last good ones).
 fn rebuild(srv: Server, u: Unit, text: str)
   u.text = text
   u.idx = lsp.line_index(text, srv.bytes_cols)
@@ -246,7 +246,7 @@ fn new_unit(srv: Server, path: str, text: str): Unit
   rebuild(srv, u, text)
   return u
 
-# a file of the program: the open buffer if there is one, else the file as it is on disk
+## A file of the program: the open buffer if there is one, else the file as it is on disk.
 fn unit_of_path(srv: Server, path: str): Option[Unit]
   if srv.units.has(path)
     let u = srv.units.at(path)
@@ -267,7 +267,7 @@ fn unit_of_path(srv: Server, path: str): Option[Unit]
     | err(e) =>
       return none
 
-# an embedded standard module (`json` for `import std/json`)
+## An embedded standard module (`json` for `import std/json`).
 fn unit_of_std(srv: Server, name: str): Option[Unit]
   if srv.stds.has(name)
     return some(srv.stds.at(name))
@@ -279,7 +279,7 @@ fn unit_of_std(srv: Server, name: str): Option[Unit]
     | err(e) =>
       return none
 
-# the alias an `import` is known by and the unit it names
+## The alias an `import` is known by and the unit it names.
 fn import_alias(n: Node): str
   if n.kids.len > 0 && n.kids[0].kind == NodeKind.Name
     return n.kids[0].text
@@ -291,7 +291,7 @@ fn imported_unit(srv: Server, from: Unit, n: Node): Option[Unit]
     return unit_of_std(srv, n.text.tail(4))
   return unit_of_path(srv, modules.join_path(parent_dir(from.path), n.text + ".texel"))
 
-# every module `from` imports, by alias
+## Every module `from` imports, by alias.
 fn imports_of(srv: Server, from: Unit): Map[str, Unit]
   let out = Map[str, Unit].new()
   if from.tree == NULL
@@ -316,7 +316,7 @@ fn child_named(it: doc.Item, name: str): Option[doc.Item]
       return some(c)
   return none
 
-# a top-level item called `name`: in this file, then the prelude
+## A top-level item called `name`: in this file, then the prelude.
 fn top_item(srv: Server, u: Unit, name: str): Option[(Unit, doc.Item)]
   match module_item(u)
     | some(m) =>
@@ -341,7 +341,7 @@ fn top_item(srv: Server, u: Unit, name: str): Option[(Unit, doc.Item)]
     | none =>
       return none
 
-# the members (fields, methods, variants) of the type called `tname`, looking in this file, its imports and the prelude
+## The members (fields, methods, variants) of the type called `tname`, looking in this file, its imports and the prelude.
 fn members_of(srv: Server, u: Unit, tname: str): array[(Unit, doc.Item)]
   var out: array[(Unit, doc.Item)] = []
   if tname == ""
@@ -368,13 +368,13 @@ fn members_of(srv: Server, u: Unit, tname: str): array[(Unit, doc.Item)]
 
 # ---- what is under the cursor
 
-# where a name leads
+## Where a name leads.
 struct Found
   unit: Unit
   item: doc.Item
   member: bool = false
 
-# the declaration `name` (with qualifier `recv`) means at `off` of `u`: an array, because an unqualified member name can match several types
+## The declaration `name` (with qualifier `recv`) means at `off` of `u`: an array, because an unqualified member name can match several types.
 fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
   var out: array[Found] = []
   if sp.word == ""
@@ -393,7 +393,7 @@ fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
         | none =>
           let a = 0
       return out
-    # a member: of the type the receiver is known to have, else of any type that has one by that name
+    ## A member: of the type the receiver is known to have, else of any type that has one by that name.
     var tname = ""
     match find_local(locals_here(u, off), sp.recv)
       | some(l) =>
@@ -438,7 +438,7 @@ fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
 
 fn uri_of(u: Unit): str = lsp.path_to_uri(u.path)
 
-# the byte range of the name an item declares (the model says where its declaration starts, `fn add` or `x: int`; the name is the first whole word of that name after it)
+## The byte range of the name an item declares (the model says where its declaration starts, `fn add` or `x: int`; the name is the first whole word of that name after it).
 fn item_range(u: Unit, it: doc.Item): (int, int)
   let line = it.at.line - 1
   if line < 0 || line >= u.idx.starts.len as int
@@ -463,7 +463,7 @@ fn item_location(f: Found): json.Json
   let (lo, hi) = item_range(f.unit, f.item)
   return location(f.unit, lo, hi)
 
-# Markdown for a hover: the signature, then what the `##` comment says
+## Markdown for a hover: the signature, then what the `##` comment says.
 fn hover_text(it: doc.Item): str
   var head = it.sig
   if head == ""
@@ -487,7 +487,7 @@ fn markup(text: str): json.Json
   json.put(m, "value", lsp.jstr(text))
   return m
 
-# LSP symbol kinds and completion kinds for an item kind
+## LSP symbol kinds and completion kinds for an item kind.
 fn symbol_kind(it: doc.Item): int
   if it.kind == "fn" || it.kind == "macro"
     return it.method ? 6 : 12
@@ -589,7 +589,7 @@ fn publish(uri: str, list: array[json.Json])
   json.put(p, "diagnostics", lsp.jarr(list))
   lsp.notify("textDocument/publishDiagnostics", p)
 
-# runs the front end on the open file as `texelc check` would and shows what it reports
+## Runs the front end on the open file as `texelc check` would and shows what it reports.
 fn check_unit(srv: Server, u: Unit)
   let sm = SourceMap.new()
   var failed = false
@@ -637,7 +637,7 @@ fn check_unit(srv: Server, u: Unit)
             | none =>
               publish(uri_of(u), [diagnostic(u, e, 0, 1)])
               places.push(uri_of(u))
-  # what this file's last check showed and this one does not is cleared, once; the file itself is cleared when nothing is wrong
+  ## What this file's last check showed and this one does not is cleared, once; the file itself is cleared when nothing is wrong.
   var cleared: array[str] = []
   for old in u.shown
     if !places.has(old) && !cleared.has(old)
@@ -794,7 +794,7 @@ fn completion(srv: Server, params: json.Json): json.Json
               seen.set(c.name, true)
               out.push(completion_item(c, ""))
         if out.len == 0
-          # the receiver's type is not known: every member of every type in sight
+          ## The receiver's type is not known: every member of every type in sight.
           var places: array[Unit] = [u]
           for alias, iu in imports
             places.push(iu)
@@ -810,7 +810,7 @@ fn completion(srv: Server, params: json.Json): json.Json
               | none =>
                 continue
         return lsp.jarr(out)
-      # a bare name: locals, this file, imports, the prelude, keywords
+      ## A bare name: locals, this file, imports, the prelude, keywords.
       var seen: Map[str, bool] = Map[str, bool].new()
       for l in locals
         out.push(simple_item(l.name, 6, (l.ty != "" ? l.ty + " " : "") + l.what))
@@ -841,7 +841,7 @@ fn completion(srv: Server, params: json.Json): json.Json
         out.push(k)
       return lsp.jarr(out)
 
-# the call the cursor is inside: its callee word, the qualifier, and how many commas of its argument list come before the cursor
+## The call the cursor is inside: its callee word, the qualifier, and how many commas of its argument list come before the cursor.
 fn call_at(text: str, off: int): Option[(Spot, int)]
   var depth = 0
   var commas = 0
@@ -953,7 +953,7 @@ fn initialize(srv: Server, params: json.Json): json.Json
   json.put(r, "serverInfo", info)
   return r
 
-# the document a didOpen / didChange / didClose names, with the new text
+## The document a didOpen / didChange / didClose names, with the new text.
 fn on_text(srv: Server, params: json.Json, text: str): Unit
   let (uri, path) = text_document(params)
   if srv.units.has(path)
@@ -966,7 +966,7 @@ fn on_text(srv: Server, params: json.Json, text: str): Unit
   u.open = true
   return u
 
-# the last element of a JSON array (the whole text, as the server asks the editor to send the full document)
+## The last element of a JSON array (the whole text, as the server asks the editor to send the full document).
 fn last_of(list: json.Json): Option[json.Json]
   match list
     | json.Json.Arr(items) =>
@@ -974,7 +974,7 @@ fn last_of(list: json.Json): Option[json.Json]
     | _ =>
       return none
 
-# handles one message; true when the server should stop
+## Handles one message; true when the server should stop.
 fn handle(srv: Server, msg: json.Json): bool
   let method = lsp.dig_str(msg, ["method"])
   let params = json.get(msg, "params").value_or(json.Json.Null)
@@ -1039,7 +1039,7 @@ fn handle(srv: Server, msg: json.Json): bool
           u.shown = []
   return false
 
-# `texelc lsp`: serves on stdin and stdout until the editor says `exit` (status 0 after a `shutdown`, 1 without) or the input ends
+## `texelc lsp`: serves on stdin and stdout until the editor says `exit` (status 0 after a `shutdown`, 1 without) or the input ends.
 fn serve_lsp(drive: fn(str, str): str, inc_dirs: array[str], cflags: array[str], tags: array[str]): int
   let srv = new_server(drive, inc_dirs, cflags, tags)
   while true

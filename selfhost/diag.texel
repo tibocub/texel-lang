@@ -1,5 +1,5 @@
-# Diagnostics: one error type with a source span, rendered rustc-style. A port of compiler/diag.nim.
-# An error is a value (`Result[..., TexelError]`), not an exception.
+## Diagnostics: one error type with a source span, rendered rustc-style. A port of compiler/diag.nim.
+## An error is a value (`Result[..., TexelError]`), not an exception.
 import std/str
 
 struct TexelError
@@ -11,7 +11,7 @@ struct TexelError
 fn new_err(msg: str, lo: int, hi: int, hint: str = ""): TexelError
   return TexelError(msg: msg, lo: lo, hi: hi > lo ? hi : lo + 1, hint: hint)
 
-# 1-based line and column (in bytes) of a byte offset
+## 1-based line and column (in bytes) of a byte offset.
 fn line_col(src: str, pos: int): (int, int)
   var line = 1
   var start = 0
@@ -58,12 +58,12 @@ struct SourceFile
 class SourceMap
   files: array[SourceFile] = []
 
-  # registers a file; returns its base offset
+  ## Registers a file; returns its base offset.
   fn add(self, name: str, shown: str, src: str): int
     let n = self.files.len as int
     let base = n == 0 ? 0 : self.files[n - 1].base + self.files[n - 1].src.length() + 1
-    # every IR node asks for its line, so this is built once here: scanning the file from its start for each node took 90% of the
-    # front end's time (found with `texelc prof`)
+    ## Every IR node asks for its line, so this is built once here: scanning the file from its start for each node took 90% of the
+    ## front end's time (found with `texelc prof`).
     var starts: array[int] = [0]
     for i in 0..src.length()
       if src[i] == '\n'
@@ -92,7 +92,7 @@ class SourceMap
         hi = mid
     return (f.name, lo + 1)
 
-  # `file:line:col: error: message`, one line, the form editors and `make` parse
+  ## `file:line:col: error: message`, one line, the form editors and `make` parse.
   fn render_short(self, e: TexelError): str
     if self.files.len == 0
       return "error: #{e.msg}"

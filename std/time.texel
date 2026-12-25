@@ -1,8 +1,8 @@
-# A clock and a sleep, over the C library. `import std/time`. Only C11 is used, so this works wherever a C11 library does (mingw-w64
-# has no <threads.h> and a `-std=c11` build hides POSIX's `nanosleep`).
+## A clock and a sleep, over the C library. `import std/time`. Only C11 is used, so this works wherever a C11 library does (mingw-w64
+## has no <threads.h> and a `-std=c11` build hides POSIX's `nanosleep`).
 import c "time.h" as ctime
 
-# milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything
+## Milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything.
 @posix
 fn now_ms(): i64
   var ms: i64 = 0
@@ -12,7 +12,7 @@ fn now_ms(): i64
     ms = (ts.tv_sec as i64) * 1000 + (ts.tv_nsec as i64) / 1000000
   return ms
 
-# mingw-w64's <time.h> has no `timespec_get`; the Windows C library's `clock()` counts wall-clock milliseconds since the program started
+## Mingw-w64's <time.h> has no `timespec_get`; the Windows C library's `clock()` counts wall-clock milliseconds since the program started.
 @windows
 fn now_ms(): i64
   var ms: i64 = 0
@@ -20,13 +20,14 @@ fn now_ms(): i64
     ms = ctime.clock() as i64
   return ms
 
-# waits about `ms` milliseconds.
-# shortcut: this spins on the clock (it keeps a core busy), because C11 has no portable sleep; replace it with the runtime's own blocking
-# sleep (`nanosleep` / `Sleep`, behind rt.h) when the scheduler's idle wait matters.
+## Waits about `ms` milliseconds.
+## shortcut: this spins on the clock (it keeps a core busy), because C11 has no portable sleep; replace it with the runtime's own blocking
+## sleep (`nanosleep` / `Sleep`, behind rt.h) when the scheduler's idle wait matters.
 fn sleep_ms(ms: i64)
   let until = now_ms() + ms
   while now_ms() < until
     pass_time()
 
+## What `sleep_ms` calls while it waits. It does nothing for now; a scheduler may give it a body.
 fn pass_time()
   return

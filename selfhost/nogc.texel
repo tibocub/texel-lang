@@ -1,6 +1,6 @@
-# `@nogc`: a function marked so must not create, copy or drop a counted reference, nor call anything that does.
-# A check over the typed IR (port of compiler/nogc.nim). An unmarked function is inferred the same way, so a
-# @nogc function may call helpers without those being marked.
+## `@nogc`: a function marked so must not create, copy or drop a counted reference, nor call anything that does.
+## A check over the typed IR (port of compiler/nogc.nim). An unmarked function is inferred the same way, so a
+## @nogc function may call helpers without those being marked.
 import std/str
 import std/os
 import diag
@@ -88,7 +88,7 @@ class NoGcWalk
 
 fn replace_here(s: str): str = s.replace("here", "inside it")
 
-# Err at the first marked function that is not free of counted-reference traffic.
+## Err at the first marked function that is not free of counted-reference traffic.
 fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]): Result[bool, TexelError]
   var why = Map[str, Why].new()
   var calls = Map[str, array[CallSite]].new()

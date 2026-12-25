@@ -1,13 +1,37 @@
-# JSON (RFC 8259). `import std/json`.
-#   let v = parse("{\"a\": [1, 2.5, true, null]}")?      # Result[Json, str]: the error says line and column
-#   match v | Obj(keys, vals) => ...                     # or the helpers: v.get("a"), arr.at(0), n.as_num()
-#   stringify(v)  /  pretty(v)                            # compact / indented text
-# Numbers are doubles (like JavaScript): a whole number below 1e15 prints without ".0". NaN and infinity print as null.
-# The text must be valid UTF-8 (it is copied as it is). `\uXXXX` escapes are decoded, a lone surrogate is an error. Nesting deeper than 200
-# is an error (a hostile text must not be able to exhaust the stack). Two equal keys in one object: the last value wins.
+## JSON (RFC 8259). `import std/json`.
+##
+## `parse` turns text into a `Json` value or says where it went wrong; `stringify` and `pretty` write one back. The helpers `get`, `at` and
+## `as_str`/`as_num`/`as_bool` read a value without a `match`, each answering `none` when the shape is not what you asked for.
+##
+## - Numbers are doubles (like JavaScript): a whole number below 1e15 prints without `.0`; NaN and infinity print as `null`.
+## - The text must be valid UTF-8 (it is copied as it is). `\uXXXX` escapes are decoded; a lone surrogate is an error.
+## - Nesting deeper than 200 is an error (a hostile text must not be able to exhaust the stack).
+## - Two equal keys in one object: the last value wins, and the key keeps the place of its first appearance.
+##
+## # Examples
+## ```texel
+## import std/json
+## fn main()
+##   match json.parse("{\"a\": [1, 2.5, true, null]}")
+##     | ok(v) =>
+##       print(json.stringify(v))
+##       let second = json.at(json.get(v, "a") ?? json.Json.Null, 1) ?? json.Json.Null
+##       print(json.as_num(second) ?? 0.0)
+##     | err(e) =>
+##       print(e)
+##   match json.parse("[1,\n 2,]")
+##     | ok(v) =>
+##       print(json.stringify(v))
+##     | err(e) =>
+##       print(e)
+## # expect: {"a":[1,2.5,true,null]}
+## # expect: 2.5
+## # expect: json: unexpected character at line 2, column 4
+## ```
 import std/str
 import std/fmt
 
+## One JSON value. An `Obj` keeps its keys in the order they were written: `keys[i]` goes with `vals[i]`.
 enum Json
   Null
   Bool(b: bool)
@@ -23,7 +47,7 @@ class _Parser
   pos: int = 0
   depth: int = 0
 
-  # "json: <what> at line L, column C" for the current position
+  ## "json: <what> at line L, column C" for the current position.
   fn fail(self, what: str): str
     var line = 1
     var col = 1
@@ -39,7 +63,7 @@ class _Parser
     while self.pos < self.text.length() && is_space(self.text[self.pos])
       self.pos += 1
 
-  # the next byte, or -1 at the end
+  ## The next byte, or -1 at the end.
   fn peek(self): int
     if self.pos < self.text.length()
       return self.text[self.pos] as int
@@ -63,7 +87,7 @@ class _Parser
     self.pos += 4
     return ok(n)
 
-  # a string, from its opening quote to its closing quote
+  ## A string, from its opening quote to its closing quote.
   fn string(self): Result[str, str]
     self.pos += 1
     let sb = StringBuilder.new()
@@ -220,6 +244,7 @@ class _Parser
     self.depth -= 1
     return r
 
+## Reads one JSON value, with nothing after it but spaces. The `err` text names what is wrong and where: `json: <what> at line L, column C`.
 fn parse(text: str): Result[Json, str]
   let p = _Parser.new(text: text)
   let v = p.value()?
@@ -228,7 +253,7 @@ fn parse(text: str): Result[Json, str]
     return err(p.fail("text after the value"))
   return ok(v)
 
-# the text of a string with quotes and escapes
+## The text of a string as JSON writes it: in quotes, with `\"`, `\\`, `\n` and the control characters escaped. Other bytes are copied.
 fn quote_string(s: str): str
   let sb = StringBuilder.new()
   sb.add_byte('"')
@@ -313,13 +338,13 @@ fn _write(sb: StringBuilder, v: Json, indent: int, level: int)
     | Arr(items) => _write_arr(sb, items, indent, level)
     | Obj(keys, vals) => _write_obj(sb, keys, vals, indent, level)
 
-# compact text, no spaces
+## The value as compact text, with no spaces.
 fn stringify(v: Json): str
   let sb = StringBuilder.new()
   _write(sb, v, -1, 0)
   return sb.to_str()
 
-# indented text, `indent` spaces per level
+## The value as indented text, `indent` spaces per level (2 by default). Empty arrays and objects stay `[]` and `{}`.
 fn pretty(v: Json, indent: int = 2): str
   let sb = StringBuilder.new()
   _write(sb, v, indent, 0)
@@ -333,18 +358,19 @@ fn _find(keys: array[str], vals: array[Json], key: str): Option[Json]
     i -= 1
   return none
 
-# the value of `key` in an object (the last one if the object has the key twice because it was built by hand)
+## The value of `key` in an object, or `none` when it has no such key or `v` is not an object. (The last one if a hand-built object has the key twice.).
 fn get(v: Json, key: str): Option[Json]
   match v
     | Obj(keys, vals) => _find(keys, vals, key)
     | _ => none
 
-# element i of an array
+## Element `i` of an array, or `none` when `i` is out of range or `v` is not an array.
 fn at(v: Json, i: int): Option[Json]
   match v
     | Arr(items) => i >= 0 && i < items.len as int ? some(items[i]) : none
     | _ => none
 
+## The text, number or boolean inside `v`, or `none` when `v` is another kind of value.
 fn as_str(v: Json): Option[str]
   match v
     | Str(s) => some(s)
@@ -368,7 +394,7 @@ fn _put(keys: array[str], vals: array[Json], key: str, val: Json)
   keys.push(key)
   vals.push(val)
 
-# sets `key` in an object, replacing the value if the key is there; aborts if v is not an object
+## Sets `key` in an object, replacing the value if the key is there. Aborts if `v` is not an object.
 fn put(v: Json, key: str, val: Json)
   match v
     | Obj(keys, vals) => _put(keys, vals, key, val)

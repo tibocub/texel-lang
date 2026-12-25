@@ -1,18 +1,18 @@
-# Reading C declarations from a header with libclang, for `import c "x.h" as ns`. A port of compiler/cimport.nim
-# (read its header for what maps to what).
-#
-# Differences while bootstrapping:
-#  - libclang is loaded with dlopen when the first header is imported (clang_shim.h), as the Nim compiler does: a program that imports no C
-#    header never needs the library, and the texel compiler is not linked against it.
-#  - errors are values (`Result[.., str]`), not exceptions; libclang's visitor callbacks keep their state in globals,
-#    saved and restored around the one nested visit (a struct field that is itself a struct).
+## Reading C declarations from a header with libclang, for `import c "x.h" as ns`. A port of compiler/cimport.nim
+## (read its header for what maps to what).
+##
+## Differences while bootstrapping:
+##  - libclang is loaded with dlopen when the first header is imported (clang_shim.h), as the Nim compiler does: a program that imports no C
+##    header never needs the library, and the texel compiler is not linked against it.
+##  - errors are values (`Result[.., str]`), not exceptions; libclang's visitor callbacks keep their state in globals,
+##    saved and restored around the one nested visit (a struct field that is itself a struct).
 import c "clang_shim.h" as cl
 import c "string.h" as cstr
 import std/str
 import std/os
 import ir
 
-# libclang's CXCursorKind and CXTypeKind numbers
+## Libclang's CXCursorKind and CXTypeKind numbers.
 const CK_STRUCT = 2
 const CK_UNION = 3
 const CK_ENUM = 5
@@ -51,7 +51,7 @@ class Header
 var resource_dir = ""
 var resource_done = false
 
-# the text of a libclang string (which is freed here)
+## The text of a libclang string (which is freed here).
 fn spell(s: cl.CXString): str
   var r = ""
   unsafe
@@ -61,7 +61,7 @@ fn spell(s: cl.CXString): str
     cl.tx_clang_disposeString(s)
   return r
 
-# libclang may not find its own builtin headers (stddef.h): ask `clang` where they are
+## Libclang may not find its own builtin headers (stddef.h): ask `clang` where they are.
 fn ensure_libclang()
   if resource_done
     return
@@ -74,7 +74,7 @@ fn ensure_libclang()
 
 # ----------------------------------------------------------------- types
 
-# the `c.*` name and signedness of a libclang integer type kind
+## The `c.*` name and signedness of a libclang integer type kind.
 fn c_int_name(kind: int): str
   if kind == 4 || kind == 13
     return "char"
@@ -162,7 +162,7 @@ fn fn_ty(h: Header, ft: cl.CXType): Result[Ty, str]
     r.pspell.push(pt.kind == TyKind.Ptr && sp.contains("const") ? sp : "")
   return ok(r)
 
-# what the field visitor collects (it runs inside libclang and cannot return values)
+## What the field visitor collects (it runs inside libclang and cannot return values).
 var fa_h: Header? = NULL
 var fa_ok = true
 var fa_fields: array[Field] = []
@@ -216,7 +216,7 @@ fn record_ty(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
   let key = anon ? "anon:#{hint}:#{canon}" : canon
   if h.records.has(key)
     return ok(h.records.at(key))
-  # `struct tm` for a tagged record; the typedef name for `typedef struct {...} div_t`
+  ## `struct tm` for a tagged record; the typedef name for `typedef struct {...} div_t`.
   var cname = hint
   if tag != hint && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
     cname = sp
@@ -353,7 +353,7 @@ fn digit_value(ch: u8): int
     return (ch as int) - 55
   return -1
 
-# digits of `s` from `from0` in `base`, as the bit pattern of a 64-bit number; -1 flag in `bad` when a digit does not fit
+## Digits of `s` from `from0` in `base`, as the bit pattern of a 64-bit number; -1 flag in `bad` when a digit does not fit.
 fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): i64
   var v: u64 = 0
   let b = base as u64
@@ -524,7 +524,7 @@ fn index_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       cl.tx_clang_visitChildren(cur, enum_consts, NULL)
   return cl.CXChildVisit_Continue
 
-# Parse `#include <name>` (or "name") and index its declarations.
+## Parse `#include <name>` (or "name") and index its declarations.
 fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target, cflags: array[str]): Result[Header, str]
   var found = false
   unsafe
@@ -532,7 +532,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   if !found
     return err("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")
   ensure_libclang()
-  # the same language mode as the final compile, or the header would declare other things
+  ## The same language mode as the final compile, or the header would declare other things.
   var args: array[str] = ["-x", "c", "-std=c11"]
   for f in cflags
     args.push(f)
@@ -574,7 +574,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
     cl.tx_clang_visitChildren(cl.tx_clang_getTranslationUnitCursor(tu), index_visitor, NULL)
   return ok(h)
 
-# What `ns.name` means. An error when the header has no such name or the declaration uses something texel cannot express.
+## What `ns.name` means. An error when the header has no such name or the declaration uses something texel cannot express.
 fn member(h: Header, name: str): Result[CMember, str]
   if h.funcs.has(name)
     var ct = h.funcs.at(name)
@@ -594,7 +594,7 @@ fn member(h: Header, name: str): Result[CMember, str]
     return ok(CMember.new(kind: MemberKind.Int, ival: v.i))
   return err("`#{name}` is not declared by #{h.name}")
 
-# The C type called `name` (a typedef, or a struct/union/enum tag); NULL if there is none.
+## The C type called `name` (a typedef, or a struct/union/enum tag); NULL if there is none.
 fn type_named(h: Header, name: str): Result[Ty?, str]
   if !h.types.has(name)
     return ok(NULL)
@@ -620,7 +620,7 @@ fn type_named(h: Header, name: str): Result[Ty?, str]
   let t = record_ty(h, rt, "")?
   return ok(t)
 
-# The `c.<name>` types of the `c` namespace; NULL if `name` is not one.
+## The `c.<name>` types of the `c` namespace; NULL if `name` is not one.
 fn c_type_named(target: Target, name: str): Ty?
   let long_bits = target.ptr_bits == 64 && !target.llp64 ? 64 : 32
   if name == "char"

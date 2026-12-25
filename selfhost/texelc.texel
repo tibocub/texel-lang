@@ -1,10 +1,10 @@
-# The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
-# program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
-# --lib (a shared library plus its header, see tests/export.sh), --stats (counters; with --interp a per-function profile), `prof` (perf), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
-#
-# shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
-# and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
-# $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
+## The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
+## program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
+## --lib (a shared library plus its header, see tests/export.sh), --stats (counters; with --interp a per-function profile), `prof` (perf), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
+##
+## shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
+## and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
+## $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
 import std/os
 import diag
@@ -85,7 +85,7 @@ fn fail_at(sm: SourceMap, e: TexelError)
 
 fn quote_shell(s: str): str = "'" + s.replace("'", "'\\''") + "'"
 
-# `--target wasm` and `--target windows`: the cross compiler and the program that runs what it makes (an explicit --cc or --runner after it wins)
+## `--target wasm` and `--target windows`: the cross compiler and the program that runs what it makes (an explicit --cc or --runner after it wins).
 fn apply_target(o: Opts, name: str)
   if name == "windows"
     o.cc = "x86_64-w64-mingw32-gcc"
@@ -193,8 +193,8 @@ fn parse_opts(first: int): Opts
     apply_safe(o)
   return o
 
-# `--safe`: every check texel can run in one switch (docs/SAFETY.md): the IR rules, the leak check with allocation sites, and the C sanitizers
-# (address and undefined behaviour) where the target has them. Bounds, null, overflow and cast checks are always on, with or without it.
+## `--safe`: every check texel can run in one switch (docs/SAFETY.md): the IR rules, the leak check with allocation sites, and the C sanitizers
+## (address and undefined behaviour) where the target has them. Bounds, null, overflow and cast checks are always on, with or without it.
 fn apply_safe(o: Opts)
   o.verify = true
   var has_leak = false
@@ -214,8 +214,8 @@ fn safe_summary(o: Opts, what: str): str
   let tools = o.interp ? "the IR rules, the leak check with allocation sites, checked memory from `alloc`" : "the IR rules, the leak check with allocation sites, the C sanitizers"
   return "texelc: --safe: #{what} with #{tools}#{o.safe_note}"
 
-# Flags for libclang when it reads C headers: the defines, and for a cross compiler (mingw) its target and its own header directories, so the
-# declarations are those of the system being built for.
+## Flags for libclang when it reads C headers: the defines, and for a cross compiler (mingw) its target and its own header directories, so the
+## declarations are those of the system being built for.
 fn clang_flags(o: Opts): array[str]
   var out: array[str] = []
   for d in o.defines
@@ -240,14 +240,14 @@ fn clang_flags(o: Opts): array[str]
             out.push(line.trim())
   return out
 
-# the last front end's tree and source map (`texelc dbg` needs them)
+## The last front end's tree and source map (`texelc dbg` needs them).
 var fe_tree: Node = new_node(NodeKind.Block, 0, 0)
 var fe_sm: SourceMap = SourceMap.new()
 
-# The program as IR, or an error message printed and the process ended.
+## The program as IR, or an error message printed and the process ended.
 var phase_mark: i64 = 0
 
-# `--time`: the time since the previous call, under `name` (the first call only starts the clock)
+## `--time`: the time since the previous call, under `name` (the first call only starts the clock).
 fn phase(name: str)
   if g_opts.time
     let now = now_ns()
@@ -255,7 +255,7 @@ fn phase(name: str)
       eprint("texelc time: #{name} #{(now - phase_mark) as f64 / 1000000.0:.1} ms")
     phase_mark = now
 
-# --verify: stop at the first broken IR rule, saying which stage made it
+## --verify: stop at the first broken IR rule, saying which stage made it.
 fn check_ir(prog: IProgram, stage: str)
   let probs = verify(prog)
   if probs.len > 0
@@ -300,7 +300,7 @@ fn front_end(path: str, o: Opts): IProgram
   die("unreachable")
   return IProgram.new()
 
-# Compile and run a macro driver program; its output is what the macros printed.
+## Compile and run a macro driver program; its output is what the macros printed.
 fn run_driver(driver: str, what: str): str
   var dir = ""
   match capture("mktemp -d")
@@ -333,7 +333,7 @@ fn run_driver(driver: str, what: str): str
   run("rm -rf " + quote_shell(dir))
   return out
 
-# The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
+## The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
 fn runtime_header(): str
   let home = getenv("TEXEL_RUNTIME") ?? ""
   if home.length() == 0
@@ -345,7 +345,7 @@ fn runtime_header(): str
       return t
   return ""
 
-# `d` as an absolute path (what `cd d && pwd` says), or `d` itself when it does not exist
+## `d` as an absolute path (what `cd d && pwd` says), or `d` itself when it does not exist.
 fn absolute_dir(d: str): str
   match capture("{ cd " + quote_shell(d) + " 2>/dev/null && pwd; }")      # braces: capture redirects the whole group to its file, from the folder we are in
     | ok(p) =>
@@ -355,7 +355,7 @@ fn absolute_dir(d: str): str
       return d
   return d
 
-# Write the generated C and the runtime header to a temp dir and invoke the C compiler.
+## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
 fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   let made = capture("mktemp -d")
   var dir = ""
@@ -415,7 +415,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     print("texelc: internal error: the generated C did not compile (exit #{code})")
   return code == 0
 
-# Nim's `escape` for a string shown in a message: quotes, backslashes and control characters spelled out
+## Nim's `escape` for a string shown in a message: quotes, backslashes and control characters spelled out.
 fn nim_escape(s: str): str
   var out = "\""
   var i = 0
@@ -446,8 +446,8 @@ struct SameRun
   last_err: str
   code: int
 
-# `texelc same FILE`: the backends must agree: the same program through the C compiler, through the interpreter, and (if libtcc is there)
-# jitted by TinyCC. Everything the program prints and its exit status must match; of stderr, the last line.
+## `texelc same FILE`: the backends must agree: the same program through the C compiler, through the interpreter, and (if libtcc is there)
+## jitted by TinyCC. Everything the program prints and its exit status must match; of stderr, the last line.
 fn same_main(path: str): int
   let me = arg(0)
   var modes: array[str] = ["compiled", "interpreted"]
@@ -500,8 +500,8 @@ fn same_main(path: str): int
   print("same: #{path} (#{names.join(", ")})")
   return 0
 
-# `texelc check --unsafe-report FILE`: every `unsafe` block of the program (and of the files it imports), with the function it is in, so the places a
-# person must audit are one command away. Blocks in std/ are only counted, unless --all.
+## `texelc check --unsafe-report FILE`: every `unsafe` block of the program (and of the files it imports), with the function it is in, so the places a
+## person must audit are one command away. Blocks in std/ are only counted, unless --all.
 fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines: array[str], std_count: Map[str, int])
   var cur = fname
   var own = owner
@@ -536,7 +536,7 @@ fn unsafe_report_main(path: str, o: Opts): int
       print("unsafe: #{lines.len} block(s) in your files, #{std_total} in the standard library#{std_total > 0 ? " (texelc check --unsafe-report --all lists them)" : ""}")
   return 0
 
-# `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout
+## `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout.
 fn fmt_main(path: str, o: Opts): int
   var status = 0
   for f in o.rest
@@ -561,7 +561,7 @@ fn fmt_main(path: str, o: Opts): int
                 print("reformatted #{f}")
   return status
 
-# `texelc doc [--format json|md] FILE...`: the documentation of the files (the model of docs/DOCGEN.md) as JSON, or as one Markdown page per file
+## `texelc doc [--format json|md] FILE...`: the documentation of the files (the model of docs/DOCGEN.md) as JSON, or as one Markdown page per file.
 fn write_or_die(path: str, text: str)
   match write_file(path, text)
     | err(e) =>

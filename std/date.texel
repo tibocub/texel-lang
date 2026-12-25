@@ -1,11 +1,22 @@
-# Calendar dates and times (proleptic Gregorian, UTC). `import std/date`. Pure arithmetic, so the same on every machine and backend; the only
-# call into C is `unix_now`. Time zones are not handled here: a `Date` is a UTC date and time.
-#   let d = from_unix(1766400000)       # Date(year: 2025, month: 12, day: 22, ...)
-#   format(d, "%Y-%m-%d %H:%M")         # "2025-12-22 10:40"
-#   parse_iso("2026-12-22T10:30:00Z")   # some(Date)
+## Calendar dates and times (proleptic Gregorian, UTC). `import std/date`. Pure arithmetic, so the same on every machine and backend; the only
+## call into C is `unix_now`. Time zones are not handled here: a `Date` is a UTC date and time.
+##
+## # Examples
+## ```texel
+## import std/date
+## fn main()
+##   let d = date.from_unix(1766400000)
+##   print(date.format(d, "%Y-%m-%d %H:%M"))
+##   print(date.days_in_month(2024, 2))
+##   print(date.is_leap(2100))
+## # expect: 2025-12-22 10:40
+## # expect: 29
+## # expect: false
+## ```
 import std/str
 import std/time
 
+## A calendar date and a time of day, UTC. The fields are plain numbers; build one with `Date(year: 2026, month: 3, day: 9)` or `from_unix`.
 struct Date
   year: int = 1970
   month: int = 1       # 1..12
@@ -17,8 +28,10 @@ struct Date
 const _DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 const _MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
+## Is `y` a leap year (every 4th year, except centuries, except every 400th)?
 fn is_leap(y: int): bool = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
 
+## How many days month `m` (1 to 12) of year `y` has.
 fn days_in_month(y: int, m: int): int
   if m == 2
     return is_leap(y) ? 29 : 28
@@ -26,7 +39,7 @@ fn days_in_month(y: int, m: int): int
     return 30
   return 31
 
-# days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid
+## Days since 1970-01-01 of a calendar day (negative before it); the month and day must be valid.
 fn days_from_civil(year: int, month: int, day: int): i64
   var y = year as i64
   let m = month as i64
@@ -38,10 +51,11 @@ fn days_from_civil(year: int, month: int, day: int): i64
   let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
   return era * 146097 + doe - 719468
 
-# seconds since 1970-01-01 00:00:00 UTC
+## Seconds since 1970-01-01 00:00:00 UTC.
 fn to_unix(d: Date): i64
   return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as i64) * 3600 + (d.minute as i64) * 60 + (d.second as i64)
 
+## The date and time of `t` seconds since 1970-01-01 00:00:00 UTC (a negative `t` is before it).
 fn from_unix(t: i64): Date
   var days = t / 86400
   var rem = t % 86400
@@ -59,16 +73,16 @@ fn from_unix(t: i64): Date
   let year = yoe + era * 400 + (month <= 2 ? 1 : 0)
   return Date(year: year as int, month: month as int, day: day as int, hour: (rem / 3600) as int, minute: ((rem % 3600) / 60) as int, second: (rem % 60) as int)
 
-# 0 is Sunday ... 6 is Saturday
+## 0 is Sunday ... 6 is Saturday.
 fn weekday(d: Date): int
   let r = (days_from_civil(d.year, d.month, d.day) % 7) as int
   return (r + 4 + 7) % 7
 
-# 1..366
+## 1..366.
 fn day_of_year(d: Date): int
   return (days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1)) as int + 1
 
-# the date really exists (month 1..12, day within the month, a time of day below 24:00:00)
+## The date really exists (month 1..12, day within the month, a time of day below 24:00:00).
 fn valid(d: Date): bool
   return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= days_in_month(d.year, d.month) && d.hour >= 0 && d.hour < 24 && d.minute >= 0 && d.minute < 60 && d.second >= 0 && d.second < 60
 
@@ -78,8 +92,8 @@ fn _num(n: int, width: int): str
     s = "0" + s
   return n < 0 ? "-" + s : s
 
-# `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,
-# %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.
+## `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,
+## %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.
 fn format(d: Date, fmt: str): str
   let sb = StringBuilder.new()
   var i = 0
@@ -127,7 +141,7 @@ fn format(d: Date, fmt: str): str
       panic("date.format: unknown %" + char_str(f))
   return sb.to_str()
 
-# "2026-12-22T10:30:00Z"
+## "2026-12-22T10:30:00Z".
 fn iso(d: Date): str = format(d, "%Y-%m-%dT%H:%M:%SZ")
 
 fn _digits(s: str, at: int, n: int): int
@@ -140,7 +154,7 @@ fn _digits(s: str, at: int, n: int): int
     v = v * 10 + (s[at + i] - '0') as int
   return v
 
-# "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM:SS" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist
+## "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM:SS" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist.
 fn parse_iso(s: str): Option[Date]
   if s.length() < 10 || s[4] != '-' || s[7] != '-'
     return none
@@ -159,5 +173,5 @@ fn parse_iso(s: str): Option[Date]
     return none
   return some(d)
 
-# the clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on)
+## The clock, in seconds since 1970-01-01 UTC (from the C library's time(), so the clock of the machine it runs on).
 fn unix_now(): i64 = now_ms() / 1000

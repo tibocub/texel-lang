@@ -1,10 +1,10 @@
-# `texelc doc`: the documentation of a module, read from its source. The `##` comments are not tokens (a comment is the text between two tokens), so they are
-# found in those gaps and tied to the declaration that starts on the line right under them, and the declarations come from the parser. The result is a tree
-# of `std/doc` items (see docs/DOCGEN.md); the renderers are in std/doc and std/markdown.
-#
-# Rules: a block of consecutive `##` lines is the doc comment of the declaration (a function, a type, a constant, a field, a variant, a method) that starts on the
-# next line, or of the `@tag` lines right above it; a blank line or a plain `#` comment in between ties it to nothing. The block before the first token is the
-# module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
+## `texelc doc`: the documentation of a module, read from its source. The `##` comments are not tokens (a comment is the text between two tokens), so they are
+## found in those gaps and tied to the declaration that starts on the line right under them, and the declarations come from the parser. The result is a tree
+## of `std/doc` items (see docs/DOCGEN.md); the renderers are in std/doc and std/markdown.
+##
+## Rules: a block of consecutive `##` lines is the doc comment of the declaration (a function, a type, a constant, a field, a variant, a method) that starts on the
+## next line, or of the `@tag` lines right above it; a blank line or a plain `#` comment in between ties it to nothing. The block before the first token is the
+## module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
 import std/str
 import std/doc
 import std/doc/html_page
@@ -19,7 +19,7 @@ import parser
 import printer
 import diag
 
-# a run of `##` lines: the lines it covers (1-based) and its text, the `##` and one space taken off each line
+## A run of `##` lines: the lines it covers (1-based) and its text, the `##` and one space taken off each line.
 struct DocBlock
   first: int = 0
   last: int = 0
@@ -33,7 +33,7 @@ class Ctx
   starts: array[int] = []
   paths: Map[str, str] = Map.new()      # the names a `[name]` can mean (`area`, `Polygon.sides`) and the paths they stand for
 
-# where each line of `src` starts (byte offsets); a position is turned into a line by searching these, not by rescanning the text
+## Where each line of `src` starts (byte offsets); a position is turned into a line by searching these, not by rescanning the text.
 fn line_starts(src: str): array[int]
   var out: array[int] = [0]
   for i in 0..src.length()
@@ -41,7 +41,7 @@ fn line_starts(src: str): array[int]
       out.push(i + 1)
   return out
 
-# the 1-based line of byte offset `pos`: how many line starts are at or before it
+## The 1-based line of byte offset `pos`: how many line starts are at or before it.
 fn line_at(starts: array[int], pos: int): int
   var lo = 0
   var hi = starts.len as int
@@ -56,7 +56,7 @@ fn line_at(starts: array[int], pos: int): int
 fn col_at(starts: array[int], pos: int): int
   return pos - starts[line_at(starts, pos) - 1] + 1
 
-# the `##` blocks of a source text, found in the gaps between tokens (a `##` after code on the same line is not one)
+## The `##` blocks of a source text, found in the gaps between tokens (a `##` after code on the same line is not one).
 fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
   var out: array[DocBlock] = []
   let starts = line_starts(src)
@@ -97,7 +97,7 @@ fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
     out.push(cur)
   return out
 
-# the doc block that ends on the line above `line`, if there is one
+## The doc block that ends on the line above `line`, if there is one.
 fn block_above(c: Ctx, line: int): Option[DocBlock]
   for b in c.blocks
     if b.last == line - 1
@@ -164,7 +164,7 @@ fn span_of(c: Ctx, n: ast.Node, col_node: ast.Node): doc.Span
 
 fn vis_of(name: str): str = name.starts_with("_") ? "private" : "public"
 
-# the node without its body or members: what the declaration looks like as a head
+## The node without its body or members: what the declaration looks like as a head.
 fn head_of(n: ast.Node): ast.Node
   if n.kind == NodeKind.Fn
     return ast.Node.new(kind: n.kind, text: n.text, kids: [n.kids[0], n.kids[1], empty_node(n.lo)], lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
@@ -176,7 +176,7 @@ fn head_of(n: ast.Node): ast.Node
     return ast.Node.new(kind: n.kind, text: n.text, kids: [n.kids[0], n.kids[1], empty_node(n.lo)], lo: n.lo, hi: n.hi, flags: n.flags)
   return n
 
-# the doc comment above a declaration: above the node itself, or above the `@tag` lines that came with it
+## The doc comment above a declaration: above the node itself, or above the `@tag` lines that came with it.
 fn doc_for(c: Ctx, outer: ast.Node, inner: ast.Node): Option[DocBlock]
   match block_above(c, line_at(c.starts, outer.lo))
     | some(b) => return some(b)
@@ -229,7 +229,7 @@ fn member_items(c: Ctx, n: ast.Node, prefix: str, owner: str): array[doc.Item]
       out.push(fn_item(c, outer, m, tags, prefix, owner))
   return out
 
-# the names a `[name]` may mean, and the paths they stand for
+## The names a `[name]` may mean, and the paths they stand for.
 fn scope_names(c: Ctx, stmts: array[ast.Node])
   for s in stmts
     var n = s
@@ -252,7 +252,7 @@ fn scope_names(c: Ctx, stmts: array[ast.Node])
         for v in n.kids
           c.paths.set(name + "." + v.text, c.module + "." + name + "." + v.text)
 
-# the documentation of one source file
+## The documentation of one source file.
 fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
   let toks = lex(src)?
   let tree = parse_module(src)?
@@ -317,7 +317,7 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
       m.children.push(it)
   return ok(m)
 
-# the item with this path (`geometry.Polygon.sides`) in a module, or none
+## The item with this path (`geometry.Polygon.sides`) in a module, or none.
 fn find_item(it: doc.Item, path: str): Option[doc.Item]
   if it.path == path
     return some(it)
@@ -327,7 +327,7 @@ fn find_item(it: doc.Item, path: str): Option[doc.Item]
       | none => continue
   return none
 
-# one item (or a whole module) in a format: what `doc.gen(x, format: "md")` and `texelc doc --format` print
+## One item (or a whole module) in a format: what `doc.gen(x, format: "md")` and `texelc doc --format` print.
 fn render_item(it: doc.Item, format: str, private: bool): Result[str, str]
   if format == "text"
     return ok(term.render(it, private))

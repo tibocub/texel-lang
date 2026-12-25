@@ -1,5 +1,5 @@
-# The C backend in texel: IR -> C11 source. A port of compiler/backend_c.nim; it imports `ir` only, so it knows nothing
-# about the parser or the AST. Output must equal the Nim backend's byte for byte (tests/backend_same.sh).
+## The C backend in texel: IR -> C11 source. A port of compiler/backend_c.nim; it imports `ir` only, so it knows nothing
+## about the parser or the AST. Output must equal the Nim backend's byte for byte (tests/backend_same.sh).
 import std/str
 import std/fmt
 import ir
@@ -15,14 +15,14 @@ const C_RESERVED = ["auto", "break", "case", "char", "const", "continue", "defau
   "atomic", "complex", "imaginary", "noreturn", "static_assert", "thread_local", "int8_t",
   "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t"]
 
-# Output being built: indentation, the last `#line` written, and whether to write them.
+## Output being built: indentation, the last `#line` written, and whether to write them.
 class Em
   o: StringBuilder = StringBuilder.new()
   ind: int = 0
   last_line: int = 0
   lines: bool = true
 
-# Variables keep their texel names unless C would misread them.
+## Variables keep their texel names unless C would misread them.
 fn c_name(name: str): str
   if C_RESERVED.has(name)
     return name + "_"
@@ -43,7 +43,7 @@ var fn_types: array[Ty] = []                      # function-pointer types met s
 fn arg_of(e: IExpr, i: int): IExpr = e.args[i] as IExpr
 fn ty_of(e: IExpr): Ty = e.ty as Ty
 
-# C member path of field `fname` in class `cls`: each step up the inheritance chain is `tx_base.`
+## C member path of field `fname` in class `cls`: each step up the inheritance chain is `tx_base.`.
 fn fpath(cls: Ty, fname: str): str
   var cur: Ty? = plain_class(cls)
   var path = ""
@@ -56,7 +56,7 @@ fn fpath(cls: Ty, fname: str): str
     cur = c.super
   return c_name(fname)
 
-# Name of the function that runs method `m` for an object of class `k` ("" if there is none).
+## Name of the function that runs method `m` for an object of class `k` ("" if there is none).
 fn impl_of(k: Ty, m: str): str
   var cur: Ty? = plain_class(k)
   while cur != NULL
@@ -72,7 +72,7 @@ fn class_named(name: str): Ty?
       return k
   return NULL
 
-# Does some class derived from `sname` run a different function for `m` than `sname` does?
+## Does some class derived from `sname` run a different function for `m` than `sname` does?
 fn needs_dispatch(sname: str, m: str): bool
   let s0 = class_named(sname)
   if s0 == NULL
@@ -153,7 +153,7 @@ fn c_type(t: Ty): str
     return t.cname.length() > 0 ? t.cname : ty_cname(t)
   return ty_cname(t)
 
-# C text that counts one more reference to every reference the value `e` owns, and yields it.
+## C text that counts one more reference to every reference the value `e` owns, and yields it.
 fn retain_text(t: Ty, e: str): str
   let k = t.kind
   if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
@@ -178,7 +178,7 @@ fn release_text(t: Ty, e: str): str
     return "tx_release_str(" + e + ")"
   return "tx_release_" + tag_of(t) + "(" + e + ")"
 
-# C text that shows the collector every counted reference a value holds (the tracing mode of the drop functions, see rt.h)
+## C text that shows the collector every counted reference a value holds (the tracing mode of the drop functions, see rt.h).
 fn visit_text(t: Ty, e: str): str
   let k = t.kind
   if k == TyKind.Class || k == TyKind.Array || k == TyKind.Closure
@@ -216,7 +216,7 @@ fn c_str_bytes(s: str): str
 
 fn loc_str(l: Loc): str = "\"" + c_str_bytes(l.file + ":#{l.line}") + "\""
 
-# Suffix of the runtime helper family for an integer type: i32, u8, ...
+## Suffix of the runtime helper family for an integer type: i32, u8, ...
 fn key(t: Ty): str = (t.signed ? "i" : "u") + "#{t.bits}"
 
 fn int_literal(e: IExpr): str
@@ -249,7 +249,7 @@ fn float_literal(e: IExpr): str
     return "((float)" + s + ")"
   return s
 
-# runtime helper call; size_t goes through the same-width unsigned helper
+## Runtime helper call; size_t goes through the same-width unsigned helper.
 fn via_fn(name: str, t: Ty, a: str, b: str, loc: str): str
   let k = key(t)
   if t.size_t
@@ -589,7 +589,7 @@ fn ex_builtin(e: IExpr): str
 
 # ---------------------------------------------------------------- statements
 
-# `if ((a == b))` makes clang warn; drop one pair of parentheses that wraps the whole text.
+## `if ((a == b))` makes clang warn; drop one pair of parentheses that wraps the whole text.
 fn cond_text(e: IExpr): str
   let s = ex(e)
   let n = s.length()
@@ -624,7 +624,7 @@ fn line_directive(em: Em, l: Loc)
     em.o.add("#line #{l.line} \"" + c_str_bytes(l.file) + "\"\n")
     em.last_line = l.line
 
-# Does control never come out of the bottom of this statement? A `return`, or an `if` with an `else` whose two sides never do, or a block that holds one.
+## Does control never come out of the bottom of this statement? A `return`, or an `if` with an `else` whose two sides never do, or a block that holds one.
 fn never_falls_through(s: IStmt): bool
   if s.kind == StmtKind.Return
     return true
@@ -640,8 +640,8 @@ fn list_never_falls_through(body: array[IStmt]): bool
       return true
   return false
 
-# What follows a statement that never falls through can never run, so it is not written: the cleanup after a `match` whose arms all return would
-# otherwise be code the C compiler warns about ("control reaches the end of a non-void function" under -Werror).
+## What follows a statement that never falls through can never run, so it is not written: the cleanup after a `match` whose arms all return would
+## otherwise be code the C compiler warns about ("control reaches the end of a non-void function" under -Werror).
 fn stmts(em: Em, body: array[IStmt])
   for s in body
     stmt1(em, s)
@@ -744,7 +744,7 @@ fn fn_sig(f: IFunc): str
     ps.push(c_type(p.ty) + " " + c_name(p.name))
   return (f.cname.length() > 0 ? "TX_EXPORT " : "") + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.length() > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
 
-# the call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it
+## The call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it.
 fn vc_call_of(impl: str, m: str, rest: array[str]): str
   let owner = impl.slice(0, impl.length() - m.length() - 2)
   var all: array[str] = ["(s_" + owner + " *)self"]
@@ -759,7 +759,7 @@ fn find_func(prog: IProgram, name: str): IFunc?
       found = g
   return found
 
-# C11 source text for the whole program.
+## C11 source text for the whole program.
 var uses_threads: bool = false      # set while emitting a program that starts threads: the generated C then defines TX_THREADS
 
 fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layout_checks: bool = false, cycles: bool = true): str
@@ -930,7 +930,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
           if traced_ty(f.ty)
             rc_defs.add("    " + visit_text(f.ty, "o->" + fpath(st, f.name)) + "\n")
         rc_defs.add("    return;\n  }\n")
-      # user `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run
+      ## User `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run.
       var hooks = ""
       var anc2: Ty? = st
       while anc2 != NULL
@@ -1143,7 +1143,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add("\n" + layout_check_text(prog))
   return result.to_str()
 
-# The C header other languages include (or read) for a library built with `texelc build --lib`.
+## The C header other languages include (or read) for a library built with `texelc build --lib`.
 fn emit_header(prog: IProgram, lib_name: str): str
   var hclasses: array[Ty] = []
   var protos = ""
@@ -1180,8 +1180,8 @@ fn header_type(t: Ty, hclasses: array[Ty]): str
 
 fn lc_eq(what: str, c: str, want: int): str = "_Static_assert(#{c} == #{want}, \"layout: #{what}\");\n"
 
-# `_Static_assert`s of every size and offset that selfhost/layout.texel computes: the C compiler checks the interpreter's idea of where
-# things are in memory against the real structs, for this program.
+## `_Static_assert`s of every size and offset that selfhost/layout.texel computes: the C compiler checks the interpreter's idea of where
+## things are in memory against the real structs, for this program.
 fn layout_check_text(prog: IProgram): str
   var o = "#include <stddef.h>\n"
   o += lc_eq("tx_obj size", "sizeof(tx_obj)", OBJ_HEADER)

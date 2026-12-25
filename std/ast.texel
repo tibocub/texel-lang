@@ -1,8 +1,9 @@
-# The syntax tree as data, for macros and `comp`. A macro is compiled into a small program that
-# builds the tree of its arguments, runs the macro, and writes the resulting tree back to the
-# compiler (the format is described at `ast_write`). Not part of the prelude: the compiler
-# imports this module itself, and only into those programs.
+## The syntax tree as data, for macros and `comp`. A macro is compiled into a small program that
+## builds the tree of its arguments, runs the macro, and writes the resulting tree back to the
+## compiler (the format is described at `ast_write`). Not part of the prelude: the compiler
+## imports this module itself, and only into those programs.
 
+## One node of a syntax tree: its `kind`, the operator, name or literal in `text`, its position in the source, and its children.
 class Ast
   kind: str                  # the node kind as `texel dump` spells it: "Binary", "Name", "If" ...
   text: str = ""             # operator, name or literal text
@@ -13,23 +14,26 @@ class Ast
   hi: int = 0
   kids: array[Ast] = []
 
+## A node of the given kind and parts. A macro builds nodes with `quote`, `ident` and the `ast_*` functions rather than by hand.
 fn node(kind: str, lo: int, hi: int, flags: int, text: str, extra: str, src: str, kids: array[Ast]): Ast
   return Ast.new(kind: kind, text: text, extra: extra, src: src, flags: flags, lo: lo, hi: hi, kids: kids)
 
-# `ident("it")`: a name node. Quoted code renames the locals it introduces so they cannot capture the
-# caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.
+## `ident("it")`: a name node. Quoted code renames the locals it introduces so they cannot capture the
+## caller's names; a name built with `ident` and spliced in with `$` is left as written, so the caller's code can see it.
 fn ident(s: str): Ast = node("Name", 0, 0, 0, s, "", "", [])
 
-# `source(a)`: what the programmer wrote for this argument
+## `source(a)`: what the programmer wrote for this argument.
 fn source(a: Ast): str = a.src
 
+## `a` itself when it is a block, else a block that holds only `a`.
 fn as_block(a: Ast): Ast
   if a.kind == "Block"
     return a
   return node("Block", 0, 0, 0, "", "", "", [a])
 
-# `$stmts` among the statements of a quoted block: its statements join the block
+## `$stmts` among the statements of a quoted block: its statements join the block.
 fn splice(a: Ast): Ast = node("Splice", 0, 0, 0, "", "", "", [a])
+## The children with every `$stmts` splice replaced by the statements it stands for.
 fn flat(kids: array[Ast]): array[Ast]
   var out: array[Ast] = []
   for k in kids
@@ -44,8 +48,9 @@ fn flat(kids: array[Ast]): array[Ast]
       out.push(k)
   return out
 
-# values become syntax: `$x` inside `quote` is `lift(x)`
+## Values become syntax: `$x` inside `quote` is `lift(x)`.
 fn ast_str(s: str): Ast = node("Str", 0, 0, 0, s, "", "", [])
+## A `true` or `false` node (`ast_bool`), a whole number (`ast_int`, a negative one as a minus in front) or a float (`ast_float`).
 fn ast_bool(b: bool): Ast = node("Bool", 0, 0, 0, b ? "true" : "false", "", "", [])
 fn ast_int(n: i64): Ast
   if n < 0
@@ -56,7 +61,7 @@ fn ast_float(x: f64): Ast
     return node("Unary", 0, 0, 0, "-", "", "", [node("Float", 0, 0, 0, "#{-x:.9}", "", "", [])])
   return node("Float", 0, 0, 0, "#{x:.9}", "", "", [])
 
-# the tree as `texel dump` prints it: Binary(+, Int(1), Name(x))
+## The tree as `texel dump` prints it: Binary(+, Int(1), Name(x)).
 fn ast_dump(a: Ast): str
   if a.kind == "Empty"
     return "Empty"
@@ -79,8 +84,8 @@ fn ast_dump(a: Ast): str
     out = out + "(" + parts + ")"
   return out
 
-# one node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then
-# each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).
+## One node per call, children after it: `Kind lo hi flags len:text len:extra nkids` and then
+## each child, separated by single spaces. The compiler reads it back (compiler/macros.nim).
 fn ast_write(a: Ast): str
   var out = "#{a.kind} #{a.lo} #{a.hi} #{a.flags} #{a.text.len}:#{a.text} #{a.extra.len}:#{a.extra} #{a.kids.len}"
   for k in a.kids

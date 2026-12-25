@@ -1,8 +1,8 @@
-# Where every texel value lives in memory (port of compiler/layout.nim): the sizes, alignments and field offsets that the C compiler gives
-# the structs the C backend writes. The interpreter keeps its values in memory laid out exactly like this, so a struct, an array or an object
-# means the same bytes to the interpreter, to compiled code, to a jitted C file and to a C library. `texelc layout-check` has the C compiler
-# verify every number here against the real C for a program (`_Static_assert`s from backend_c.layout_check_text).
-# shortcut: 64-bit targets only (PTR_SIZE), as in the Nim version.
+## Where every texel value lives in memory (port of compiler/layout.nim): the sizes, alignments and field offsets that the C compiler gives
+## the structs the C backend writes. The interpreter keeps its values in memory laid out exactly like this, so a struct, an array or an object
+## means the same bytes to the interpreter, to compiled code, to a jitted C file and to a C library. `texelc layout-check` has the C compiler
+## verify every number here against the real C for a program (`_Static_assert`s from backend_c.layout_check_text).
+## shortcut: 64-bit targets only (PTR_SIZE), as in the Nim version.
 import ir
 
 const PTR_SIZE = 8
@@ -20,7 +20,7 @@ fn scalar(n: int): Layout = Layout.new(size: n, align: n)
 
 fn imax(a: int, b: int): int = a > b ? a : b
 
-# Members in order, each at the next multiple of its alignment; the size is padded to the largest alignment.
+## Members in order, each at the next multiple of its alignment; the size is padded to the largest alignment.
 fn struct_of(fields: array[Ty], start: int = 0, start_align: int = 1, counts: array[int] = []): Layout
   var off = start
   var al = start_align
@@ -71,7 +71,7 @@ fn layout_of(t: Ty): Layout
   else if is_plain_enum(t)
     res = scalar(4)
   else
-    # struct { int32_t tag; union { struct { ... } v_A; ... } u; }
+    ## Struct { int32_t tag; union { struct { ... } v_A; ... } u; }
     var u_align = 1
     var u_size = 0
     for v in t.variants
@@ -87,13 +87,13 @@ fn layout_of(t: Ty): Layout
   cache.set(key, res)
   return res
 
-# The object a class reference points to (a class value itself is only a pointer, see `layout_of`).
+## The object a class reference points to (a class value itself is only a pointer, see `layout_of`).
 fn instance_layout(t: Ty): Layout
   let p = plain_class(t)
   let key = "#{p.sname}/instance"
   if cache.has(key)
     return cache.at(key)
-  # tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; } first (as `tx_hdr`, or the base class's whole struct as `tx_base`)
+  ## Tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; } first (as `tx_hdr`, or the base class's whole struct as `tx_base`).
   var start = OBJ_HEADER
   var al = PTR_SIZE
   var offs: array[int] = []
@@ -112,24 +112,24 @@ fn instance_layout(t: Ty): Layout
 
 fn field_offset(t: Ty, idx: int): int = t.kind == TyKind.Class ? instance_layout(t).offsets[idx] : layout_of(t).offsets[idx]
 
-# Offset of a payload field inside a data enum value (the union starts at `layout_of(t).offsets[0]`).
+## Offset of a payload field inside a data enum value (the union starts at `layout_of(t).offsets[0]`).
 fn variant_field_offset(t: Ty, variant: int, field: int): int
   return layout_of(t).offsets[0] + struct_of(types_of(t.variants[variant].fields)).offsets[field]
 
-# Counted objects: the header every class, array and closure starts with.
+## Counted objects: the header every class, array and closure starts with.
 const OBJ_RC = 0                # int32_t
 const OBJ_WEAK = 4              # int32_t
 const OBJ_DROP = 8              # void (*)(void *)
 const OBJ_CI = 16               # int32_t: the object's place in the cycle collector's candidate list (then 4 bytes of padding)
 const OBJ_HEADER = 24
-# an array is `struct { tx_obj tx_hdr; size_t len, cap; T *data; }`
+## An array is `struct { tx_obj tx_hdr; size_t len, cap; T *data; }`.
 const ARR_LEN = 24
 const ARR_CAP = 32
 const ARR_DATA = 40
 const ARR_SIZE = 48
-# a closure environment is `{ tx_clo base (tx_obj + fn); captured values... }`
+## A closure environment is `{ tx_clo base (tx_obj + fn); captured values... }`.
 const CLO_FN = 24
 const CLO_HEADER = 32
 
-# `typedef struct tx_env_N { tx_clo base; T0 c0; T1 c1; ... }`
+## `typedef struct tx_env_N { tx_clo base; T0 c0; T1 c1; ... }`.
 fn closure_layout(captures: array[Field]): Layout = struct_of(types_of(captures), CLO_HEADER, PTR_SIZE)

@@ -1,13 +1,13 @@
-# `texelc fmt`: the whitespace rules of the style, applied without touching what the program says.
-#   - no trailing spaces or tabs, Windows line ends become Unix ones, the file ends with exactly one newline
-#   - no blank line at the start, and never more than two in a row
-# It does not move, wrap or respace code (that would need the comments carried along with the tree, which the printer does not do), and it keeps
-# every comment where it is. As a safeguard it lexes the text before and after and refuses to change the file if the two token streams differ at
-# all (in text, kind or column), so a formatting run can never alter a program, even one whose strings span lines.
+## `texelc fmt`: the whitespace rules of the style, applied without touching what the program says.
+##   - no trailing spaces or tabs, Windows line ends become Unix ones, the file ends with exactly one newline
+##   - no blank line at the start, and never more than two in a row
+## It does not move, wrap or respace code (that would need the comments carried along with the tree, which the printer does not do), and it keeps
+## every comment where it is. As a safeguard it lexes the text before and after and refuses to change the file if the two token streams differ at
+## all (in text, kind or column), so a formatting run can never alter a program, even one whose strings span lines.
 import std/str
 import lexer
 
-# the formatted text, or the reason it cannot be formatted (the file does not lex, or the change would alter its tokens)
+## The formatted text, or the reason it cannot be formatted (the file does not lex, or the change would alter its tokens).
 fn format_source(text: str): Result[str, str]
   var lines = text.replace("\r\n", "\n").split("\n")
   var out: array[str] = []

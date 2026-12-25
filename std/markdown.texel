@@ -513,7 +513,7 @@ fn _html_block_type(s: str, i: int, can7: bool): int
     return 5
   if rest.has_at("<!", 0) && rest.length() > 2 && _is_alpha(rest[2] as int)
     return 4
-  # type 6: a known block tag name
+  ## Type 6: a known block tag name.
   var k = 1
   if rest.length() > 1 && rest[1] == '/'
     k = 2
@@ -615,7 +615,7 @@ class _I
 
   # ---- pieces of links
 
-  # spaces and at most one line ending
+  ## Spaces and at most one line ending.
   fn spnl(self)
     while self.peek() == _SP || self.peek() == _TAB
       self.pos += 1
@@ -624,7 +624,7 @@ class _I
       while self.peek() == _SP || self.peek() == _TAB
         self.pos += 1
 
-  # `[label]` at pos: its length with the brackets, or 0
+  ## `[label]` at pos: its length with the brackets, or 0.
   fn parse_link_label(self): int
     if self.peek() != _LBRACKET
       return 0
@@ -646,7 +646,7 @@ class _I
         j += 1
     return 0
 
-  # the address of a link, or "" with ok false
+  ## The address of a link, or "" with ok false.
   fn parse_link_dest(self, ok: _Flag): str
     ok.v = false
     let n = self.s.length()
@@ -692,7 +692,7 @@ class _I
     ok.v = true
     return _normalize_uri(_unescape(self.s.slice(save, self.pos)))
 
-  # a title in "", '' or (): its text, with ok false when there is none at pos
+  ## A title in "", '' or (): its text, with ok false when there is none at pos.
   fn parse_link_title(self, ok: _Flag): str
     ok.v = false
     let n = self.s.length()
@@ -722,7 +722,7 @@ class _I
         j += 1
     return ""
 
-  # a link reference definition at the start of s: how many bytes it takes, or 0
+  ## A link reference definition at the start of s: how many bytes it takes, or 0.
   fn parse_reference(self): int
     let start = 0
     self.pos = 0
@@ -770,7 +770,7 @@ class _I
       self.refs.set(label, _Ref.new(dest: dest, title: title))
     return self.pos - start
 
-  # only spaces up to the end of the line (or of the text) from i
+  ## Only spaces up to the end of the line (or of the text) from i.
   fn line_end_after(self, i: int): bool
     var j = i
     while j < self.s.length() && (self.s[j] == ' ' || self.s[j] == '\t')
@@ -1024,7 +1024,7 @@ class _I
       while k < ci
         em.kids.push(self.items[k])
         k += 1
-      # the nodes between the two delimiters leave `items`, the emphasis takes their place
+      ## The nodes between the two delimiters leave `items`, the emphasis takes their place.
       var rest: array[Node] = []
       for x in 0..(oi + 1)
         rest.push(self.items[x])
@@ -1046,7 +1046,7 @@ class _I
     while (self.ds.len as int) > bottom + 1
       self.ds.pop()
 
-  # `<scheme:...>` or `<name@host>`
+  ## `<scheme:...>` or `<name@host>`.
   fn parse_autolink(self): bool
     let n = self.s.length()
     let j = self.pos + 1
@@ -1067,7 +1067,7 @@ class _I
           self.items.push(link)
           self.pos = m + 1
           return true
-    # an email address
+    ## An email address.
     var m = j
     while m < n && (_is_alnum(self.s[m] as int) || ".!#$%&'*+/=?^_`{|}~-".contains(char_str(self.s[m])))
       m += 1
@@ -1114,7 +1114,7 @@ class _I
       return true
     return false
 
-  # a run of characters that cannot start anything
+  ## A run of characters that cannot start anything.
   fn parse_string(self): bool
     let start = self.pos
     var j = start
@@ -1394,7 +1394,7 @@ class _P
     t.content.add(self.line.tail(self.offset))
     t.content.add("\n")
 
-  # end the tip: the block it was is done
+  ## End the tip: the block it was is done.
   fn finalize(self)
     let b = self.chain.pop()
     b.open = false
@@ -1464,7 +1464,7 @@ class _P
     self.chain.push(b)
     return b
 
-  # does the open block `b` go on with this line? 0 yes, 1 no, 2 the line is used up
+  ## Does the open block `b` go on with this line? 0 yes, 1 no, 2 the line is used up.
   fn continues(self, b: _Block): int
     let k = b.kind
     if k == Kind.Doc || k == Kind.List
@@ -1522,7 +1522,7 @@ class _P
       return self.blank ? 1 : 0
     return 1
 
-  # `# `, up to six: the length of the marker with the spaces after it (0 when there is none), and the level in `self.level`
+  ## `# `, up to six: the length of the marker with the spaces after it (0 when there is none), and the level in `self.level`.
   fn atx_marker(self, lv: _Flag2): int
     var n = 0
     while self.ch(self.nns + n) == _HASH
@@ -1556,7 +1556,7 @@ class _P
       i += 1
     return count >= 3
 
-  # a list marker at nns: fills `self.ld` and moves past the marker and its spaces; false when there is none
+  ## A list marker at nns: fills `self.ld` and moves past the marker and its spaces; false when there is none.
   fn parse_list_marker(self, container: _Block): bool
     if self.indent >= 4
       return false
@@ -1620,7 +1620,7 @@ class _P
   fn lists_match(self, list: _Block, item: _Block): bool
     return list.ordered == item.ordered && list.delim == item.delim && list.bullet == item.bullet
 
-  # try to open a new block at the first non-space; 0 nothing, 1 a container (go on), 2 a leaf (the line is done)
+  ## Try to open a new block at the first non-space; 0 nothing, 1 a container (go on), 2 a leaf (the line is done).
   fn try_start(self, container: _Block): int
     # block quote
     if !self.indented && self.ch(self.nns) == _GT
@@ -1690,7 +1690,7 @@ class _P
           rest += 1
         if self.ch(rest) == -1
           self.close_unmatched()
-          # the definitions at the start of the paragraph are not part of the heading
+          ## The definitions at the start of the paragraph are not part of the heading.
           var text = container.content.to_str()
           while text.length() > 0 && text[0] == '['
             let p = _I.new(s: text, refs: self.refs)
@@ -1810,7 +1810,7 @@ class _P
         container.kids[(container.kids.len as int) - 1].last_blank = true
       let t = container.kind
       let last_blank = self.blank && !(t == Kind.Quote || (t == Kind.CodeBlock && container.fenced) || (t == Kind.Item && container.kids.len == 0 && container.line == self.line_no))
-      # the flag goes to the container and everything above it
+      ## The flag goes to the container and everything above it.
       var j = 0
       while j <= cidx && j < (self.chain.len as int)
         self.chain[j].last_blank = last_blank
@@ -1851,7 +1851,7 @@ fn _atx_clean(s: str): str
     t -= 1
   if t == e
     return s.slice(0, e)
-  # the closing run
+  ## The closing run.
   var only_space = true
   for i in 0..t
     if !_is_sp(s[i] as int)

@@ -1,24 +1,26 @@
-# The build library: a build script is a texel program, `build.texel` in the project directory.
-# `texel build` runs it (building every target); `texel build STEP` runs one named step.
-#
-#   import std/build
-#   fn main()
-#     let b = builder()
-#     let app = b.exe("app", "src/main.texel")
-#     b.step("run", fn() app.run())
-#     b.go()
-#
-# It shells out to the `texel` that started it, so it works the same wherever texel does. Library
-# lookup goes through `pkg-config`, which Linux and BSD have; on Windows the substitution below is not
-# available yet (say what you want there and it can be added).
+## The build library: a build script is a texel program, `build.texel` in the project directory.
+## `texel build` runs it (building every target); `texel build STEP` runs one named step.
+##
+##   import std/build
+##   fn main()
+##     let b = builder()
+##     let app = b.exe("app", "src/main.texel")
+##     b.step("run", fn() app.run())
+##     b.go()
+##
+## It shells out to the `texel` that started it, so it works the same wherever texel does. Library
+## lookup goes through `pkg-config`, which Linux and BSD have; on Windows the substitution below is not
+## available yet (say what you want there and it can be added).
 import c "stdlib.h" as libc
 import c "stdio.h" as io
 
+## Prints `error: msg` on stderr and ends the build with status 1.
 fn fail(msg: str)
   unsafe
     io.fputs(c_str("error: " + msg + "\n"), io.stderr)
     libc.exit(1)
 
+## Runs a shell command and says whether it succeeded. What it prints goes out as it is.
 fn command_ok(cmd: str): bool
   var rc: c.int = 0
   unsafe
@@ -26,14 +28,17 @@ fn command_ok(cmd: str): bool
     rc = libc.system(c_str(cmd))
   return rc == 0
 
+## Prints the command, runs it, and ends the build with an error if it fails.
 fn shell(cmd: str)
   print("  " + cmd)
   if !command_ok(cmd)
     fail("command failed: " + cmd)
 
+## A system library found through pkg-config; get one from `Builder.system_lib` and pass it to `Target.link`.
 class Lib
   pkg: str
 
+## One program or shared library to build from a source file, with the flags it needs. Get one from `Builder.exe` or `Builder.shared_lib`.
 class Target
   texel: str
   name: str
@@ -41,12 +46,15 @@ class Target
   shared: bool = false
   flags: array[str] = []
 
+  ## Links the library, with the compiler and linker flags pkg-config gives for it.
   fn link(self, lib: Lib)
     self.flags.push("$(pkg-config --cflags --libs " + lib.pkg + ")")
 
+  ## Adds one flag to the command that builds this target (`-DNAME`, `-I dir`, `-lm`, ...).
   fn flag(self, f: str)
     self.flags.push(f)
 
+  ## Where the result goes: `build/NAME`, or `build/libNAME.so` for a shared library.
   fn path(self): str
     return self.shared ? "build/lib" + self.name + ".so" : "build/" + self.name
 
@@ -56,46 +64,52 @@ class Target
       s = s + " " + self.flags[i as i64]
     return s
 
+  ## Makes `build/` and builds the target there with the `texel` that started this script.
   fn build(self)
     shell("mkdir -p build")
     shell(self.texel + " build " + self.src + " -o " + self.path() + (self.shared ? " --lib" : "") + self.flag_text())
 
+  ## Builds the target, then runs it.
   fn run(self)
     self.build()
     shell(self.path())
 
-  # build with the sanitizers and run: fails loudly if the C compiler has none
+  ## Build with the sanitizers and run: fails loudly if the C compiler has none.
   fn check(self)
     shell(self.texel + " run " + self.src + " --sanitize" + self.flag_text())
 
+## The set of targets and named steps of one build script; `builder()` makes it and `go()` does what the command line asked.
 class Builder
   texel: str
   targets: array[Target] = []
   names: array[str] = []
   actions: array[fn()] = []
 
+  ## A program called `name`, built from the texel file `src`.
   fn exe(self, name: str, src: str): Target
     let t = Target.new(texel: self.texel, name: name, src: src)
     self.targets.push(t)
     return t
 
+  ## A shared library called `name`, built from `src`, for other languages to load through C.
   fn shared_lib(self, name: str, src: str): Target
     let t = Target.new(texel: self.texel, name: name, src: src, shared: true)
     self.targets.push(t)
     return t
 
-  # a library found through pkg-config; a clear error if it is missing
+  ## A library found through pkg-config; a clear error if it is missing.
   fn system_lib(self, pkg: str): Lib
     if !command_ok("pkg-config --exists " + pkg)
       fail("the library `" + pkg + "` was not found by pkg-config; install its development package (dnf: " +
            pkg + "-devel, apt: lib" + pkg + "-dev)")
     return Lib.new(pkg: pkg)
 
+  ## Adds a step that `texel build NAME` runs: a function that does whatever it likes (`app.run()`, `shell("...")`).
   fn step(self, name: str, action: fn())
     self.names.push(name)
     self.actions.push(action)
 
-  # run the step named on the command line; with none, build every target
+  ## Run the step named on the command line; with none, build every target.
   fn go(self)
     let want = arg_count() > 2 ? arg(2) : "build"
     if want == "build"
@@ -109,4 +123,5 @@ class Builder
         return
     fail("no build step called `" + want + "`")
 
+## A new build, using the `texel` that started this script (the program's first argument) for every command.
 fn builder(): Builder = Builder.new(texel: arg(1))

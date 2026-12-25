@@ -1,5 +1,5 @@
-# Finding, parsing and merging the files of one program. A port of compiler/modules.nim (read its header for the rules).
-#
+## Finding, parsing and merging the files of one program. A port of compiler/modules.nim (read its header for the rules).
+##
 import std/str
 import std/os
 import c "host_shim.h" as hs
@@ -17,7 +17,7 @@ fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
           "x86_64", "x86", "aarch64", "arm", "riscv64", "wasm32", "bits32", "bits64", "interp", "compiled", "threads"]
 
-# attributes that are not tags
+## Attributes that are not tags.
 fn real_attrs(): array[str]
   return ["export", "cabi", "nogc"]
 
@@ -31,7 +31,7 @@ fn host_cstr(p: c.char*): str
     s = str_from(p as u8*, cs.strlen(p) as usize)
   return s
 
-# The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.
+## The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.
 fn host_tags(interp: bool): array[str]
   var os = ""
   var arch = ""
@@ -61,8 +61,8 @@ fn host_tags(interp: bool): array[str]
     out.push("threads")
   return out
 
-# The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
-# folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here (and in compiler/modules.nim, unless it uses what only texelc has: std/async and std/time).
+## The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
+## folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here (and in compiler/modules.nim, unless it uses what only texelc has: std/async and std/time).
 fn std_source(name: str): Result[str, str]
   let dir = getenv("TEXEL_STD") ?? ""
   if dir.length() > 0
@@ -173,7 +173,7 @@ fn parent_dir(p: str): str
     return ""
   return p.slice(0, i)
 
-# the file name without its last extension: `lexer` for `a/lexer.texel`
+## The file name without its last extension: `lexer` for `a/lexer.texel`.
 fn file_stem(p: str): str
   let b = base_name(p)
   var i = b.length() - 1
@@ -183,7 +183,7 @@ fn file_stem(p: str): str
     i -= 1
   return b
 
-# `a/./b/../c` -> `a/c`, so two routes to one file give one key
+## `a/./b/../c` -> `a/c`, so two routes to one file give one key.
 fn normalize_path(p: str): str
   var parts: array[str] = []
   for seg in p.split("/")
@@ -219,15 +219,15 @@ fn rename_in(n: Node, from0: str, to: str)
   for k in n.kids
     rename_in(k, from0, to)
 
-# Names this module uses as variables: parameters, and any name that is not just `name.something`.
-# every name inside a pattern (`ok(v)`, `a, b`, `Rect(w: w)`): the ones it binds, plus the constructors, which do no harm in this use
+## Names this module uses as variables: parameters, and any name that is not just `name.something`.
+## every name inside a pattern (`ok(v)`, `a, b`, `Rect(w: w)`): the ones it binds, plus the constructors, which do no harm in this use.
 fn pattern_bound(n: Node, into: Map[str, bool])
   if n.kind == NodeKind.Name
     into.set(n.text, true)
   for k in n.kids
     pattern_bound(k, into)
 
-# the names a module declares as variables: `let`/`var`, parameters, loop variables and the names patterns bind (not every name it mentions)
+## The names a module declares as variables: `let`/`var`, parameters, loop variables and the names patterns bind (not every name it mentions).
 fn bound_names(n: Node, into: Map[str, bool])
   if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
     return
@@ -297,7 +297,7 @@ class Loader
       return ok(!inner)
     return err(new_err("a tag test names tags, like `linux` or `!windows`", a.lo, a.hi))
 
-  # Does the tag test `n` (an attribute `@x`, `@!x`, `@any(..)`, `@all(..)`) hold?
+  ## Does the tag test `n` (an attribute `@x`, `@!x`, `@any(..)`, `@all(..)`) hold?
   fn tag_holds(self, n: Node): Result[bool, TexelError]
     if n.text == "any"
       for k in n.kids
@@ -316,7 +316,7 @@ class Loader
       return ok(!h)
     return self.name_holds(n.text, n)
 
-  # Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
+  ## Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
   fn filter_tags(self, n: Node): Result[bool, TexelError]
     var keep: array[Node] = []
     for k in n.kids
@@ -450,7 +450,7 @@ class Loader
       self.decls.push(n)
     return ok(true)
 
-  # The module's name as part of a renamed declaration: `lexer` for `lexer.texel`.
+  ## The module's name as part of a renamed declaration: `lexer` for `lexer.texel`.
   fn stem_of(self, key: str): str
     var out = ""
     let s = file_stem(self.shown_as.at(key))
@@ -459,9 +459,9 @@ class Loader
       out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
     return out
 
-  # `doc.gen(x)`: the documentation of what `x` names, as text, known when compiling and kept in the program as a string literal (like `embed`)
-  #   x: an imported module (`geo`), something in it (`geo.area`, `geo.Polygon.sides`), or a name of this module; options: `private: true`, `format: "text"|"md"|"json"`
-  # is `NAME.gen(...)` the documentation form? `doc` without an import of that name, or any alias of `std/doc`; a variable or a declaration of that name takes the name back
+  ## `doc.gen(x)`: the documentation of what `x` names, as text, known when compiling and kept in the program as a string literal (like `embed`)
+  ##   x: an imported module (`geo`), something in it (`geo.area`, `geo.Polygon.sides`), or a name of this module; options: `private: true`, `format: "text"|"md"|"json"`
+  ## is `NAME.gen(...)` the documentation form? `doc` without an import of that name, or any alias of `std/doc`; a variable or a declaration of that name takes the name back.
   fn is_doc_form(self, name: str, imported: Map[str, str], mine: Map[str, bool]): bool
     if self.cur_vars.has(name) || mine.has(name)
       return false
@@ -545,7 +545,7 @@ class Loader
       if clash.has(n.text) && clash.at(n.text).has(target)
         n.text = clash.at(n.text).at(target)
     else if n.kind == NodeKind.Name && clash.has(n.text) && !mine.has(n.text)
-      # a plain name that several modules define: the one module among this one's imports that has it
+      ## A plain name that several modules define: the one module among this one's imports that has it.
       var from0: array[str] = []
       for a, target in imported            # every import, also one whose name a variable of this module shadows: that only stops `alias.name`
         if clash.at(n.text).has(target) && !from0.has(target)
@@ -564,7 +564,7 @@ class Loader
       self.walk_names(key, aliases, imported, private_owner, clash, fields, k)?
     return ok(true)
 
-  # Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
+  ## Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
   fn resolve_names(self): Result[bool, TexelError]
     let clash = Map[str, Map[str, str]].new()          # name -> module key -> its new name
     for nm, keys in self.dups
@@ -620,7 +620,7 @@ class Loader
       self.walk_names(m.key, aliases, m.aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
 
-# `_x`, but not a tuple member (`_0`)
+## `_x`, but not a tuple member (`_0`).
 fn is_private_field(name: str): bool
   return name.length() > 1 && name[0] == '_' && !(name[1] >= '0' && name[1] <= '9')
 
@@ -633,7 +633,7 @@ fn collect_private_fields(d: Node, out: Map[str, bool])
       if k.kind == NodeKind.FieldDecl && is_private_field(k.text)
         out.set(k.text, true)
 
-# The merged top-level declarations of `path` and everything it imports, prelude first.
+## The merged top-level declarations of `path` and everything it imports, prelude first.
 fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = []): Result[Node, TexelError]
   let l = Loader.new(sm: sm, tags: Map[str, bool].new())
   for t in host_tags(host_interp)

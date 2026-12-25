@@ -1,6 +1,6 @@
-# The texel core IR: what the front end produces and every backend consumes. A port of compiler/ir.nim; the rules
-# that keep backends interchangeable are written at the top of that file and apply here unchanged. This module imports
-# nothing from the parser or the AST.
+## The texel core IR: what the front end produces and every backend consumes. A port of compiler/ir.nim; the rules
+## that keep backends interchangeable are written at the top of that file and apply here unchanged. This module imports
+## nothing from the parser or the AST.
 import std/str
 import std/fmt
 
@@ -279,7 +279,7 @@ class IProgram
   closures: array[IClosure] = []   # closure id n is closures[n - 1]
   globals: array[Global] = []      # top-level `var`s
 
-# the types every program uses
+## The types every program uses.
 fn t_void(): Ty = Ty.new(kind: TyKind.Void)
 fn t_never(): Ty = Ty.new(kind: TyKind.Void, never: true)
 fn t_bool(): Ty = Ty.new(kind: TyKind.Bool)
@@ -306,7 +306,7 @@ fn ty_eq_n(a: Ty?, b: Ty?): bool
     return a == NULL && b == NULL
   return ty_eq(a as Ty, b as Ty)
 
-# type equality, as `==` on Ty in compiler/ir.nim (origin, shown, spelling of function types are ignored)
+## Type equality, as `==` on Ty in compiler/ir.nim (origin, shown, spelling of function types are ignored).
 fn ty_eq(a: Ty, b: Ty): bool
   if a.kind != b.kind
     return false
@@ -329,11 +329,11 @@ fn ty_eq(a: Ty, b: Ty): bool
     return tys_equal(a.params, b.params)
   return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.isize == b.isize && a.cname == b.cname && a.chr == b.chr
 
-# How messages, the IR dump and the debugger spell a type: the short names (`i32`, `u8`, `usize`, `f64`).
+## How messages, the IR dump and the debugger spell a type: the short names (`i32`, `u8`, `usize`, `f64`).
 fn ty_name(t: Ty): str = ty_text(t, true)
 
-# The same type spelled as C spells it (`int32_t`, `size_t`, `double`): what the C backend writes, and what names derived from a type
-# (generic instances, array printers, keys) are made of, so they do not change when the messages do.
+## The same type spelled as C spells it (`int32_t`, `size_t`, `double`): what the C backend writes, and what names derived from a type
+## (generic instances, array printers, keys) are made of, so they do not change when the messages do.
 fn ty_cname(t: Ty): str = ty_text(t, false)
 
 fn ty_text(t: Ty, short: bool): str
@@ -405,7 +405,7 @@ fn ty_text(t: Ty, short: bool): str
 
 fn ptr_to(t: Ty): Ty = Ty.new(kind: TyKind.Ptr, elem: t)
 
-# A code point as UTF-8 text (one that is not a character, a surrogate or past U+10FFFF, becomes U+FFFD): the interpreter's `rune as str`.
+## A code point as UTF-8 text (one that is not a character, a surrogate or past U+10FFFF, becomes U+FFFD): the interpreter's `rune as str`.
 fn utf8_str(c0: u32): str
   var c = c0
   if c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)
@@ -429,8 +429,8 @@ fn plain_class(t: Ty): Ty
     return t.base as Ty
   return t
 
-# Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
-# a struct imported from a C header whose fields are known (so its size and layout are too)
+## Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
+## a struct imported from a C header whose fields are known (so its size and layout are too).
 fn is_c_struct(t: Ty): bool = t.kind == TyKind.Struct && t.cname.length() > 0 && !t.opaque
 
 fn field_list(t: Ty): array[Field]
@@ -445,7 +445,7 @@ fn field_list(t: Ty): array[Field]
 
 fn is_iface(t: Ty): bool = t.kind == TyKind.Class && plain_class(t).iface
 
-# Is interface `i` the interface `want`, or does it extend it (`interface J < I`), at any depth?
+## Is interface `i` the interface `want`, or does it extend it (`interface J < I`), at any depth?
 fn iface_of(i: Ty, want: Ty): bool
   if i.sname == want.sname
     return true
@@ -462,7 +462,7 @@ fn add_iface(i: Ty, acc: array[Ty])
   for p in i.ifaces
     add_iface(p, acc)
 
-# Every interface a class (through its base classes) or an interface lists, parents of parents included, each once.
+## Every interface a class (through its base classes) or an interface lists, parents of parents included, each once.
 fn iface_closure(t: Ty): array[Ty]
   var out: array[Ty] = []
   var cur: Ty? = plain_class(t)
@@ -475,8 +475,8 @@ fn iface_closure(t: Ty): array[Ty]
     cur = c.super
   return out
 
-# Is class `a` the same class as `b`, derived from it, or (when `b` is an interface) conforming to it, directly or
-# through a base class? Nullability is ignored.
+## Is class `a` the same class as `b`, derived from it, or (when `b` is an interface) conforming to it, directly or
+## through a base class? Nullability is ignored.
 fn is_subclass(a: Ty, b: Ty): bool
   var cur: Ty? = plain_class(a)
   let want = plain_class(b)
@@ -491,7 +491,7 @@ fn is_subclass(a: Ty, b: Ty): bool
     cur = c.super
   return false
 
-# The nearest class both derive from, or NULL.
+## The nearest class both derive from, or NULL.
 fn common_class(a: Ty, b: Ty): Ty?
   var cur: Ty? = plain_class(a)
   while cur != NULL
@@ -501,15 +501,15 @@ fn common_class(a: Ty, b: Ty): Ty?
     cur = c.super
   return NULL
 
-# `T?` for a class `T` (flag = true), or `T` again from either form (flag = false).
+## `T?` for a class `T` (flag = true), or `T` again from either form (flag = false).
 fn nullable_of(t: Ty, flag: bool): Ty
   let plain = t.base == NULL ? t : t.base as Ty
   if !flag
     return plain
   return Ty.new(kind: TyKind.Class, sname: plain.sname, nullable: true, base: plain)
 
-# Does a value of this type own counted references (so copying it retains and dropping it releases)? Classes do; so
-# does a texel struct holding one, at any depth. A `str` does too: it may own a heap buffer.
+## Does a value of this type own counted references (so copying it retains and dropping it releases)? Classes do; so
+## does a texel struct holding one, at any depth. A `str` does too: it may own a heap buffer.
 fn needs_rc(t: Ty): bool
   let k = t.kind
   if k == TyKind.Class || k == TyKind.Str || k == TyKind.Array || k == TyKind.Closure || k == TyKind.Weak || k == TyKind.Own
@@ -528,7 +528,7 @@ fn needs_rc(t: Ty): bool
         return true
   return false
 
-# Can a value of this type not be copied, because it holds an `own[T]` (itself, or in an enum variant)?
+## Can a value of this type not be copied, because it holds an `own[T]` (itself, or in an enum variant)?
 fn moves_only(t: Ty): bool
   let k = t.kind
   if k == TyKind.Own
@@ -547,7 +547,7 @@ fn moves_only(t: Ty): bool
         return true
   return false
 
-# An enum no variant of which stores anything: it is a bare integer in C.
+## An enum no variant of which stores anything: it is a bare integer in C.
 fn is_plain_enum(t: Ty): bool
   if t.kind != TyKind.Enum
     return false
@@ -607,7 +607,7 @@ fn deref(p: IExpr, loc: Loc): IExpr
 fn index_ptr(p: IExpr, i: IExpr, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Index, ty: elem_of(p.ty as Ty), args: [p, i], loc: loc)
 
-# nfixed: for a variadic C function, how many arguments are declared (the interpreter's libffi needs it); else -1
+## Nfixed: for a variadic C function, how many arguments are declared (the interpreter's libffi needs it); else -1.
 fn c_call(name: str, ty: Ty, args: array[IExpr?], loc: Loc, nfixed: i64 = -1): IExpr
   return IExpr.new(kind: ExprKind.CCall, ty: ty, sval: name, args: args, ival: nfixed, loc: loc)
 

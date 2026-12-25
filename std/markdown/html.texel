@@ -24,7 +24,7 @@ class _W
       self.sb.add(s)
       self.last = s[s.length() - 1] as int
 
-  # a line ends here, if one does not already
+  ## A line ends here, if one does not already.
   fn cr(self)
     if self.last != 10
       self.lit("\n")

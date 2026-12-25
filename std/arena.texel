@@ -1,17 +1,19 @@
-# A bump allocator: many allocations, one free.
-#
-#   var arena = Arena.new(cap: 64 * 1024)
-#   unsafe
-#     let pts = arena.alloc(Point, 3)      # a Point*, room for 3, 16-byte aligned, NOT zeroed
-#
-# Everything lives until the arena is released (or `reset()` is called, which makes the space
-# reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,
-# because growing would move memory that pointers already point into.
+## A bump allocator: many allocations, one free.
+##
+##   var arena = Arena.new(cap: 64 * 1024)
+##   unsafe
+##     let pts = arena.alloc(Point, 3)      # a Point*, room for 3, 16-byte aligned, NOT zeroed
+##
+## Everything lives until the arena is released (or `reset()` is called, which makes the space
+## reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,
+## because growing would move memory that pointers already point into.
 class Arena
   cap: usize
   used: usize = 0
   base: u8* = NULL        # the block, allocated on first use
 
+  ## The space of `count` items of `size` bytes each, 16-byte aligned and not zeroed; this is what `arena.alloc(T, count)` calls. Aborts when
+  ## the product overflows or the arena is full.
   fn take(self, size: usize, count: usize): u8*
     let none: usize = 0
     if count != 0 && size > ~none / count
@@ -27,9 +29,11 @@ class Arena
       self.used = start + bytes
       &self.base[start]
 
+  ## Makes the whole space reusable. Every pointer handed out before is invalid from now on.
   fn reset(self)
     self.used = 0
 
+  ## Frees the block; the arena does this itself when the last reference goes away.
   fn drop(self)
     unsafe
       if self.base != NULL

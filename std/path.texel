@@ -1,11 +1,29 @@
-# File names as text: no file is touched, so these work everywhere (also in wasm) and behave the same on every backend. `import std/path`.
-#
-# A path is a `str` of UTF-8 bytes. The separator is `/`. Rules, chosen to be the same everywhere:
-#  - a trailing separator is ignored (`parent_dir("a/b/")` is `"a"`, like Rust and unlike Python and Go);
-#  - the root is `/`; a path with no directory part has the parent `"."`;
-#  - `file_name` of the root, of `""` and of a path ending in `..` is `""`: there is no name.
-# On Windows a path may also start with a drive (`C:/dir`, `C:dir`) or be a network path (`//server/share/dir`), and `\` is read as `/` (the
-# functions give `/` back: Windows takes it everywhere). The drive or share is kept as it is, is not an element, and `..` cannot climb out of it.
+## File names as text: no file is touched, so these work everywhere (also in wasm) and behave the same on every backend. `import std/path`.
+##
+## A path is a `str` of UTF-8 bytes. The separator is `/`. Rules, chosen to be the same everywhere:
+## - a trailing separator is ignored (`parent_dir("a/b/")` is `"a"`, like Rust and unlike Python and Go);
+## - the root is `/`; a path with no directory part has the parent `"."`;
+## - `file_name` of the root, of `""` and of a path ending in `..` is `""`: there is no name.
+##
+## On Windows a path may also start with a drive (`C:/dir`, `C:dir`) or be a network path (`//server/share/dir`), and `\` is read as `/`
+## (the functions give `/` back: Windows takes it everywhere). The drive or share is kept as it is, is not an element, and `..` cannot
+## climb out of it.
+##
+## # Examples
+## ```texel
+## import std/path
+## fn main()
+##   print(path.join_path("a/b", "c.txt"))
+##   print(path.parent_dir("a/b/c.txt"))
+##   print(path.file_stem("a/b.tar.gz"))
+##   print(path.clean_path("a/./b/../c"))
+##   print(path.with_extension("notes.txt", "md"))
+## # expect: a/b/c.txt
+## # expect: a/b
+## # expect: b.tar
+## # expect: a/c
+## # expect: notes.md
+## ```
 import std/str
 
 @posix
@@ -33,6 +51,7 @@ fn _prefix_len(p: str): int
     return i
   return 0
 
+## Does `p` start at the root (`/dir`; on Windows also `C:/dir` and `//server/share`)? A drive with no separator (`C:dir`) is not.
 fn is_absolute(p: str): bool
   let n = _norm(p)
   let k = _prefix_len(n)
@@ -46,9 +65,9 @@ fn _trim_end(p: str): str
     n -= 1
   return n == p.length() ? p : p.slice(0, n)
 
-# `a` then `b`: `b` itself when it is absolute (or names another drive), `a` when `b` is empty, else the two with one separator between them.
-# Nothing else is touched (`..` stays), because on a system with symbolic links `a/b/..` is not always `a`: `clean_path` is the separate,
-# lexical step.
+## `a` then `b`: `b` itself when it is absolute (or names another drive), `a` when `b` is empty, else the two with one separator between them.
+## Nothing else is touched (`..` stays), because on a system with symbolic links `a/b/..` is not always `a`: `clean_path` is the separate,
+## lexical step.
 fn join_path(a: str, b: str): str
   if a.length() == 0 || is_absolute(b) || _prefix_len(_norm(b)) > 0
     return b
@@ -56,7 +75,7 @@ fn join_path(a: str, b: str): str
     return a
   return a.ends_with("/") || _norm(a).ends_with("/") ? a + b : a + "/" + b
 
-# The elements: `"/a//b/"` is `["a", "b"]`; the root and the empty path have none. A leading separator or drive is not an element (ask `is_absolute`).
+## The elements: `"/a//b/"` is `["a", "b"]`; the root and the empty path have none. A leading separator or drive is not an element (ask `is_absolute`).
 fn path_parts(p: str): array[str]
   let n = _norm(p)
   var out: array[str] = []
@@ -65,8 +84,8 @@ fn path_parts(p: str): array[str]
       out.push(part)
   return out
 
-# The same path written the shortest way, by reading it, not by asking the file system: `//` and `.` go, `x/..` cancels, `..` at the start of
-# a relative path stays, `..` above the root goes. The empty path is `.`.
+## The same path written the shortest way, by reading it, not by asking the file system: `//` and `.` go, `x/..` cancels, `..` at the start of
+## a relative path stays, `..` above the root goes. The empty path is `.`.
 fn clean_path(p: str): str
   let n = _norm(p)
   let k = _prefix_len(n)
@@ -90,7 +109,7 @@ fn clean_path(p: str): str
     return prefix + "."
   return prefix + body
 
-# Everything but the last element: `"a/b"` is `"a"`, `"a"` is `"."`, `"/a"` is `"/"`.
+## Everything but the last element: `"a/b"` is `"a"`, `"a"` is `"."`, `"/a"` is `"/"`.
 fn parent_dir(p: str): str
   let t = _trim_end(_norm(p))
   let k = _prefix_len(t)
@@ -101,7 +120,7 @@ fn parent_dir(p: str): str
     return t.slice(0, k) + "/"
   return _trim_end(t.slice(0, i))
 
-# The last element, or `""` when there is none (see the top of the file).
+## The last element, or `""` when there is none (see the top of the file).
 fn file_name(p: str): str
   let t = _trim_end(_norm(p))
   let k = _prefix_len(t)
@@ -109,18 +128,18 @@ fn file_name(p: str): str
   let n = i < k ? t.tail(k) : t.tail(i + 1)
   return n == ".." || n == "." ? "" : n
 
-# the extension of the last element with its dot (`"a/b.tar.gz"` is `".gz"`), or `""`; a name that only starts with a dot (`.bashrc`) has none
+## The extension of the last element with its dot (`"a/b.tar.gz"` is `".gz"`), or `""`; a name that only starts with a dot (`.bashrc`) has none.
 fn extension(p: str): str
   let n = file_name(p)
   let i = n.rfind(".")
   return i <= 0 ? "" : n.tail(i)
 
-# the last element without its extension (`"a/b.tar.gz"` is `"b.tar"`)
+## The last element without its extension (`"a/b.tar.gz"` is `"b.tar"`).
 fn file_stem(p: str): str
   let n = file_name(p)
   return n.slice(0, n.length() - extension(n).length())
 
-# the path with the extension of its last element replaced (`ext` with or without the dot; `""` takes it off); `p` itself if there is no last element
+## The path with the extension of its last element replaced (`ext` with or without the dot; `""` takes it off); `p` itself if there is no last element.
 fn with_extension(p: str, ext: str): str
   let n = file_name(p)
   if n.length() == 0

@@ -1,5 +1,24 @@
-# Files, processes and the environment, over the C library. `import std/os`.
-# Needs a C compiler's headers when compiling (libclang reads <stdio.h> and friends); POSIX-style on every host for now.
+## Files, processes and the environment, over the C library. `import std/os`.
+##
+## Whole-file reads and writes, running a shell command (`run`, `capture`), the environment and `exit`. For handles, directories
+## and file information use `std/fs`; for file names use `std/path` (the `join_path` .. `without_extension` functions here are
+## the plain versions, `/` only and nothing normalised). Needs a C compiler's headers when compiling (libclang reads `<stdio.h>`
+## and friends).
+##
+## # Examples
+## ```texel
+## import std/os
+## fn main()
+##   let r = os.run("exit 3")
+##   print(r)
+##   match os.getenv("TEXEL_SURELY_NOT_SET")
+##     | some(v) =>
+##       print(v)
+##     | none =>
+##       print("not set")
+## # expect: 3
+## # expect: not set
+## ```
 import c "stdio.h" as io
 import c "stdlib.h" as libc
 import c "string.h" as cstr
@@ -9,7 +28,7 @@ import c "unistd.h" as un
 import c "process.h" as wproc
 import std/str
 
-# the whole file as text
+## The whole file as text, read as bytes (no newline translation). `err` says which file could not be opened.
 fn read_file(path: str): Result[str, str]
   unsafe
     let f = io.fopen(c_str(path), c"rb")
@@ -26,7 +45,7 @@ fn read_file(path: str): Result[str, str]
     io.fclose(f)
     ok(all.to_str())
 
-# writes (or replaces) the file
+## Writes `text` to the file, replacing it. `err` when the file cannot be created.
 fn write_file(path: str, text: str): Result[bool, str]
   unsafe
     let f = io.fopen(c_str(path), c"wb")
@@ -37,6 +56,7 @@ fn write_file(path: str, text: str): Result[bool, str]
     io.fclose(f)
     ok(true)
 
+## Can the file be opened for reading? A directory counts; a file you may not read does not.
 fn file_exists(path: str): bool
   unsafe
     let f = io.fopen(c_str(path), c"rb")
@@ -45,6 +65,7 @@ fn file_exists(path: str): bool
     io.fclose(f)
     true
 
+## Deletes the file (or an empty directory); false when that failed.
 fn remove_file(path: str): bool
   unsafe
     io.remove(c_str(path)) == 0
@@ -59,13 +80,14 @@ fn _exit_status(raw: int): int
 @windows
 fn _exit_status(raw: int): int = raw
 
-# runs a shell command; its exit status. What the program printed so far is written first, so it comes before what the command prints.
+## Runs a shell command and returns its exit status; -1 when it could not start, and 128 plus the signal number on POSIX when a signal
+## ended it. What this program printed so far is written first, so it comes before what the command prints.
 fn run(cmd: str): int
   unsafe
     io.fflush(NULL)                    # all output streams (C11); not `io.stdout`, which is a function call in mingw's headers and not a constant
     _exit_status(libc.system(c_str(cmd)) as int)
 
-# the number of this process (C11 has no way to ask)
+## The number of this process (C11 has no way to ask).
 @posix
 fn process_id(): int
   var p = 0
@@ -80,17 +102,18 @@ fn process_id(): int
     p = wproc._getpid() as int
   return p
 
-# runs a shell command and returns what it printed. (shortcut: it goes through a file named texel_capture_PID.tmp in the current
-# directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on. The process number is in the
-# name because several processes may capture at once, as the test runners do)
+## Runs a shell command and returns what it printed on standard output (not standard error). The exit status is not reported: the text
+## comes back as `ok` whether the command succeeded or not. (shortcut: it goes through a file named texel_capture_PID.tmp in the current
+## directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on. The process number is in the
+## name because several processes may capture at once, as the test runners do).
 fn capture(cmd: str): Result[str, str]
   let tmp = "texel_capture_#{process_id()}.tmp"
-  run(cmd + " > " + tmp)
+  run("(" + cmd + ") > " + tmp)          # the parentheses: `a; b > f` would send only `b` to the file
   let out = read_file(tmp)
   remove_file(tmp)
   return out
 
-# the environment variable, or none
+## The value of the environment variable, or `none` when it is not set.
 fn getenv(name: str): Option[str]
   unsafe
     let v = libc.getenv(c_str(name))
@@ -98,12 +121,12 @@ fn getenv(name: str): Option[str]
       return none
     some(str_from(v as u8*, cstr.strlen(v)))
 
-# ends the program with this exit status (counted objects still alive are not released)
+## Ends the program at once with this exit status. Counted objects still alive are not released, and nothing is deferred.
 fn exit(code: int)
   unsafe
     libc.exit(code as c.int)
 
-# Paths, with `/` as the separator.
+## `a` and `b` with one `/` between them; `b` alone when it starts with `/`, and the other one when either is empty.
 fn join_path(a: str, b: str): str
   if a.length() == 0
     return b
@@ -113,22 +136,25 @@ fn join_path(a: str, b: str): str
     return b
   return a.ends_with("/") ? a + b : a + "/" + b
 
+## What follows the last `/` of `p` (all of `p` when there is none).
 fn base_name(p: str): str
   let i = p.rfind("/")
   return i < 0 ? p : p.tail(i + 1)
 
+## What comes before the last `/`: `.` when there is none, `/` for `/x`.
 fn dir_name(p: str): str
   let i = p.rfind("/")
   if i < 0
     return "."
   return i == 0 ? "/" : p.slice(0, i)
 
-# the extension with its dot ("a/b.txt" -> ".txt"), or ""
+## The extension of the last name with its dot (`"a/b.txt"` is `".txt"`), or `""`; a name that only starts with a dot has none.
 fn extension(p: str): str
   let b = base_name(p)
   let i = b.rfind(".")
   return i <= 0 ? "" : b.tail(i)
 
+## `p` without the extension that `extension` finds.
 fn without_extension(p: str): str
   let e = extension(p)
   return p.slice(0, p.length() - e.length())

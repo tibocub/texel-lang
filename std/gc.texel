@@ -1,7 +1,7 @@
-# The cycle collector, on request. `import std/gc`, then `collect_cycles()`.
-# Run the cycle collector now: objects that only refer to each other are freed (their `drop` methods run, in no particular order, and must not
-# use other objects of the same cycle). The number of objects freed. Programs do not need to call it: the collector also runs by itself once
-# enough objects have been released without being freed.
+## The cycle collector, on request. `import std/gc`, then `collect_cycles()`.
+## Run the cycle collector now: objects that only refer to each other are freed (their `drop` methods run, in no particular order, and must not
+## use other objects of the same cycle). The number of objects freed. Programs do not need to call it: the collector also runs by itself once
+## enough objects have been released without being freed.
 fn collect_cycles(): int
   var n = 0
   unsafe

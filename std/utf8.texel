@@ -1,7 +1,7 @@
-# UTF-8 text. A `str` is bytes; these functions read and build it as code points (a `rune` is a 32-bit number). `import std/utf8`.
-# A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.
+## UTF-8 text. A `str` is bytes; these functions read and build it as code points (a `rune` is a 32-bit number). `import std/utf8`.
+## A byte sequence that is not valid UTF-8 never aborts: it reads as U+FFFD (the replacement character), one byte at a time.
 
-# how many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF)
+## How many bytes a character that starts with byte `first` takes (1 to 4); 0 when `first` cannot start one (a continuation byte, or 0xC0, 0xC1, 0xF5..0xFF).
 fn seq_len(first: u8): int
   if first < 0x80
     return 1
@@ -13,7 +13,7 @@ fn seq_len(first: u8): int
     return 4
   return 0
 
-# the code point that starts at byte `at` of s, and how many bytes it takes
+## The code point that starts at byte `at` of s, and how many bytes it takes.
 fn decode(s: str, at: int): (rune, int)
   let bad = (0xFFFD as rune, 1)
   let b0 = s[at] as int
@@ -33,7 +33,7 @@ fn decode(s: str, at: int): (rune, int)
     return bad
   return (cp as rune, k)
 
-# how many characters s has (a bad byte counts as one)
+## How many characters s has (a bad byte counts as one).
 fn rune_count(s: str): int
   var n = 0
   var i = 0
@@ -43,6 +43,7 @@ fn rune_count(s: str): int
     n += 1
   return n
 
+## The characters of `s`, in order; a bad byte is U+FFFD.
 fn runes(s: str): array[rune]
   var out: array[rune] = []
   var i = 0
@@ -54,13 +55,14 @@ fn runes(s: str): array[rune]
 
 import std/str
 
+## The text of these characters, written as UTF-8.
 fn from_runes(rs: array[rune]): str
   let sb = StringBuilder.new()
   for r in rs
     sb.add(r as str)
   return sb.to_str()
 
-# is every byte of s part of a well-formed character?
+## Is every byte of s part of a well-formed character?
 fn valid(s: str): bool
   var i = 0
   while i < s.length()

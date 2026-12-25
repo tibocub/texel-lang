@@ -1,4 +1,4 @@
-# Prints the token stream of a file, in the format of `texel tokens` (compiler/texel.nim), so the two lexers can be compared.
+## Prints the token stream of a file, in the format of `texel tokens` (compiler/texel.nim), so the two lexers can be compared.
 import std/str
 import std/os
 import lexer

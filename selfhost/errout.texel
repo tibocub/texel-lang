@@ -1,4 +1,4 @@
-# Text on the error stream (appending, so it works when stderr is a file or shares a pipe with stdout).
+## Text on the error stream (appending, so it works when stderr is a file or shares a pipe with stdout).
 import c "stdio.h" as io
 
 fn eprint_raw(s: str)

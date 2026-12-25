@@ -1,19 +1,45 @@
-# Files and directories, the same on every system and every backend (compiled, jitted, interpreted). `import std/fs`. Names are text: see std/path.
-#
-# Two layers. The `_sys_*` functions at the bottom are the only code that knows an operating system (POSIX today, Windows next); each takes
-# and gives plain texel values and reports a failure as an `IoError`. Everything above them is portable and says the same on every system.
-# What you can rely on, wherever it runs:
-#  - Failures are values: every operation gives `Result[T, IoError]`. `e.kind` is one of a few portable kinds; `e.code` is the system's own code
-#    (errno) for whoever needs it; `message(e)` is a sentence that names the operation and the path.
-#  - A path is UTF-8 text. Files hold bytes: nothing is translated (no newline conversion), a `str` can hold any byte.
-#  - Sizes and positions are 64-bit, whatever the system's `long` is. Times are nanoseconds since 1970-01-01 UTC (what the system
-#    stores may be coarser).
-#  - `list_dir` is sorted by name (bytewise) and leaves out `.` and `..`, so a program prints the same on every system.
-#  - Links are not followed unless said: `lstat`, `remove_all` and `list_dir` never follow one; `stat`, `read_file` and `open` do.
-#  - Testing a path first and then using it is a race (`exists` says what was true a moment ago): do the operation and look at the error.
-# shortcut: POSIX and Windows only (not wasm yet); no async I/O, locks, memory maps or change watching. On Windows: a symbolic link or junction
-# is seen as a link only by `lstat`/`list_dir`/`remove_all` (what `stat` does with one depends on the C runtime), and a path that is not valid
-# UTF-8 is read with U+FFFD in place of the bad bytes.
+## Files and directories, the same on every system and every backend (compiled, jitted, interpreted). `import std/fs`. Names are text: see std/path.
+##
+## Two layers. The `_sys_*` functions at the bottom are the only code that knows an operating system (POSIX today, Windows next); each takes
+## and gives plain texel values and reports a failure as an `IoError`. Everything above them is portable and says the same on every system.
+## What you can rely on, wherever it runs:
+##  - Failures are values: every operation gives `Result[T, IoError]`. `e.kind` is one of a few portable kinds; `e.code` is the system's own code
+##    (errno) for whoever needs it; `message(e)` is a sentence that names the operation and the path.
+##  - A path is UTF-8 text. Files hold bytes: nothing is translated (no newline conversion), a `str` can hold any byte.
+##  - Sizes and positions are 64-bit, whatever the system's `long` is. Times are nanoseconds since 1970-01-01 UTC (what the system
+##    stores may be coarser).
+##  - `list_dir` is sorted by name (bytewise) and leaves out `.` and `..`, so a program prints the same on every system.
+##  - Links are not followed unless said: `lstat`, `remove_all` and `list_dir` never follow one; `stat`, `read_file` and `open` do.
+##  - Testing a path first and then using it is a race (`exists` says what was true a moment ago): do the operation and look at the error.
+## shortcut: POSIX and Windows only (not wasm yet); no async I/O, locks, memory maps or change watching. On Windows: a symbolic link or junction
+## is seen as a link only by `lstat`/`list_dir`/`remove_all` (what `stat` does with one depends on the C runtime), and a path that is not valid
+## UTF-8 is read with U+FFFD in place of the bad bytes.
+##
+## # Examples
+## ```texel
+## import std/fs
+## fn demo(): Result[str, fs.IoError]
+##   let dir = fs.make_temp_dir("demo")?
+##   fs.write_file(dir + "/a.txt", "hello")?
+##   fs.append_file(dir + "/a.txt", " world")?
+##   let text = fs.read_file(dir + "/a.txt")?
+##   let names = fs.list_dir(dir)?
+##   fs.remove_all(dir)?
+##   return ok("#{text} #{names.len}")
+## fn main()
+##   match demo()
+##     | ok(t) =>
+##       print(t)
+##     | err(e) =>
+##       print(fs.message(e))
+##   match fs.read_file("/nonexistent/x")
+##     | ok(t) =>
+##       print(t)
+##     | err(e) =>
+##       print(fs.message(e))
+## # expect: hello world 1
+## # expect: open /nonexistent/x: not found (error 2)
+## ```
 import std/str
 import std/path
 @windows
@@ -45,6 +71,7 @@ import c "process.h" as wproc
 
 # ------------------------------------------------------------------------------------------------------------------ errors
 
+## Why an operation failed, in a few portable kinds; `IoError.code` keeps the system's own number. `Other` is anything else.
 enum ErrorKind
   NotFound
   PermissionDenied
@@ -61,12 +88,14 @@ enum ErrorKind
   NameTooLong
   Other
 
+## What went wrong: the portable `kind`, the system's `code`, the operation and the path. `message(e)` writes it as a sentence.
 struct IoError
   kind: ErrorKind
   code: int          # the system's own error number (errno)
   op: str            # what was being done: "open", "mkdir", ...
   path: str
 
+## A short phrase for a kind: `not found`, `permission denied`, ...
 fn kind_name(k: ErrorKind): str
   return match k
     | NotFound => "not found"
@@ -84,7 +113,7 @@ fn kind_name(k: ErrorKind): str
     | NameTooLong => "name too long"
     | Other => "other error"
 
-# "open /x/y: not found (error 2)"
+## A sentence naming the operation, the path and the cause: `open /x/y: not found (error 2)`.
 fn message(e: IoError): str
   let at = e.path.length() > 0 ? " " + e.path : ""
   return "#{e.op}#{at}: #{kind_name(e.kind)} (error #{e.code})"
@@ -95,33 +124,38 @@ fn _fail(op: str, path: str): IoError
 
 # ------------------------------------------------------------------------------------------------------------------ what a file is
 
+## What a path is. `Other` is a device, a socket, a pipe, or anything the system has that is none of the three.
 enum FileKind
   Regular
   Directory
   Symlink
   Other
 
+## What `stat` knows about a path: its kind, size in bytes, the time its content last changed (nanoseconds since 1970 UTC), and permission bits.
 struct FileInfo
   kind: FileKind
   size: i64       # bytes (of the link itself for a symlink seen by `lstat`)
   mtime_ns: i64   # last change of the content
   mode: int           # the permission bits, like 0644 (on Windows only the read-only bit is real: 0444 or 0666)
 
+## One name in a directory and what it is (a link is `Symlink`, not what it points to).
 struct DirEntry
   name: str
   kind: FileKind
 
+## What is at `path`, following a symbolic link to what it points to. `err` with kind `NotFound` when there is nothing.
 fn stat(path: str): Result[FileInfo, IoError] = _sys_stat(path, true)
 
-# like `stat`, but a symlink is described itself, not what it points to
+## Like `stat`, but a symlink is described itself, not what it points to.
 fn lstat(path: str): Result[FileInfo, IoError] = _sys_stat(path, false)
 
-# whether `stat` finds it. Only what was true a moment ago (see the top of the file).
+## Whether `stat` finds it. Only what was true a moment ago (see the top of the file).
 fn exists(path: str): bool
   return match _sys_stat(path, true)
     | ok(i) => true
     | err(e) => false
 
+## Is `path` a regular file (`is_file`) or a directory (`is_dir`)? False when it does not exist or cannot be read; follows links.
 fn is_file(path: str): bool
   return match _sys_stat(path, true)
     | ok(i) => i.kind == FileKind.Regular
@@ -134,13 +168,13 @@ fn is_dir(path: str): bool
 
 # ------------------------------------------------------------------------------------------------------------------ open files
 
-# Where `seek` counts from.
+## Where `seek` counts from.
 enum Whence
   Start
   Current
   End
 
-# An open file. It closes itself when the last reference goes away (and cannot tell you if that failed: call `close` to find out).
+## An open file. It closes itself when the last reference goes away (and cannot tell you if that failed: call `close` to find out).
 class File
   fd: int
   path: str
@@ -149,13 +183,13 @@ class File
     if self.fd >= 0
       _sys_close(self.fd)
 
-  # at most `max` bytes; `""` when the end of the file is reached
+  ## At most `max` bytes; `""` when the end of the file is reached.
   fn read(self, max: int): Result[str, IoError]
     if self.fd < 0
       return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "read", path: self.path))
     return _sys_read(self.fd, max, self.path)
 
-  # everything from here to the end
+  ## Everything from here to the end.
   fn read_all(self): Result[str, IoError]
     var chunk = 65536
     let known = _sys_size(self.fd, self.path)
@@ -175,13 +209,13 @@ class File
       parts.push(part)
     return ok(parts.join(""))
 
-  # all of `s`, or an error
+  ## All of `s`, or an error.
   fn write(self, s: str): Result[bool, IoError]
     if self.fd < 0
       return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "write", path: self.path))
     return _sys_write(self.fd, s, self.path)
 
-  # moves the position and gives the new one, counted from the start
+  ## Moves the position and gives the new one, counted from the start.
   fn seek(self, offset: i64, from: Whence = Whence.Start): Result[i64, IoError]
     var w = 0
     if from == Whence.Current
@@ -192,10 +226,10 @@ class File
 
   fn size(self): Result[i64, IoError] = _sys_size(self.fd, self.path)
 
-  # asks the system to put what was written on the disk (not just in its cache)
+  ## Asks the system to put what was written on the disk (not just in its cache).
   fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)
 
-  # closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.
+  ## Closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.
   fn close(self): Result[bool, IoError]
     if self.fd < 0
       return ok(true)
@@ -203,8 +237,8 @@ class File
     self.fd = -1
     return _sys_close_checked(fd, self.path)
 
-# Opens a file. `mode`: "r" read (the file must exist), "w" write (created, or emptied), "a" append (created if missing), "x" write a
-# new file (an error if it exists), "r+" read and write an existing file.
+## Opens a file. `mode`: "r" read (the file must exist), "w" write (created, or emptied), "a" append (created if missing), "x" write a
+## new file (an error if it exists), "r+" read and write an existing file.
 fn open(path: str, mode: str = "r"): Result[File, IoError]
   if mode != "r" && mode != "w" && mode != "a" && mode != "x" && mode != "r+"
     return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "open (mode #{mode})", path: path))
@@ -213,23 +247,25 @@ fn open(path: str, mode: str = "r"): Result[File, IoError]
 
 # ------------------------------------------------------------------------------------------------------------------ whole files
 
+## The whole file as bytes in a `str`; nothing is translated.
 fn read_file(path: str): Result[str, IoError]
   let f = open(path, "r")?
   return f.read_all()
 
-# creates the file or empties it, then writes `data`
+## Creates the file or empties it, then writes `data`.
 fn write_file(path: str, data: str): Result[bool, IoError]
   let f = open(path, "w")?
   f.write(data)?
   return f.close()
 
+## Adds `data` to the end of the file, creating it if it is missing.
 fn append_file(path: str, data: str): Result[bool, IoError]
   let f = open(path, "a")?
   f.write(data)?
   return f.close()
 
-# Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never
-# half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.)
+## Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never
+## half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.).
 fn write_file_atomic(path: str, data: str): Result[bool, IoError]
   var n = 0
   while true
@@ -263,7 +299,7 @@ fn _fill(f: File, data: str): Result[bool, IoError]
 
 # ------------------------------------------------------------------------------------------------------------------ directories
 
-# What is in a directory, sorted by name; `.` and `..` are left out. Symlinks are reported as such, not followed.
+## What is in a directory, sorted by name; `.` and `..` are left out. Symlinks are reported as such, not followed.
 fn list_dir(path: str): Result[array[DirEntry], IoError]
   let names = _sys_list(path)?
   var out: array[DirEntry] = []
@@ -278,10 +314,10 @@ fn list_dir(path: str): Result[array[DirEntry], IoError]
   sort_by(out, fn(a: DirEntry, b: DirEntry) a.name < b.name)
   return ok(out)
 
-# one directory (the parent must exist)
+## One directory (the parent must exist).
 fn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)
 
-# the directory and any missing parents; not an error if it is there already
+## The directory and any missing parents; not an error if it is there already.
 fn make_dir_all(path: str): Result[bool, IoError]
   let clean = clean_path(path)
   if clean == "." || clean == "/"
@@ -305,12 +341,13 @@ fn make_dir_all(path: str): Result[bool, IoError]
       return err(e)
   return ok(true)
 
+## Deletes a file or a symbolic link (not what the link points to). Use `remove_dir` or `remove_all` for a directory.
 fn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)
 
-# an empty directory
+## An empty directory.
 fn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)
 
-# A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.
+## A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.
 fn remove_all(path: str): Result[bool, IoError]
   match _sys_stat(path, false)
     | err(e) =>
@@ -324,10 +361,10 @@ fn remove_all(path: str): Result[bool, IoError]
     remove_all(join_path(path, entry.name))?
   return _sys_rmdir(path)
 
-# Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).
+## Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).
 fn rename(from: str, to: str): Result[bool, IoError] = _sys_rename(from, to)
 
-# copies the content and the permission bits; `to` is created or emptied
+## Copies the content and the permission bits; `to` is created or emptied.
 fn copy_file(from: str, to: str): Result[bool, IoError]
   let src = open(from, "r")?
   let dst = open(to, "w")?
@@ -346,17 +383,18 @@ fn _mode_of(path: str): int
 
 # ------------------------------------------------------------------------------------------------------------------ the process's places
 
+## The directory relative paths are read from (`current_dir`), and a way to change it for the whole process (`set_current_dir`).
 fn current_dir(): Result[str, IoError] = _sys_getcwd()
 fn set_current_dir(path: str): Result[bool, IoError] = _sys_chdir(path)
 
-# Sets the permission bits (like 0644). On Windows only "may be written" is real: any mode without a write bit makes the file read-only.
+## Sets the permission bits (like 0644). On Windows only "may be written" is real: any mode without a write bit makes the file read-only.
 fn set_mode(path: str, mode: int): Result[bool, IoError] = _sys_chmod(path, mode)
 
-# the directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`)
+## The directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`).
 fn temp_dir(): str = _sys_temp_dir()
 
-# Makes a new empty directory with a name nobody else has (`prefix` and some random letters) in `temp_dir()` and gives its path. The caller
-# removes it (`remove_all`).
+## Makes a new empty directory with a name nobody else has (`prefix` and some random letters) in `temp_dir()` and gives its path. The caller
+## removes it (`remove_all`).
 fn make_temp_dir(prefix: str = "texel"): Result[str, IoError]
   return _sys_mkdtemp(join_path(temp_dir(), prefix))
 
@@ -533,7 +571,7 @@ fn _sys_sync(fd: int, path: str): Result[bool, IoError]
     return err(_fail("sync", path))
   return ok(true)
 
-# the file type in `st_mode`: these octal values are the same on Linux, the BSDs, macOS and Windows (the C macros are not always importable)
+## The file type in `st_mode`: these octal values are the same on Linux, the BSDs, macOS and Windows (the C macros are not always importable).
 const S_FMT = 0170000
 const S_REG = 0100000
 const S_DIR = 0040000

@@ -1,11 +1,11 @@
-# Parser: tokens -> AST. A port of compiler/parser.nim. Blocks follow the offside rule (indentation), applied here
-# and not in the lexer so that a closure body can sit inside parentheses. Errors are `Result` values.
+## Parser: tokens -> AST. A port of compiler/parser.nim. Blocks follow the offside rule (indentation), applied here
+## and not in the lexer so that a closure body can sit inside parentheses. Errors are `Result` values.
 import std/str
 import diag
 import lexer
 import ast
 
-# what an indented block holds, for `parse_block_of`
+## What an indented block holds, for `parse_block_of`.
 const BM_STMT = 0
 const BM_IFACE = 1
 const BM_MEMBER = 2
@@ -37,7 +37,7 @@ fn is_infix_only(s: str): bool
   in_list(s, ["|>", ".", "->", "&&", "||", "??", "?:", "==", "!=", "<=", ">=", "<", ">", "<<", ">>", "/", "%", "^", "|", "..", "..=",
               "+%", "-%", "*%", "+|", "-|", "*|"])
 
-# (precedence, right associative); precedence -1: not a binary operator here
+## (precedence, right associative); precedence -1: not a binary operator here.
 fn bin_info(t: Token): (int, bool)
   if t.is_kw("as") || t.is_kw("is")
     return (130, false)
@@ -100,8 +100,8 @@ fn op_class(op: str): OpClass
     return OpClass.Coalesce
   return OpClass.None
 
-# True when C's precedence makes `a <parent> b <child> c` read differently from what most people expect.
-# texel requires parentheses there.
+## True when C's precedence makes `a <parent> b <child> c` read differently from what most people expect.
+## texel requires parentheses there.
 fn ambiguous_mix(parent: str, child: str): bool
   let a = op_class(parent)
   let b = op_class(child)
@@ -133,7 +133,7 @@ fn cons(first: Node, rest: array[Node]): array[Node]
     out.push(r)
   return out
 
-# real code stays far below these; the checker and printer recurse once per level, and a deep input would crash them
+## Real code stays far below these; the checker and printer recurse once per level, and a deep input would crash them.
 const MAX_DEPTH = 200
 const MAX_CHAIN = 500          # `a + b + c + ...` in a row
 
@@ -194,8 +194,8 @@ class Parser
                          "C's precedence rules make this easy to misread; write (…) around one side"))
     return ok(true)
 
-  # May operator token `t` continue the expression being parsed? Inside brackets and on the same line: always.
-  # At the start of a new line: only when it is indented deeper than the block and cannot begin a statement itself.
+  ## May operator token `t` continue the expression being parsed? Inside brackets and on the same line: always.
+  ## At the start of a new line: only when it is indented deeper than the block and cannot begin a statement itself.
   fn continues(self, t: Token): bool
     if self.nest > 0 || !t.first_on_line
       return true
@@ -209,7 +209,7 @@ class Parser
 
   # ------------------------------------------------------------------ strings
 
-  # Parse the source of one `#{expr:spec}` hole into a Fmt node.
+  ## Parse the source of one `#{expr:spec}` hole into a Fmt node.
   fn parse_hole(self, part: StrPart): Result[Node, TexelError]
     var depth = 0
     var ternary = 0
@@ -223,7 +223,7 @@ class Parser
       else if c == ')' || c == ']' || c == '}'
         depth -= 1
       else if c == '"'
-        # skip a nested string literal
+        ## Skip a nested string literal.
         var k = i + 1
         while k < s.length() && s[k] != '"'
           if s[k] == '\\'
@@ -358,7 +358,7 @@ class Parser
     self.nest -= 1
     return ok(self.mk(NodeKind.Params, open.lo, "", kids))
 
-  # A value: the right side of `let`, `=`, `return`. A line indented deeper than the statement goes on with it, whatever binary operator it starts with.
+  ## A value: the right side of `let`, `=`, `return`. A line indented deeper than the statement goes on with it, whatever binary operator it starts with.
   fn parse_value(self): Result[Node, TexelError]
     let saved = self.deep
     self.deep = true
@@ -366,7 +366,7 @@ class Parser
     self.deep = saved
     return ok(e)
 
-  # Body of a construct that takes either an inline expression or an indented block.
+  ## Body of a construct that takes either an inline expression or an indented block.
   fn parse_body(self): Result[Node, TexelError]
     if self.tk().is_op("{")                 # after `=>` and after a lambda's `)`, a `{` opens a block (a map literal there needs parentheses)
       return self.parse_block()
@@ -405,7 +405,7 @@ class Parser
     self.nest -= 1
     return ok(self.mk(NodeKind.Call, callee.lo, "", kids))
 
-  # Does an `else` belong to the `if` at `kw`: on its own line under it, or right after the `}` that closed the body?
+  ## Does an `else` belong to the `if` at `kw`: on its own line under it, or right after the `}` that closed the body?
   fn else_follows(self, kw: Token): bool
     let t = self.tk()
     if !t.is_kw("else")
@@ -434,7 +434,7 @@ class Parser
     let els = self.parse_else(kw)?
     return ok(self.mk(NodeKind.If, kw.lo, "", [cond, then, els]))
 
-  # `if let pattern = value` is a `match` with the pattern, and a `_` arm for the `else` (an empty one when there is none).
+  ## `if let pattern = value` is a `match` with the pattern, and a `_` arm for the `else` (an empty one when there is none).
   fn parse_if_let(self, kw: Token, saved_deep: bool): Result[Node, TexelError]
     self.advance()      # let
     let pat = self.parse_pattern()?
@@ -450,7 +450,7 @@ class Parser
     let a2 = new_node(NodeKind.Arm, then.hi, els.hi, "", [wild, empty_node(then.hi), els])
     return ok(self.mk(NodeKind.Match, kw.lo, "", [scrut, a1, a2]))
 
-  # A pattern is an expression where `|` is not "or" (it used to be read as bit-or, silently).
+  ## A pattern is an expression where `|` is not "or" (it used to be read as bit-or, silently).
   fn parse_pattern(self): Result[Node, TexelError]
     let saved = self.in_pattern
     self.in_pattern = true
@@ -458,7 +458,7 @@ class Parser
     self.in_pattern = saved
     return ok(p)
 
-  # One arm: `pattern => body`, a leading `|` allowed, `1, 2 =>` for several patterns, `if cond` as a guard. Several patterns become several arms with copies of the body.
+  ## One arm: `pattern => body`, a leading `|` allowed, `1, 2 =>` for several patterns, `if cond` as a guard. Several patterns become several arms with copies of the body.
   fn parse_arm(self, kids: array[Node]): Result[bool, TexelError]
     let lead = self.tk()
     if lead.is_op("|")
@@ -733,7 +733,7 @@ class Parser
     let prim = self.parse_primary()?
     return self.parse_postfix(prim)
 
-  # What stands between `[` and `]`: an expression, or a range that may leave out either end: `a[i..j]`, `a[..j]`, `a[i..]`, `a[..]`.
+  ## What stands between `[` and `]`: an expression, or a range that may leave out either end: `a[i..j]`, `a[..j]`, `a[i..]`, `a[..]`.
   fn parse_index_arg(self): Result[Node, TexelError]
     let t = self.tk()
     if t.is_op("..") || t.is_op("..=")
@@ -792,7 +792,7 @@ class Parser
       return self.parse_member()
     return self.parse_variant()
 
-  # Items of a block: an indented one (it must start on a new, deeper line) or one in `{ }`.
+  ## Items of a block: an indented one (it must start on a new, deeper line) or one in `{ }`.
   fn parse_block_of(self, mode: int): Result[array[Node], TexelError]
     if self.tk().is_op("{")
       return self.parse_braced(mode)
@@ -838,8 +838,8 @@ class Parser
     self.deep = saved_deep
     return ok(items)
 
-  # `{ ... }`: the same statements, ended by a newline or a `;`, none of them needing either. Only where the block begins and ends changes:
-  # an indented block may sit inside, and its end is the `}`. Each statement's own column is what a deeper line is measured against.
+  ## `{ ... }`: the same statements, ended by a newline or a `;`, none of them needing either. Only where the block begins and ends changes:
+  ## an indented block may sit inside, and its end is the `}`. Each statement's own column is what a deeper line is measured against.
   fn parse_braced(self, mode: int): Result[array[Node], TexelError]
     let open = self.advance()
     let saved_indent = self.indent
@@ -908,7 +908,7 @@ class Parser
     let kind = kw.text == "let" ? NodeKind.Let : (kw.text == "var" ? NodeKind.Var : NodeKind.Const)
     return ok(self.mk(kind, kw.lo, "", [target, ty, init]))
 
-  # Optional `[T, E]` right after a declaration's name.
+  ## Optional `[T, E]` right after a declaration's name.
   fn parse_type_params(self): Result[array[str], TexelError]
     var out: array[str] = []
     if self.tk().is_op("[") && !self.tk().space_before
@@ -922,10 +922,10 @@ class Parser
       self.expect_op("]")?
     return ok(out)
 
-  # `bare`: an interface method, which may have no body
+  ## `bare`: an interface method, which may have no body.
   fn parse_fn_decl(self, bare: bool = false): Result[Node, TexelError]
     let kw = self.advance()
-    # `fn +(a: Vec2, b: Vec2): Vec2` defines an operator for your own types
+    ## `fn +(a: Vec2, b: Vec2): Vec2` defines an operator for your own types.
     var name = self.tk()
     if self.tk().kind == TokKind.Op && in_list(self.tk().text, ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "~"]) && self.peek().is_op("(")
       name = self.advance()
@@ -1063,7 +1063,7 @@ class Parser
     node.hi = self.prev_hi()
     return ok(node)
 
-  # `name arg` with no parentheses: a call written as a command (`test "x"`, `unless c`).
+  ## `name arg` with no parentheses: a call written as a command (`test "x"`, `unless c`).
   fn is_command_start(self): bool
     let t = self.tk()
     let n = self.peek()
@@ -1182,7 +1182,7 @@ class Parser
         return ok(self.mk(NodeKind.Yield, t.lo, "", [e]))
     return self.parse_expr_stmt()
 
-# Parse a whole file. The error carries a span, for the first problem.
+## Parse a whole file. The error carries a span, for the first problem.
 fn parse_module(src: str): Result[Node, TexelError]
   let p = Parser.new(toks: lex(src)?, indent: 1, nest: 0)
   var stmts: array[Node] = []

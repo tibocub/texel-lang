@@ -1,5 +1,5 @@
-# Small programs that must parse (the second text is "") or fail with a message containing the second text. Valid cases also have to survive
-# print + parse unchanged. (The texel version of tests/syntax_cases.nim, run by tests/run.sh. It lives here, next to the modules it imports.)
+## Small programs that must parse (the second text is "") or fail with a message containing the second text. Valid cases also have to survive
+## print + parse unchanged. (The texel version of tests/syntax_cases.nim, run by tests/run.sh. It lives here, next to the modules it imports.).
 import std/os
 import std/str
 import std/testing

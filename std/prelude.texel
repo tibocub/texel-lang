@@ -1,15 +1,45 @@
-# Always imported. Result and Option are ordinary generic enums; the array helpers
-# are ordinary generic functions, so they can be read, copied and replaced.
+## Always imported. `Result` and `Option` are ordinary generic enums; the array helpers are ordinary generic functions, so they can be
+## read, copied and replaced.
+##
+## An operation that can fail gives a `Result`, and a value that may be missing is an `Option`; neither is an exception, so a failure
+## is something you read, not something that jumps. Three ways to use one:
+## - `match r` with an `ok(v)` arm and an `err(e)` arm (or `some(v)` and `none`);
+## - `r?` inside a function that returns a `Result`: the `ok` value, or an early `return` of the `err` (this is for `Result` only);
+## - `r ?? fallback`: the `ok` or `some` value, or `fallback` otherwise (for both).
+##
+## # Examples
+## ```texel
+## fn half(n: int): Result[int, str]
+##   if n % 2 != 0
+##     return err("odd")
+##   return ok(n / 2)
+## fn quarter(n: int): Result[int, str]
+##   let h = half(n)?
+##   return half(h)
+## fn main()
+##   print(quarter(8) ?? -1)
+##   print(quarter(6) ?? -1)
+##   match half(3)
+##     | ok(v) =>
+##       print(v)
+##     | err(e) =>
+##       print(e)
+## # expect: 2
+## # expect: -1
+## # expect: odd
+## ```
 
+## Either the value of an operation (`ok`) or why it failed (`err`).
 enum Result[T, E]
   ok(value: T)
   err(error: E)
 
+## Either a value (`some`) or nothing (`none`).
 enum Option[T]
   some(value: T)
   none
 
-# Small helpers for the two enums above, so a program does not write them again.
+## Is it an `ok` (`is_ok`) or an `err` (`is_err`)? Use `match` when you also want the value.
 fn is_ok[T, E](r: Result[T, E]): bool
   return match r
     | ok(_) => true
@@ -20,18 +50,19 @@ fn is_err[T, E](r: Result[T, E]): bool
     | ok(_) => false
     | err(_) => true
 
-# the value of an `ok`, or `fallback` for an `err`
+## The value of an `ok`, or `fallback` for an `err`.
 fn unwrap_or[T, E](r: Result[T, E], fallback: T): T
   return match r
     | ok(v) => v
     | err(_) => fallback
 
-# the same result with the error changed by `f` (an `ok` is left alone)
+## The same result with the error changed by `f` (an `ok` is left alone).
 fn map_err[T, E, F](r: Result[T, E], f: fn(E): F): Result[T, F]
   return match r
     | ok(v) => ok(v)
     | err(e) => err(f(e))
 
+## Is there a value (`is_some`) or not (`is_none`)?
 fn is_some[T](o: Option[T]): bool
   return match o
     | some(_) => true
@@ -42,36 +73,36 @@ fn is_none[T](o: Option[T]): bool
     | some(_) => false
     | none => true
 
-# the value of a `some`, or `fallback` for `none`
+## The value of a `some`, or `fallback` for `none`.
 fn value_or[T](o: Option[T], fallback: T): T
   return match o
     | some(v) => v
     | none => fallback
 
-# `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any
-# slice of it does) and shares its elements: `s[i] = v` changes the array. A range is checked against the slice's own length when it is made (by the
-# compiler, at the line of the range); an element is checked against that length and against the array as it is now, so a slice whose array has shrunk stops
-# at the line that reads past the end. The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
+## `slice[T]`: a view of part of an array, made by `a[i..j]`, `a[i..]`, `a[..j]` or `a[..]`. It holds the array (so the array stays alive as long as any
+## slice of it does) and shares its elements: `s[i] = v` changes the array. A range is checked against the slice's own length when it is made (by the
+## compiler, at the line of the range); an element is checked against that length and against the array as it is now, so a slice whose array has shrunk stops
+## at the line that reads past the end. The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
 struct Slice[T]
   base: array[T]
   off: usize
   len: usize
 
-  # the position in `base` of the slice's element `i`. When `i` is outside the slice (or the array has shrunk below it) the position is one past the end of
-  # the array, so that `base[...]` stops with the array's own message at the line that indexed the slice, and not at a line of this library.
+  ## The position in `base` of the slice's element `i`. When `i` is outside the slice (or the array has shrunk below it) the position is one past the end of
+  ## the array, so that `base[...]` stops with the array's own message at the line that indexed the slice, and not at a line of this library.
   fn pos(self, i: i64): usize
     if i < 0 || i >= (self.len as i64) || self.off + (i as usize) >= self.base.len
       return self.base.len
     return self.off + (i as usize)
 
-  # a copy of the elements, as an array of their own
+  ## A copy of the elements, as an array of their own.
   fn to_array(self): array[T]
     var out: array[T] = []
     for i in 0..(self.len as int)
       out.push(self.base[self.off + (i as usize)])
     return out
 
-  # `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements
+  ## `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements.
   fn sub(self, lo: i64, hi: i64): Slice[T]
     if lo < 0 || hi < lo || hi > (self.len as i64)
       panic("slice range out of bounds")
@@ -80,7 +111,7 @@ struct Slice[T]
   fn sub_tail(self, lo: i64): Slice[T]
     return self.sub(lo, self.len as i64)
 
-# `array_from(p, n)` (inside `unsafe`; the compiler checks that and the element type): a new array with a copy of the `n` elements at `p`
+## `array_from(p, n)` (inside `unsafe`; the compiler checks that and the element type): a new array with a copy of the `n` elements at `p`.
 fn array_from__[T](p: T*, n: usize): array[T]
   var out: array[T] = []
   unsafe
@@ -88,7 +119,7 @@ fn array_from__[T](p: T*, n: usize): array[T]
       out.push(p[i])
   return out
 
-# `a == b` for two slices of the same type: the same elements in the same order
+## `a == b` for two slices of the same type: the same elements in the same order.
 fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
   if a.len != b.len
     return false
@@ -97,7 +128,7 @@ fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
       return false
   return true
 
-# `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these)
+## `a[lo..hi]` and `a[lo..]` for an array (the compiler calls these).
 fn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]
   if lo < 0 || hi < lo || hi > (a.len as i64)
     panic("slice range out of bounds")
@@ -106,8 +137,8 @@ fn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]
 fn slice_tail__[T](a: array[T], lo: i64): Slice[T]
   return slice_of__(a, lo, a.len as i64)
 
-# What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
-# `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
+## What a `gen fn` returns. `step` resumes the generator and gives its next value, or `none` once it is over; the compiler makes it.
+## `for x in g` is `while g.advance()` with `x = g.value()`; `next()` is the same step as a value.
 class Gen[T]
   step: fn(): Option[T]
   cur: array[T]            # what `advance` found: one value, or nothing once the generator is over
@@ -130,14 +161,14 @@ class Gen[T]
     let f = self.step
     return f()
 
-# The result of an `async fn` that has no result type, and the "nothing" a Task of such a function holds.
+## The result of an `async fn` that has no result type, and the "nothing" a Task of such a function holds.
 struct Unit
   ok: bool = true
 
-# What an `async fn` returns: a task that has not started. `poll()` runs it until it finishes or has to wait; `true` once it has finished,
-# after which `value()` is its result. The compiler makes `step` (the resume function of the function's frame): `some(v)` when it has
-# finished, `none` when it is waiting. `await t` inside another `async fn` is: poll `t`; if not finished, report "waiting" and try again
-# when polled again. The scheduler (a library) polls the outermost tasks and decides when.
+## What an `async fn` returns: a task that has not started. `poll()` runs it until it finishes or has to wait; `true` once it has finished,
+## after which `value()` is its result. The compiler makes `step` (the resume function of the function's frame): `some(v)` when it has
+## finished, `none` when it is waiting. `await t` inside another `async fn` is: poll `t`; if not finished, report "waiting" and try again
+## when polled again. The scheduler (a library) polls the outermost tasks and decides when.
 class Task[T]
   step: fn(): Option[T]
   res: array[T]            # empty until the task has finished, then its one result
@@ -157,7 +188,7 @@ class Task[T]
   fn value(self): T
     return self.res[0]
 
-# Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...
+## Tuples: `(a, b)` is a Tuple2, `(int, str)` the type Tuple2[int, str]; the members are `t.0`, `t.1`, ...
 struct Tuple2[A, B]
   _0: A
   _1: B
@@ -245,9 +276,9 @@ fn take[T](a: array[T], n: int): array[T]
     res.push(x)
   return res
 
-# An insertion-ordered hash map: iteration visits keys in the order they were first added, on
-# every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over
-# `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.
+## An insertion-ordered hash map: iteration visits keys in the order they were first added, on
+## every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over
+## `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.
 class Map[K, V]
   keys: array[K] = []
   vals: array[V] = []
@@ -334,8 +365,8 @@ class Map[K, V]
 
   fn has(self, k: K): bool = self.find(k) >= 0
 
-  # The entry stays in the arrays (insertion order is kept and `grow` drops it later), but what it held is released now: a removed value
-  # or key must not stay alive until the next `grow`. A dead slot is never read, so it is overwritten with a zeroed value.
+  ## The entry stays in the arrays (insertion order is kept and `grow` drops it later), but what it held is released now: a removed value
+  ## or key must not stay alive until the next `grow`. A dead slot is never read, so it is overwritten with a zeroed value.
   fn remove(self, k: K): bool
     let e = self.find(k)
     if e >= 0
@@ -353,7 +384,7 @@ class Map[K, V]
 
 # ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)
 
-# the position of the first element equal to x, or -1
+## The position of the first element equal to x, or -1.
 fn index_of[T](a: array[T], x: T): int
   for i in 0..a.len
     if a[i] == x
@@ -372,7 +403,7 @@ fn reverse[T](a: array[T])
     i += 1
     j -= 1
 
-# a new array of the elements lo..hi (hi not included)
+## A new array of the elements lo..hi (hi not included).
 fn sub[T](a: array[T], lo: int, hi: int): array[T]
   var out: array[T] = []
   if lo < 0 || hi < lo || hi > a.len as int
@@ -381,7 +412,7 @@ fn sub[T](a: array[T], lo: int, hi: int): array[T]
     out.push(a[i])
   return out
 
-# puts x at position i, moving the later elements up
+## Puts x at position i, moving the later elements up.
 fn insert_at[T](a: array[T], i: int, x: T)
   if i < 0 || i > a.len as int
     panic("insert_at: position out of bounds")
@@ -392,7 +423,7 @@ fn insert_at[T](a: array[T], i: int, x: T)
     j -= 1
   a[i] = x
 
-# removes and returns the element at position i, moving the later elements down
+## Removes and returns the element at position i, moving the later elements down.
 fn remove_at[T](a: array[T], i: int): T
   if i < 0 || i >= a.len as int
     panic("remove_at: position out of bounds")
@@ -432,7 +463,7 @@ fn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): 
   for m in lo..hi
     a[m] = tmp[m]
 
-# sorts in place, stably, by a "comes before" function: nums.sort_by(fn(a, b) a > b)
+## Sorts in place, stably, by a "comes before" function: nums.sort_by(fn(a, b) a > b).
 fn sort_by[T](a: array[T], less: fn(T, T): bool)
   if a.len < 2
     return
@@ -441,11 +472,11 @@ fn sort_by[T](a: array[T], less: fn(T, T): bool)
     tmp.push(a[0])
   _merge_sort(a, tmp, 0, a.len as int, less)
 
-# sorts in place, stably, with `<`
+## Sorts in place, stably, with `<`.
 fn sort[T](a: array[T])
   sort_by(a, fn(x: T, y: T) x < y)
 
-# A set of integers, bools or strings, in insertion order.
+## A set of integers, bools or strings, in insertion order.
 class Set[T]
   m: Map[T, bool] = Map[T, bool].new()
 
@@ -465,9 +496,9 @@ class Set[T]
       out.push(k)
     return out
 
-# `parts.join(", ")`: the strings of an array, with `sep` between them
+## `parts.join(", ")`: the strings of an array, with `sep` between them.
 fn join(parts: array[str], sep: str): str
-  # one buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py)
+  ## One buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py).
   var bytes: array[u8] = []
   for i in 0..parts.len
     if i > 0

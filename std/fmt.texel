@@ -1,10 +1,25 @@
-# Number formatting beyond what `#{x}` offers. `import std/fmt`.
+## Number formatting and reading beyond what `#{x}` offers. `import std/fmt`.
+##
+## `#{x}` and `print` write an `f64` as C's `%g` does: six significant digits, so `0.1 + 0.2` shows as `0.3`. `float_repr` writes the exact
+## text, the shortest one that reads back as the same number, and `parse_float` reads such text back.
+##
+## # Examples
+## ```texel
+## import std/fmt
+## fn main()
+##   print(fmt.float_repr(0.1 + 0.2))
+##   print(fmt.float_repr(1.0e22))
+##   print(fmt.parse_float(" 2.5x"))
+## # expect: 0.30000000000000004
+## # expect: 1e+22
+## # expect: 2.5
+## ```
 import c "stdio.h" as io
 import c "stdlib.h" as libc
 import c "string.h" as cstr
 import std/str
 
-# The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. "1.5e-07".
+## The text of `%.{p}e` with the fewest digits that read back as exactly this double, e.g. `"1.5e-07"`.
 fn shortest_e(x: f64): str
   var s = ""
   unsafe
@@ -19,8 +34,8 @@ fn shortest_e(x: f64): str
     free(buf)
   return s
 
-# The shortest text that reads back as exactly the same double, spelled as Nim does: 2.0, 1.5, 0.00001, 1e-8, 1e+22,
-# inf, nan. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.
+## The shortest text that reads back as exactly the same double, spelled as Nim does: `2.0`, `1.5`, `0.00001`, `1e-8`, `1e+22`,
+## `inf`, `nan`. Fixed notation while the decimal point falls within 6 places before and 17 after the first digit.
 fn float_repr(x: f64): str
   if x != x
     return "nan"           # whatever the sign bit says
@@ -59,6 +74,8 @@ fn float_repr(x: f64): str
   let es = exp < 0 ? "-#{-exp}" : "+#{exp}"
   return sign + m + "e" + es
 
+## The number at the start of `s` (leading spaces allowed; the rest is ignored), or 0.0 when there is none, so a failure cannot be told from
+## a zero. It reads what C's `strtod` reads, which includes `inf`, `nan`, `1e3` and hexadecimal floats such as `0x1p3`.
 fn parse_float(s: str): f64
   var r = 0.0
   unsafe

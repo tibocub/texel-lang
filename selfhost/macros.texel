@@ -1,10 +1,10 @@
-# Macro expansion (port of compiler/macros.nim): before type checking, every call of a macro (and every `comp expr`) is
-# replaced by what the macro returns. A macro is ordinary texel code over the `Ast` class of `std/ast`. To expand one round of
-# invocations the compiler writes a small texel program (the "driver"): the macros as functions, and a `main` that builds each
-# invocation's arguments as `Ast` values, calls the macro and prints the resulting tree. That program is compiled and run (by
-# the `run` function the caller supplies), and the printed trees are read back and spliced in. Invocations are expanded
-# outermost first, and what a macro returns is scanned again, so macros may expand to macro calls. Hygiene: a local that the
-# quoted code introduces gets a name unique to this one expansion (`tmp` becomes `tmp__h0_3`).
+## Macro expansion (port of compiler/macros.nim): before type checking, every call of a macro (and every `comp expr`) is
+## replaced by what the macro returns. A macro is ordinary texel code over the `Ast` class of `std/ast`. To expand one round of
+## invocations the compiler writes a small texel program (the "driver"): the macros as functions, and a `main` that builds each
+## invocation's arguments as `Ast` values, calls the macro and prints the resulting tree. That program is compiled and run (by
+## the `run` function the caller supplies), and the printed trees are read back and spliced in. Invocations are expanded
+## outermost first, and what a macro returns is scanned again, so macros may expand to macro calls. Hygiene: a local that the
+## quoted code introduces gets a name unique to this one expansion (`tmp` becomes `tmp__h0_3`).
 import std/str
 import std/os
 import diag
@@ -28,7 +28,7 @@ fn mcall(f: str, args: array[Node]): Node
     kids.push(a)
   return new_node(NodeKind.Call, 0, 0, "", kids)
 
-# texel code that builds `n` as an Ast value
+## Texel code that builds `n` as an Ast value.
 fn node_call(n: Node, sm: SourceMap): Node
   var kids: array[Node] = []
   for k in n.kids
@@ -39,7 +39,7 @@ fn node_call(n: Node, sm: SourceMap): Node
     src = f.src.slice(n.lo - f.base, n.hi - f.base)
   return mcall("node", [mstr(kind_name(n.kind)), mnum(n.lo), mnum(n.hi), mnum(n.has(FL_WIDE) ? 1 : 0), mstr(n.text), mstr(n.tparams.join(",")), mstr(src), new_node(NodeKind.Array, 0, 0, "", kids)])
 
-# The names a pattern binds: `x`, `a, b`, or the arguments of `ok(v)`.
+## The names a pattern binds: `x`, `a, b`, or the arguments of `ok(v)`.
 fn pattern_names(p: Node, into: Map[str, bool])
   if p.kind == NodeKind.Name
     into.set(p.text, true)
@@ -50,7 +50,7 @@ fn pattern_names(p: Node, into: Map[str, bool])
     for i in 1..(p.kids.len as int)           # the callee is a variant, not a binding
       pattern_names(p.kids[i], into)
 
-# The local names the quoted code introduces itself (not through `$`).
+## The local names the quoted code introduces itself (not through `$`).
 fn binders(q: Node, into: Map[str, bool])
   if q.kind == NodeKind.Unquote
     return
@@ -66,7 +66,7 @@ fn binders(q: Node, into: Map[str, bool])
   for k in q.kids
     binders(k, into)
 
-# texel code that builds the quoted syntax; `$x` becomes `lift(x)`
+## Texel code that builds the quoted syntax; `$x` becomes `lift(x)`.
 fn build_quote(q: Node, hyg: Map[str, bool]): Node
   if q.kind == NodeKind.Unquote
     return mcall("lift", [q.kids[0]])
@@ -117,7 +117,7 @@ class Reader
       self.pos += 1                 # a newline ends the tree; the caller skips it
     return w
 
-  # `len:bytes `
+  ## `len:bytes `.
   fn sized(self): str
     let start = self.pos
     while self.s[self.pos] != ':'
@@ -182,7 +182,7 @@ fn has_comp(n: Node): bool
       return true
   return false
 
-# `run(driver_source, what)` compiles and runs the driver and returns what it printed.
+## `run(driver_source, what)` compiles and runs the driver and returns what it printed.
 fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node, TexelError]
   let macros = Map[str, Node].new()
   var rest: array[Node] = []
@@ -202,7 +202,7 @@ fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node
     find_sites(root, macros, sites)
     if sites.len == 0
       return ok(root)
-    # the driver program
+    ## The driver program.
     var fns: array[Node] = []
     var used: array[str] = []
     var stmts: array[Node] = []

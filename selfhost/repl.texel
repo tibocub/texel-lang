@@ -1,13 +1,13 @@
-# The REPL: `texelc repl`. Each input is checked together with everything entered before it and run by the interpreter, in a frame that stays
-# alive between inputs. Port of compiler/repl.nim.
-#
-#   * declarations (fn, struct, class, enum, interface, const, macro, import) are kept and re-checked with every input, so a later one can
-#     refer to an earlier one (and replace it)
-#   * statements run as the body of a function `repl_input`; its top-level `let`/`var` stay alive for the next input (see `ReplInfo`)
-#   * a final expression is printed (`1 + 2` shows `3`); anything that cannot be printed is just run
-#   * an input that fails to check or aborts changes nothing
-#
-# What is not here: line editing, history, completion (use `rlwrap texelc repl`), and the debugger commands (`:break`, `:debug`) of the Nim REPL.
+## The REPL: `texelc repl`. Each input is checked together with everything entered before it and run by the interpreter, in a frame that stays
+## alive between inputs. Port of compiler/repl.nim.
+##
+##   * declarations (fn, struct, class, enum, interface, const, macro, import) are kept and re-checked with every input, so a later one can
+##     refer to an earlier one (and replace it)
+##   * statements run as the body of a function `repl_input`; its top-level `let`/`var` stay alive for the next input (see `ReplInfo`)
+##   * a final expression is printed (`1 + 2` shows `3`); anything that cannot be printed is just run
+##   * an input that fails to check or aborts changes nothing
+##
+## What is not here: line editing, history, completion (use `rlwrap texelc repl`), and the debugger commands (`:break`, `:debug`) of the Nim REPL.
 import std/str
 import std/os
 import ir
@@ -48,7 +48,7 @@ enum Outcome
 
 var macro_failed: str = ""
 
-# Macros run in the interpreter here: no C compiler needed, and no start-up cost.
+## Macros run in the interpreter here: no C compiler needed, and no start-up cost.
 fn repl_runner(driver: str, what: str): str
   let sm = SourceMap.new()
   match load_program(sm, "<macro>", driver)
@@ -98,7 +98,7 @@ fn names_of_decls(ds: array[Node]): array[str]
     out.push(decl_name(d))
   return out
 
-# The whole session as one source file: kept declarations (minus any this input replaces), the new ones, and the statements as `repl_input`.
+## The whole session as one source file: kept declarations (minus any this input replaces), the new ones, and the statements as `repl_input`.
 fn program_text(r: Repl, new_decls: array[Node], stmts: array[Node]): str
   let replaced = names_of_decls(new_decls)
   var out = ""
@@ -111,7 +111,7 @@ fn program_text(r: Repl, new_decls: array[Node], stmts: array[Node]): str
     out += "fn repl_input()\n" + indented(print_node(new_node(NodeKind.Block, 0, 0, "", stmts)))
   return out
 
-# `print("#{e}")`
+## `print("#{e}")`.
 fn echo_of(e: Node): Node
   let interp = new_node(NodeKind.Interp, e.lo, e.hi, "", [new_node(NodeKind.Fmt, e.lo, e.hi, "", [e])])
   return new_node(NodeKind.Call, e.lo, e.hi, "", [new_node(NodeKind.Name, e.lo, e.hi, "print"), interp])
@@ -168,7 +168,7 @@ fn attempt(r: Repl, new_decls: array[Node], stmts: array[Node], quiet_errors: bo
       return Outcome.Aborted
   if r.in_debug
     return Outcome.Ok
-  # it worked: the declarations and variables are kept
+  ## It worked: the declarations and variables are kept.
   var kept: array[Decl] = []
   let replaced = names_of_decls(new_decls)
   for d in r.decls
@@ -208,7 +208,7 @@ fn handle(r: Repl, src: str)
       if final == Outcome.Aborted
         return
 
-# The debugger's `print`: run `src` inside frame `sel` of the stopped program, which is not changed otherwise.
+## The debugger's `print`: run `src` inside frame `sel` of the stopped program, which is not changed otherwise.
 fn eval_in_frame(r: Repl, sel: int, src: str)
   let saved_frame = r.frame
   let saved_vars = r.vars
@@ -218,7 +218,7 @@ fn eval_in_frame(r: Repl, sel: int, src: str)
     vs.push(ReplVar(name: lt.name, ty: lt.ty, mut: true))
   r.vars = vs
   r.in_debug = true
-  # an expression is shown the way the debugger shows values (structs, arrays and enums included)
+  ## An expression is shown the way the debugger shows values (structs, arrays and enums included).
   var done = false
   match parse_module("let _dbg_value = #{src}")
     | err(e) =>
@@ -254,7 +254,7 @@ fn repl_source_line(r: Repl, file: str, line: int): str
     return ls[line - 1]
   return ""
 
-# `texelc dbg FILE`: the program, run by the interpreter under a debugger prompt.
+## `texelc dbg FILE`: the program, run by the interpreter under a debugger prompt.
 fn debug_main(tree: Node, prog: IProgram, sm: SourceMap, path: str, args: array[str]): int
   let r = Repl.new()
   for n in tree.kids
@@ -286,8 +286,8 @@ fn program_source_line(sm: SourceMap, file: str, line: int): str
         return ls[line - 1]
   return ""
 
-# Does the first line start something that normally has an indented body (`class P`, `for ...`)? Such an input is complete only at an empty
-# line, because the header alone also parses.
+## Does the first line start something that normally has an indented body (`class P`, `for ...`)? Such an input is complete only at an empty
+## line, because the header alone also parses.
 fn opens_block(src: str): bool
   let first = src.split("\n")[0].trim()
   var word = first
@@ -305,7 +305,7 @@ fn opens_block(src: str): bool
     return !first.contains(" = ")
   return word == "fn" && !first.contains(" = ")
 
-# Does the input stop where more is expected (an indented block, an open bracket)?
+## Does the input stop where more is expected (an indented block, an open bracket)?
 fn incomplete(src: str): bool
   match parse_module(src)
     | err(e) =>
@@ -316,7 +316,7 @@ fn incomplete(src: str): bool
 
 const HELP = "commands:  :help  :vars  :reset  :quit  :break NAME  :breaks  :delete  :debug on|off\nEnter statements, declarations or expressions. A block continues on the following lines;\nan empty line ends it. `x` and `y` declared with let/var stay available in later inputs.\n"
 
-# `:vars` lists by name (the checker's scope order is an implementation detail)
+## `:vars` lists by name (the checker's scope order is an implementation detail).
 fn sorted_vars(vs: array[ReplVar]): array[ReplVar]
   var out: array[ReplVar] = []
   for v in vs

@@ -1,14 +1,14 @@
-# Resumable functions (`gen fn`, later `async fn`): the pass that turns a function body, already checked and lowered to the core IR,
-# into a frame class and a `resume` function. The IR has no new statement kinds: the body becomes a loop over a `state` field,
-#
-#     while true
-#       if tx_f.tx_state == 0 { ... tx_f.tx_state = 3; return some(v) }      # a block per state; a yield ends one
-#       else if tx_f.tx_state == 1 { ... }
-#       else return none
-#
-# Every local of the flattened part of the body lives in the frame (a slot, zero until its declaration runs, zeroed again when its
-# scope releases it), so dropping a suspended function releases exactly what is live. A statement with no yield inside stays as it
-# is, apart from the names of the locals it reads and the `return`/`break`/`continue` that leave the flattened part.
+## Resumable functions (`gen fn`, later `async fn`): the pass that turns a function body, already checked and lowered to the core IR,
+## into a frame class and a `resume` function. The IR has no new statement kinds: the body becomes a loop over a `state` field,
+##
+##     while true
+##       if tx_f.tx_state == 0 { ... tx_f.tx_state = 3; return some(v) }      # a block per state; a yield ends one
+##       else if tx_f.tx_state == 1 { ... }
+##       else return none
+##
+## Every local of the flattened part of the body lives in the frame (a slot, zero until its declaration runs, zeroed again when its
+## scope releases it), so dropping a suspended function releases exactly what is live. A statement with no yield inside stays as it
+## is, apart from the names of the locals it reads and the `return`/`break`/`continue` that leave the flattened part.
 import ir
 
 struct CoSlot
@@ -18,8 +18,8 @@ struct CoSlot
 class CoBlock
   stmts: array[IStmt] = []
 
-# What must be let go of when the function is dropped while it waits in `state`: the references the checker had pending at that point
-# (its marker is preceded by a `__cancel` block listing them).
+## What must be let go of when the function is dropped while it waits in `state`: the references the checker had pending at that point
+## (its marker is preceded by a `__cancel` block listing them).
 struct CancelCase
   state: int
   body: array[IStmt]
@@ -62,7 +62,7 @@ class Coro
   fn put(self, s: IStmt)
     self.blocks[self.cur].stmts.push(s)
 
-  # a fresh frame slot; `want` is the name the program used (or the start of one for a made-up slot)
+  ## A fresh frame slot; `want` is the name the program used (or the start of one for a made-up slot).
   fn add_slot(self, want: str, ty: Ty): str
     var name = want
     var k = 1
@@ -79,7 +79,7 @@ class Coro
   fn pop_scope(self)
     self.scopes.pop()
 
-  # the slot a name stands for; "" for a plain local, "!" for a name that is not declared here (a global)
+  ## The slot a name stands for; "" for a plain local, "!" for a name that is not declared here (a global).
   fn resolve(self, name: str): str
     var i = (self.scopes.len as int) - 1
     while i >= 0
@@ -88,11 +88,11 @@ class Coro
       i -= 1
     return "!"
 
-  # `go k`: the next state is k; the dispatcher loop runs again
+  ## `go k`: the next state is k; the dispatcher loop runs again.
   fn go(self, k: int, l: Loc): array[IStmt]
     return [stmt(StmtKind.Assign, l, a: self.state_ref(), b: self.state_lit(k)), stmt(StmtKind.Continue, l)]
 
-  # the function is over: state -1 and `none`
+  ## The function is over: state -1 and `none`.
   fn finish_stmts(self, l: Loc): array[IStmt]
     return [stmt(StmtKind.Assign, l, a: self.state_ref(), b: self.state_lit(-1)), stmt(StmtKind.Return, l, a: self.none_ret)]
 
@@ -114,8 +114,8 @@ class Coro
     for a in x.args
       self.rewrite(a)
 
-  # a statement with no yield inside: kept as it is. Names are rewritten, and a `break`/`continue`/`return` that leaves
-  # the flattened part becomes a jump. `native_loops` counts the plain loops between here and the statement.
+  ## A statement with no yield inside: kept as it is. Names are rewritten, and a `break`/`continue`/`return` that leaves
+  ## the flattened part becomes a jump. `native_loops` counts the plain loops between here and the statement.
   fn native(self, list: array[IStmt], native_loops: int): array[IStmt]
     var out: array[IStmt] = []
     for s in list
@@ -175,7 +175,7 @@ class Coro
         out.push(s)
     return out
 
-  # an async function's `return v`: finish, and hand `some(v)` to whoever polled
+  ## An async function's `return v`: finish, and hand `some(v)` to whoever polled.
   fn async_return(self, s: IStmt): array[IStmt]
     var out: array[IStmt] = [stmt(StmtKind.Assign, s.loc, a: self.state_ref(), b: self.state_lit(-1))]
     var v = s.a
@@ -187,7 +187,7 @@ class Coro
     out.push(stmt(StmtKind.Return, s.loc, a: wrapped))
     return out
 
-  # a release of a frame slot also clears it, so the frame's own drop cannot release it again
+  ## A release of a frame slot also clears it, so the frame's own drop cannot release it again.
   fn release(self, s: IStmt): array[IStmt]
     let a = s.a as IExpr
     var slot = false
@@ -240,8 +240,8 @@ class Coro
       else if k == StmtKind.ForRange
         self.flat_range(s)
 
-  # `await t`: a state that polls the task. Finished: go on. Not finished: stay in this state and report "not done" to whoever polls us
-  # (they poll again when something wakes them, and this runs the same check again).
+  ## `await t`: a state that polls the task. Finished: go on. Not finished: stay in this state and report "not done" to whoever polls us
+  ## (they poll again when something wakes them, and this runs the same check again).
   fn flat_await(self, s: IStmt)
     let l = s.loc
     let marker = s.a as IExpr
@@ -298,8 +298,8 @@ class Coro
     self.loops.pop()
     self.cur = out
 
-  # `for i in lo..hi` becomes: i = lo; hi = ...; head: if i < hi { body; step: i += 1; goto head }. `lo..=hi` keeps a `done`
-  # flag so that it also works when hi is the largest value of the type.
+  ## `for i in lo..hi` becomes: i = lo; hi = ...; head: if i < hi { body; step: i += 1; goto head }. `lo..=hi` keeps a `done`
+  ## flag so that it also works when hi is the largest value of the type.
   fn flat_range(self, s: IStmt)
     let l = s.loc
     let ty = s.ty as Ty
@@ -360,7 +360,7 @@ fn is_await_marker(s: IStmt): bool
   let e = s.a as IExpr
   return e.kind == ExprKind.Call && e.sval == "__await"
 
-# a statement that suspends the function: a `yield` or an `await`
+## A statement that suspends the function: a `yield` or an `await`.
 fn has_yield(s: IStmt): bool
   if is_yield_marker(s) || is_await_marker(s)
     return true
@@ -372,14 +372,14 @@ fn has_yield(s: IStmt): bool
       return true
   return false
 
-# What the pass makes: the frame's slots (after `tx_state`) and the body of `resume(tx_f)`.
+## What the pass makes: the frame's slots (after `tx_state`) and the body of `resume(tx_f)`.
 struct Lowered
   slots: array[CoSlot]
   body: array[IStmt]
   drop_body: array[IStmt]        # the body of the frame's `drop` hook (see lower_coroutine)
 
-# `params` are the function's parameters (they become the first slots, under their own names); `body` is its checked body;
-# `none_ret` is the value that ends it.
+## `params` are the function's parameters (they become the first slots, under their own names); `body` is its checked body;
+## `none_ret` is the value that ends it.
 fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_ret: IExpr, l: Loc,
                    is_async: bool = false, opt_ty: Ty? = NULL, some_idx: int = 0, unit_ret: IExpr? = NULL): Lowered
   let c = Coro.new(frame_ty: frame_ty, state_ty: int_ty(32, true), none_ret: none_ret, loc: l,
@@ -392,15 +392,15 @@ fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_
   c.new_block()
   c.flat(body)
   c.goto_stmts(-1, l)
-  # the dispatcher: one `if` per state, in order
+  ## The dispatcher: one `if` per state, in order.
   var chain: array[IStmt] = c.finish_stmts(l)
   var i = (c.blocks.len as int) - 1
   while i >= 0
     chain = [stmt(StmtKind.If, l, a: binary(Op.Eq, t_bool(), c.state_ref(), c.state_lit(i), l), body: c.blocks[i].stmts, els: chain)]
     i -= 1
-  # Dropping the frame while the function waits must let go of exactly what it holds. The checker's own bookkeeping says what that is at each
-  # waiting point (`cases`); the parameters (the frame holds a copy of each) go too; then every counted slot is cleared, so the automatic
-  # release of the frame's fields that follows the hook finds nothing: a slot can still hold a reference that was moved elsewhere.
+  ## Dropping the frame while the function waits must let go of exactly what it holds. The checker's own bookkeeping says what that is at each
+  ## waiting point (`cases`); the parameters (the frame holds a copy of each) go too; then every counted slot is cleared, so the automatic
+  ## release of the frame's fields that follows the hook finds nothing: a slot can still hold a reference that was moved elsewhere.
   var drop_body: array[IStmt] = []
   var dchain: array[IStmt] = []
   var ci = (c.cases.len as int) - 1

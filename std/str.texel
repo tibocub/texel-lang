@@ -1,19 +1,38 @@
-# Text helpers. `import std/str`, then call them as functions or as methods: s.starts_with("x"), s.split(",").
-# Positions are byte offsets (strings are UTF-8 bytes); a byte is a uint8_t.
+## Text helpers. `import std/str`, then call them as functions or as methods: `s.starts_with("x")`, `s.split(",")`.
+##
+## A string is UTF-8 bytes, and every position and length here counts **bytes**, not characters. The case and character
+## tests (`to_upper`, `is_alpha`, ...) know ASCII only; `é` passes through unchanged. A `u8` is one byte of the text.
+##
+## # Examples
+## ```texel
+## import std/str
+## fn main()
+##   print("a,b,c".split(",").len)
+##   print("  hi  ".trim())
+##   print("hello".replace("l", "L"))
+##   print("12".parse_int().value_or(0 as i64) + 1)
+## # expect: 3
+## # expect: hi
+## # expect: heLLo
+## # expect: 13
+## ```
 
+## The number of bytes of `s` as an `int` (`s.len` is the same as a `usize`).
 fn length(s: str): int = s.len as int
 
-# bytes lo..hi of s (hi not included), as a new string; aborts when out of range
+## Bytes `lo` up to but not including `hi`, as a new string. Aborts when the range is outside `s`.
 fn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as i64, hi as i64)
 
-# the bytes of s from lo to the end
+## The bytes of `s` from `lo` to the end.
 fn tail(s: str, lo: int): str = str_slice(s, lo as i64, s.len as i64)
 
+## A one-byte string.
 fn char_str(c: u8): str
   unsafe
     var b = c
     str_from(&b, 1)
 
+## ASCII character tests. `is_space` is space, tab, newline and carriage return only.
 fn is_digit(c: u8): bool = c >= '0' && c <= '9'
 fn is_lower(c: u8): bool = c >= 'a' && c <= 'z'
 fn is_upper(c: u8): bool = c >= 'A' && c <= 'Z'
@@ -22,10 +41,11 @@ fn is_alnum(c: u8): bool = is_alpha(c) || is_digit(c)
 fn is_space(c: u8): bool = c == ' ' || c == '\t' || c == '\n' || c == '\r'
 fn is_hex(c: u8): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
 
+## The ASCII letter in the other case; any other byte unchanged.
 fn to_lower_char(c: u8): u8 = is_upper(c) ? c + 32 : c
 fn to_upper_char(c: u8): u8 = is_lower(c) ? c - 32 : c
 
-# does s have p at byte `at`?
+## Is `p` at byte `at` of `s`? False when `at` is negative or `p` would run past the end.
 fn has_at(s: str, p: str, at: int): bool
   if at < 0 || at + p.length() > s.length()
     return false
@@ -34,10 +54,11 @@ fn has_at(s: str, p: str, at: int): bool
       return false
   return true
 
+## Does `s` begin (or end) with `p`? An empty `p` always does.
 fn starts_with(s: str, p: str): bool = has_at(s, p, 0)
 fn ends_with(s: str, p: str): bool = has_at(s, p, s.length() - p.length())
 
-# the first position of p in s at or after `from`, or -1
+## The first position of `p` in `s` at or after `from`, or -1. An empty `p` is found at `from`.
 fn find(s: str, p: str, from: int = 0): int
   var i = from
   while i + p.length() <= s.length()
@@ -46,7 +67,7 @@ fn find(s: str, p: str, from: int = 0): int
     i += 1
   return -1
 
-# the last position of p in s, or -1
+## The last position of `p` in `s`, or -1. An empty `p` is found at the end.
 fn rfind(s: str, p: str): int
   var i = s.length() - p.length()
   while i >= 0
@@ -55,8 +76,10 @@ fn rfind(s: str, p: str): int
     i -= 1
   return -1
 
+## Is `p` anywhere in `s`? An empty `p` is.
 fn contains(s: str, p: str): bool = find(s, p) >= 0
 
+## How many times `p` occurs in `s`, not overlapping (`"aaa".count("aa")` is 1). An empty `p` counts 0.
 fn count(s: str, p: str): int
   if p.length() == 0
     return 0
@@ -67,6 +90,7 @@ fn count(s: str, p: str): int
     i = find(s, p, i + p.length())
   return n
 
+## `s` with every non-overlapping `a` replaced by `b`, looking left to right. An empty `a` leaves `s` as it is.
 fn replace(s: str, a: str, b: str): str
   if a.length() == 0
     return s
@@ -81,7 +105,8 @@ fn replace(s: str, a: str, b: str): str
   out.add(tail(s, from))
   return out.to_str()
 
-# the pieces of s between the separators; split("a,b", ",") is ["a", "b"], and an empty s gives [""]
+## The pieces of `s` between the separators: `"a,b".split(",")` is `["a", "b"]`, `"a,b,".split(",")` has a last empty piece,
+## and an empty `s` gives `[""]`. An empty separator gives `[s]`.
 fn split(s: str, sep: str): array[str]
   var parts: array[str] = []
   if sep.length() == 0
@@ -96,8 +121,10 @@ fn split(s: str, sep: str): array[str]
   parts.push(tail(s, from))
   return parts
 
+## `s` cut at each `\n`. A trailing newline gives a last empty line, and a `\r` before a newline stays on the line.
 fn lines(s: str): array[str] = s.split("\n")
 
+## `s` without leading (`trim_start`), trailing (`trim_end`) or both (`trim`) space, tab, newline and carriage return.
 fn trim_start(s: str): str
   var i = 0
   while i < s.length() && is_space(s[i])
@@ -112,6 +139,7 @@ fn trim_end(s: str): str
 
 fn trim(s: str): str = s.trim_start().trim_end()
 
+## `s` written `n` times; empty when `n` is 0 or negative.
 fn repeat(s: str, n: int): str
   # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)
   let b = StringBuilder.new()
@@ -119,6 +147,7 @@ fn repeat(s: str, n: int): str
     b.add(s)
   return b.to_str()
 
+## `s` with its ASCII letters in lower (or upper) case; other bytes, such as the bytes of `é`, are unchanged.
 fn to_lower(s: str): str
   var b = StringBuilder.new()
   for i in 0..s.length()
@@ -131,7 +160,8 @@ fn to_upper(s: str): str
     b.add_byte(to_upper_char(s[i]))
   return b.to_str()
 
-# the integer written in s (optional leading '-', then decimal digits), or none
+## The integer written in `s`: an optional `-`, then decimal digits and nothing else, or `none`.
+## `+5`, an empty string, spaces and a value that does not fit an `i64` are `none`.
 fn parse_int(s: str): Option[i64]
   var i = 0
   var neg = false
@@ -151,7 +181,7 @@ fn parse_int(s: str): Option[i64]
     i += 1
   return some(neg ? -v : v)
 
-# the value of a hexadecimal digit
+## The value 0 to 15 of a hexadecimal digit. A byte that is not one gives a meaningless number: test with `is_hex` first.
 fn hex_value(c: u8): int
   if is_digit(c)
     return (c - '0') as int
@@ -159,7 +189,8 @@ fn hex_value(c: u8): int
     return (c - 'a') as int + 10
   return (c - 'A') as int + 10
 
-# A growing text: add pieces, then take the string.
+## A growing text: `add` pieces, then take the string with `to_str`. Use it instead of `s = s + piece` in a loop, which copies the
+## whole text each time.
 class StringBuilder
   bytes: array[u8] = []
 
@@ -167,6 +198,7 @@ class StringBuilder
     for i in 0..s.length()
       self.bytes.push(s[i])
 
+  ## Appends one byte (not a character: `é` is two bytes).
   fn add_byte(self, c: u8)
     self.bytes.push(c)
 

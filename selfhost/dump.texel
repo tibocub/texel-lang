@@ -1,11 +1,11 @@
-# The comparison dumps of the compiler's stages, in one program so tests/golden.py builds it once (it used to build five, which was most of
-# its time): `dump STAGE FILE [--no-line]` with STAGE one of
-#   ast      the syntax tree of FILE (kinds, spans, flags)
-#   print    FILE parsed and printed back
-#   modules  the user's declarations after imports, tags and renames (no macros are run)
-#   ir       the typed IR; "UNSUPPORTED ..." when the checker does not handle the program
-#   c        the generated C (`--no-line`: without the #line directives)
-# The lexer's dump stays apart (selfhost/tokens.texel): it is tiny, and the interpreter runs it.
+## The comparison dumps of the compiler's stages, in one program so tests/golden.py builds it once (it used to build five, which was most of
+## its time): `dump STAGE FILE [--no-line]` with STAGE one of
+##   ast      the syntax tree of FILE (kinds, spans, flags)
+##   print    FILE parsed and printed back
+##   modules  the user's declarations after imports, tags and renames (no macros are run)
+##   ir       the typed IR; "UNSUPPORTED ..." when the checker does not handle the program
+##   c        the generated C (`--no-line`: without the #line directives)
+## The lexer's dump stays apart (selfhost/tokens.texel): it is tiny, and the interpreter runs it.
 import std/str
 import std/os
 import diag
@@ -54,7 +54,7 @@ fn dump_modules(file: str)
           mine.push(d)
       print(print_node(new_node(NodeKind.Block, 0, 0, "", mine)))
 
-# `ir` and `c` share the loading and checking; `want_c` picks what is printed
+## `ir` and `c` share the loading and checking; `want_c` picks what is printed.
 fn dump_checked(file: str, want_c: bool, lines: bool)
   let sm = SourceMap.new()
   match load_program(sm, file)

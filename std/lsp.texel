@@ -251,7 +251,7 @@ class LineIndex
         hi = mid - 1
     return lo
 
-  # where line `line` ends: before its line end, `\r\n` included
+  ## Where line `line` ends: before its line end, `\r\n` included.
   fn line_end(self, line: int): int
     var e = line + 1 < self.starts.len as int ? self.starts[line + 1] - 1 : self.text.length()
     if e > self.starts[line] && e <= self.text.length() && self.text[e - 1] == '\r'

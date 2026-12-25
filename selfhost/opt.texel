@@ -1,22 +1,22 @@
-# The IR optimizer: runs between the type checker and a backend (off with `--no-opt`), so the compiled code, the JIT and the interpreter
-# all get the same IR. The checker and its comparison against the Nim compiler never see it.
-#
-# Today it removes reference-count traffic that cannot matter. The checker protects a field or variable it reads with
-#     var tx_t1: array[uint8_t] = retain(self.bytes)     # count + 1
-#     ... use tx_t1 ...
-#     release tx_t1                                       # count - 1, and a branch
-# because something in between might replace `self.bytes` and free the array. Two cases are provably safe without the pair:
-#   1. the value is a string literal: it has no count at all;
-#   2. nothing between the retain and the release can change what the expression points to. A local variable is only changed
-#      by an assignment in this function. A field `x.f` is changed by an assignment to some field named `f`, here or in anything
-#      the code calls; so every function gets a summary "which field names (and array slots, and globals) may this write", closed
-#      over the call graph. A call that cannot be seen (a closure, a function pointer, C) may write anything.
-# The temporary then just holds the same pointer without owning it, and its release goes away.
+## The IR optimizer: runs between the type checker and a backend (off with `--no-opt`), so the compiled code, the JIT and the interpreter
+## all get the same IR. The checker and its comparison against the Nim compiler never see it.
+##
+## Today it removes reference-count traffic that cannot matter. The checker protects a field or variable it reads with
+##     var tx_t1: array[uint8_t] = retain(self.bytes)     # count + 1
+##     ... use tx_t1 ...
+##     release tx_t1                                       # count - 1, and a branch
+## because something in between might replace `self.bytes` and free the array. Two cases are provably safe without the pair:
+##   1. the value is a string literal: it has no count at all;
+##   2. nothing between the retain and the release can change what the expression points to. A local variable is only changed
+##      by an assignment in this function. A field `x.f` is changed by an assignment to some field named `f`, here or in anything
+##      the code calls; so every function gets a summary "which field names (and array slots, and globals) may this write", closed
+##      over the call graph. A call that cannot be seen (a closure, a function pointer, C) may write anything.
+## The temporary then just holds the same pointer without owning it, and its release goes away.
 import std/str
 import ir
 
-# What a piece of code may write. Keys: a field name; "[]" an array slot; "VF" an enum payload; "$x" a global; "%x" a local
-# of the function being looked at (never passed on to its callers).
+## What a piece of code may write. Keys: a field name; "[]" an array slot; "VF" an enum payload; "$x" a global; "%x" a local
+## of the function being looked at (never passed on to its callers).
 class Eff
   top: bool = false                                  # may write anything (a call nobody can see into)
   keys: Map[str, bool] = Map[str, bool].new()
@@ -54,7 +54,7 @@ class Opt
   twice: Map[str, bool] = Map[str, bool].new()       # names declared more than once (a `defer` body is emitted at every exit): releases are removed by name, so never a candidate
   removed: int = 0
 
-  # the implementations a call through a class or interface may reach
+  ## The implementations a call through a class or interface may reach.
   fn impls(self, cls: str, m: str): Impls
     let key = cls + "." + m
     if self.virt.has(key)
@@ -108,7 +108,7 @@ class Opt
     for a in x.args
       self.expr(a, w)
 
-  # `t` is written (assigned, released, moved out of)
+  ## `t` is written (assigned, released, moved out of).
   fn target(self, t: IExpr?, w: Eff)
     if t == NULL
       return
@@ -145,7 +145,7 @@ class Opt
       for c in s.els
         self.stmt(c, w)
 
-  # add what the functions it calls may write
+  ## Add what the functions it calls may write.
   fn close(self, w: Eff)
     for c, v in w.calls
       if self.sums.has(c)
@@ -219,7 +219,7 @@ class Opt
             w.top = true
             changed = true
 
-  # Can the value of `e` change while `w` runs?
+  ## Can the value of `e` change while `w` runs?
   fn stable(self, e: IExpr?, w: Eff): bool
     if e == NULL
       return false
@@ -247,7 +247,7 @@ class Opt
     let a = s.a as IExpr
     return a.kind == ExprKind.Var && a.sval == name
 
-  # ss[i] is `var tmp = retain(E)`
+  ## Ss[i] is `var tmp = retain(E)`.
   fn try_retain(self, ss: array[IStmt], i: int)
     let s = ss[i]
     let inner = (s.a as IExpr).args[0]
@@ -293,7 +293,7 @@ class Opt
       out.push(s)
     return out
 
-# Returns how many retain/release pairs it removed.
+## Returns how many retain/release pairs it removed.
 fn optimize(prog: IProgram): int
   let o = Opt.new(prog: prog)
   o.summarize()

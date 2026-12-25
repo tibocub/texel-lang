@@ -129,7 +129,7 @@ fn _inlines(kids: array[Node], flat: bool, cell: bool, inem: bool = false): str
   let last = (kids.len as int) - 1
   for i in 0..(kids.len as int)
     let k = kids[i]
-    # `_` instead of `*` next to the parent's delimiter, unless a word touches it (then `_` would not open or close)
+    ## `_` instead of `*` next to the parent's delimiter, unless a word touches it (then `_` would not open or close).
     var um = false
     if inem && i == 0 && !(i < last && _word_start(kids[i + 1]))
       um = true

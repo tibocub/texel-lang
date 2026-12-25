@@ -1,7 +1,7 @@
-# The texel syntax tree. A port of compiler/ast.nim: one uniform node shape on purpose, because macros receive
-# and build this data. Node = kind + text + kids + span (+ a few flags). `text` holds a name, an operator or a
-# literal's value; `kids` holds the sub-nodes in the fixed order documented in compiler/ast.nim for each kind.
-# Optional children are always present and are `Empty` when absent, so positions never shift.
+## The texel syntax tree. A port of compiler/ast.nim: one uniform node shape on purpose, because macros receive
+## and build this data. Node = kind + text + kids + span (+ a few flags). `text` holds a name, an operator or a
+## literal's value; `kids` holds the sub-nodes in the fixed order documented in compiler/ast.nim for each kind.
+## Optional children are always present and are `Empty` when absent, so positions never shift.
 import std/str
 
 enum NodeKind
@@ -73,7 +73,7 @@ enum NodeKind
   Await
   Alias
 
-# the flags of a node (bits of `Node.flags`)
+## The flags of a node (bits of `Node.flags`).
 const FL_GROUPED = 1     # written inside parentheses (matters for the operator-mix check)
 const FL_WIDE = 2        # char literal written U'x'
 const FL_VAR = 4         # parameter written `var name`
@@ -98,7 +98,7 @@ class Node
 fn new_node(kind: NodeKind, lo: int, hi: int, text: str = "", kids: array[Node] = []): Node
   return Node.new(kind: kind, text: text, kids: kids, lo: lo, hi: hi)
 
-# a copy of the tree (alternatives of a `match` arm share one body, each gets its own copy)
+## A copy of the tree (alternatives of a `match` arm share one body, each gets its own copy).
 fn clone_node(n: Node): Node
   var kids: array[Node] = []
   for k in n.kids
@@ -111,7 +111,7 @@ var kind_names: array[str] = ["Empty", "Name", "Int", "Float", "Str", "CStr", "C
 
 fn kind_name(k: NodeKind): str = kind_names[k as int]
 
-# Escape a decoded string for source text. `#{` is escaped so it stays literal.
+## Escape a decoded string for source text. `#{` is escaped so it stays literal.
 fn escape_str(s: str, q: u8 = '"'): str
   let b = StringBuilder.new()
   let hex = "0123456789ABCDEF"
@@ -144,8 +144,8 @@ fn escape_str(s: str, q: u8 = '"'): str
       b.add_byte(c)
   return b.to_str()
 
-# Canonical one-line form, e.g. Binary(+, Int(1), Binary(*, Int(2), Name(x))). Ignores spans and flags:
-# two trees are "the same program" iff their dumps match.
+## Canonical one-line form, e.g. Binary(+, Int(1), Binary(*, Int(2), Name(x))). Ignores spans and flags:
+## two trees are "the same program" iff their dumps match.
 fn dump(n: Node): str
   if n.kind == NodeKind.Empty
     return "Empty"

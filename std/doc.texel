@@ -17,7 +17,7 @@
 import std/str
 import std/json
 
-# the version of the model; a tool that reads the JSON form checks it
+## The version of the model; a tool that reads the JSON form checks it.
 var MODEL_VERSION: int = 1
 
 ## A fenced code block of a doc comment. `lang` is the word after the opening fence (`texel`, `texel,ignore`, ...). `code` is the block without its

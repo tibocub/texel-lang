@@ -1,6 +1,6 @@
-# Printer: AST -> canonical source. A port of compiler/printer.nim. Total on purpose: any tree a macro builds must
-# print as valid, readable code (this is what `expand` and diagnostics show). It re-derives parentheses from
-# precedence and the operator-mix rule, so the Grouped flag is not needed here.
+## Printer: AST -> canonical source. A port of compiler/printer.nim. Total on purpose: any tree a macro builds must
+## print as valid, readable code (this is what `expand` and diagnostics show). It re-derives parentheses from
+## precedence and the operator-mix rule, so the Grouped flag is not needed here.
 import std/str
 import ast
 import parser
@@ -33,7 +33,7 @@ fn prec_of(n: Node): int
     return 0
   return 200
 
-# Statements of a Block, one per line, indented one level.
+## Statements of a Block, one per line, indented one level.
 fn p_block(w: W, n: Node)
   w.ind += 2
   for s in n.kids
@@ -41,7 +41,7 @@ fn p_block(w: W, n: Node)
     p_stmt(w, s)
   w.ind -= 2
 
-# A body that is either a block (own lines) or one inline expression.
+## A body that is either a block (own lines) or one inline expression.
 fn p_body(w: W, n: Node)
   if n.kind == NodeKind.Block && n.kids.len == 0
     w.put(" {}")                         # an empty body (the `_ => {}` an `if let` without `else` becomes): a block with no lines would print nothing
@@ -71,7 +71,7 @@ fn p_params(w: W, n: Node)
       p_expr(w, p.kids[1])
   w.put(")")
 
-# An operand, parenthesized when precedence or the operator-mix rule needs it.
+## An operand, parenthesized when precedence or the operator-mix rule needs it.
 fn p_operand(w: W, n: Node, min_prec: int, parent_op: str = "")
   if prec_of(n) < min_prec || (parent_op.length() > 0 && n.kind == NodeKind.Binary && ambiguous_mix(parent_op, n.text))
     w.put("(")

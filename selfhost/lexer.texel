@@ -1,6 +1,6 @@
-# Lexer. A port of compiler/lexer.nim. It makes no INDENT/DEDENT tokens: every token just records whether it
-# starts a line and the column of that line's first token. The parser applies the offside rule itself, which is
-# what lets a multi-line closure sit inside parentheses.
+## Lexer. A port of compiler/lexer.nim. It makes no INDENT/DEDENT tokens: every token just records whether it
+## starts a line and the column of that line's first token. The parser applies the offside rule itself, which is
+## what lets a multi-line closure sit inside parentheses.
 import std/str
 import diag
 
@@ -71,7 +71,7 @@ fn is_keyword(w: str): bool
 fn is_ident_start(c: u8): bool = is_alpha(c) || c == '_'
 fn is_ident_char(c: u8): bool = is_alnum(c) || c == '_'
 
-# the UTF-8 bytes of a code point
+## The UTF-8 bytes of a code point.
 fn utf8(code: int): str
   let b = StringBuilder.new()
   if code < 0x80
@@ -90,7 +90,7 @@ fn utf8(code: int): str
     b.add_byte((0x80 | (code & 0x3F)) as u8)
   return b.to_str()
 
-# Is `c` a digit of the number system `kind`: 0 decimal, 1 hex, 2 binary?
+## Is `c` a digit of the number system `kind`: 0 decimal, 1 hex, 2 binary?
 fn digit_of(c: u8, kind: int): bool
   if kind == 1
     return is_hex(c)
@@ -98,8 +98,8 @@ fn digit_of(c: u8, kind: int): bool
     return c == '0' || c == '1'
   return is_digit(c)
 
-# `i` is on an opening quote; the position after the matching closing quote,
-# stepping over escapes and nested #{...} holes.
+## `i` is on an opening quote; the position after the matching closing quote,
+## stepping over escapes and nested #{...} holes.
 fn skip_string(s: str, from: int): int
   var i = from + 1
   while i < s.length() && s[i] != '"'
@@ -121,7 +121,7 @@ fn skip_string(s: str, from: int): int
       i += 1
   return i + 1
 
-# `i` is on the opening `"""` of a block string: where its closing `"""` is, or -1. Steps over escapes and `#{...}` holes.
+## `i` is on the opening `"""` of a block string: where its closing `"""` is, or -1. Steps over escapes and `#{...}` holes.
 fn triple_end(s: str, from: int): int
   var i = from + 3
   while i < s.length()
@@ -182,7 +182,7 @@ class Lexer
     self.first = false
     self.space_before = false
 
-  # `i` is on the char after a backslash
+  ## `i` is on the char after a backslash.
   fn read_escape(self, quote_lo: int): Result[str, TexelError]
     let text = self.text
     if self.i >= text.length()
@@ -224,7 +224,7 @@ class Lexer
       return ok(utf8(code))
     return err(self.fail("unknown escape `\\#{char_str(c)}`", self.i - 2, self.i))
 
-  # The digits of one number from `self.i`, where a `_` is allowed between two digits (`1_000_000`, `0xFF_FF`).
+  ## The digits of one number from `self.i`, where a `_` is allowed between two digits (`1_000_000`, `0xFF_FF`).
   fn digits(self, kind: int): Result[bool, TexelError]
     let text = self.text
     while self.i < text.length()
@@ -239,8 +239,8 @@ class Lexer
         break
     return ok(true)
 
-  # In a block string, after a newline: drop up to `n` leading spaces (the indentation of the closing quotes); a line that is not
-  # blank must have all of them.
+  ## In a block string, after a newline: drop up to `n` leading spaces (the indentation of the closing quotes); a line that is not
+  ## blank must have all of them.
   fn skip_indent(self, n: int, quote_lo: int): Result[bool, TexelError]
     let text = self.text
     var k = 0

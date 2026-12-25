@@ -1,12 +1,12 @@
-# Random numbers: PCG32 (O'Neill 2014), a small generator with good statistics. `import std/random`.
-# Not for secrets: the whole sequence follows from the seed. The same seed gives the same numbers on every machine and every backend.
+## Random numbers: PCG32 (O'Neill 2014), a small generator with good statistics. `import std/random`.
+## Not for secrets: the whole sequence follows from the seed. The same seed gives the same numbers on every machine and every backend.
 import std/time
 
 class Rng
   state: u64 = 0
   inc: u64 = 1
 
-  # the next 32 random bits
+  ## The next 32 random bits.
   fn next_u32(self): u32
     let old = self.state
     self.state = old *% 6364136223846793005 +% self.inc
@@ -14,7 +14,7 @@ class Rng
     let rot = (old >> 59) as u32
     return (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))
 
-  # a number from 0 up to n (n not included), every value equally likely; n must be above 0
+  ## A number from 0 up to n (n not included), every value equally likely; n must be above 0.
   fn below(self, n: u32): u32
     if n == 0
       panic("Rng.below(0)")
@@ -26,7 +26,7 @@ class Rng
         return r % n
     return 0
 
-  # a whole number from lo up to hi, both included
+  ## A whole number from lo up to hi, both included.
   fn range(self, lo: int, hi: int): int
     if hi < lo
       panic("Rng.range: hi is below lo")
@@ -35,15 +35,16 @@ class Rng
       return lo + (self.next_u32() as int)
     return lo + (self.below(span as u32) as int)
 
-  # a double from 0 up to 1 (1 not included), 53 random bits
+  ## A double from 0 up to 1 (1 not included), 53 random bits.
   fn next_float(self): f64
     let a = (self.next_u32() >> 5) as f64
     let b = (self.next_u32() >> 6) as f64
     return (a * 67108864.0 + b) / 9007199254740992.0
 
+  ## True or false, each as likely as the other.
   fn next_bool(self): bool = (self.next_u32() & 1) == 1
 
-# puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`
+## Puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`.
 fn shuffle[T](r: Rng, a: array[T])
   var i = a.len as int - 1
   while i > 0
@@ -53,7 +54,7 @@ fn shuffle[T](r: Rng, a: array[T])
     a[j] = t
     i -= 1
 
-# a generator for this seed; `stream` picks one of 2^63 different sequences for the same seed
+## A generator for this seed; `stream` picks one of 2^63 different sequences for the same seed.
 fn rng(seed: u64, stream: u64 = 54): Rng
   let r = Rng.new()
   r.inc = (stream << 1) | 1
@@ -62,5 +63,5 @@ fn rng(seed: u64, stream: u64 = 54): Rng
   r.next_u32()
   return r
 
-# a generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree)
+## A generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree).
 fn clock_rng(): Rng = rng(now_ms() as u64)

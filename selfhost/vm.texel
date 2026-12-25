@@ -1,9 +1,9 @@
-# The interpreter on C's memory layout, written in texel (port of compiler/vm.nim). Every value lives in real memory laid out exactly as the
-# C backend's structs are (selfhost/layout.texel): a struct is bytes, a class is a counted object with the `tx_obj` header, an array is
-# `{ hdr; len; cap; data }`. Nothing is converted to call C, so libffi gets addresses straight into interpreter memory. Reference counting
-# follows runtime/rt.h rule for rule. An address is a `uint64_t` (a 64-bit integer converts to and from a pointer inside `unsafe`).
-# shortcuts: no debugger, REPL or `import c "x.c"` (those stay in the Nim interpreter); a panic prints and exits at once (there are no
-# exceptions to unwind); output goes straight to stdout.
+## The interpreter on C's memory layout, written in texel (port of compiler/vm.nim). Every value lives in real memory laid out exactly as the
+## C backend's structs are (selfhost/layout.texel): a struct is bytes, a class is a counted object with the `tx_obj` header, an array is
+## `{ hdr; len; cap; data }`. Nothing is converted to call C, so libffi gets addresses straight into interpreter memory. Reference counting
+## follows runtime/rt.h rule for rule. An address is a `uint64_t` (a 64-bit integer converts to and from a pointer inside `unsafe`).
+## shortcuts: no debugger, REPL or `import c "x.c"` (those stay in the Nim interpreter); a panic prints and exits at once (there are no
+## exceptions to unwind); output goes straight to stdout.
 import std/str
 import std/os
 import ir
@@ -92,7 +92,7 @@ fn c_realloc(a: u64, n: int): u64
     p = libc.realloc(a as void*, n as usize) as u64
   return p
 
-# a word: an integer (sign- or zero-extended), a float's bits, or an address
+## A word: an integer (sign- or zero-extended), a float's bits, or an address.
 fn iw(v: i64): u64 = v as u64
 fn wi(w: u64): i64 = w as i64
 fn bw(b: bool): u64 = b ? 1 : 0
@@ -157,7 +157,7 @@ fn eput(s: str)
 
 fn loc_text(l: Loc): str = "#{l.file}:#{l.line}"
 
-# an abort ends the run: through `catch_run` when something is catching (the REPL, a macro run), else the process exits at once
+## An abort ends the run: through `catch_run` when something is catching (the REPL, a macro run), else the process exits at once.
 var abort_code: int = 0
 
 fn raise_abort(code: int)
@@ -186,7 +186,7 @@ fn internal(msg: str)
   eput("texel: interpreter: #{msg}\n")
   raise_abort(70)
 
-# C's own formatting, so the digits are the ones the compiled program prints
+## C's own formatting, so the digits are the ones the compiled program prints.
 fn c_format(digits: int, v: f64): str
   var res = ""
   unsafe
@@ -268,7 +268,7 @@ fn clamp_i(v: i64, lo: i64, hi: i64): i64
     return hi
   return v
 
-# `+|` `-|` `*|`: the result stops at the type's minimum or maximum (rt.h `tx_sadd_*` and friends)
+## `+|` `-|` `*|`: the result stops at the type's minimum or maximum (rt.h `tx_sadd_*` and friends).
 fn sat_int(op: Op, a: i64, b: i64, t: Ty): i64
   let i64_max: i64 = 9223372036854775807ll
   let i64_min: i64 = -9223372036854775807ll - 1
@@ -312,7 +312,7 @@ fn sat_int(op: Op, a: i64, b: i64, t: Ty): i64
     return (ua < ub ? (0 as u64) : ua - ub) as i64
   return (ua != 0 && ub > mx / ua ? mx : ua *% ub) as i64
 
-# integer + - * / % and the shifts, with the checks of rt.h
+## Integer + - * / % and the shifts, with the checks of rt.h.
 fn arith_int(op: Op, a: i64, b: i64, t: Ty, l: Loc): i64
   let i64_max: i64 = 9223372036854775807ll
   let i64_min: i64 = -9223372036854775807ll - 1
@@ -475,7 +475,7 @@ struct BreakAt
   file: str
   line: int
 
-# A debugging session: where to stop, and what to call when stopped. `on_stop` answers false to end the program.
+## A debugging session: where to stop, and what to call when stopped. `on_stop` answers false to end the program.
 class Debugger
   breaks: array[BreakAt] = []
   fn_breaks: array[str] = []      # stop at the first statement of these functions
@@ -594,7 +594,7 @@ fn init_stack()
 
 fn align_up_u(n: u64, a: int): u64 = (n + (a as u64) - 1) / (a as u64) * (a as u64)
 
-# `n` zeroed bytes on the interpreter's stack (freed by resetting `sp`)
+## `n` zeroed bytes on the interpreter's stack (freed by resetting `sp`).
 fn push(n: int, align: int, l: Loc): u64
   let a = align_up_u(sp, align)
   if a + (n as u64) > stk_end
@@ -625,9 +625,9 @@ const GUARD = 16
 var blocks: array[Block] = []        # sorted by base; freed blocks stay (as tombstones) to catch use after free
 var live_blocks: int = 0
 
-# A freed block is not given back to C at once: its memory waits in a quarantine (as in AddressSanitizer), so that nothing else can be allocated
-# at its address while its tombstone is still in `blocks`. (Without this, memory that C allocated later, like the buffer `readdir` reads from, could
-# land on a tombstone and a correct access to it would be reported as a use after free.) The oldest leave first, when too much is waiting.
+## A freed block is not given back to C at once: its memory waits in a quarantine (as in AddressSanitizer), so that nothing else can be allocated
+## at its address while its tombstone is still in `blocks`. (Without this, memory that C allocated later, like the buffer `readdir` reads from, could
+## land on a tombstone and a correct access to it would be reported as a use after free.) The oldest leave first, when too much is waiting.
 const QUARANTINE_BYTES = 33554432
 const QUARANTINE_BLOCKS = 16384
 var quarantine: array[u64] = []
@@ -708,7 +708,7 @@ fn free_block(a: u64, l: Loc)
 
 var cstr_cache: Map[str, u64] = Map[str, u64].new()
 
-# A NUL-terminated copy of `s` that stays valid for the whole run (one per distinct text).
+## A NUL-terminated copy of `s` that stays valid for the whole run (one per distinct text).
 fn cstr_of(s: str): u64
   if cstr_cache.has(s)
     return cstr_cache.at(s)
@@ -719,7 +719,7 @@ fn cstr_of(s: str): u64
   cstr_cache.set(s, m)
   return m
 
-# the bytes of a texel str held in memory at `p` (a `tx_str`: p, n, own)
+## The bytes of a texel str held in memory at `p` (a `tx_str`: p, n, own).
 fn str_bytes(p: u64): str
   let n = ldi64(pa(p, 8)) as int
   var res = ""
@@ -760,7 +760,7 @@ fn make_callback(ret: u64, ts: array[u64], cb: fnptr(void*, void**, void*), user
     code = ff.tx_ffi_callback(ret as ff.ffi_type*, ts.len as c.int, ffi_types_of(ts) as ff.ffi_type**, cb, user as void*) as u64
   return code
 
-# C (or jitted texel code) calling an object's drop function
+## C (or jitted texel code) calling an object's drop function.
 fn drop_tramp(ret: void*, args: void**, user: void*)
   let argp = ld64(w_of_pp(args))               # args[0]: the address of the pointer argument
   drop_body(ld64(argp), drop_infos[(w_of(user) as int) - 1])
@@ -781,8 +781,8 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
   return i
 
 # ---------------------------------------------------------------- the profile (texelc run --interp --stats)
-# Counts what the program does and where the time goes, per function: calls, time in the function itself, time with its callees, and how many
-# IR nodes (statements and expressions) it ran. Off unless asked: each hook is one test of `prof_on`.
+## Counts what the program does and where the time goes, per function: calls, time in the function itself, time with its callees, and how many
+## IR nodes (statements and expressions) it ran. Off unless asked: each hook is one test of `prof_on`.
 var prof_on: bool = false
 var prof_fn: IFunc? = NULL                  # the function running now
 var prof_child: array[i64] = []         # per running call: the time its callees took so far (ns)
@@ -943,7 +943,7 @@ fn own_free(elem: Ty, p: u64)
 fn release_obj(p: u64)
   release_gen(p, false)
 
-# `cyc`: the static type of the value can be part of a reference cycle, so a count that does not reach 0 makes the object a candidate (rt.h, tx_release_c_)
+## `cyc`: the static type of the value can be part of a reference cycle, so a count that does not reach 0 makes the object a candidate (rt.h, tx_release_c_).
 fn release_gen(p: u64, cyc: bool)
   if p == 0
     return
@@ -1022,7 +1022,7 @@ fn gc_reset()
   gc_b = []
   gc_w = []
 
-# an object that dies while in the candidate list is taken out of it, so it is freed at once; it knows its place (rt.h, tx_cand_remove)
+## An object that dies while in the candidate list is taken out of it, so it is freed at once; it knows its place (rt.h, tx_cand_remove).
 fn gc_remove(o: u64): bool
   let i = ldi32(pa(o, OBJ_CI)) as int
   if i < (gc_cand.len as int) && gc_cand[i] == o
@@ -1066,7 +1066,7 @@ fn gc_visit(c: u64)
   else
     sti32(pa(c, OBJ_RC), ldi32(pa(c, OBJ_RC)) + 1)
 
-# visit every counted reference a value of type `t` at `p` holds, when its type is one the collector traces
+## Visit every counted reference a value of type `t` at `p` holds, when its type is one the collector traces.
 fn trace_at(t: Ty, p: u64)
   if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
     if slot_c(t)
@@ -1088,7 +1088,7 @@ fn trace_at(t: Ty, p: u64)
           trace_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
         j += 1
 
-# the tracing mode of an object's drop function (rt.h: `if (tx_trace) { ...; return; }`)
+## The tracing mode of an object's drop function (rt.h: `if (tx_trace) { ...; return; }`).
 fn gc_trace(p: u64, mode: int)
   gc_mode = mode
   let info = info_of(p)
@@ -1263,7 +1263,7 @@ fn set_str(dst: u64, data: u64, n: int, own: u64)
   sti64(pa(dst, 8), n as i64)
   st64(pa(dst, 16), own)
 
-# tx_str_new: a counted buffer holding a copy of `s` and a NUL
+## Tx_str_new: a counted buffer holding a copy of `s` and a NUL.
 fn new_str(dst: u64, s: str, l: Loc)
   let di = drop_idx(DropKind.Str, NULL)
   let n = s.length()
@@ -1386,7 +1386,7 @@ var cbs: array[CbRec] = []
 var cb_cache: Map[str, u64] = Map[str, u64].new()
 var cb_by_code: Map[u64, str] = Map[u64, str].new()
 
-# C calls a texel function: copy the arguments out of C's registers into a frame, run it, write the result back.
+## C calls a texel function: copy the arguments out of C's registers into a frame, run it, write the result back.
 fn trampoline(ret: void*, args: void**, user: void*)
   let rec = cbs[(w_of(user) as int) - 1]
   let sp0 = sp
@@ -1439,7 +1439,7 @@ fn dl_sym(h: u64, name: str): u64
     p = ff.tx_dlsym(h as void*, c_str(name)) as u64
   return p
 
-# `-lfoo`: try libfoo.so, then the common versioned names, in the `-L` directories first.
+## `-lfoo`: try libfoo.so, then the common versioned names, in the `-L` directories first.
 fn load_libs(names: array[str], dirs: array[str])
   var all: array[str] = []
   for d in dirs
@@ -1579,7 +1579,7 @@ fn variant_field_idx(t: Ty, vi: int, name: str): int
   internal("no variant field #{name}")
   return 0
 
-# The address of an lvalue, or of a temporary holding an rvalue
+## The address of an lvalue, or of a temporary holding an rvalue.
 fn addr_of_expr(f: Frame, e: IExpr): u64
   if is_place_kind(e.kind)
     return place(f, e)
@@ -1631,7 +1631,7 @@ fn place(f: Frame, e: IExpr): u64
 
 # ---------------------------------------------------------------- calls
 
-# The version of a method that the receiver's own class runs
+## The version of a method that the receiver's own class runs.
 fn dispatch(e: IExpr, recv: u64): IFunc
   if recv != 0
     var cur: Ty? = info_of(recv).ty
@@ -2453,7 +2453,7 @@ fn join_parts(ps: array[str], sep: str): str
     first = false
   return out
 
-# The value stored at `p`, as the debugger shows it.
+## The value stored at `p`, as the debugger shows it.
 fn fmt_val(p: u64, t: Ty, depth: int = 0): str
   if t.kind == TyKind.Int
     let w = load_w(p, t)
@@ -2564,7 +2564,7 @@ struct FrameInfo
   line: int
   locals: array[LocalInfo]
 
-# The calls in progress, innermost first.
+## The calls in progress, innermost first.
 fn dbg_frames(): array[FrameInfo]
   var out: array[FrameInfo] = []
   var k = (s_stack.len as int) - 1
@@ -2582,7 +2582,7 @@ struct LocalType
   name: str
   ty: Ty
 
-# The variables of frame i with their types, for the checker to resolve names against.
+## The variables of frame i with their types, for the checker to resolve names against.
 fn dbg_local_types(i: int): array[LocalType]
   let f = s_stack[(s_stack.len as int) - 1 - i]
   var out: array[LocalType] = []
@@ -2591,7 +2591,7 @@ fn dbg_local_types(i: int): array[LocalType]
       out.push(LocalType(name: sl.name, ty: sl.ty))
   return out
 
-# the program being run by `catch_run` (the body below runs it)
+## The program being run by `catch_run` (the body below runs it).
 var run_prog: IProgram = IProgram.new()
 var run_args: array[str] = []
 var run_leak: bool = false
@@ -2631,14 +2631,14 @@ fn main_body(arg: void*)
     eput("texel: leak: #{live_blocks - start_blocks} block(s) from alloc never freed\n")
     run_code = 102
 
-# Run `body` so that an abort inside it unwinds to here: true if it ended normally.
+## Run `body` so that an abort inside it unwinds to here: true if it ended normally.
 fn catch_run(body: fnptr(void*)): bool
   var aborted = 0
   unsafe
     aborted = ff.tx_catch(body, NULL) as int
   return aborted == 0
 
-# Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
+## Run `main`. Output goes to stdout; aborts print the same `texel: message at file:line` as the compiled program and give exit status 101.
 fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = NULL): int
   init_stack()
   let sp0 = sp
@@ -2657,7 +2657,7 @@ fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = 
     prof_report()
   return code
 
-# Run `main` of a compile-time program and return what it printed; `code` says how it ended (0 = normally).
+## Run `main` of a compile-time program and return what it printed; `code` says how it ended (0 = normally).
 struct Captured
   code: int
   output: str
@@ -2698,7 +2698,7 @@ fn repl_body(arg: void*)
   s_stack.push(repl_run_frame.frame)
   exec_body(repl_run_frame.frame, s_funcs.at("repl_input").body)
 
-# Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
+## Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
 fn run_repl(rf: ReplFrame, prog: IProgram, dbg: Debugger? = NULL): bool
   init_stack()
   if rf.top == 0
@@ -2721,7 +2721,7 @@ fn run_repl(rf: ReplFrame, prog: IProgram, dbg: Debugger? = NULL): bool
   sp = rf.top
   return false
 
-# The frame `i` of the stopped program (0 = innermost) as something an expression can be evaluated in.
+## The frame `i` of the stopped program (0 = innermost) as something an expression can be evaluated in.
 fn dbg_handle(i: int): ReplFrame
   let r = ReplFrame.new()
   r.frame = s_stack[(s_stack.len as int) - 1 - i]
@@ -2736,8 +2736,8 @@ var rin_frame: Frame = Frame.new()
 fn repl_in_body(arg: void*)
   exec_body(rin_frame, s_funcs.at("repl_input").body)
 
-# Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the new program's functions are
-# added, and an expression that makes a closure is refused (closure numbers would clash).
+## Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the new program's functions are
+## added, and an expression that makes a closure is refused (closure numbers would clash).
 fn run_repl_in(rf: ReplFrame, prog: IProgram, show: str): ReplResult
   if prog.closures.len != s_prog.closures.len
     eput("texel: while debugging, an expression cannot create a closure\n")

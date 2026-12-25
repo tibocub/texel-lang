@@ -1,15 +1,34 @@
-# Math functions. They call the C library, so programs importing this need libclang at
-# build time (to read math.h) and link with -lm (done automatically).
+## Math functions. `import std/math`. They call the C library, so programs importing this need libclang at
+## build time (to read `math.h`) and link with `-lm` (done automatically).
+##
+## Angles are in radians and the functions work on `f64`. A result outside the domain is NaN, as in C (`sqrt(-1.0)`).
+##
+## # Examples
+## ```texel
+## import std/math
+## fn main()
+##   print(math.sqrt(16.0))
+##   print(math.pow(2.0, 10.0))
+##   print(math.floor(-1.5))
+##   print(math.max(3, 7))
+## # expect: 4
+## # expect: 1024
+## # expect: -2
+## # expect: 7
+## ```
 import c "math.h" as libm
 
+## The square root; NaN for a negative `x`.
 fn sqrt(x: f64): f64
   unsafe
     libm.sqrt(x)
 
+## `x` to the power `y`.
 fn pow(x: f64, y: f64): f64
   unsafe
     libm.pow(x, y)
 
+## Sine and cosine of an angle in radians.
 fn sin(x: f64): f64
   unsafe
     libm.sin(x)
@@ -18,6 +37,7 @@ fn cos(x: f64): f64
   unsafe
     libm.cos(x)
 
+## The nearest whole number below (`floor`) or above (`ceil`) `x`, as an `f64`: `floor(-1.5)` is -2, `ceil(-1.5)` is -1.
 fn floor(x: f64): f64
   unsafe
     libm.floor(x)
@@ -26,9 +46,13 @@ fn ceil(x: f64): f64
   unsafe
     libm.ceil(x)
 
+## The constants pi and e.
 const PI: f64 = 3.141592653589793
 const E: f64 = 2.718281828459045
 
+## The smaller (`min`) or larger (`max`) of two numbers of one type. When either is NaN the result is `b`.
 fn min[T](a: T, b: T): T = a < b ? a : b
 fn max[T](a: T, b: T): T = a > b ? a : b
+
+## The absolute value. For the most negative integer of a type the result does not fit, as in C.
 fn abs[T](a: T): T = a < (0 as T) ? -a : a

@@ -1,24 +1,27 @@
-# Tasks, a scheduler, timers and channels, as library code over `async fn` and `Task` (docs/DESIGN.md, "Concurrency"). `import std/async`.
-#
-#   async fn worker(ch: Chan[int]): int
-#     var total = 0
-#     while true
-#       let v = await ch.recv()          # none once the channel is closed and empty
-#       match v ...
-#   fn main()
-#     let n = run(main_task())           # runs main_task and everything it spawns, on this thread
-#
-# A task that cannot go on (`sleep`, an empty channel) registers itself with whoever will wake it and reports "waiting"; the scheduler
-# polls a task again only when it is woken. One scheduler per thread, no preemption: a task runs until it awaits something that is not ready.
+## Tasks, a scheduler, timers and channels, as library code over `async fn` and `Task` (docs/DESIGN.md, "Concurrency"). `import std/async`.
+##
+##   async fn worker(ch: Chan[int]): int
+##     var total = 0
+##     while true
+##       let v = await ch.recv()          # none once the channel is closed and empty
+##       match v ...
+##   fn main()
+##     let n = run(main_task())           # runs main_task and everything it spawns, on this thread
+##
+## A task that cannot go on (`sleep`, an empty channel) registers itself with whoever will wake it and reports "waiting"; the scheduler
+## polls a task again only when it is woken. One scheduler per thread, no preemption: a task runs until it awaits something that is not ready.
 import std/time
 
+## One top-level task as the scheduler sees it: a function that polls it.
 class Runner
   poll: fn(): bool        # polls one top-level task; true once it has finished
 
+## A request to wake the top-level task `id` at the time `at` (`now_ms`).
 struct Timer
   at: i64             # when to wake (now_ms)
   id: int                 # the top-level task to wake
 
+## The scheduler of this thread: the tasks it runs, which are ready, and the timers. There is one, `SCHED`.
 class Sched
   runners: Map[int, Runner] = Map[int, Runner].new()
   ready: array[int] = []
@@ -30,10 +33,10 @@ class Sched
 
 var SCHED: Sched = Sched.new()
 
-# the top-level task being polled: what a waiting leaf registers to be woken
+## The top-level task being polled: what a waiting leaf registers to be woken.
 fn current_task(): int = SCHED.current
 
-# makes a waiting top-level task runnable again (a task that finished, or is already queued, is left alone)
+## Makes a waiting top-level task runnable again (a task that finished, or is already queued, is left alone).
 fn wake(id: int)
   if id != 0 && SCHED.runners.has(id) && !SCHED.queued.has(id)
     SCHED.queued.set(id, true)
@@ -47,7 +50,7 @@ fn add_timer(at: i64, id: int)
     i -= 1
   SCHED.timers[i as usize] = Timer(at: at, id: id)
 
-# wakes the tasks whose time has come; true if any did
+## Wakes the tasks whose time has come; true if any did.
 fn fire_timers(): bool
   var any = false
   let now = now_ms()
@@ -57,7 +60,7 @@ fn fire_timers(): bool
     any = true
   return any
 
-# polls the next ready task once; false if none is ready
+## Polls the next ready task once; false if none is ready.
 fn step(): bool
   if SCHED.head >= (SCHED.ready.len as int)
     SCHED.ready = []
@@ -77,7 +80,7 @@ fn step(): bool
     SCHED.runners.remove(id)
   return true
 
-# nothing is ready: wait for the earliest timer. false if there is none (every task waits for something that cannot happen)
+## Nothing is ready: wait for the earliest timer. false if there is none (every task waits for something that cannot happen).
 fn wait_for_timer(): bool
   if SCHED.timers.len == 0
     return false
@@ -88,7 +91,7 @@ fn wait_for_timer(): bool
   fire_timers()
   return true
 
-# hands a task to the scheduler; it is polled until it has finished, and can still be awaited by another task (that is how you join it)
+## Hands a task to the scheduler; it is polled until it has finished, and can still be awaited by another task (that is how you join it).
 fn spawn[T](t: Task[T]): Task[T]
   let id = SCHED.next_id
   SCHED.next_id += 1
@@ -97,8 +100,8 @@ fn spawn[T](t: Task[T]): Task[T]
   wake(id)
   return t
 
-# runs the scheduler until `t` has finished (other spawned tasks run meanwhile, and stay in the scheduler if still waiting), and gives
-# its result. Aborts if no task can ever run again.
+## Runs the scheduler until `t` has finished (other spawned tasks run meanwhile, and stay in the scheduler if still waiting), and gives
+## its result. Aborts if no task can ever run again.
 fn run[T](t: Task[T]): T
   spawn(t)
   while t.res.len == 0
@@ -108,7 +111,7 @@ fn run[T](t: Task[T]): T
         panic("deadlock: every task is waiting for something that cannot happen")
   return t.value()
 
-# runs everything that was spawned to the end
+## Runs everything that was spawned to the end.
 fn run_all()
   while SCHED.runners.count > 0
     fire_timers()
@@ -118,7 +121,7 @@ fn run_all()
 
 # --------------------------------------------------------------------------------------------- leaf tasks
 
-# done at the next turn: lets every other ready task run first
+## Done at the next turn: lets every other ready task run first.
 fn yield_now(): Task[Unit]
   let g = Gate.new()
   let f = fn() gate_step(g)
@@ -134,7 +137,7 @@ fn gate_step(g: Gate): Option[Unit]
   wake(current_task())
   return none
 
-# done after `ms` milliseconds, counted from the first time something waits for it
+## Done after `ms` milliseconds, counted from the first time something waits for it.
 fn sleep(ms: i64): Task[Unit]
   let st = Sleeper.new(ms: ms)
   let f = fn() sleep_step(st)
@@ -154,7 +157,7 @@ fn sleep_step(st: Sleeper): Option[Unit]
 
 # --------------------------------------------------------------------------------------------- channels
 
-# An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.
+## An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.
 class Chan[T]
   items: array[T] = []
   head: int = 0
@@ -184,7 +187,7 @@ class Chan[T]
       self.head = 0
     return v
 
-  # a task that gives the next value, or `none` once the channel is closed and empty
+  ## A task that gives the next value, or `none` once the channel is closed and empty.
   fn recv(self): Task[Option[T]]
     let ch = self
     let f = fn() recv_step(ch)

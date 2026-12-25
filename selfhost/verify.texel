@@ -1,6 +1,6 @@
-# The IR's own rules, checked. `texelc ... --verify` runs this on the IR the checker (and then the optimizer, with --opt) made and stops at the first
-# broken rule. The rules are the ones the backends and the optimizer lean on (see docs/ARCHITECTURE.md, "IR rules"); tests/verify.sh runs it over every
-# test program, so a change to the checker, the optimizer or a future backend that breaks one is caught where it happens, not as a crash in a program.
+## The IR's own rules, checked. `texelc ... --verify` runs this on the IR the checker (and then the optimizer, with --opt) made and stops at the first
+## broken rule. The rules are the ones the backends and the optimizer lean on (see docs/ARCHITECTURE.md, "IR rules"); tests/verify.sh runs it over every
+## test program, so a change to the checker, the optimizer or a future backend that breaks one is caught where it happens, not as a crash in a program.
 import std/str
 import ir
 
@@ -48,7 +48,7 @@ class Verify
     for a in x.args
       self.expr(a, loc)
 
-  # a variable that was released earlier in this block (or an enclosing one) must not be read again: the backends free at the release
+  ## A variable that was released earlier in this block (or an enclosing one) must not be read again: the backends free at the release.
   fn after_release(self, e: IExpr?, loc: Loc, released: array[str])
     if e == NULL
       return
@@ -105,7 +105,7 @@ class Verify
       if k == StmtKind.Return || k == StmtKind.Break || k == StmtKind.Continue
         dead = true
 
-# Every broken rule, as `file:line: message` (empty: the IR is well formed).
+## Every broken rule, as `file:line: message` (empty: the IR is well formed).
 fn verify(prog: IProgram): array[str]
   let v = Verify.new(prog: prog)
   for g in prog.globals
