@@ -172,7 +172,7 @@ discovering them), and only the *hot* instances need compiling. What it costs: (
 that instance (cached by function version and type arguments, and dropped when the generic is redefined), (c) nothing about types can depend on run-time data: a plugin loaded at run time, or a type read from a file, needs the run-time `any`/tag story,
 which this does not propose. Macros run before type checking and cannot see types; anything type-driven lives in the checker, not in macros.
 
-### Decisions needed
+### Decisions needed (settled in discussion, see "Built" below)
 
 a. Rule 1: brackets only at declarations, `T: type` for an explicit type? (or keep a call-site form after all)
 b. Rule 2: plain `if` pruned at compile time, or a separate keyword?
@@ -180,3 +180,22 @@ c. Rule 3: `T.name` properties, or functions `type_name(T)`?
 d. Rule 4: `inline for`, or an unrolled plain `for`?
 e. Rule 6: no constraint syntax at first, or `where` now?
 f. Is a function that returns a type wanted soon, or is the closed set enough for now?
+
+## Decided and built so far
+
+Decided with the user after the comparison above:
+
+- **a.** Brackets only on declarations. `T: type` for a type that no argument carries; no call-site form (`f[i32](x)`).
+- **b.** The ordinary `if` does the compile-time test. No `when`, `static if` or `$if`.
+- **c.** Properties of a type value (`T.name`, `T.size`, `T.kind`, `T.fields`), `sizeof(T)` stays. *Not built.*
+- **d.** `inline for f in T.fields` for the walk over fields. *Not built.*
+- **e.** No constraint syntax at first: `compile_error` and a note naming the instance.
+- **f.** Functions that return a type come last, after a closed set (`slice(T)`, `pointer(T)`). *Not built.*
+- Also: `typeof(x)` and `x: auto` (not `any`, which in Odin and C3 is a run-time value tagged with its type); a one-letter capital that is no type is a type parameter without writing `[T]`.
+
+**Built (stage 1):** `T: type` parameters, `auto`, `typeof(x)` (also in a result type), one-letter placeholders, type tests on `if` that skip the other branch (`prune` and `const_cond` in `selfhost/check.texel`),
+`compile_error`, and the error `unknown type` for a misspelled type (it used to say "not supported by the compiler yet"). Tests: `tests/texelc/types_as_args.texel` (compiled, interpreted, jitted, sanitized) and `tests/texelc/error_type_*.texel`.
+The user-facing description is in docs/FEATURES.md, "Types as arguments".
+
+**Limits of stage 1:** a `T: type` argument can be named only in its own place (other named arguments are not built for generic functions); a method cannot take a `type` parameter; the `if` is decided early only as a statement (elsewhere a type test is a plain bool and both branches are checked); `T == int` is exact equality, so
+there is no "any integer" test yet (that is `T.kind`, stage 2); generic *methods* of non-generic classes and interface methods cannot use these parameters; nothing yet reads a type's fields.

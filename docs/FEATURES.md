@@ -73,6 +73,23 @@ Three rings of types, from everyday to raw:
   indented less than that is an error). `#{...}` holes and escapes work as in a normal string; a hole must close on its own line.
 - **Folded at compile time:** `"a" + "b"` of two string literals is one literal (no run-time concatenation).
 
+### Types as arguments
+
+A function is generic without writing `[T]` in several ways. The brackets appear only on a *declaration*; a call is always `f(args)`.
+
+- **`fn f[T](x: T)`**: as before. `T` is worked out from the arguments.
+- **One-letter capitals:** `fn twice(x: T): T` is the same. A single capital letter in a parameter or result type that is no declared type, class, alias or generic is a type parameter. A longer name is never one: a typo (`Strng`) stays the error `unknown type`.
+- **`x: auto`:** a type parameter of its own for this one parameter, and `typeof(x)` names it: `fn twice(x: auto): typeof(x)`. `typeof(expr)` also works inside the body and as a type (`let y: typeof(x) = ...`). `auto` and `type` only exist as the type of a function parameter.
+- **`T: type`:** an ordinary parameter that the caller fills with a type, for the case no other argument carries it: `fn zero(T: type): T`, called `zero(i32)`, `parse(text, f64)`, `size_of_t(Point)`.
+  It takes no run-time argument and no place in the C function. Passing a variable is an error (a type is not a value). It may be written named, in its own place (`parse(text, T: f64)`); other named arguments are still not built for generic functions. Only a top-level function can take one: not a method yet.
+- **A type test is an ordinary `if`:** `T == i32`, `T != str`, `typeof(x) == typeof(y)`, joined with `!`, `&&`, `||`. When every operand is a type, the test is decided while checking, and **only the branch that applies is checked** (the other may not even make sense
+  for this type: `return x.len()` for an `i32`). What follows a branch that returns is not checked either, so `compile_error("...")` at the end of a function fires only for a type no branch took. The test is on exact type equality (`T == int` does not match `i64`).
+  This applies in a generic function's body and in the methods of a generic class (`T` is the class's parameter). Anywhere else a type test is a plain compile-time `bool` (`return T == int`, `T == i32 ? 1 : 2`), but a `?:` or `if` used as a value still checks both branches.
+- **`compile_error("message")`:** stops checking with that message, and says which types the instance was made for ("while checking the instance with T = str"). The message is a plain string literal.
+
+All of it is settled by the checker, as generics are: one copy of the code per type, no type value at run time, so the C backend, the interpreter and the JIT run the same code (`tests/texelc/types_as_args.texel`).
+Not built yet: `T.name`, `T.size`, `T.fields` and `inline for` over fields (reflection), `has_method(T, "name")`, functions that return a type, a `where` clause. See docs/TYPE_STUDY.md.
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a
@@ -145,6 +162,7 @@ C expands to the same blocks, statements and expressions; only how they are writ
   were written on its own lines, so a `match` where every arm returns ends the function.
 - The prelude has small helpers for the two enums (plain functions, like the array ones): `is_ok(r)`, `is_err(r)`, `unwrap_or(r, fallback)`,
   `map_err(r, f)` for `Result`, and `is_some(o)`, `is_none(o)`, `value_or(o, fallback)` for `Option`.
+- `elif c` means `else if c` (both are fine, also after a `}`); `elsif` and `elseif` are errors that say so.
 - `if let some(v) = o ... else ...` (also `else if let`) is a `match` on `o` with that pattern and a `_` arm for the `else`.
 - A function written inline may name its result type, `fn(a: int): int a * 2`, and a block body may use `return` once that type is known (written, or
   given by where the function is passed or stored); without it a `return` with a value is an error that says so. An inline function works on a copy of what it
@@ -325,8 +343,7 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   feature), so error messages and `sizeof` see the target. The target can be anything that can be written as a type: `array[str]`, `fn(int): int`, `u8*`, `Box[int]`, another alias.
   An alias of a struct, class or enum also builds values and reaches variants: `type Pt = Point` then `Pt(x: 1)`, `Pt.new()`, `Dir.North` through `type D = Dir; D.North`; a variable of the same name
   still wins, as it does over a type. Aliases are visible across modules as `mod.Name`, private with a leading `_`, and shown by `doc.gen` and `texelc doc` as items of kind `alias`. Not built: an alias with
-  type parameters (`type List[T] = ...`), an alias inside a function, and the alias of a nominal type in a `match` pattern (write the type's own name there). A value that *is* a type (Zig's `type`,
-  `comptime T: type`) is not built: generics `[T]`, `sizeof(T)` and macros cover what it is for, and docs/SURVEY.md chose to skip a second language of compile-time evaluation.
+  type parameters (`type List[T] = ...`), an alias inside a function, and the alias of a nominal type in a `match` pattern (write the type's own name there). A `type` parameter exists (see "Types as arguments" under "Values and types"); a type kept in a variable, a function that *returns* a type, and a general compile-time evaluator (Zig's `comptime` blocks) are not built (docs/SURVEY.md chose to skip a second language of compile-time evaluation, docs/TYPE_STUDY.md plans the rest).
 - **Pointer arithmetic**, in `unsafe`, counted in elements of the pointed type as in C: `p + n` and `n + p` (the same as `&p[n]`), `p - n`, `p - q` (an `isize`, both pointers of one type)
   and `p < q`, `p <= q`, `p > q`, `p >= q`. `p == q` was always allowed. A `void*` has no unit: cast it to a pointer of what it holds first. `p[n]` is the element, `p + n` is its address.
 - **`array_from(p, n)`**, in `unsafe`: a new `array[T]` holding a copy of the `n` elements at `p` (`T*` where `T` is a number, a pointer or a plain C struct; not a `str`, class or array, which texel counts).

@@ -1,0 +1,4 @@
+# expect-error: `elif` has no `if` before it
+fn main()
+  elif true
+    print("x")

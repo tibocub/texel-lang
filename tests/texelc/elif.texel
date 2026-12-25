@@ -1,0 +1,41 @@
+# `elif c` means `else if c`: in an indented chain, after a `}`, on one line, with or without a final else.
+#
+# expect: neg zero small big
+# expect: five
+# expect: mid
+# expect: two
+# expect: done
+# expect: yes
+
+fn kind(n: int): str
+  if n < 0
+    return "neg"
+  elif n == 0
+    return "zero"
+  elif n < 10
+    return "small"
+  else
+    return "big"
+
+fn main()
+  print("#{kind(-1)} #{kind(0)} #{kind(5)} #{kind(50)}")
+  let n = 5
+  if n < 0 { print("neg") } elif n == 5 { print("five") } else { print("other") }
+  if n > 9 {
+    print("big")
+  } elif n > 3 {
+    print("mid")
+  } else {
+    print("small")
+  }
+  let m = 2
+  if m == 1
+    print("one")
+  elif m == 2
+    print("two")
+  print("done")
+  let s = "x"
+  if s == "y"
+    print("no")
+  else if s == "x"
+    print("yes")

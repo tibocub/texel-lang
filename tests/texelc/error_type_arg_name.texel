@@ -1,0 +1,5 @@
+# expect-error: this parameter is called `T`, not `U`
+fn parse(text: str, T: type): T
+  return 1
+fn main()
+  print("#{parse("x", U: i32)}")

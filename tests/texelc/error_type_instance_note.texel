@@ -1,0 +1,7 @@
+# expect-error: while checking the instance with T = str
+fn parse(text: str, T: type): T
+  if T == i32
+    return 42
+  compile_error("no parser for this type")
+fn main()
+  print("#{parse("x", str)}")

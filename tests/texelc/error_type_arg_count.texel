@@ -1,0 +1,5 @@
+# expect-error: takes 2 argument(s), found 1
+fn zero(T: type, n: int): int
+  return n
+fn main()
+  print("#{zero(i32)}")

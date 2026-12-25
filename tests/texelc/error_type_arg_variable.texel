@@ -1,0 +1,6 @@
+# expect-error: `T` is a type parameter: pass a type, not the variable `v`
+fn zero(T: type): int
+  return 0
+fn main()
+  let v = 3
+  print("#{zero(v)}")

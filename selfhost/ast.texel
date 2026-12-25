@@ -90,6 +90,8 @@ class Node
   hi: int = 0
   flags: int = 0
   tparams: array[str] = [] # Fn, Struct, Class, Enum: type parameters `[T, E]`
+  tpos: array[int] = []    # Fn: where the `T: type` parameters stood in the written parameter list (they are taken out of it)
+  tnames: array[str] = []  # Fn: their names, in the same order
 
   fn has(self, flag: int): bool = (self.flags & flag) != 0
   fn set(self, flag: int)
@@ -103,7 +105,7 @@ fn clone_node(n: Node): Node
   var kids: array[Node] = []
   for k in n.kids
     kids.push(clone_node(k))
-  return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams)
+  return Node.new(kind: n.kind, text: n.text, kids: kids, lo: n.lo, hi: n.hi, flags: n.flags, tparams: n.tparams, tpos: n.tpos, tnames: n.tnames)
 
 fn empty_node(at: int): Node = new_node(NodeKind.Empty, at, at)
 

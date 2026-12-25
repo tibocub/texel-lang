@@ -209,7 +209,8 @@ fn risky(a: int, b: int): int {
 #   fn f() { let a = 1             error: this `{` is never closed (points at the `{`)
 #   fn f() { a() b() }             error: expected a newline, `;` or `}` after the statement `a()`   (two statements on a line need the `;`)
 #   match c { 1 | 2 => "low" }     error: `|` is not "or" in a pattern: write `1, 2 =>`
-#   elif / elsif / elseif          error: write `else if`
+#   elif                           means `else if` (added later, on request)
+#   elsif / elseif                 error: write `else if` (or `elif`)
 #   else with no `if` before it    error: `else` has no `if` before it
 
 ################################################################################

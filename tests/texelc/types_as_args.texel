@@ -1,0 +1,101 @@
+# A type can be an ordinary argument: `fn zero(T: type): T` is called `zero(i32)`. Brackets are only written on declarations.
+# A type test is an ordinary `if`: the branch that does not apply is not checked, and nothing after a branch that returns is either.
+#
+# expect: 1 8 24
+# expect: 0 [] 7
+# expect: 42 1.5
+# expect: int text other
+# expect: abab 8
+# expect: same int-other diff diff
+# expect: P int other
+# expect: 3 a
+# expect: pos-int pos-other nonpos
+# expect: i32:3 other:x
+# expect: true false true | 1 2 | 42 1.5
+
+fn size_of_t(T: type): int
+  return sizeof(T) as int
+
+fn zero(T: type): T
+  if T == i32
+    return 7 - 7
+  else if T == str
+    return ""
+  else
+    return x_never_checked_for_i32_or_str          # not checked: this instance never takes this branch
+
+fn seven(T: type): T
+  if T == i32
+    return 7
+  compile_error("seven is only for i32")           # never reached for i32, so it does not fire
+
+fn parse(text: str, T: type): T
+  if T == i32
+    return 42
+  else if T == f64
+    return 1.5
+  compile_error("no parser for this type")
+
+fn describe(x: auto): str                          # `auto`: a type parameter of its own, named by typeof(x)
+  if typeof(x) == i32
+    return "int"
+  else if typeof(x) == str
+    return "text"
+  return "other"
+
+fn twice(x: auto): typeof(x)                       # typeof in a result type
+  return x + x
+
+fn kind(a: auto, b: auto): str
+  if typeof(a) == typeof(b)
+    return "same"
+  else if typeof(a) == i32 && typeof(b) != str
+    return "int-other"
+  return "diff"
+
+struct P
+  x: int
+
+fn tag(T: type): str
+  if T == P
+    return "P"
+  else if T == int
+    return "int"
+  return "other"
+
+fn first(xs: array[T]): T                          # a one-letter capital that is no type is a type parameter
+  return xs[0]
+
+fn level(T: type, n: int): str                     # a type test inside a test on a value
+  if n > 0
+    if T == i32
+      return "pos-int"
+    return "pos-other"
+  return "nonpos"
+
+class Box[T]
+  v: T
+  fn show(self): str
+    if T == i32
+      return "i32:#{self.v}"
+    else
+      return "other:#{self.v}"
+
+fn is_int(T: type): bool                           # a type test is a plain bool anywhere
+  return T == int
+
+fn pick(T: type): int
+  return T == i32 ? 1 : 2
+
+fn main()
+  print("#{size_of_t(i8)} #{size_of_t(f64)} #{size_of_t(str)}")
+  print("#{zero(i32)} [#{zero(str)}] #{seven(i32)}")
+  print("#{parse("x", i32)} #{parse("x", f64)}")
+  print("#{describe(1)} #{describe("a")} #{describe(2.5)}")
+  print("#{twice("ab")} #{twice(4)}")
+  print("#{kind(1, 2)} #{kind(1, 2.5)} #{kind(1, "x")} #{kind("a", 1)}")
+  print("#{tag(P)} #{tag(int)} #{tag(i64)}")
+  print("#{first([3, 4])} #{first(["a", "b"])}")
+  print("#{level(i32, 1)} #{level(str, 1)} #{level(i32, 0)}")
+  print("#{Box[i32].new(v: 3).show()} #{Box[str].new(v: "x").show()}")
+  print("#{is_int(i32)} #{is_int(i64)} #{is_int(int)} | #{pick(i32)} #{pick(str)} | #{parse("x", T: i32)} #{parse("x", T: f64)}")

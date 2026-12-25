@@ -294,6 +294,12 @@ class Parser
         return err(fail_at(open, "a tuple type has at least two members: `(A, B)`"))
       return ok(self.mk(NodeKind.TyGeneric, open.lo, "", cons(new_node(NodeKind.Name, open.lo, open.hi, "Tuple#{kids.len}"), kids)))
     let first = self.expect_ident("a type")?
+    if first.text == "typeof" && self.tk().is_op("(") && !self.tk().space_before
+      # `typeof(x)`: the type of a value, worked out when the function is checked
+      self.advance()
+      let inner = self.parse_expr()?
+      self.expect_op(")")?
+      return ok(new_node(NodeKind.Call, first.lo, self.prev_hi(), "", [new_node(NodeKind.Name, first.lo, first.hi, "typeof"), inner]))
     var ty = new_node(NodeKind.Name, first.lo, first.hi, first.text)
     while self.tk().is_op(".") && self.peek().kind == TokKind.Ident
       self.advance()
@@ -408,18 +414,21 @@ class Parser
   ## Does an `else` belong to the `if` at `kw`: on its own line under it, or right after the `}` that closed the body?
   fn else_follows(self, kw: Token): bool
     let t = self.tk()
-    if !t.is_kw("else")
+    if !(t.is_kw("else") || (t.kind == TokKind.Ident && t.text == "elif"))
       return false
     return t.first_on_line ? t.col == kw.indent : self.toks[self.pos - 1].is_op("}")
 
   fn parse_else(self, kw: Token): Result[Node, TexelError]
     var els = empty_node(self.prev_hi())
     if self.else_follows(kw)
-      self.advance()
-      if self.tk().is_kw("if") && !self.tk().first_on_line     # `else if`, not an `if` on the next line
+      if self.tk().kind == TokKind.Ident                       # `elif c` is `else if c`
         els = self.parse_if()?
       else
-        els = self.parse_block()?
+        self.advance()
+        if self.tk().is_kw("if") && !self.tk().first_on_line   # `else if`, not an `if` on the next line
+          els = self.parse_if()?
+        else
+          els = self.parse_block()?
     return ok(els)
 
   fn parse_if(self): Result[Node, TexelError]
@@ -1110,8 +1119,10 @@ class Parser
       return self.parse_attrs(BM_STMT)
     if t.is_kw("else")
       return err(fail_at(t, "`else` has no `if` before it", "an `else` goes right after the body of its `if`, aligned with it"))
-    if t.kind == TokKind.Ident && in_list(t.text, ["elif", "elsif", "elseif"]) && self.is_command_start()
-      return err(fail_at(t, "there is no `#{t.text}` in texel", "write `else if`"))
+    if t.kind == TokKind.Ident && t.text == "elif" && self.is_command_start()
+      return err(fail_at(t, "`elif` has no `if` before it", "an `elif` goes right after the body of its `if`, aligned with it"))
+    if t.kind == TokKind.Ident && in_list(t.text, ["elsif", "elseif"]) && self.is_command_start()
+      return err(fail_at(t, "there is no `#{t.text}` in texel", "write `else if` (or `elif`)"))
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)

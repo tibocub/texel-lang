@@ -1,0 +1,7 @@
+# expect-error: there is no `elsif` in texel
+fn main()
+  let n = 1
+  if n == 1
+    print("a")
+  elsif n == 2
+    print("b")

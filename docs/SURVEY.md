@@ -92,7 +92,7 @@ Skip: lifetimes, traits, borrow checking.
 | 1 | Blocks | indentation | braces (C, Go, Zig, Rust...), `end` (Lua, Ruby) | **decided**: indentation, plus optional `{ }` and `;` |
 | 2 | Declarations | `name: type` | type first (C, D, Java), `name type` (Go) | **decided**: keep |
 | 3 | Comments | `#`, `#[ ]#` | `//` `/* */` | **decided**: keep |
-| 4 | `else if` | `else if` works, `elif` is not a word | `elif` (Python, Nim), `else if` (C) | keep `else if`; fix the error message |
+| 4 | `else if` | `else if` works, `elif` is not a word | `elif` (Python, Nim), `else if` (C) | keep `else if`; **later changed on request: `elif` works too and means `else if`** |
 | 5 | **Match arms and patterns** | `\| pat => expr`, **`\|` inside a pattern is bit-or** | Go/Zig `1, 2`, Rust/OCaml `1 \| 2`, guards `if` / `where` | **DECIDE**: see section 5 |
 | 6 | Compile-time choice | `@tag` before a declaration | `when`/`version`/`#if`/`cfg` blocks | **DECIDE**: `when` blocks with `else` |
 | 7 | **Slices** | none | `[]T`/`T[]` in Go, D, Zig, Odin, Rust, Hare, C3 | **DECIDE**: add `slice[T]` before std grows |

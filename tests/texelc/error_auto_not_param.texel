@@ -1,0 +1,3 @@
+# expect-error: `auto` is only the type of a function parameter
+fn main()
+  let t: auto = 1
