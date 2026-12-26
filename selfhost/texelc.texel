@@ -571,7 +571,7 @@ fn unsafe_report_main(path: str, o: Opts): int
   return 0
 
 ## `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout.
-fn fmt_main(path: str, o: Opts): int
+fn fmt_main(_path: str, o: Opts): int
   var status = 0
   for f in o.rest
     match read_file(f)

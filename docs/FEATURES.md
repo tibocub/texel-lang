@@ -162,7 +162,10 @@ C expands to the same blocks, statements and expressions; only how they are writ
   when the program runs and aborts if the value does not exist in the target; a constant that does not fit is a compile error
   (`cast-may-lose-data`). `x as% u8` keeps the low bits, for hashing and bit work. Enum and `bool` to integer are not checked.
 - **Warnings.** `unused-variable` (a `let` or `var` nothing reads; a name starting `_` is exempt), `unreachable-code` (after `return`, `break`,
-  `continue`, `panic`, or a `match` whose arms all leave) and `escaping-local` (returning `&x` of a local) and `c-result-ignored` (a C function that reports failure in its result, such as `fclose` or `remove`, called for its effect). The program is still accepted;
+  `continue`, `panic`, or a `match` whose arms all leave) and `escaping-local` (returning `&x` of a local) and `c-result-ignored` (a C function that reports failure in its result, such as `fclose` or `remove`, called for its effect), `shadowed-variable` (an inner name hides a
+  variable of the function; not when the new one is made from the old, as in `let x = x + 1` or `if let some(v) = v`), `unused-parameter` (plain
+  functions only: not methods, `@export`s, lambdas or functions passed as values) and `float-equality` (`==` or `!=` between two floats when neither
+  is a literal). The program is still accepted;
   `--deny-warnings` refuses it, `@allow(unused_variable)` on a function or type silences one, and `std/` is never reported. The editor shows them.
 - **Crashes C leaves to the system.** Reading through a NULL raw pointer is checked and stops like any runtime error. Recursion past the end of the
   stack prints `texel: stack overflow` (compiled programs on Linux, macOS and BSD, main thread; not on Windows or in other threads).

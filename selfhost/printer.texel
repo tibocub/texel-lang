@@ -80,7 +80,7 @@ fn p_operand(w: W, n: Node, min_prec: int, parent_op: str = "")
   else
     p_expr(w, n, min_prec)
 
-fn p_expr(w: W, n: Node, min_prec: int = 0)
+fn p_expr(w: W, n: Node, _min_prec: int = 0)
   let k = n.kind
   if k == NodeKind.Empty
     return

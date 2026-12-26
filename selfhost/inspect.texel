@@ -125,7 +125,7 @@ fn in_file(sm: SourceMap, path: str, n: Node): bool
   let i = sm.file_at(n.lo)
   return i >= 0 && sm.files[i].shown == path
 
-fn fail_in(sm: SourceMap, path: str, e: TexelError): int
+fn fail_in(sm: SourceMap, _path: str, e: TexelError): int
   if sm.files.len == 0
     print("error: #{e.msg}")
     return 1

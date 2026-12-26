@@ -44,6 +44,8 @@ already carry their length. C3's temporary pool: its FAQ describes nothing that 
 
 ## 5. Order
 
+Built: 1 to 5 and 10.
+
 1 to 5, then 10, then 9 (it removes `unsafe` code), then 6 to 8, 11, 12.
 
 ## Sources

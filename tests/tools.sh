@@ -188,4 +188,25 @@ printf '%s\n' 'import c "stdio.h" as io' 'fn main()' '  unsafe' '    io.remove(c
 $TEXELC check "$T/cr.texel" > "$T/out" 2>&1
 if [ "$(grep -c 'c-result-ignored' "$T/out")" = 1 ]; then ok "warning: an ignored C result"; else bad "c-result-ignored"; fi
 
+# shadowed variables, unused parameters, float equality: what warns, and what stays quiet
+cat > "$T/w.texel" <<'TX'
+fn twice(a: int, extra: int): int = a * 2
+fn first(x: int, y: int): int = x
+fn main()
+  let x = 1
+  let f: f64 = 0.1
+  if true
+    let x = x + 1
+    print("#{x}")
+  if true
+    let x = 5
+    print("#{x}")
+  print("#{f + 0.2 == 0.3} #{f + 0.2 == f} #{f != f} #{twice(x, 0)}")
+  let g = first
+  print("#{g(1, 2)}")
+TX
+$TEXELC check "$T/w.texel" > "$T/out" 2>&1
+got=$(grep -oE ':[0-9]+:[0-9]+: warning:.*\[[a-z-]+\]' "$T/out" | sed -E 's/^:([0-9]+):.*\[([a-z-]+)\]$/\1 \2/' | tr '\n' ',')
+if [ "$got" = "1 unused-parameter,10 shadowed-variable,12 float-equality," ]; then ok "warnings: shadowing, unused parameters, float =="; else bad "new warnings: $got"; fi
+
 exit $fail

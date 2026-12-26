@@ -148,7 +148,7 @@ fn put_str(s: str)
     captured += s
   else
     unsafe
-      io.fwrite(s.ptr as void*, 1, s.len, io.stdout)
+      let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stdout)
 
 fn eput(s: str)
   unsafe
@@ -1850,6 +1850,7 @@ fn invoke(fn_: IFunc, slots: array[u64], dst: u64)
 
 # ---------------------------------------------------------------- expressions
 
+@allow(float_equality)                            # the interpreter does what the program it runs asks for
 fn eval_bin(f: Frame, e: IExpr): u64
   let t = ety(ea(e, 0))
   if e.op == Op.LAnd

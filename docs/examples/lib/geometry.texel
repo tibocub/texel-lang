@@ -11,6 +11,7 @@ fn +(a: Vec2, b: Vec2): Vec2 = Vec2(x: a.x + b.x, y: a.y + b.y)
 fn -(a: Vec2, b: Vec2): Vec2 = Vec2(x: a.x - b.x, y: a.y - b.y)
 fn *(a: Vec2, k: f64): Vec2 = Vec2(x: a.x * k, y: a.y * k)
 fn *(k: f64, a: Vec2): Vec2 = a * k
+@allow(float_equality)                            # equality here means exactly the same numbers
 fn ==(a: Vec2, b: Vec2): bool = a.x == b.x && a.y == b.y
 
 fn _round(v: f64): f64 = floor(v * 10.0 + 0.5) / 10.0
