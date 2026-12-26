@@ -267,7 +267,12 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
           fa_ok = false
           fa_why = "the array `" + name + "`: " + e
     else
-      match cvt(fa_h as Header, ft, "")
+      # `struct { long sec, nsec; } atim;` (musl's 32-bit `struct stat`): the member's own type has no name; it is reached only through the member
+      var nameless = false
+      unsafe
+        let sp = spell(cl.tx_clang_getTypeSpelling(ft))
+        nameless = (sp.contains("unnamed ") || sp.contains("anonymous ")) && type_kind(cl.tx_clang_getCanonicalType(ft)) == 105
+      match nameless ? record_ty(fa_h as Header, ft, "", true) : cvt(fa_h as Header, ft, "")
         | ok(t) =>
           fa_fields.push(Field(name: name, ty: t, coff: bitoff / 8))
         | err(e) =>

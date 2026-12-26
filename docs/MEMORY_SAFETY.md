@@ -15,11 +15,11 @@ proposals: nothing in them is built. `SAFETY.md` is the earlier survey of other 
 A compiler cannot find every use-after-free in code with raw pointers, and no compiler knows that a cache which only grows is a leak.
 So the promise should be about where mistakes can be, not that there are none:
 
-| | Promise | Today |
-|---|---|---|
-| P1 | Code with no `unsafe` of its own cannot corrupt memory | **Not true**, see section 4: a safe function can hold, pass and keep a raw pointer |
-| P2 | Every place that can corrupt memory is marked, and one command lists them | Mostly (`check --unsafe-report`) |
-| P3 | A mistake in marked code is caught: at compile time where that is cheap, otherwise by `--safe` at run time | Partly, see section 4 |
+|    | Promise                                                                                                    | Today                                                                              |
+|----|------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
+| P1 | Code with no `unsafe` of its own cannot corrupt memory                                                     | **Not true**, see section 4: a safe function can hold, pass and keep a raw pointer |
+| P2 | Every place that can corrupt memory is marked, and one command lists them                                  | Mostly (`check --unsafe-report`)                                                   |
+| P3 | A mistake in marked code is caught: at compile time where that is cheap, otherwise by `--safe` at run time | Partly, see section 4                                                              |
 
 Never promised: finding logic leaks (growing containers, an arena that is never reset), or errors inside C libraries at compile time.
 
@@ -27,12 +27,12 @@ Never promised: finding logic leaks (growing containers, an arena that is never 
 
 One language, four levels. A program mixes them freely; each step down is a local change.
 
-| Level | What you write | What it costs | Safety | Status |
-|---|---|---|---|---|
-| 0 Prototype | `class`, `array`, `str`, `Map`, closures | counting, cycle collection | checked | built |
-| 1 Cheaper, still safe | `struct`, `ref p: T`, `var p: T`, `weak[T]`, `--opt` | copies you can see | checked | built |
-| 2 No counting | `@nogc fn`, `own[T]` | some things you may not do | checked by the compiler | built, with gaps (below) |
-| 3 Manual | `unsafe`, `alloc`/`free`, `T*`, `Arena` | you are responsible | your job, `--safe` helps | built |
+| Level                 | What you write                                       | What it costs              | Safety                   | Status                   |
+|-----------------------|------------------------------------------------------|----------------------------|--------------------------|--------------------------|
+| 0 Prototype           | `class`, `array`, `str`, `Map`, closures             | counting, cycle collection | checked                  | built                    |
+| 1 Cheaper, still safe | `struct`, `ref p: T`, `var p: T`, `weak[T]`, `--opt` | copies you can see         | checked                  | built                    |
+| 2 No counting         | `@nogc fn`, `own[T]`                                 | some things you may not do | checked by the compiler  | built, with gaps (below) |
+| 3 Manual              | `unsafe`, `alloc`/`free`, `T*`, `Arena`              | you are responsible        | your job, `--safe` helps | built                    |
 
 An example, both versions run on 2026-12-26 (`run --stats -O 2`, then timed three times; i5-3320M):
 
@@ -47,12 +47,12 @@ fn step(ps: array[Particle], dt: f64)  @nogc
                                            ps[i].x += ps[i].v * dt
 ```
 
-| 100,000 particles, 100 steps | level 0 | level 2 |
-|---|---|---|
-| objects made | 100,001 | 1 |
-| retains | 10,000,100 | 0 |
-| time | about 0.09 s | about 0.01 s |
-| peak memory | 8 MB | 3.5 MB |
+| 100,000 particles, 100 steps | level 0      | level 2      |
+|------------------------------|--------------|--------------|
+| objects made                 | 100,001      | 1            |
+| retains                      | 10,000,100   | 0            |
+| time                         | about 0.09 s | about 0.01 s |
+| peak memory                  | 8 MB         | 3.5 MB       |
 
 This is the workflow to build tools around: `texelc prof` says where the time is, `--stats` says why, `@nogc` keeps it fixed.
 
@@ -88,19 +88,19 @@ stack allocation on a collected language. It fits level 1, but it is a type-syst
 
 Programs run with `build/texelc` on 2026-12-26, Linux, gcc.
 
-| Mistake | `run` | `run --safe` | `--safe --interp` |
-|---|---|---|---|
-| `alloc` without `free` | silent | caught | not tried |
-| use after `free`, one function | gcc warning, prints garbage | caught | not tried |
-| safe `main` frees through a helper, then reads through another | **silent garbage** | caught | caught |
-| pointer from `Arena`, arena gone | **silent garbage** | caught | caught |
-| `c_str(s)` returned, `s` gone | **silent** | caught | **missed** |
-| `&local` returned | gcc warning, exit 0 | caught | **missed** |
-| `a.ptr` kept, array grows | **silent** | caught | not tried |
-| double free, block never read | gcc warning, **"survived"** | **missed** | caught |
-| `obj as c.void*`, never taken back | silent | caught | not tried |
-| recursion too deep | **segfault, no message** | caught | not tried |
-| array index, overflow, NULL reference, use after move of `own` | rejected or aborts with file and line | | |
+| Mistake                                                        | `run`                                 | `run --safe` | `--safe --interp` |
+|----------------------------------------------------------------|---------------------------------------|--------------|-------------------|
+| `alloc` without `free`                                         | silent                                | caught       | not tried         |
+| use after `free`, one function                                 | gcc warning, prints garbage           | caught       | not tried         |
+| safe `main` frees through a helper, then reads through another | **silent garbage**                    | caught       | caught            |
+| pointer from `Arena`, arena gone                               | **silent garbage**                    | caught       | caught            |
+| `c_str(s)` returned, `s` gone                                  | **silent**                            | caught       | **missed**        |
+| `&local` returned                                              | gcc warning, exit 0                   | caught       | **missed**        |
+| `a.ptr` kept, array grows                                      | **silent**                            | caught       | not tried         |
+| double free, block never read                                  | gcc warning, **"survived"**           | **missed**   | caught            |
+| `obj as c.void*`, never taken back                             | silent                                | caught       | not tried         |
+| recursion too deep                                             | **segfault, no message**              | caught       | not tried         |
+| array index, overflow, NULL reference, use after move of `own` | rejected or aborts with file and line |              |                   |
 
 Also found:
 - The compiler has **no warnings at all**, only errors. The warnings above are gcc's, leaking through; the language server never sees them.
@@ -123,15 +123,15 @@ Then, per package: `unsafe` in a dependency is an error unless the project's bui
 Needed first: a severity on `TexelError`, printed by `check`, sent to the editor by the LSP, `--deny-warnings` for CI, and
 `@allow(name)` to silence one place. A warning must be nearly always right, or people stop reading them.
 
-| Warning | How hard | What it cannot see |
-|---|---|---|
-| ignored `Result` (better as an error) | easy | |
-| unused variable, unreachable code | easy | |
-| returns `&local`, `c_str` of a local, or a pointer from a local arena | easy, one function | a pointer stored in a field or global |
-| use after `free`, double free | medium: flow inside one function | through helpers or aliases |
-| `alloc` that is neither freed nor stored nor returned on some path | medium | leaks through containers |
-| pointer into an array used after the array may grow | medium | |
-| `drop` touching another object that can be on its cycle | medium | |
+| Warning                                                               | How hard                         | What it cannot see                    |
+|-----------------------------------------------------------------------|----------------------------------|---------------------------------------|
+| ignored `Result` (better as an error)                                 | easy                             |                                       |
+| unused variable, unreachable code                                     | easy                             |                                       |
+| returns `&local`, `c_str` of a local, or a pointer from a local arena | easy, one function               | a pointer stored in a field or global |
+| use after `free`, double free                                         | medium: flow inside one function | through helpers or aliases            |
+| `alloc` that is neither freed nor stored nor returned on some path    | medium                           | leaks through containers              |
+| pointer into an array used after the array may grow                   | medium                           |                                       |
+| `drop` touching another object that can be on its cycle               | medium                           |                                       |
 
 Everything in the right column is `--safe`'s job. So the editor should also offer "run with `--safe`" and `texelc test` should use it by
 default: then P3 holds for any code a test reaches.

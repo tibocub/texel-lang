@@ -8,6 +8,7 @@
 #   import lib/geometry        another file (relative to this one); `import std/math` is the standard library
 #   import lib/geometry as g   the names can also be written `g.Vec2`
 #
+# needs: lp64
 # expect: (4.0, 6.0)
 # expect: (2.0, 2.0)
 # expect: (5.0, 8.0) (5.0, 8.0)
