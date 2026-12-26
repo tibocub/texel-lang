@@ -470,13 +470,17 @@ a closure through it; there is no helper for that yet.
   Run under qemu-user: aarch64, 32-bit arm, riscv64, big-endian powerpc64 and s390x, and 32-bit x86 (static musl); only built (they cannot run here): macOS and FreeBSD on x86_64 and aarch64.
   Programs that import a C header are skipped there (their libraries are this machine's). `# needs: lp64` and `# needs: little-endian` keep a test off the 32-bit and big-endian targets.
   It found, and this build fixes: `FILE*` and `DIR*` were written as glibc's `struct _IO_FILE*` and `struct __dirstream*` (the typedef name is kept now), `std/fs` cast file offsets to `long` and
-  modes to `unsigned` (they are `off_t` and `mode_t`: 64 bits on 32-bit systems, 16 bits on macOS and FreeBSD), and macOS declares `mkdtemp` in `<unistd.h>`. Not yet: running FreeBSD
-  (a virtual machine), and macOS cannot be run on this hardware at all; `usize` constants are checked as 64-bit by the compiler even when the C compiler builds for 32-bit.
+  modes to `unsigned` (they are `off_t` and `mode_t`: 64 bits on 32-bit systems, 16 bits on macOS and FreeBSD), and macOS declares `mkdtemp` in `<unistd.h>`. macOS cannot be run on this hardware at all; `usize` constants are checked as 64-bit by the compiler even when the C compiler builds for 32-bit.
 - **WebAssembly:** `--target wasm` uses `emcc` (on the PATH, or under `$EMSDK`) and runs the result with `node`; `-o app.html` or `-o app.js` picks
   what emscripten writes. The program is the same C, with the `wasm` and `wasm32` tags set (32-bit `size_t`, no `threads`, no `posix`). The whole test
   corpus passes this way (`TEXEL_WASM=1 ./build/programs --only=emcc FILES`): 161 programs on wasm32 under node, apart from the ones that need real
   threads or sqlite. Not in wasm: the interpreter, the REPL and the JIT (they need libffi, libclang and TinyCC); `import c` of a header reads the
   headers of emscripten's sysroot, so a C library has to be built for wasm as well.
+- **FreeBSD, really run** (`tests/freebsd.sh`, opt in, about 6 minutes, needs qemu with KVM, genisoimage, xz and zig): texelc compiles each program to C for FreeBSD (a `zig-cc-x86_64-freebsd`
+  stand-in reads FreeBSD's headers, so `O_EXCL` and the `freebsd` tag are right), the C files go on an ISO, a FreeBSD 15.2 virtual machine (image downloaded once into `~/.cache/texel-vm/freebsd`,
+  checked against FreeBSD's SHA256) builds them with its own `cc` and runs them, and the results come back over the serial console (base64, so UTF-8 survives) and are compared with the
+  `# expect:` lines. 209 programs; all pass (programs that import a C header or are Windows-only are left out). `--only NAME ...`, `--limit N` and `--keep` (keep the console log) help when a
+  program fails.
 - **Windows:** `--target windows` (mingw-w64, run under wine in the tests). Native Windows and the other platforms are untested.
 - **Continuous integration** (`.github/workflows/ci.yml`): every push builds the compiler from the seed and runs the quick suite on Ubuntu (gcc and clang),
   the programs under mingw/wine and under emscripten/node, and builds the seed and runs a program, compiled and interpreted, on macOS and FreeBSD; a nightly
