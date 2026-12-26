@@ -463,7 +463,15 @@ a closure through it; there is no helper for that yet.
 
 ## Targets
 
-- **Native** (Linux tested, macOS and BSD by the C compiler alone, untested): `texelc run|build FILE`, any C11 compiler (`--cc`, or `$CC`).
+- **Native** (Linux tested; macOS and FreeBSD built but not run, see below): `texelc run|build FILE`, any C11 compiler (`--cc`, or `$CC`).
+- **Other CPUs and systems through `zig cc`** (`tests/cross.sh`, opt in with `TEXEL_CROSS=1`, about 20 minutes for the whole corpus): a C compiler that is a script named `zig-cc-TARGET`
+  (`exec zig cc -target TARGET "$@"`; the test runner writes them into `build/cross/`) tells texelc the target: the `macos`, `freebsd`, `linux` tags, the CPU tag (`aarch64`, `arm`, `x86`, `bits32`),
+  and **the C headers of `import c` are read for that target** (libclang with `--target` and zig's own header directories), so imported structs and `off_t`/`mode_t` have the target's layout.
+  Run under qemu-user: aarch64, 32-bit arm, riscv64, big-endian powerpc64 and s390x, and 32-bit x86 (static musl); only built (they cannot run here): macOS and FreeBSD on x86_64 and aarch64.
+  Programs that import a C header are skipped there (their libraries are this machine's). `# needs: lp64` and `# needs: little-endian` keep a test off the 32-bit and big-endian targets.
+  It found, and this build fixes: `FILE*` and `DIR*` were written as glibc's `struct _IO_FILE*` and `struct __dirstream*` (the typedef name is kept now), `std/fs` cast file offsets to `long` and
+  modes to `unsigned` (they are `off_t` and `mode_t`: 64 bits on 32-bit systems, 16 bits on macOS and FreeBSD), and macOS declares `mkdtemp` in `<unistd.h>`. Not yet: running FreeBSD
+  (a virtual machine), and macOS cannot be run on this hardware at all; `usize` constants are checked as 64-bit by the compiler even when the C compiler builds for 32-bit.
 - **WebAssembly:** `--target wasm` uses `emcc` (on the PATH, or under `$EMSDK`) and runs the result with `node`; `-o app.html` or `-o app.js` picks
   what emscripten writes. The program is the same C, with the `wasm` and `wasm32` tags set (32-bit `size_t`, no `threads`, no `posix`). The whole test
   corpus passes this way (`TEXEL_WASM=1 ./build/programs --only=emcc FILES`): 161 programs on wasm32 under node, apart from the ones that need real

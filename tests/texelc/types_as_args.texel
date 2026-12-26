@@ -1,7 +1,7 @@
 # A type can be an ordinary argument: `fn zero(T: type): T` is called `zero(i32)`. Brackets are only written on declarations.
 # A type test is an ordinary `if`: the branch that does not apply is not checked, and nothing after a branch that returns is either.
 #
-# expect: 1 8 24
+# expect: 1 8 4
 # expect: 0 [] 7
 # expect: 42 1.5
 # expect: int text other
@@ -88,7 +88,7 @@ fn pick(T: type): int
   return T == i32 ? 1 : 2
 
 fn main()
-  print("#{size_of_t(i8)} #{size_of_t(f64)} #{size_of_t(str)}")
+  print("#{size_of_t(i8)} #{size_of_t(f64)} #{size_of_t(f32)}")
   print("#{zero(i32)} [#{zero(str)}] #{seven(i32)}")
   print("#{parse("x", i32)} #{parse("x", f64)}")
   print("#{describe(1)} #{describe("a")} #{describe(2.5)}")

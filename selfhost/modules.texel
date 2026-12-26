@@ -32,6 +32,27 @@ fn host_cstr(p: c.char*): str
     s = str_from(p as u8*, cs.strlen(p) as usize)
   return s
 
+## A C compiler that is a script named `zig-cc-TARGET` (tests/programs.texel writes them: `exec zig cc -target TARGET "$@"`) builds for TARGET, for
+## example `aarch64-macos` or `arm-linux-musleabihf`. Gives clang's triple, the tags' operating system and the CPU; empty when `cc` is not one.
+fn zig_target(cc: str): array[str]
+  let name = base_name(cc)
+  if !name.starts_with("zig-cc-")
+    return []
+  let parts = name.tail(7).split("-")
+  if parts.len < 2
+    return []
+  let arch = parts[0]
+  let osn = parts[1]
+  var rest: array[str] = []
+  for i in 1..(parts.len as int)
+    rest.push(parts[i])
+  var tail = "unknown-" + rest.join("-")
+  if osn == "macos"
+    tail = "apple-macosx13.0.0"
+  else if osn == "freebsd" || osn == "netbsd" || osn == "openbsd"
+    tail = "unknown-" + osn
+  return [(arch == "x86" ? "i386" : arch) + "-" + tail, osn, arch]
+
 ## The built-in tags that hold for this build: operating system, CPU, word size, and which backend runs it.
 fn host_tags(interp: bool): array[str]
   var os = ""
@@ -44,6 +65,9 @@ fn host_tags(interp: bool): array[str]
     arch = "wasm32"
   else if host_cc.contains("android")
     os = "android"
+  else if zig_target(host_cc).len > 0
+    os = zig_target(host_cc)[1]
+    arch = zig_target(host_cc)[2]
   if os == ""
     unsafe
       os = host_cstr(hs.tx_host_os())

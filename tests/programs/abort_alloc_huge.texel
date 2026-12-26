@@ -1,10 +1,16 @@
+# needs: lp64
+# A size that overflows is an "out of memory" panic, not a pointer to nothing. (`sink` keeps the allocation alive: a compiler may drop an allocation
+# whose pointer never escapes, and with it the panic.)
 # expect: ok
 # expect-exit: 101
-# expect-stderr: out of memory at abort_alloc_huge.texel:8
+# expect-stderr: out of memory at abort_alloc_huge.texel:13
+var sink: u64* = NULL
+
 fn main()
   print("ok")
   unsafe
     let n: usize = 4611686018427387904
     let p = alloc(u64, n)
+    sink = p
     p[0] = 1
     print("not reached")

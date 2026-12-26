@@ -193,6 +193,8 @@ fn parse_opts(first: int): Opts
     i += 1
   if !(o.cc.contains("mingw") || o.cc.ends_with(".exe"))
     o.defines.push("_POSIX_C_SOURCE=200809L")        # the platform's POSIX.1-2008 interfaces (lstat, openat, fsync, nanosecond times, ...) next to ISO C11
+    o.defines.push("_DARWIN_C_SOURCE")               # macOS names `st_mtimespec` and friends only with this next to _POSIX_C_SOURCE (no effect elsewhere)
+    o.defines.push("_FILE_OFFSET_BITS=64")           # file sizes and positions past 2 GB on 32-bit systems (off_t is 64 bits everywhere else already)
   if o.safe
     apply_safe(o)
   return o
@@ -224,12 +226,16 @@ fn clang_flags(o: Opts): array[str]
   var out: array[str] = []
   for d in o.defines
     out.push("-D" + d)
-  if o.cc.contains("mingw") || o.cc.contains("emcc")
+  let zt = zig_target(o.cc)
+  if o.cc.contains("mingw") || o.cc.contains("emcc") || zt.len > 0
     if o.cc.contains("emcc")
       out.push("--target=wasm32-unknown-emscripten")
+    else if zt.len > 0
+      out.push("--target=" + zt[0])
     else
       out.push("--target=#{base_name(o.cc).split("-")[0]}-w64-mingw32")
-    match capture("{ " + quote_shell(o.cc) + " -E -Wp,-v -x c /dev/null 2>&1; }")      # the search list goes to stderr
+    # the search list goes to stderr (`zig cc` knows only `-v`, which prints the same list)
+    match capture("{ " + quote_shell(o.cc) + (zt.len > 0 ? " -E -v -x c /dev/null 2>&1; }" : " -E -Wp,-v -x c /dev/null 2>&1; }"))
       | err(e) =>
         out.push("-U__texelc_none")
       | ok(txt) =>

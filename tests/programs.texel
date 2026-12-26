@@ -7,10 +7,13 @@
 #   # needs: threads        real OS threads: not run by the interpreter, the JIT (no thread-local storage) or the mingw and emscripten configurations
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
+#   # needs: lp64           the sizes of 64-bit pointers: not run on the 32-bit targets of TEXEL_CROSS=1
+#   # needs: little-endian  the byte order of the machine shows: not run on the big-endian targets of TEXEL_CROSS=1
 #   # flags: ...            more options for the compiler
-# Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc] FILE...   (built by tests/run.sh)
+# Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc|cross] FILE...   (built by tests/run.sh)
 # Configurations: gcc -O0 with the sanitizers (and again with the IR optimizer), gcc -O2 portable, the interpreter (and with the optimizer), the TinyCC JIT
-# when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node. --quick runs the first one only.
+# when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node, TEXEL_CROSS=1 `zig cc` for other CPUs and systems:
+# run under qemu-user (aarch64, arm, riscv64, big-endian ppc64 and s390x, 32-bit x86) and only built for macOS and FreeBSD. --quick runs the first one only.
 import std/os
 import std/str
 import std/testing
@@ -21,6 +24,8 @@ class Config
   mode: str            # cc (compile with `cc`, run) | interp | jit
   cc: str = ""
   flags: array[str] = []
+  runner: str = ""        # a program that runs what was built (qemu-aarch64)
+  build_only: bool = false # only compile and link it: it cannot run here (macOS, FreeBSD)
 
 class Spec
   expect_out: array[str] = []
@@ -28,6 +33,8 @@ class Spec
   interp_only: bool = false
   needs_threads: bool = false
   needs_posix: bool = false
+  needs_lp64: bool = false      # sizes of 64-bit pointers: not run on a 32-bit target
+  needs_le: bool = false        # the byte order of the machine shows: not run on a big-endian target
   needs_windows: bool = false
   expect_err: array[str] = []
   expect_compile_err: array[str] = []
@@ -63,6 +70,10 @@ fn spec_of(src: str): Spec
       sp.needs_threads = true
     else if t.starts_with("needs:") && t.contains("posix")
       sp.needs_posix = true
+    else if t.starts_with("needs:") && t.contains("lp64")
+      sp.needs_lp64 = true
+    else if t.starts_with("needs:") && t.contains("little-endian")
+      sp.needs_le = true
     else if t.starts_with("needs:") && t.contains("windows")
       sp.needs_windows = true
     else if t.starts_with("flags:")
@@ -88,6 +99,12 @@ fn same_lines(a: array[str], b: array[str]): bool
       return false
   return true
 
+## A one-line script that is a C compiler for one `zig cc -target` (`--cc` takes one program name, not a command line).
+fn zig_wrapper(target: str, static_link: bool): str
+  let path = exec("pwd").out.trim() + "/build/cross/zig-cc-" + target     # absolute: the compiler is run from another directory
+  os.run("mkdir -p build/cross && printf '#!/bin/sh\\nexec zig cc -target " + target + (static_link ? " -static" : "") + " \"$@\"\\n' > " + path + " && chmod +x " + path)
+  return path
+
 fn flag_text(flags: array[str]): str
   var q: array[str] = []
   for f in flags
@@ -107,6 +124,21 @@ fn main()
   if (getenv("TEXEL_WINDOWS") ?? "") == "1" && on_path(mingw) && on_path("wine")
     configs.push(Config.new(name: "mingw -O1 under wine +leakcheck", kind: "mingw", mode: "cc", cc: mingw,
                             flags: ["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "-D", "_USE_MATH_DEFINES", "--runner", "wine"]))
+  # Other CPUs and systems through `zig cc` (slow to set up: opt in with TEXEL_CROSS=1). The first group runs under qemu-user, so endianness and 32-bit
+  # pointers get tested; the second only has to compile and link (macOS cannot be run here at all, FreeBSD needs a virtual machine: tests/freebsd.sh).
+  if (getenv("TEXEL_CROSS") ?? "") == "1" && on_path("zig")
+    let runs = ["aarch64-linux-musl:qemu-aarch64", "arm-linux-musleabihf:qemu-arm", "riscv64-linux-musl:qemu-riscv64", "powerpc64-linux-musl:qemu-ppc64", "s390x-linux-musl:qemu-s390x", "x86-linux-musl:"]
+    for r in runs
+      let parts = r.split(":")
+      if parts[1].length() == 0 || on_path(parts[1])
+        var fl = ["-O", "1", "--werror", "-D", "TX_LEAKCHECK"]
+        if parts[1].length() > 0
+          fl.push("--runner")
+          fl.push(parts[1])
+        let under = parts[1].length() > 0 ? " under " + parts[1] : ""
+        configs.push(Config.new(name: "zig cc " + parts[0] + under + " +leakcheck", kind: "cross", mode: "cc", cc: zig_wrapper(parts[0], true), flags: fl))
+    for target in ["x86_64-macos", "aarch64-macos", "x86_64-freebsd", "aarch64-freebsd"]
+      configs.push(Config.new(name: "zig cc #{target} (build only)", kind: "crossbuild", mode: "cc", cc: zig_wrapper(target, false), flags: ["-O", "1", "--werror"], build_only: true))
   # WebAssembly: emscripten's emcc run by node (emcc is slow to start): opt in with TEXEL_WASM=1, with emcc on the PATH or EMSDK set
   var emcc = ""
   if on_path("emcc")
@@ -139,7 +171,7 @@ fn main()
   if only.length() > 0
     var keep: array[Config] = []
     for c in configs
-      if c.kind == only
+      if c.kind == only || (only == "cross" && c.kind == "crossbuild")
         keep.push(c)
     configs = keep
   if quick
@@ -163,9 +195,19 @@ fn main()
       continue
     for cfg in configs
       let host_c_less = cfg.kind == "mingw" || cfg.kind == "emcc"
+      let cross = cfg.kind == "cross" || cfg.kind == "crossbuild"
+      # a C header is read for this machine (sizes, layouts), and its library is this machine's: not for another target
+      if cross && (src.contains(".h\"") || src.contains(".c\""))
+        continue
+      if cross && sp.interp_only
+        continue
       if sp.interp_only && cfg.mode != "interp"
         continue
       if sp.needs_windows && cfg.kind != "mingw"
+        continue
+      if sp.needs_le && cross && (cfg.name.contains("powerpc64") || cfg.name.contains("s390x"))
+        continue
+      if sp.needs_lp64 && cross && (cfg.name.contains("arm-") || cfg.name.contains("x86-linux"))
         continue
       if sp.needs_posix && host_c_less
         continue
@@ -177,17 +219,26 @@ fn main()
       # sqlite is not installed for mingw; every other header comes from mingw's own directories
       if host_c_less && src.contains("sqlite3.h")
         continue
-      let how = cfg.mode == "interp" ? "--interp" : (cfg.mode == "jit" ? "--jit" : "--cc " + cfg.cc)
+      var how = cfg.mode == "interp" ? "--interp" : (cfg.mode == "jit" ? "--jit" : "--cc " + cfg.cc)
+      var verb = "run"
+      if cfg.build_only
+        verb = "build"
+        how = how + " -o ./build/cross/built.out"
       var all_flags: array[str] = []
       all_flags.extend(cfg.flags)
       all_flags.extend(sp.extra_flags)
-      var cmd = texelc + " run " + how + " " + flag_text(all_flags) + " " + shell_quote(path)
+      var cmd = texelc + " " + verb + " " + how + " " + flag_text(all_flags) + " " + shell_quote(path)
       # a program that aborts on purpose leaves its objects alive; that is not a leak
       if sp.expect_exit == 101
         cmd = "ASAN_OPTIONS=detect_leaks=0 " + cmd
       cmd = "WINEDEBUG=-all WINEDLLOVERRIDES='mscoree,mshtml=' " + cmd
       let r = exec(cmd)
       var bad = ""
+      if cfg.build_only
+        if r.code != 0
+          bad = "did not build: " + r.err.trim()
+        t.check("#{shown} [#{cfg.name}]", bad.length() == 0, bad)
+        continue
       let got = out_lines(r.out)
       if !same_lines(got, sp.expect_out)
         bad = "stdout differs\n  want: #{sp.expect_out}\n  got:  #{got}"

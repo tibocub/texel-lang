@@ -559,7 +559,7 @@ fn _sys_close_checked(fd: int, path: str): Result[bool, IoError]
 fn _sys_seek(fd: int, offset: i64, whence: int, path: str): Result[i64, IoError]
   var r: i64 = -1
   unsafe
-    r = un.lseek(fd as c.int, offset as c.long, whence as c.int) as i64
+    r = un.lseek(fd as c.int, offset as un.off_t, whence as c.int) as i64      # the system's own off_t: long, long long, 32 or 64 bits
   if r < 0
     return err(_fail("seek", path))
   return ok(r)
@@ -640,7 +640,7 @@ fn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]
 fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
   var r = -1
   unsafe
-    r = st.chmod(c_str(path), mode as c.uint) as int
+    r = st.chmod(c_str(path), mode as st.mode_t) as int                        # the system's own mode_t: 16 or 32 bits
   if r != 0
     return err(_fail("chmod", path))
   return ok(true)
@@ -742,7 +742,7 @@ fn _sys_chdir(path: str): Result[bool, IoError]
   return ok(true)
 
 # `prefix` and six random letters, as a new directory
-@posix
+@all(posix, !macos)
 fn _sys_mkdtemp(prefix: str): Result[str, IoError]
   let template = prefix + "XXXXXX"
   var out = ""
@@ -752,6 +752,24 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
     cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as usize)
     buf[n] = 0
     let r = libc.mkdtemp(buf as c.char*)
+    if r != NULL
+      out = str_from(buf, n as usize)
+    free(buf)
+  if out.length() == 0
+    return err(_fail("mkdtemp", prefix))
+  return ok(out)
+
+# Apple declares `mkdtemp` in <unistd.h>, not <stdlib.h>
+@macos
+fn _sys_mkdtemp(prefix: str): Result[str, IoError]
+  let template = prefix + "XXXXXX"
+  var out = ""
+  unsafe
+    let n = template.length()
+    let buf = alloc(u8, (n + 1) as usize)
+    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as usize)
+    buf[n] = 0
+    let r = un.mkdtemp(buf as c.char*)
     if r != NULL
       out = str_from(buf, n as usize)
     free(buf)

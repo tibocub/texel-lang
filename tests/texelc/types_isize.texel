@@ -1,4 +1,5 @@
 # isize: a signed integer as wide as a pointer (C's ptrdiff_t), the signed twin of usize. It is its own type: mixing it with i64 or usize needs `as`.
+# needs: lp64
 #
 # expect: 8 8 true
 # expect: -5 5 -2

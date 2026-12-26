@@ -303,7 +303,8 @@ fn record_ty(h: Header, t: cl.CXType, hint: str, unnamed: bool = false): Result[
     return ok(h.records.at(key))
   ## `struct tm` for a tagged record; the typedef name for `typedef struct {...} div_t`.
   var cname = hint
-  if tag != hint && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
+  # (a typedef name is kept when there is one: `FILE` and `DIR` are `struct _IO_FILE` and `struct __dirstream` only on glibc)
+  if hint.length() == 0 && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
     cname = sp
   if cname.length() == 0 && !unnamed
     return err("an anonymous C struct without a typedef name cannot be used")
@@ -401,8 +402,8 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
       unsafe
         under = cl.tx_clang_Type_getNamedType(under)
     if type_kind(under) == 105
-      return record_ty(h, under, name)
-    let r = cvt(h, under, name)?
+      return record_ty(h, under, hint.length() > 0 ? hint : name)       # the outermost typedef name: `FILE`, not glibc's `__FILE`
+    let r = cvt(h, under, hint.length() > 0 ? hint : name)?
     if r.kind == TyKind.Fn
       r.cname = name
     return ok(r)
