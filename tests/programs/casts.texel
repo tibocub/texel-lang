@@ -7,9 +7,9 @@
 # expect: 1
 fn main()
   let big = 300
-  print("#{big as u8}")
+  print("#{big as% u8}")
   let neg = -1
-  print("#{neg as u32}")
+  print("#{neg as% u32}")
   let f = 3.99
   print("#{f as i32}")
   let g = -3.99

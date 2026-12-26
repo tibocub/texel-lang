@@ -35,5 +35,5 @@ fn main()
     io.printf(c"printf %d %s\n", 42 as c.int, c"ok")
     print("exit codes #{libc.EXIT_FAILURE} #{libc.EXIT_SUCCESS}")
     io.puts(c"hello from puts")
-    let big: u8 = libc.RAND_MAX as u8
+    let big: u8 = libc.RAND_MAX as% u8
     print("#{big}")
