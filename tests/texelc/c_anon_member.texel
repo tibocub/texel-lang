@@ -1,0 +1,9 @@
+# expect: 5 7 7
+# A named member whose struct type has no name (`struct { int x; } inner;`) is reachable from texel: it needs no C spelling.
+import c "lib/bits.c" as b
+
+fn main()
+  unsafe
+    var v = b.Boxed(kind: 5)
+    let p = &v
+    print("#{v.kind} #{b.boxed_set(p, 7)} #{v.inner.x}")

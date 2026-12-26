@@ -1,7 +1,7 @@
-# expect-error: has no field `kind` that texel can see (the member `inner`: an anonymous C struct without a typedef name cannot be used)
+# expect-error: has no field `kind` that texel can see (the member `next`: an anonymous C struct without a typedef name cannot be used)
 import c "lib/bits.c" as b
 
-fn show(v: b.Boxed*)
+fn show(v: b.Linked*)
   unsafe
     print("#{v->kind}")
 

@@ -15,6 +15,18 @@ The compiler and `std/` must still build from the seed. So: (1) teach the compil
 `std/`, tests and examples; (3) turn the error on. One commit per step, each with tests in `tests/texelc/` (`# expect:` and
 `# expect-error:`), `FEATURES.md` and the seed up to date.
 
+## Diagnostics that tools can act on (part of stages 4 to 6, built first)
+
+Agreed: the REPL, the compiler and the editor plugins must be able to recognise these cases and suggest a fix. So every new error
+carries, besides its message:
+- a stable code (`ignored-result`, `needs-unsafe`, `pointer-field`, `cast-may-lose-data`), so tools never match on message text;
+- suggested fixes as text edits (byte range and replacement), which the terminal prints, the LSP offers as code actions and the REPL can show.
+
+A fix that keeps the program as safe as before (such as `let _ =`) may be offered first. Adding `unsafe`, `@trusted` or `as%`
+is never applied automatically: the suggestion says what the programmer has to check.
+
+This is the first half of stage 7 (`diag.texel`, `langserver.texel`); severities and warnings stay there.
+
 ## Stages
 
 | # | Work | Where | Done when | Size |
@@ -54,6 +66,6 @@ Macros and the REPL (which echoes values) need their own tests.
 
 ## Open questions
 
-1. A struct or class with a pointer field *and* a length (`Arena` is one): safe code could change the length. Proposed: building it or
-   assigning either field needs `unsafe` or the declaring file (`_` fields). Decide in stage 5.
+1. **Decided:** for a struct or class with a pointer field (`Arena` is one), building it or assigning any of its fields needs `unsafe`,
+   except in the file that declares the type. Error code `pointer-field`. All fields, because the compiler cannot know which one is the length.
 2. `drop` methods and `fnptr` callbacks with pointer parameters: who is the caller? Proposed: C is; no mark needed.

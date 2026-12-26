@@ -35,6 +35,11 @@ void deep_set(struct Deep *d, int tag, int a, int w) { d->tag = (uint8_t)tag; d-
 int deep_total(const struct Deep *d) { return d->tag + d->a + d->w; }
 int deep_byte1(const struct Deep *d) { return d->b[1]; }
 
-/* A named member of a struct type without a name: C can reach it (`b->inner.x`), texel cannot spell its type, so the struct stays opaque. */
+/* A named member of a struct type without a name: C reaches it as `b->inner.x`, and texel as `b.inner.x`: the member needs no C spelling of its type. */
 struct Boxed { int32_t kind; struct { int32_t x; } inner; };
 int boxed_x(const struct Boxed *b) { return b->inner.x; }
+int boxed_set(struct Boxed *b, int x) { b->inner.x = x; return b->inner.x; }
+
+/* A pointer to a struct without a name cannot be written in texel (nor in C, outside this declaration), so the struct stays opaque. */
+struct Linked { int32_t kind; struct { int32_t x; } *next; };
+int linked_kind(const struct Linked *l) { return l->kind; }
