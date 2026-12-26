@@ -1,5 +1,6 @@
 # expect-error: cannot be passed as a variadic argument
-import c "stdio.h" as io
+# (printf and its family convert the argument to what the format asks for; other variadic functions get it as it is)
+import c "fcntl.h" as fc
 fn main()
   unsafe
-    io.printf(c"%f", 1.5f)
+    let _ = fc.open(c"x", 0, 1.5f)
