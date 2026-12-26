@@ -1,0 +1,7 @@
+# expect-error: takes a signed integer of its size
+import c "stdio.h" as io
+
+fn main()
+  let big: i64 = 5
+  unsafe
+    let _ = io.printf("%d\n", big)

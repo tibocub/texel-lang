@@ -104,6 +104,12 @@ static inline void tx_crash_guard(void) {
 static inline void tx_crash_guard(void) {}
 #endif
 
+/* C reads text up to the first NUL byte, so a str holding one would silently lose its end. `s.ptr` is for the raw bytes. */
+static inline char *tx_c_str(tx_str s, const char *loc) {
+  if (s.n && TX_UNLIKELY(memchr(s.p, 0, s.n) != NULL)) tx_panic("c_str: the text holds a NUL byte, so C would see only part of it", loc);
+  return (char *)s.p;
+}
+
 /* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.
  * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
 #ifdef TX_STATS

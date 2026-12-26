@@ -358,7 +358,11 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.
 - `@export` on a function or class makes it part of a C library (`texelc build --lib` writes
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
-- `c_str(s)` is a `c.char*` for a `str`; `a.ptr` is the element pointer of an array;
+- `c_str(s)` is a `c.char*` for a `str`, and stops the program if the text holds a NUL byte, where C would see only part of it. `s.ptr` is the
+  `str`'s bytes as a `u8*`, for C functions that take a length (do not write through it). A plain literal can be passed where C takes a `const char *`.
+- The format of `printf`, `fprintf`, `sprintf`, `snprintf`, `dprintf` and `syslog` is a literal, and each argument is checked against its
+  conversion and converted to the exact C type (`c-format`): `lc.printf("%d of %lld\n", n, total)`. `%n` is refused.
+- `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
 - **Type aliases:** `type Meters = f64` (C: `typedef double Meters;`) gives a type another name. It is the **same** type, not a new one (a distinct type would not mix: that is a different
   feature), so error messages and `sizeof` see the target. The target can be anything that can be written as a type: `array[str]`, `fn(int): int`, `u8*`, `Box[int]`, another alias.

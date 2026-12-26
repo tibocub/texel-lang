@@ -548,7 +548,7 @@ fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
   while done < total
     var n: i64 = -1
     unsafe
-      let p = c_str(s) as u8*
+      let p = s.ptr
       n = un.write(fd as c.int, &p[done] as c.void*, (total - done) as usize) as i64
     if n < 0
       let e = _fail("write", path)
@@ -774,7 +774,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
   unsafe
     let n = template.length()
     let buf = alloc(u8, (n + 1) as usize)
-    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as usize)
+    cstr.memcpy(buf as c.void*, template.ptr as c.void*, n as usize)
     buf[n] = 0
     let r = libc.mkdtemp(buf as c.char*)
     if r != NULL
@@ -792,7 +792,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
   unsafe
     let n = template.length()
     let buf = alloc(u8, (n + 1) as usize)
-    cstr.memcpy(buf as c.void*, c_str(template) as c.void*, n as usize)
+    cstr.memcpy(buf as c.void*, template.ptr as c.void*, n as usize)
     buf[n] = 0
     let r = un.mkdtemp(buf as c.char*)
     if r != NULL
@@ -935,7 +935,7 @@ fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
     var n = -1
     let part = total - done > 1073741824 ? 1073741824 : total - done
     unsafe
-      let p = c_str(s) as u8*
+      let p = s.ptr
       n = wio._write(fd as c.int, &p[done] as c.void*, part as c.uint) as int
     if n < 0
       return err(_fail("write", path))

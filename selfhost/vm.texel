@@ -148,13 +148,13 @@ fn put_str(s: str)
     captured += s
   else
     unsafe
-      io.fwrite(c_str(s) as void*, 1, s.len, io.stdout)
+      io.fwrite(s.ptr as void*, 1, s.len, io.stdout)
 
 fn eput(s: str)
   unsafe
     if !capturing
       io.fflush(io.stdout)        # what was printed so far comes first when both streams share a pipe
-    io.fputs(c_str(s), io.stderr)
+    let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stderr)
 
 fn loc_text(l: Loc): str = "#{l.file}:#{l.line}"
 
@@ -744,7 +744,7 @@ fn cstr_of(s: str): u64
   let m = c_calloc(1, s.length() + 1)
   if s.length() > 0
     unsafe
-      cs.memcpy(m as void*, c_str(s) as void*, s.len)
+      cs.memcpy(m as void*, s.ptr as void*, s.len)
   cstr_cache.set(s, m)
   return m
 
@@ -1299,7 +1299,7 @@ fn new_str(dst: u64, s: str, l: Loc)
   let o = new_obj(OBJ_HEADER + n + 1, di, l)
   if n > 0
     unsafe
-      cs.memcpy(pa(o, OBJ_HEADER) as void*, c_str(s) as void*, s.len)
+      cs.memcpy(pa(o, OBJ_HEADER) as void*, s.ptr as void*, s.len)
   set_str(dst, pa(o, OBJ_HEADER), n, o)
 
 fn arr_len_of(a: u64): int = ldi64(pa(a, ARR_LEN)) as int
@@ -2050,7 +2050,15 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
   else if b == Builtin.ArrPtr
     let a = eval_w(f, ea(e, 0))
     store_w(dst, ety(e), (a == 0 || arr_len_of(a) == 0) ? 0 : ld64(pa(a, ARR_DATA)))
-  else if b == Builtin.StrCStr
+  else if b == Builtin.StrCStr || b == Builtin.StrPtr
+    if b == Builtin.StrCStr
+      let at = addr_of_expr(f, ea(e, 0))
+      let n = ld64(at + 8)
+      var cut = false
+      unsafe
+        cut = n > 0 && cs.memchr(ld64(at) as void*, 0, n as usize) != NULL
+      if cut
+        vpanic("c_str: the text holds a NUL byte, so C would see only part of it", e.loc)
     store_w(dst, ety(e), ld64(addr_of_expr(f, ea(e, 0))))
   else if b == Builtin.ArgCount
     store_w(dst, ety(e), (s_args.len as u64))

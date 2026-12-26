@@ -1,0 +1,7 @@
+# expect-error: must be a string literal
+import c "stdio.h" as io
+
+fn main()
+  let s = "%s%n"
+  unsafe
+    let _ = io.printf(c_str(s))

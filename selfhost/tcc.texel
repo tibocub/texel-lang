@@ -65,7 +65,7 @@ fn jit_available(): bool
 
 fn eput(s: str)
   unsafe
-    io.fputs(c_str(s), io.stderr)
+    let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stderr)
 
 fn report(opaque: void*, msg: c.char*)
   unsafe

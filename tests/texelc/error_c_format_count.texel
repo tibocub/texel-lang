@@ -1,0 +1,6 @@
+# expect-error: asks for 2 argument(s), found 1
+import c "stdio.h" as io
+
+fn main()
+  unsafe
+    let _ = io.printf("%d %d\n", 1)

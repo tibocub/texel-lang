@@ -1,0 +1,9 @@
+# expect-exit: 101
+# expect-stderr: holds a NUL byte
+# C would see only `ab`, so `c_str` refuses.
+import c "string.h" as cs
+
+fn main()
+  let s = "ab\0cd"
+  unsafe
+    print("#{cs.strlen(c_str(s))}")

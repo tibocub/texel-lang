@@ -98,8 +98,9 @@ enum Builtin
   WriteChar
   CharStr
   RangeCk
+  StrPtr
 
-var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall", "bWriteChar", "bCharStr", "bRangeCk"]
+var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall", "bWriteChar", "bCharStr", "bRangeCk", "bStrPtr"]
 fn builtin_name(k: Builtin): str = builtin_names[k as int]
 
 enum ExprKind

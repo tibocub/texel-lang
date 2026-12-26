@@ -1170,13 +1170,19 @@ class Checker
     if given < nparams || (given > nparams && !ft.variadic)
       return err(bad(n, "`#{callee.text}` takes #{ft.variadic ? "at least " : ""}#{nparams} argument(s), found #{given}"))
     var args: array[IExpr] = []
+    var specs: array[str] = []                  # printf and its family: the conversions of the format
     for i in 0..given
       let an = n.kids[i + 1]
       if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
         return err(unsupported(an, "named and block arguments"))
       if i < nparams
         let want = ft.params[i]
-        var e = self.expr(an, want)?
+        let fmt_here = ft.variadic && i == format_arg(callee.text)
+        if fmt_here
+          specs = self.format_specs(an, callee.text)?
+        # a plain literal is C text where C promises not to write through the pointer (`const char *`)
+        let lit = an.kind == NodeKind.Str && i < (ft.pspell.len as int) && is_const_text(want, ft.pspell[i])
+        var e = lit ? self.c_literal(an)? : self.expr(an, want)?
         if !ty_eq(e.ty as Ty, want)
           let cv = self.coerce(e, want)           # a pointer to void*, as in C
           if cv == NULL
@@ -1192,6 +1198,11 @@ class Checker
         if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0 && (e.ty as Ty).kind == TyKind.Ptr
           e = cast_to(Ty.new(kind: TyKind.Ptr, elem: (e.ty as Ty).elem, cname: ft.pspell[i]), e, e.loc)
         args.push(e)
+      else if format_arg(callee.text) >= 0
+        let k = i - nparams
+        if k >= (specs.len as int)
+          return err(format_error(an, "`#{callee.text}` has more arguments than its format asks for", "add a conversion such as `%d`, or drop the argument"))
+        args.push(self.format_value(an, specs[k])?)
       else        # the `...` part: C passes these with its default promotions, so only allow what needs none
         let e = self.expr(an, NULL)?
         let et = e.ty as Ty
@@ -1200,11 +1211,94 @@ class Checker
           return err(bad(an, "a #{ty_name(et)} cannot be passed as a variadic argument",
                          et.kind == TyKind.Float ? "pass a `double`: `x as double`" : "convert it to c.int or a 64-bit type with `as`"))
         args.push(e)
+    if ft.variadic && format_arg(callee.text) >= 0 && given - nparams < (specs.len as int)
+      return err(format_error(n, "the format of `#{callee.text}` asks for #{specs.len} argument(s), found #{given - nparams}", "pass one value for each conversion"))
     self.sequenced(args)
     var as_opt: array[IExpr?] = []
     for a in args
       as_opt.push(a)
     return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as i64) : -1))
+
+  ## A plain literal passed to C as text.
+  fn c_literal(self, n: Node): Result[IExpr, TexelError]
+    if n.text.contains("\0")
+      return err(format_error(n, "this text holds a NUL byte, so C would see only part of it", "pass the bytes with `.ptr` and their length"))
+    return ok(IExpr.new(kind: ExprKind.CStr, ty: ptr_to(c_type_named(self.target, "char") as Ty), sval: n.text, loc: self.loc_of(n)))
+
+  ## The conversions of a printf format, which has to be written in the source: text from anywhere else could ask C for arguments that are
+  ## not there (CERT FIO30-C). `*` (a width or precision taken from an argument) is listed as a conversion of its own.
+  fn format_specs(self, n: Node, name: str): Result[array[str], TexelError]
+    var lit = n
+    if n.kind == NodeKind.Call && n.kids.len == 2 && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "c_str"
+      lit = n.kids[1]
+    if lit.kind != NodeKind.Str && lit.kind != NodeKind.CStr
+      return err(format_error(n, "the format of `#{name}` must be a string literal", "to print a str, use `#{name}(\"%s\", c_str(s))`"))
+    let f = lit.text
+    let length = f.length()
+    var out: array[str] = []
+    var i = 0
+    while i < length
+      if f.slice(i, i + 1) != "%"
+        i += 1
+        continue
+      i += 1
+      if i < length && f.slice(i, i + 1) == "%"
+        i += 1
+        continue
+      while i < length && "-+ #0123456789.*".contains(f.slice(i, i + 1))
+        if f.slice(i, i + 1) == "*"
+          out.push("*")
+        i += 1
+      var spec = ""
+      while i < length && "hlzt".contains(f.slice(i, i + 1))
+        spec += f.slice(i, i + 1)
+        i += 1
+      if i >= length || !"diuxXofFeEgGaAcsp".contains(f.slice(i, i + 1))
+        return err(format_error(n, "`%#{spec}#{i < length ? f.slice(i, i + 1) : ""}` is not a conversion texel checks", "use `d i u x X o f e g a c s p`, with `h l ll z t`"))
+      out.push(spec + f.slice(i, i + 1))
+      i += 1
+    return ok(out)
+
+  ## The argument for one conversion, converted to exactly the C type the conversion reads.
+  fn format_value(self, n: Node, spec: str): Result[IExpr, TexelError]
+    let conv = spec == "*" ? "d" : spec.slice(spec.length() - 1, spec.length())
+    let size = spec == "*" ? "" : spec.slice(0, spec.length() - 1)
+    if conv == "s" && n.kind == NodeKind.Str
+      return self.c_literal(n)
+    let wide: Ty? = size == "ll" && n.kind == NodeKind.Int ? c_type_named(self.target, "longlong") : NULL     # a big literal is read as 64 bits
+    let e = self.expr(n, wide)?
+    let t = e.ty as Ty
+    let l = self.loc_of(n)
+    let wrong = fn(want: str): TexelError format_error(n, "`%#{spec}` takes #{want}, found #{ty_name(t)}", t.kind == TyKind.Str ? "write `c_str(s)`" : (is_int(t) && t.bits == 64 ? "for a 64-bit integer write `%lld` or `%llu`" : "change the conversion, or convert with `as`"))
+    if conv == "s"
+      if !(t.kind == TyKind.Ptr && is_int(t.elem as Ty) && (t.elem as Ty).bits == 8)
+        return err(wrong("C text"))
+      return ok(e)
+    if conv == "p"
+      if !is_ptr(t)
+        return err(wrong("a pointer"))
+      return ok(cast_to(ptr_to(t_void()), e, l))
+    if "fFeEgGaA".contains(conv)
+      if t.kind != TyKind.Float || size.length() > 0
+        return err(wrong("a float"))
+      return ok(t.bits == 64 ? e : cast_to(t_f64(), e, l))
+    let is_signed = conv == "d" || conv == "i" || conv == "c"
+    var want = c_type_named(self.target, is_signed ? "int" : "uint") as Ty
+    var fits = 32
+    if size == "l"
+      want = c_type_named(self.target, is_signed ? "long" : "ulong") as Ty
+      fits = t.cname == "long" || t.cname == "unsigned long" ? 64 : 32
+    else if size == "ll"
+      want = c_type_named(self.target, is_signed ? "longlong" : "ulonglong") as Ty
+      fits = 64
+    else if size == "z" || size == "t"
+      want = is_signed ? Ty.new(kind: TyKind.Int, bits: self.target.ptr_bits, signed: true, isize: true) : size_ty(self.target)
+      fits = t.size_t || t.isize ? 64 : 32
+    # a signed conversion cannot hold an unsigned value of its own width
+    let too_wide = t.kind == TyKind.Int && (t.bits > fits || (is_signed && conv != "c" && !t.signed && t.bits == fits && size != "z" && size != "t"))
+    if !(is_int(t) || t.kind == TyKind.Bool) || too_wide
+      return err(wrong(is_signed ? "a signed integer of its size" : "an integer of its size"))
+    return ok(cast_to(want, e, l))
 
   ## Call through a function-pointer value.
   fn ptr_call(self, n: Node, fn_expr: IExpr): Result[IExpr, TexelError]
@@ -1972,6 +2066,9 @@ class Checker
     if t.kind == TyKind.Array && n.text == "ptr"
       self.need_unsafe(n, "taking the address of an array's elements")?
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrPtr, ty: ptr_to(t.elem as Ty), args: [obj], loc: l))
+    if t.kind == TyKind.Str && n.text == "ptr"
+      self.need_unsafe(n, "taking the address of a str's bytes")?
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrPtr, ty: ptr_to(Ty.new(kind: TyKind.Int, bits: 8, signed: false)), args: [obj], loc: l))
     if t.kind == TyKind.Str && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size_ty(self.target), args: [obj], loc: l))
     if t.kind == TyKind.Array && n.text == "len"
@@ -3046,7 +3143,7 @@ class Checker
     var src = ""
     self.send_busy.set(key, true)
     if k == TyKind.Str
-      src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(c_str(x) as uint8_t*, x.len as size_t)\n  return out\n"
+      src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(x.ptr, x.len as size_t)\n  return out\n"
     else if k == TyKind.Array
       let el = elem_of(t)
       let ek = self.send_key(el, at)?
@@ -5222,6 +5319,21 @@ var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a lo
 ## C functions whose result is how they report that they failed (CERT ERR33-C). Other C calls may be written for their effect alone, as may
 ## `fflush` and `fputs`, which are too routine to warn about.
 fn c_result_matters(name: str): bool = in_list(name, ["fclose", "fwrite", "fseek", "remove", "rename", "close", "write", "unlink", "mkdir", "rmdir", "chdir", "system"])
+
+## The position of the format among the arguments of the printf family, or -1.
+fn format_arg(name: str): int
+  if name == "printf"
+    return 0
+  if name == "fprintf" || name == "sprintf" || name == "dprintf" || name == "syslog"
+    return 1
+  return name == "snprintf" ? 2 : -1
+
+fn is_const_text(want: Ty, spelled: str): bool = want.kind == TyKind.Ptr && (want.elem as Ty).kind == TyKind.Int && (want.elem as Ty).cname == "char" && spelled.starts_with("const char *") && !spelled.contains("**")
+
+fn format_error(n: Node, msg: str, hint: str): TexelError
+  var e = bad(n, msg, hint)
+  e.code = "c-format"
+  return e
 
 ## The error for a value a statement throws away, with the edit that says the throwing away is meant.
 fn ignored_result(n: Node, t: Ty, is_result: bool): TexelError

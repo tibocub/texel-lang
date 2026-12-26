@@ -17,7 +17,8 @@ import c "stdio.h" as io
 ## Prints `error: msg` on stderr and ends the build with status 1.
 fn fail(msg: str)
   unsafe
-    io.fputs(c_str("error: " + msg + "\n"), io.stderr)
+    let line = "error: " + msg + "\n"
+    let _ = io.fwrite(line.ptr as c.void*, 1, line.len, io.stderr)
     libc.exit(1)
 
 ## Runs a shell command and says whether it succeeded. What it prints goes out as it is.

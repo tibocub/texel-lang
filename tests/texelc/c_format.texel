@@ -1,0 +1,18 @@
+# expect: 7 -3 4000000000 1234567890123 ff x hi lit 1.500 10 %
+# expect: [  42]
+# expect: 4 105
+# printf and its family: the format is a literal, each argument is checked and converted to the type its conversion reads; a plain literal is C text
+# where C takes a `const char *`.
+import c "stdio.h" as io
+import c "string.h" as cs
+
+fn main()
+  let small: i8 = 7
+  let big: i64 = 1234567890123
+  let text = "hi"
+  let half: f32 = 1.5
+  let n: usize = 10
+  unsafe
+    let _ = io.printf("%d %d %u %lld %x %c %s %s %.3f %zu %%\n", small, -3, 4000000000u32, big, 255, 'x', c_str(text), "lit", half, n)
+    let _ = io.printf("[%*d]\n", 4, 42)
+    print("#{cs.strlen("four")} #{text.ptr[1] as u32}")

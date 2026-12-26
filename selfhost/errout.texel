@@ -4,5 +4,5 @@ import c "stdio.h" as io
 fn eprint_raw(s: str)
   unsafe
     io.fflush(io.stdout)          # what was printed so far comes first when both streams share a pipe
-    io.fputs(c_str(s), io.stderr)
+    let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stderr)
     io.fflush(io.stderr)

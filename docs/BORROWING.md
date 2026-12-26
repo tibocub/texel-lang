@@ -11,7 +11,7 @@ unsigned comparison, a missing `match` case, a variable without a value, `if a =
 
 ## 2. Holes found (do these first)
 
-1, 4 and 5 are built. 2 and 3 wait on how they should be written.
+All five are built (2: `c_str` stops on a NUL byte and `s.ptr` gives the raw bytes; 3: literal, checked formats and plain literals).
 
 | # | Today | From | Change | Checked |
 |---|---|---|---|---|

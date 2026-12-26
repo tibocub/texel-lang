@@ -567,8 +567,10 @@ fn ex_builtin(e: IExpr): str
     return "(" + ex(arg_of(e, 0)) + ")->len"
   if b == Builtin.ArrPtr
     return "(" + ex(arg_of(e, 0)) + ")->data"
+  if b == Builtin.StrPtr
+    return "((uint8_t *)(" + ex(arg_of(e, 0)) + ").p)"
   if b == Builtin.StrCStr
-    return "((char *)(" + ex(arg_of(e, 0)) + ").p)"
+    return "tx_c_str(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.RawThreadStart
     uses_threads = true
     return "tx_thread_start(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"

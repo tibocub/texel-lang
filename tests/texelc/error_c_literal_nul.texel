@@ -1,0 +1,6 @@
+# expect-error: holds a NUL byte
+import c "stdio.h" as io
+
+fn main()
+  unsafe
+    let _ = io.puts("a\0b")

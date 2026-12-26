@@ -78,6 +78,7 @@ fn float_repr(x: f64): str
 ## a zero. It reads what C's `strtod` reads, which includes `inf`, `nan`, `1e3` and hexadecimal floats such as `0x1p3`.
 fn parse_float(s: str): f64
   var r = 0.0
+  let nul = s.find("\0")                       # `strtod` stops there anyway; `c_str` would refuse the whole text
   unsafe
-    r = libc.strtod(c_str(s), NULL)
+    r = libc.strtod(c_str(nul < 0 ? s : s.slice(0, nul)), NULL)
   return r
