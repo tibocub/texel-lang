@@ -1,6 +1,7 @@
 # Regions: checked, manual memory for texel
 
-Status: design, for review. Nothing here is built, and the rules are not proven. Regions are a third way to hold data, beside counted
+Status: **deferred** (2026-12-26): texel stays with counted memory until this approach, and Goose's, have matured. Nothing here is built, and
+the rules are not proven. Regions are a third way to hold data, beside counted
 values and `unsafe`. The idea and most of the spelling come from Goose (studied from its specification and design notes, and probed with a
 compiler built from commit `6a4acbf2`, 2026-12-26). The checking rules are our own and much smaller.
 
