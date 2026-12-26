@@ -149,7 +149,7 @@ class Opt
   fn close(self, w: Eff)
     for c, v in w.calls
       if self.sums.has(c)
-        w.merge(self.sums.at(c))
+        let _ = w.merge(self.sums.at(c))
       else
         w.top = true
 

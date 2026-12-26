@@ -17,7 +17,7 @@ class Srv
   done: bool = false
 
   fn handle(self, p: Pipes, n: int)
-    p.rep.send(n + 1)
+    let _ = p.rep.send(n + 1)
     self.served += 1
 
   fn stop(self)
@@ -49,7 +49,7 @@ fn server(p: Pipes): int
 
 fn late(box: Mailbox[str]): int
   sleep_ms(80)
-  box.send("hello")
+  let _ = box.send("hello")
   return 1
 
 fn closer(box: Mailbox[int]): int
@@ -63,7 +63,7 @@ struct Feed
 
 fn produce(f: Feed): int
   for i in 1..251
-    f.box.send(i)
+    let _ = f.box.send(i)
   return 250
 
 fn consume(box: Mailbox[int]): int
@@ -79,7 +79,7 @@ fn main()
   let t = spawn_thread(server, p)
   let acc = Acc.new()
   for i in 0..10
-    p.req.send(i)
+    let _ = p.req.send(i)
     match p.rep.recv()
       | some(v) => acc.add(v)
       | none => acc.stop()
@@ -92,7 +92,7 @@ fn main()
   match b.recv()
     | some(s) => la.say(s)
     | none => la.stop()
-  lt.join()
+  let _ = lt.join()
   print("late #{la.text}")
 
   let c = Mailbox[int].new()
@@ -101,7 +101,7 @@ fn main()
   match c.recv()
     | some(v) => ca.add(v)
     | none => ca.say("none")
-  ct.join()
+  let _ = ct.join()
   print("closed wakes #{ca.text}")
 
   let box = Mailbox[int].new()
@@ -112,7 +112,7 @@ fn main()
   for i in 0..4
     producers.push(spawn_thread(produce, Feed(box: box, base: i)))
   for t2 in producers
-    t2.join()
+    let _ = t2.join()
   box.close()
   var total = 0
   for t2 in consumers

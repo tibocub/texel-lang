@@ -79,6 +79,9 @@ const FL_WIDE = 2        # char literal written U'x'
 const FL_VAR = 4         # parameter written `var name`
 const FL_REF = 8         # parameter written `ref name`
 const FL_FLAGS = 16      # an enum written `flags Name`
+const FL_DISCARDABLE = 128  # a function written `@discardable`: its result may be left unused
+const FL_DISCARD = 256       # this expression is a statement: nothing uses its value (set by the checker)
+const FL_QUIET = 512         # ... and its value comes from a `@discardable` call (set by the checker)
 const FL_GEN = 32        # a function written `gen fn` (a generator)
 const FL_ASYNC = 64      # a function written `async fn`
 
@@ -96,6 +99,8 @@ class Node
   fn has(self, flag: int): bool = (self.flags & flag) != 0
   fn set(self, flag: int)
     self.flags = self.flags | flag
+  fn unset(self, flag: int)
+    self.flags = self.flags & ~flag
 
 fn new_node(kind: NodeKind, lo: int, hi: int, text: str = "", kids: array[Node] = []): Node
   return Node.new(kind: kind, text: text, kids: kids, lo: lo, hi: hi)

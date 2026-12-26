@@ -1,0 +1,7 @@
+# `@discardable` never silences a `Result`.
+# expect-error: is not used
+@discardable
+fn f(): Result[int, str]
+  return err("boom")
+fn main()
+  f()

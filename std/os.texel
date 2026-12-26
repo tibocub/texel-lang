@@ -108,9 +108,9 @@ fn process_id(): int
 ## name because several processes may capture at once, as the test runners do).
 fn capture(cmd: str): Result[str, str]
   let tmp = "texel_capture_#{process_id()}.tmp"
-  run("(" + cmd + ") > " + tmp)          # the parentheses: `a; b > f` would send only `b` to the file
+  let _ = run("(" + cmd + ") > " + tmp)          # the parentheses: `a; b > f` would send only `b` to the file
   let out = read_file(tmp)
-  remove_file(tmp)
+  let _ = remove_file(tmp)
   return out
 
 ## The value of the environment variable, or `none` when it is not set.

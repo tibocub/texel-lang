@@ -2,15 +2,26 @@
 ## An error is a value (`Result[..., TexelError]`), not an exception.
 import std/str
 
+## An edit that would settle an error: replace the bytes `lo` to `hi` with `text`.
+struct Fix
+  label: str
+  lo: int
+  hi: int
+  text: str
+
 struct TexelError
   msg: str
   lo: int          # byte offsets into the source
   hi: int
   hint: str
+  code: str = ""           # a stable name (`ignored-result`), so tools never match on the message
+  fixes: array[Fix] = []
 
 ## An error at the bytes `lo` to `hi` of the source, with an optional hint for what to do.
 fn new_err(msg: str, lo: int, hi: int, hint: str = ""): TexelError
   return TexelError(msg: msg, lo: lo, hi: hi > lo ? hi : lo + 1, hint: hint)
+
+fn code_tag(e: TexelError): str = e.code.length() > 0 ? " [#{e.code}]" : ""
 
 ## 1-based line and column (in bytes) of a byte offset.
 fn line_col(src: str, pos: int): (int, int)
@@ -36,7 +47,7 @@ fn render(file: str, src: str, e: TexelError): str
   let hi = e.hi < le ? e.hi : le
   let width = hi - e.lo > 1 ? hi - e.lo : 1
   let gutter = "#{line}".length()
-  var out = "error: #{e.msg}\n" + " ".repeat(gutter) + "--> #{file}:#{line}:#{col}\n"
+  var out = "error: #{e.msg}#{code_tag(e)}\n" + " ".repeat(gutter) + "--> #{file}:#{line}:#{col}\n"
   out = out + " ".repeat(gutter + 1) + "|\n#{line} | #{text}\n"
   var pad = ""                                # a tab of the source stays a tab, so the caret lines up under it in any terminal
   for k in 0..(col - 1)
@@ -100,10 +111,12 @@ class SourceMap
       return "error: #{e.msg}"
     let f = self.files[self.file_at(e.lo)]
     let (line, col) = line_col(f.src, e.lo - f.base)
-    return "#{f.shown}:#{line}:#{col}: error: #{e.msg}" + (e.hint.length() > 0 ? " (#{e.hint})" : "")
+    return "#{f.shown}:#{line}:#{col}: error: #{e.msg}#{code_tag(e)}" + (e.hint.length() > 0 ? " (#{e.hint})" : "")
 
   fn render_error(self, e: TexelError): str
     if self.files.len == 0
       return "error: #{e.msg}"             # raised before any file was read (the std library was not found, say)
     let f = self.files[self.file_at(e.lo)]
-    return render(f.shown, f.src, new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint))
+    var local = new_err(e.msg, e.lo - f.base, e.hi - f.base, e.hint)
+    local.code = e.code
+    return render(f.shown, f.src, local)

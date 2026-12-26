@@ -51,6 +51,7 @@ fn add_timer(at: i64, id: int)
   SCHED.timers[i as usize] = Timer(at: at, id: id)
 
 ## Wakes the tasks whose time has come; true if any did.
+@discardable
 fn fire_timers(): bool
   var any = false
   let now = now_ms()
@@ -92,6 +93,7 @@ fn wait_for_timer(): bool
   return true
 
 ## Hands a task to the scheduler; it is polled until it has finished, and can still be awaited by another task (that is how you join it).
+@discardable
 fn spawn[T](t: Task[T]): Task[T]
   let id = SCHED.next_id
   SCHED.next_id += 1

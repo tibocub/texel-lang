@@ -21,7 +21,7 @@ fn main()
     shown = shown + l + "|"
   print(shown)
   print("#{file_exists(path)} #{file_exists("nope_for_test.tmp")}")
-  remove_file(path)
+  let _ = remove_file(path)
   print("#{capture("echo hi there") ?? "?"}".trim())
   print("#{run("exit 0")} #{run("exit 3")}")
   print("#{join_path("lib", "a.txt")} #{base_name("lib/a.txt")} #{dir_name("lib/a.txt")} #{extension("lib/a.txt")} #{without_extension("lib/a.txt")}")

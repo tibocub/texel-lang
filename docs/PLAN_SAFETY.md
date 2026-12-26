@@ -36,6 +36,11 @@ This is the first half of stage 7 (`diag.texel`, `langserver.texel`); severities
 
 ## Done
 
+Stage 4 (2026-12-26): ignored results are errors, `let _ =` discards, `@discardable`, diagnostics carry a code and fixes (LSP quick fix). Two choices
+made while building it: a `Result` is never discardable, and imported C calls are exempt. Found on the way: eight writes of the compiler's own files
+ignored failure; `box(v)` as a bare statement generated C that did not compile; **an unknown `@name` is silently a switched-off tag, so a misspelled
+attribute removes the declaration** (open: should an unknown tag not passed with `--tag` be a warning? Stage 7).
+
 Stages 1 to 3 (2026-12-26). Also fixed: `selfhost/vm.texel` read floats through a cast pointer (undefined behaviour in C).
 Still open for the "no undefined behaviour" rule: a pointer cast in a user's `unsafe` code can break C's strict-aliasing rule; decide whether
 the generated C is compiled with `-fno-strict-aliasing` or such casts are rejected.

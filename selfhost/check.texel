@@ -119,6 +119,7 @@ fn mismatch(n: Node, what: str, want: Ty, got: Ty): TexelError
     hint = "convert explicitly with `as #{ty_name(want)}`"
   return bad(n, "#{what}: expected #{ty_name(want)}, found #{ty_name(got)}", hint)
 
+@discardable
 fn reserved(n: Node, name: str): Result[bool, TexelError]
   if name == "__init_globals"
     return ok(true)
@@ -267,6 +268,8 @@ class Checker
   consts: Map[str, Node] = Map[str, Node].new()          # top-level constants: their value is written out at each use
   const_depth: int = 0
   unsafe_depth: int = 0
+  last_quiet: bool = false                               # the call just lowered is to a `@discardable` function
+  discardable: Map[str, bool] = Map[str, bool].new()     # the functions written `@discardable`
   global_decls: array[Node] = []                         # top-level `var` declarations, in order
   global_scope: Map[str, VarInfo] = Map[str, VarInfo].new()
   globals: array[Global] = []
@@ -578,6 +581,7 @@ class Checker
         self.unify(decl.kids[0], ty.elem as Ty, binding, tps)
 
   ## The type `type Name = T` stands for. It is the same type, not a new one: `Meters` and `f64` mix freely, as a typedef's do in C.
+  @discardable
   fn alias_target(self, name: str, at: Node): Result[Ty, TexelError]
     if self.alias_done.has(name)
       return ok(self.alias_done.at(name))
@@ -615,6 +619,7 @@ class Checker
     r.tparams = n.tparams
     return r
 
+  @discardable
   fn ensure_resolved(self, name: str): Result[bool, TexelError]
     if self.done.has(name)
       return ok(true)
@@ -660,6 +665,7 @@ class Checker
       return err(bad(n, "enum #{n.text} needs at least one variant"))
     return ok(true)
 
+  @discardable
   fn fill_type(self, n: Node, st: Ty): Result[bool, TexelError]
     if n.kind == NodeKind.Enum
       return self.fill_enum(n, st)
@@ -715,6 +721,7 @@ class Checker
     self.defaults.set(st.sname, FieldDefaults.new(list: defaults))
     return ok(true)
 
+  @discardable
   fn declare(self, n: Node, name: str, ty: Ty, mut: bool): Result[bool, TexelError]
     reserved(n, name)?
     if (self.scopes.len as int) - 1 == self.param_scope + 1 && self.param_scope > 0 && self.scopes[self.param_scope].has(name)
@@ -727,6 +734,7 @@ class Checker
     self.scopes[self.scopes.len as int - 1].set(name, VarInfo.new(ty: ty, mut: mut, loop_depth: self.loops))
     return ok(true)
 
+  @discardable
   fn need_unsafe(self, n: Node, what: str): Result[bool, TexelError]
     if self.unsafe_depth == 0
       return err(bad(n, "#{what} is only allowed inside `unsafe`", "wrap it in an `unsafe` block"))
@@ -862,7 +870,7 @@ class Checker
         return ok(self.sig_params.at(a.text))
     let saved = self.begin()
     let r = self.expr(a, NULL)
-    self.finish(saved)
+    let _ = self.finish(saved)
     match r
       | err(e) =>
         return err(e)
@@ -1197,6 +1205,7 @@ class Checker
       vals.push(held)
     self.sequenced(vals)
     let pr = IExpr.new(kind: ExprKind.CallPtr, ty: ft.ret as Ty, args: args, loc: self.loc_of(n))
+    self.last_quiet = false
     pr.owned = needs_rc(ft.ret as Ty)             # a counted result is a new reference, as for any call
     return ok(pr)
 
@@ -1589,6 +1598,7 @@ class Checker
     return ok(IExpr.new(kind: ExprKind.ArrayLit, ty: Ty.new(kind: TyKind.Array, elem: want), args: args, loc: l, owned: true))
 
   ## The names a variant arm binds, each a copy of the matching field.
+  @discardable
   fn match_bind(self, m: MatchCtx, i: int): Result[bool, TexelError]
     let l = m.loc
     let sh = m.shapes[i]
@@ -1619,6 +1629,7 @@ class Checker
     return ok(NULL)
 
   ## Phase one of a `match` with guards: `if which < 0 && pattern fits { bind the names; if guard { which = i } }`. A later arm is not tried once one is chosen.
+  @discardable
   fn match_select(self, m: MatchCtx, i: int): Result[bool, TexelError]
     let l = m.loc
     let i32 = int_ty(32, true)
@@ -1863,6 +1874,7 @@ class Checker
     return false
 
   ## May the place `e` be changed? Variables must be `var`; a struct inside is as mutable as its owner.
+  @discardable
   fn check_mutable(self, e: IExpr, at: Node): Result[bool, TexelError]
     if e.kind == ExprKind.Var
       let info = self.lookup(e.sval)
@@ -2212,6 +2224,11 @@ class Checker
     return self.finish_select(n, cnd, t, e)
 
   fn keep_effect(self, e: IExpr)
+    if (e.ty as Ty).kind == TyKind.Own && e.kind != ExprKind.Var
+      let t = self.new_tmp()                         # an owned value is freed through a variable that holds it
+      self.emit(stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: self.own(e)))
+      self.emit(stmt(StmtKind.Release, e.loc, a: var_ref(t, e.ty as Ty, e.loc)))
+      return
     if e.owned && needs_rc(e.ty as Ty)
       self.emit(stmt(StmtKind.Release, e.loc, a: e))
       return
@@ -2310,6 +2327,7 @@ class Checker
                stmt(StmtKind.Expr, l, a: builtin_call(Builtin.WriteStr, [str_lit("]", l)], l))]
     return ok(name)
 
+  @discardable
   fn write_value(self, e: IExpr, spec: str, n: Node): Result[bool, TexelError]
     self.emit(stmt(StmtKind.Expr, e.loc, a: self.write_call(e, spec, n)?))
     return ok(true)
@@ -2588,6 +2606,7 @@ class Checker
       for a in sargs
         sopt.push(a)
       let sr = call(skey, ssig.ret, sopt, l)
+      self.last_quiet = self.discardable.has(skey)
       sr.owned = needs_rc(ssig.ret)
       return ok(sr)
     if obj_node.kind == NodeKind.Name && self.lookup(obj_node.text) == NULL && self.structs.has(obj_node.text)
@@ -2669,6 +2688,7 @@ class Checker
     for a in args
       as_opt.push(a)
     let r = call(key, sig.ret, as_opt, l)
+    self.last_quiet = self.discardable.has(key)
     if rt.kind == TyKind.Class
       # a subclass may override it: the backend decides
       r.vcls = is_iface(rt) ? key.slice(0, key.length() - callee.text.length() - 2) : rt.sname
@@ -2780,6 +2800,7 @@ class Checker
   ## of the function for those types, and call it.
   ## What makes a plain `fn` generic without a written `[T]`: a `T: type` parameter (taken out of the parameter list: the caller passes a type),
   ## an `x: auto` parameter (a type parameter of its own, which `typeof(x)` names), and a one-letter capital that is no type (`x: T`).
+  @discardable
   fn generic_params(self, n: Node): Result[bool, TexelError]
     var kept: array[Node] = []
     var typed = false
@@ -2913,6 +2934,7 @@ class Checker
     for a in args
       as_opt.push(a)
     let r = call(key, sig.ret, as_opt, l)
+    self.last_quiet = self.discardable.has(key)
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
@@ -3408,6 +3430,7 @@ class Checker
       let sarg = self.stable_arg(sv)
       self.sequenced([sarg])
       let sr = call(skey, ssig.ret, [sarg], l)
+      self.last_quiet = self.discardable.has(skey)
       sr.owned = needs_rc(ssig.ret)
       return ok(sr)
     if callee.text == "print"
@@ -3425,13 +3448,26 @@ class Checker
     for a in args
       as_opt.push(a)
     let r = call(callee.text, sig.ret, as_opt, l)
+    self.last_quiet = self.discardable.has(callee.text)
     r.owned = needs_rc(sig.ret)
     return ok(r)
 
   fn expr_raw(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
+    if n.kind == NodeKind.Call
+      self.last_quiet = false
     let r = self.expr_raw0(n, hint)?
     if self.move_err.len > 0
       return err(self.move_err[0])
+    n.unset(FL_QUIET)
+    if (n.kind == NodeKind.Call && self.last_quiet) || r.kind == ExprKind.CCall || (r.kind == ExprKind.Builtin && (r.builtin == Builtin.ArrPop || r.builtin == Builtin.RtCall))
+      n.set(FL_QUIET)
+    else if (n.kind == NodeKind.Propagate || n.kind == NodeKind.Await) && n.kids[0].has(FL_QUIET)
+      n.set(FL_QUIET)
+    if n.has(FL_DISCARD)
+      let t = r.ty as Ty
+      let is_result = t.kind == TyKind.Enum && t.gname == "Result"
+      if t.kind != TyKind.Void && !(t.kind == TyKind.Struct && t.sname == "Unit") && (is_result || !n.has(FL_QUIET))
+        return err(ignored_result(n, t, is_result))
     return ok(r)
 
   fn expr_raw0(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
@@ -3808,6 +3844,7 @@ class Checker
         return self.prune_stmt(s.kids[2])
     return self.prune(s)
 
+  @discardable
   fn if_stmt(self, n: Node): Result[bool, TexelError]
     let known = self.const_cond(n.kids[0])
     if known >= 0
@@ -3983,15 +4020,25 @@ class Checker
     self.emit(stmt(StmtKind.Assign, l, a: lhs, b: v))
     return ok(true)
 
+  @discardable
   fn stmt(self, n: Node): Result[bool, TexelError]
     self.stmt0(n)?
     if self.move_err.len > 0
       return err(self.move_err[0])
     return ok(true)
 
+  @discardable
   fn stmt0(self, n: Node): Result[bool, TexelError]
     let l = self.loc_of(n)
     let k = n.kind
+    if k == NodeKind.Let && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "_" && n.kids[2].kind != NodeKind.Empty
+      # `let _ = e` throws the value away: it binds nothing, so it can be written as often as needed
+      let want: Ty? = n.kids[1].kind == NodeKind.Empty ? NULL : self.type_of(n.kids[1])?
+      let e = self.expr_raw(n.kids[2], want)?
+      if want != NULL && self.coerce(e, want as Ty) == NULL
+        return err(mismatch(n.kids[2], "`_`", want as Ty, e.ty as Ty))
+      self.keep_effect(e)
+      return ok(true)
     if k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const
       return self.declare_local(n, l)
     if k == NodeKind.Assign
@@ -4093,14 +4140,37 @@ class Checker
       return err(unsupported(n, "`defer`"))
     if self.repl == NULL && is_pure_value(n)
       return err(bad(n, "this value is never used", "if it is the rest of the line above, indent it deeper; otherwise remove it"))
+    self.mark_discards(n)
     let e = self.expr_raw(n, NULL)?
     self.keep_effect(e)
     return ok(true)
 
+  ## Marks the places where an expression used as a statement gets its value from: through blocks, `if`, `match` and `unsafe`.
+  fn mark_discards(self, n: Node)
+    if self.repl != NULL
+      return
+    let k = n.kind
+    if k == NodeKind.Block
+      if n.kids.len > 0
+        self.mark_discards(n.kids[(n.kids.len as int) - 1])
+    else if k == NodeKind.If || k == NodeKind.Ternary
+      self.mark_discards(n.kids[1])
+      self.mark_discards(n.kids[2])
+    else if k == NodeKind.Match
+      for i in 1..(n.kids.len as int)
+        self.mark_discards(n.kids[i].kids[2])
+    else if k == NodeKind.Unsafe
+      self.mark_discards(n.kids[0])
+    else if k != NodeKind.Empty && !is_stmt_kind(k)
+      n.set(FL_DISCARD)
+
   # ---------------------------------------------------------------- functions
 
+  @discardable
   fn register_fn(self, n: Node, key: str, self_ty: Ty?): Result[bool, TexelError]
     reserved(n, n.text)?
+    if n.has(FL_DISCARDABLE)
+      self.discardable.set(key, true)
     if self.funcs.has(key)
       return err(bad(n, "`#{n.text}` is declared twice"))
     if self_ty != NULL && n.text == "drop"
@@ -4217,6 +4287,7 @@ class Checker
     return ok(true)
 
   ## `@export` wrappers: a public C function that calls the texel one (or builds / releases an object).
+  @discardable
   fn add_wrapper(self, prog: IProgram, taken: Map[str, bool], at: Node, cname: str, params: array[Param], ret: Ty, target: str, release: bool, ctor: Ty?): Result[bool, TexelError]
     let l = Loc(file: prog.file, line: 1)
     if taken.has(cname)
@@ -4268,6 +4339,7 @@ class Checker
     return ok(true)
 
   ## `@export`: public C wrappers around functions, and around classes as opaque handles (`name_new`, `name_<method>`, `name_release`).
+  @discardable
   fn build_exports(self, prog: IProgram, nodes: array[Node]): Result[bool, TexelError]
     let taken = Map[str, bool].new()
     for n in nodes
@@ -4305,6 +4377,7 @@ class Checker
 
   ## An override must have the signature of what it overrides; an interface that extends others takes each method name from
   ## one place; a class must provide every method of the interfaces it lists.
+  @discardable
   fn check_hierarchy(self, tree: Node): Result[bool, TexelError]
     for n in tree.kids
       if n.kind != NodeKind.Class || n.tparams.len > 0 || n.kids[0].kind == NodeKind.Empty || self.structs.at(n.text).super == NULL
@@ -4358,6 +4431,7 @@ class Checker
 
   ## `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand types, so several can
   ## coexist; `bin_pair` and `unary_expr` look them up in `user_ops`.
+  @discardable
   fn register_operator(self, n: Node): Result[bool, TexelError]
     let op = n.text
     let ps = n.kids[0].kids
@@ -4419,6 +4493,7 @@ class Checker
   ## `flags Perm` (names on the lines below) is a struct holding a `uint32_t` of bits, with operators `| & ^ ~ ==` and the
   ## methods `has`, `any`, `is_empty` and `names`; `Perm.Read` is the value with that flag's bit set. Written as texel source
   ## and parsed, so both backends need nothing new.
+  @discardable
   fn desugar_flags(self, tree: Node): Result[bool, TexelError]
     var res: array[Node] = []
     for n in tree.kids
@@ -4492,6 +4567,7 @@ class Checker
     for a in args
       as_opt.push(a)
     let r = IExpr.new(kind: ExprKind.CallClosure, ty: ft.ret, args: as_opt, loc: self.loc_of(n))
+    self.last_quiet = false
     r.owned = needs_rc(ft.ret as Ty)
     return ok(r)
 
@@ -4868,6 +4944,7 @@ class Checker
           self.stmt(s)?
         self.pop_scope()
       else
+        self.mark_discards(body)
         let e = self.expr_raw(body, NULL)?
         self.keep_effect(e)
       if rt.never
@@ -5063,6 +5140,20 @@ fn is_stmt_kind(k: NodeKind): bool
 
 var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a local function that shadows one of these could be taken for `noreturn`
 
+## The error for a value a statement throws away, with the edit that says the throwing away is meant.
+fn ignored_result(n: Node, t: Ty, is_result: bool): TexelError
+  var inner = n
+  while inner.kind == NodeKind.Propagate || inner.kind == NodeKind.Await
+    inner = inner.kids[0]
+  var what = "this value"
+  if inner.kind == NodeKind.Call && (inner.kids[0].kind == NodeKind.Name || inner.kids[0].kind == NodeKind.Field)
+    what = "the result of `#{inner.kids[0].text}`"
+  let why = is_result ? "the error it may hold would be lost: handle it, pass it on with `?`, or write `let _ = ...`" : "use it, or write `let _ = ...` to drop it on purpose"
+  var e = bad(n, "#{what} (#{ty_name(t)}) is not used", why)
+  e.code = "ignored-result"
+  e.fixes.push(Fix(label: "discard it with `let _ =`", lo: n.lo, hi: n.lo, text: "let _ = "))
+  return e
+
 fn divergent(n: Node): bool
   if n.kind == NodeKind.Return
     return true
@@ -5181,6 +5272,7 @@ fn class_has_method(cn: str, m: str, classes: Map[str, Node]): bool
     guard += 1
   return false
 
+@discardable
 fn fill_defaults(name: str, classes: Map[str, Node], ifaces: Map[str, Node], done: Map[str, bool]): Result[bool, TexelError]
   if done.has(name)
     return ok(true)
@@ -5212,6 +5304,7 @@ fn fill_defaults(name: str, classes: Map[str, Node], ifaces: Map[str, Node], don
 ## An interface method written with a body is a default: every class that lists the interface (directly, or through an
 ## interface that extends it) and has no method of that name, its own or a base class's, gets a copy of it, so the rest of
 ## the compiler sees an ordinary method. A class that defines the method keeps its own.
+@discardable
 fn add_interface_defaults(tree: Node): Result[bool, TexelError]
   let classes = Map[str, Node].new()
   let ifaces = Map[str, Node].new()
@@ -5364,6 +5457,7 @@ fn exportable(t: Ty, is_ret: bool): str
 
 ## Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
 ## The tree comes back without the `Annotated` wrappers.
+@discardable
 fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nogc_generic: array[str]): Result[bool, TexelError]
   var decls: array[Node] = []
   for n in tree.kids
@@ -5382,6 +5476,10 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
         exported.push(d)
       else if a.text == "cabi"
         i += 0
+      else if a.text == "discardable"
+        if d.kind != NodeKind.Fn
+          return err(bad(a, "@discardable applies to a function or a method"))
+        d.set(FL_DISCARDABLE)
       else if a.text == "nogc"
         if d.kind != NodeKind.Fn
           return err(bad(a, "@nogc applies to a function or a method"))
@@ -5407,11 +5505,14 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
         var ai = 0
         while ai < (m.kids.len as int) - 1
           let a = m.kids[ai]
-          if a.text != "nogc"
-            return err(bad(a, "only @nogc can be written on a method", "@export goes on the whole class"))
-          if d.tparams.len > 0
-            return err(unsupported(a, "@nogc in a generic class"))
-          nogc_fns.set(d.text + "__" + fn_node.text, true)
+          if a.text == "discardable"
+            fn_node.set(FL_DISCARDABLE)
+          else if a.text == "nogc"
+            if d.tparams.len > 0
+              return err(unsupported(a, "@nogc in a generic class"))
+            nogc_fns.set(d.text + "__" + fn_node.text, true)
+          else
+            return err(bad(a, "only @nogc and @discardable can be written on a method", "@export goes on the whole class"))
           ai += 1
         d.kids[j] = fn_node
       j += 1

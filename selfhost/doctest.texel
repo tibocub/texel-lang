@@ -61,8 +61,8 @@ fn run_once(texelc: str, file: str, mode: str, want: array[str], tag: str): str
   match read_file(err_file)
     | ok(t) => err = t
     | err(e) => err = ""
-  remove_file(out_file)
-  remove_file(err_file)
+  let _ = remove_file(out_file)
+  let _ = remove_file(err_file)
   if st != 0
     return "failed to run (#{tag}):\n    #{first_lines(err, 6)}"
   let have = lines_of(got)
@@ -120,7 +120,7 @@ fn doctest_main(files: array[str], texelc: str): int
       var why = run_once(texelc, file, "", c.ex.expect, "compiled")
       if why == ""
         why = run_once(texelc, file, "--interp", c.ex.expect, "interpreted")
-      remove_file(file)
+      let _ = remove_file(file)
       if why != ""
         print("FAIL #{f}: #{c.path}, example #{c.index}: #{why}")
         failed += 1

@@ -60,17 +60,17 @@ fn main()
   for k in 0..6
     let g = moves("g")
     for j in 0..k
-      g.advance()
+      let _ = g.advance()
     dropped += 1
   print("gen #{dropped} #{dropped}")
   var dropped2 = 0
   for k in 0..8
     let t = chain("t")
     for j in 0..k
-      t.poll()
+      let _ = t.poll()
     let s = search(30)
     for j in 0..k
-      s.poll()
+      let _ = s.poll()
     dropped2 += 1
   print("async #{dropped2} #{dropped2}")
   let c = chain("abc")

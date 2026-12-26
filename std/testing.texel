@@ -41,8 +41,8 @@ fn exec(cmd: str): Output
   let base = _scratch() + "/run#{_n}"
   let code = os.run("(" + cmd + ") > " + base + ".out 2> " + base + ".err")
   let o = Output(out: os.read_file(base + ".out") ?? "", err: os.read_file(base + ".err") ?? "", code: code)
-  os.remove_file(base + ".out")
-  os.remove_file(base + ".err")
+  let _ = os.remove_file(base + ".out")
+  let _ = os.remove_file(base + ".err")
   return o
 
 ## `NAME=value ` in front of a command, for the commands that need an environment variable.
@@ -66,7 +66,7 @@ class Suite
   ## Prints the result line and removes the temporary directory; the exit status for `exit`: 0 when every check passed.
   fn finish(self): int
     if _dir.length() > 0
-      remove_all(_dir)
+      let _ = remove_all(_dir)
       _dir = ""
     if self.failures == 0
       print("all #{self.checks} #{self.name} pass")

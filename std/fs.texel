@@ -224,6 +224,7 @@ class File
     return ok(parts.join(""))
 
   ## All of `s`, or an error.
+  @discardable
   fn write(self, s: str): Result[bool, IoError]
     if self.fd < 0
       return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "write", path: self.path))
@@ -241,6 +242,7 @@ class File
   fn size(self): Result[i64, IoError] = _sys_size(self.fd, self.path)
 
   ## Asks the system to put what was written on the disk (not just in its cache).
+  @discardable
   fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)
 
   ## Closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.
@@ -294,13 +296,13 @@ fn write_file_atomic(path: str, data: str): Result[bool, IoError]
         let f = File.new(fd: fd, path: tmp)
         match _fill(f, data)
           | err(e) =>
-            f.close()
-            remove_file(tmp)
+            let _ = f.close()
+            let _ = remove_file(tmp)
             return err(e)
           | ok(w) =>
             match rename(tmp, path)
               | err(e) =>
-                remove_file(tmp)
+                let _ = remove_file(tmp)
                 return err(e)
               | ok(r) =>
                 return ok(true)
@@ -332,6 +334,7 @@ fn list_dir(path: str): Result[array[DirEntry], IoError]
 fn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)
 
 ## The directory and any missing parents; not an error if it is there already.
+@discardable
 fn make_dir_all(path: str): Result[bool, IoError]
   let clean = clean_path(path)
   if clean == "." || clean == "/"
@@ -362,6 +365,7 @@ fn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)
 fn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)
 
 ## A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.
+@discardable
 fn remove_all(path: str): Result[bool, IoError]
   match _sys_stat(path, false)
     | err(e) =>
@@ -637,6 +641,7 @@ fn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]
   return ok(info)
 
 @posix
+@discardable
 fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
   var r = -1
   unsafe
@@ -989,6 +994,7 @@ fn _sys_stat(path: str, follow: bool): Result[FileInfo, IoError]
   return ok(info)
 
 @windows
+@discardable
 fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
   let w = _wide(path)
   var r = -1

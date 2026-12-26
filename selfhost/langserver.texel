@@ -581,6 +581,18 @@ fn diagnostic(u: Unit, e: TexelError, local_lo: int, local_hi: int): json.Json
   json.put(d, "severity", lsp.jnum(1))
   json.put(d, "source", lsp.jstr("texel"))
   json.put(d, "message", lsp.jstr(e.hint.length() > 0 ? e.msg + "\nhelp: " + e.hint : e.msg))
+  if e.code.length() > 0
+    json.put(d, "code", lsp.jstr(e.code))
+  if e.fixes.len > 0
+    # the client sends `data` back with a code action request, so the server keeps nothing
+    var fixes: array[json.Json] = []
+    for f in e.fixes
+      let j = lsp.jobj()
+      json.put(j, "title", lsp.jstr(f.label))
+      json.put(j, "range", u.idx.range(local_lo + (f.lo - e.lo), local_lo + (f.hi - e.lo)))
+      json.put(j, "newText", lsp.jstr(f.text))
+      fixes.push(j)
+    json.put(d, "data", lsp.jarr(fixes))
   return d
 
 fn publish(uri: str, list: array[json.Json])
@@ -635,7 +647,9 @@ fn check_unit(srv: Server, u: Unit)
               publish(uri_of(fu), [diagnostic(fu, e, lo, hi)])
               places.push(uri_of(fu))
             | none =>
-              publish(uri_of(u), [diagnostic(u, e, 0, 1)])
+              var other = new_err(e.msg, e.lo, e.hi, e.hint)    # the text is not this file's: no edits
+              other.code = e.code
+              publish(uri_of(u), [diagnostic(u, other, 0, 1)])
               places.push(uri_of(u))
   ## What this file's last check showed and this one does not is cleared, once; the file itself is cleared when nothing is wrong.
   var cleared: array[str] = []
@@ -737,6 +751,34 @@ fn document_symbols(srv: Server, params: json.Json): json.Json
         | none =>
           let a = 0
       return lsp.jarr(out)
+
+## The fixes that came with the diagnostics of the range, as quick fixes.
+fn code_actions(params: json.Json): json.Json
+  var out: array[json.Json] = []
+  let uri = json.as_str(json.get(json.get(params, "textDocument") ?? json.Json.Null, "uri") ?? json.Json.Null) ?? ""
+  let context = json.get(params, "context") ?? json.Json.Null
+  match json.get(context, "diagnostics") ?? json.Json.Null
+    Arr(diags) =>
+      for d in diags
+        match json.get(d, "data") ?? json.Json.Null
+          Arr(fixes) =>
+            for f in fixes
+              let edit = lsp.jobj()
+              json.put(edit, "range", json.get(f, "range") ?? json.Json.Null)
+              json.put(edit, "newText", json.get(f, "newText") ?? json.Json.Null)
+              let changes = lsp.jobj()
+              json.put(changes, uri, lsp.jarr([edit]))
+              let workspace = lsp.jobj()
+              json.put(workspace, "changes", changes)
+              let action = lsp.jobj()
+              json.put(action, "title", json.get(f, "title") ?? json.Json.Null)
+              json.put(action, "kind", lsp.jstr("quickfix"))
+              json.put(action, "diagnostics", lsp.jarr([d]))
+              json.put(action, "edit", workspace)
+              out.push(action)
+          _ => out = out
+    _ => out = out
+  return lsp.jarr(out)
 
 fn formatting(srv: Server, params: json.Json): json.Json
   match open_unit(srv, params)
@@ -937,6 +979,7 @@ fn capabilities(srv: Server): json.Json
   json.put(c, "definitionProvider", lsp.jbool(true))
   json.put(c, "documentSymbolProvider", lsp.jbool(true))
   json.put(c, "documentFormattingProvider", lsp.jbool(true))
+  json.put(c, "codeActionProvider", lsp.jbool(true))
   json.put(c, "completionProvider", trigger)
   json.put(c, "signatureHelpProvider", sig)
   if srv.bytes_cols
@@ -1000,6 +1043,8 @@ fn handle(srv: Server, msg: json.Json): bool
         lsp.reply(id, completion(srv, params))
       else if method == "textDocument/signatureHelp"
         lsp.reply(id, signature_help(srv, params))
+      else if method == "textDocument/codeAction"
+        lsp.reply(id, code_actions(params))
       else if method == "textDocument/formatting"
         lsp.reply(id, formatting(srv, params))
       else

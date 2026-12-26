@@ -148,12 +148,14 @@ class Parser
 
   fn tk(self): Token = self.toks[self.pos]
 
+  @discardable
   fn enter(self): Result[bool, TexelError]
     self.depth += 1
     if self.depth > MAX_DEPTH
       return err(fail_at(self.tk(), "this is nested too deeply (more than #{MAX_DEPTH} levels)", "split it into smaller pieces, with `let` or helper functions"))
     return ok(true)
 
+  @discardable
   fn advance(self): Token
     let t = self.toks[self.pos]
     if self.pos < self.toks.len as int - 1
@@ -172,11 +174,13 @@ class Parser
 
   # --- the expected token, or an error
 
+  @discardable
   fn expect_op(self, s: str): Result[Token, TexelError]
     if !self.tk().is_op(s)
       return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
     return ok(self.advance())
 
+  @discardable
   fn expect_kw(self, s: str): Result[bool, TexelError]
     if !self.tk().is_kw(s)
       return err(fail_at(self.tk(), "expected `#{s}`, found #{describe(self.tk())}"))
@@ -188,6 +192,7 @@ class Parser
       return err(fail_at(self.tk(), "expected #{what}, found #{describe(self.tk())}"))
     return ok(self.advance())
 
+  @discardable
   fn check_mix(self, op_tok: Token, parent: str, child: Node): Result[bool, TexelError]
     if child.kind == NodeKind.Binary && !child.has(FL_GROUPED) && ambiguous_mix(parent, child.text)
       return err(fail_at(op_tok, "`#{parent}` mixed with `#{child.text}` needs parentheses",
@@ -468,6 +473,7 @@ class Parser
     return ok(p)
 
   ## One arm: `pattern => body`, a leading `|` allowed, `1, 2 =>` for several patterns, `if cond` as a guard. Several patterns become several arms with copies of the body.
+  @discardable
   fn parse_arm(self, kids: array[Node]): Result[bool, TexelError]
     let lead = self.tk()
     if lead.is_op("|")

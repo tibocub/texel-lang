@@ -18,7 +18,7 @@ class Tally
 
 async fn producer(box: Mailbox[int])
   for i in 1..6
-    box.send(i)
+    let _ = box.send(i)
     await sleep(3)
   box.close()
 

@@ -1830,7 +1830,7 @@ fn invoke(fn_: IFunc, slots: array[u64], dst: u64)
     prof_child.push(0)
     prof_prev = prof_fn
     prof_fn = fn_
-  exec_body(f, fn_.body)
+  let _ = exec_body(f, fn_.body)
   if prof_on
     let el = now_ns() - prof_t0
     let li = (prof_child.len as int) - 1
@@ -2802,7 +2802,7 @@ fn repl_body(arg: void*)
   new_session(s_prog, s_args)
   s_dbg = run_dbg
   s_stack.push(repl_run_frame.frame)
-  exec_body(repl_run_frame.frame, s_funcs.at("repl_input").body)
+  let _ = exec_body(repl_run_frame.frame, s_funcs.at("repl_input").body)
 
 ## Run the body of `repl_input` in the session's frame. False when it aborted (the frame is put back).
 fn run_repl(rf: ReplFrame, prog: IProgram, dbg: Debugger? = NULL): bool
@@ -2840,7 +2840,7 @@ struct ReplResult
 var rin_frame: Frame = Frame.new()
 
 fn repl_in_body(arg: void*)
-  exec_body(rin_frame, s_funcs.at("repl_input").body)
+  let _ = exec_body(rin_frame, s_funcs.at("repl_input").body)
 
 ## Run `repl_input` inside the frame `rf` of the running program (the debugger's `print`), keeping the session: the new program's functions are
 ## added, and an expression that makes a closure is refused (closure numbers would clash).

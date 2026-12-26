@@ -33,4 +33,4 @@ fn main()
     sum += b.v
   print("#{pick(0).v} #{sum - 1} #{i - 2}")
   print("early #{pick(6).v}")
-  find(3)
+  let _ = find(3)

@@ -69,7 +69,7 @@ fn main()
   # a tree whose children point back weakly
   let root = Node.new(v: 1)
   let a = add_child(root, 10)
-  add_child(root, 20)
+  let _ = add_child(root, 20)
   let p = a.parent.get()
   print("child sees parent #{p == NULL ? 0 : p.v}")
   print("kids #{root.kids.len}")

@@ -181,6 +181,7 @@ fn clean_lines(text: str): str
     out.push(line)
   return out.len == 0 ? "" : out.join("\n") + "\n"
 
+@discardable
 fn same_tokens(a: array[Token], b: array[Token]): Result[bool, str]
   if a.len != b.len
     return err("formatting would change the token count")

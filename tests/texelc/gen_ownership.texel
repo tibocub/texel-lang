@@ -32,6 +32,6 @@ fn main()
   do
     # dropped half-way: it holds `t2`, its `prefix` and the string it last yielded
     let g = labelled(t2, 5)
-    g.advance()
-    g.advance()
+    let _ = g.advance()
+    let _ = g.advance()
   print("t2 hits #{t2.hits}")

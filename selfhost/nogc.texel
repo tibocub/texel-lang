@@ -89,6 +89,7 @@ class NoGcWalk
 fn replace_here(s: str): str = s.replace("here", "inside it")
 
 ## Err at the first marked function that is not free of counted-reference traffic.
+@discardable
 fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]): Result[bool, TexelError]
   var why = Map[str, Why].new()
   var calls = Map[str, array[CallSite]].new()

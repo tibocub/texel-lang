@@ -1,0 +1,4 @@
+# expect-error: is not used
+fn f(): int = 1
+fn main()
+  f()

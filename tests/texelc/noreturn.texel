@@ -22,4 +22,4 @@ fn check(n: int): int
 
 fn main()
   print("#{pick(7)} #{check(-2)} bye")
-  pick(0)
+  let _ = pick(0)

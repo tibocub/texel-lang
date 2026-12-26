@@ -36,5 +36,5 @@ async fn hold(a: Tracker): int
 fn main()
   do
     let t = hold(Tracker.new(name: "a"))
-    t.poll()
+    let _ = t.poll()
   print("after: 0")

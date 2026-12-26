@@ -176,6 +176,17 @@ def main():
     r = c.request("textDocument/hover", {**td, "position": {"line": 0, "character": 0}})
     check("one change is one diagnostics message", not [m for m in c.notes if m.get("method") == "textDocument/publishDiagnostics"], str(c.notes))
 
+    # an ignored result carries a code and an edit, offered back as a quick fix
+    dropped = text + "\nfn one(): int = 1\n\nfn drops_it()\n  one()\n"
+    c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 30}, "contentChanges": [{"text": dropped}]})
+    d = c.diagnostics(u)
+    check("an ignored result has its code", len(d) == 1 and d[0].get("code") == "ignored-result", str(d))
+    r = c.request("textDocument/codeAction", {**td, "range": d[0]["range"], "context": {"diagnostics": d}})
+    acts = r["result"]
+    check("and a quick fix that writes `let _ =`", len(acts) == 1 and acts[0]["edit"]["changes"][u][0]["newText"] == "let _ = ", str(acts))
+    c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 31}, "contentChanges": [{"text": text}]})
+    c.diagnostics(u)
+
     # a syntax error, then positions after an emoji (UTF-16: the emoji is two units)
     broken = text.replace("return a + b", "return a +")
     c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 4}, "contentChanges": [{"text": broken}]})

@@ -20,7 +20,7 @@ fn builtin_tags(): array[str]
 
 ## Attributes that are not tags.
 fn real_attrs(): array[str]
-  return ["export", "cabi", "nogc"]
+  return ["export", "cabi", "nogc", "discardable"]
 
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
 var host_jit: bool = false             # the TinyCC JIT has no thread-local storage, so no `threads` tag
@@ -342,6 +342,7 @@ class Loader
     return self.name_holds(n.text, n)
 
   ## Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
+  @discardable
   fn filter_tags(self, n: Node): Result[bool, TexelError]
     var keep: array[Node] = []
     for k in n.kids
@@ -372,6 +373,7 @@ class Loader
 
   # ---- loading
 
+  @discardable
   fn visit(self, key: str, name: str, shown: str, src: str, dir: str): Result[bool, TexelError]
     if self.seen.has(key)
       return ok(true)
@@ -547,6 +549,7 @@ class Loader
           | err(msg) => return err(new_err(msg, n.lo, n.hi))
           | ok(text) => return ok(text)
 
+  @discardable
   fn walk_names(self, key: str, aliases: Map[str, str], imported: Map[str, str], private_owner: Map[str, str],
                 clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
@@ -590,6 +593,7 @@ class Loader
     return ok(true)
 
   ## Renames the names several modules define, `alias.name` -> `name`, and the privacy of `_names`, for every module.
+  @discardable
   fn resolve_names(self): Result[bool, TexelError]
     let clash = Map[str, Map[str, str]].new()          # name -> module key -> its new name
     for nm, keys in self.dups

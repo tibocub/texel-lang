@@ -42,7 +42,7 @@ fn watch(): Watch
   return w
 
 fn main()
-  tree()
+  let _ = tree()
   let w = watch()
   collect_cycles()
   let l = w.target.get()

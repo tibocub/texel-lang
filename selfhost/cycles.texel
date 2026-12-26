@@ -100,7 +100,7 @@ fn analyse(prog: IProgram): CycleInfo
   for s in prog.structs
     if s.kind == TyKind.Class && s.base == NULL
       g.classes.push(s)
-      g.node_for(s)
+      let _ = g.node_for(s)
   for i in prog.ifaces
     if i.kind == TyKind.Class && i.base == NULL
       var known = false
@@ -109,9 +109,9 @@ fn analyse(prog: IProgram): CycleInfo
           known = true
       if !known
         g.classes.push(i)
-        g.node_for(i)
+        let _ = g.node_for(i)
   if prog.closures.len > 0
-    g.node_for(Ty.new(kind: TyKind.Closure))
+    let _ = g.node_for(Ty.new(kind: TyKind.Closure))
   var i = 0
   while i < (g.order.len as int)                 # computing a node's edges may find more nodes (arrays of arrays)
     g.compute(prog, g.order[i])

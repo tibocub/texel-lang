@@ -58,9 +58,9 @@ fn shuffle[T](r: Rng, a: array[T])
 fn rng(seed: u64, stream: u64 = 54): Rng
   let r = Rng.new()
   r.inc = (stream << 1) | 1
-  r.next_u32()
+  let _ = r.next_u32()
   r.state = r.state +% seed
-  r.next_u32()
+  let _ = r.next_u32()
   return r
 
 ## A generator seeded from the clock: a different sequence every run (milliseconds, so two started in the same millisecond agree).

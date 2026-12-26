@@ -21,7 +21,7 @@ class Log
 fn sender(box: Mailbox[int]): int
   for i in 1..4
     sleep_ms(15)
-    box.send(i)
+    let _ = box.send(i)
   box.close()
   return 3
 
@@ -59,7 +59,7 @@ class Count
     self.n += 1
 
   fn answer(self, job: Job, v: int)
-    job.outbox.send(v * 10)
+    let _ = job.outbox.send(v * 10)
 
 async fn serve(job: Job, c: Count)
   var go = true
@@ -84,8 +84,8 @@ fn main()
   let w = spawn_thread(worker, job)
   var sum = 0
   for i in 1..3
-    job.inbox.send(i)
+    let _ = job.inbox.send(i)
     sum += job.outbox.recv() ?? 0
   job.inbox.close()
   print("both #{sum} #{calls}")
-  w.join()
+  let _ = w.join()

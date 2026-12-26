@@ -1,0 +1,33 @@
+# `let _ =` drops a result on purpose, any number of times, and frees it at once; `@discardable` results need nothing.
+# expect: made 1
+# expect: gone
+# expect: made 2
+# expect: gone
+# expect: made 3
+# expect: made 4
+# expect: end
+class C
+  n: int
+  fn drop(self)
+    print("gone")
+
+fn make(n: int): C
+  print("made #{n}")
+  return C.new(n: n)
+
+struct S
+  n: int
+
+@discardable
+fn chain(n: int): int
+  print("made #{n}")
+  return n
+
+fn main()
+  let _ = make(1)
+  let _ = make(2)
+  chain(3)
+  let _ = box(S(n: 1))
+  let _ = box(S(n: 2))
+  chain(4)
+  print("end")

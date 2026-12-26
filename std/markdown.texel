@@ -600,6 +600,7 @@ class _I
     self.next_id += 1
     return n
 
+  @discardable
   fn add_text(self, text: str): Node
     let n = self.new_node(Kind.Text, text)
     self.items.push(n)
@@ -1456,6 +1457,7 @@ class _P
         self.finalize()
       self.all_closed = true
 
+  @discardable
   fn add_child(self, kind: Kind): _Block
     while !_can_contain(self.tip().kind, kind)
       self.finalize()

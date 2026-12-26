@@ -152,6 +152,10 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - Runtime errors (overflow, index out of range, NULL reference, `panic`) print
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
+- **A result must be used.** A statement that calls a function and drops what it returns is an error (`ignored-result`), wherever the statement is: also
+  at the end of an `if` or `match` branch. `let _ = f()` drops it on purpose (it binds nothing, so it can be repeated). A function written `@discardable`
+  may be called for its effect alone (`advance`, `Map.remove`); that never silences a `Result`, whose error would be lost. `await` and `?` follow the
+  function they apply to. Calls into C (`import c`) are exempt, as is the top level of the REPL.
 - **Do not change the length of an array inside `for x in a`:** a `push` or `pop` there aborts with the file and line, on every backend (as adding a key to
   a `Map` does). Writing elements is fine, and so is changing the array and then leaving the loop with `break` or `return`. To grow an array from its
   own elements, loop over `0..n` with `n` read before the loop.

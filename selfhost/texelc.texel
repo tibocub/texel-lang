@@ -319,7 +319,7 @@ fn run_driver(driver: str, what: str): str
     | ok(d) =>
       dir = d.trim()
   let path = dir + "/macro_driver.texel"
-  write_file(path, driver)
+  write_or_die(path, driver)
   # the driver runs here, so the host's compiler builds it (like the Nim compiler: $CC or cc), even when the program targets mingw
   let o2 = Opts.new(cc: getenv("CC") ?? "cc", opt: "0", inc_dirs: g_opts.inc_dirs, lib_dirs: g_opts.lib_dirs, libs: g_opts.libs, defines: g_opts.defines)
   driver_what = what
@@ -340,7 +340,7 @@ fn run_driver(driver: str, what: str): str
   if err_text.length() > 0
     eprint_raw(err_text)
   let out = read_file(out_file) ?? ""
-  run("rm -rf " + quote_shell(dir))
+  let _ = run("rm -rf " + quote_shell(dir))
   return out
 
 ## The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
@@ -374,9 +374,9 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
       die("cannot make a temp directory: #{e}")
     | ok(d) =>
       dir = d.trim()
-  write_file("#{dir}/rt.h", runtime_header())
+  write_or_die("#{dir}/rt.h", runtime_header())
   let cfile = "#{dir}/#{stem}.c"
-  write_file(cfile, csrc)
+  write_or_die(cfile, csrc)
   # compile flags (cf) and link flags (lf). With ccache installed the two steps run apart, because a compile-and-link command is not cached: the
   # compile runs inside the temp dir on relative names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
   let cached = (getenv("TEXEL_NO_CCACHE") ?? "").length() == 0 && run("command -v ccache >/dev/null 2>&1") == 0
@@ -421,7 +421,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   if o.keep_c
     print("texelc: generated C kept in #{cfile}")
   else
-    run("rm -rf " + quote_shell(dir))
+    let _ = run("rm -rf " + quote_shell(dir))
   if code != 0
     print("texelc: internal error: the generated C did not compile (exit #{code})")
   return code == 0
@@ -480,7 +480,7 @@ fn same_main(path: str): int
     let es = (read_file("#{dir}/err") ?? "").trim().split("\n")
     runs.push(SameRun(mode: name, out: so, last_err: es[(es.len as int) - 1], code: code))
     k += 1
-  run("rm -rf " + quote_shell(dir))
+  let _ = run("rm -rf " + quote_shell(dir))
   var differ = false
   for i in 1..(runs.len as int)
     let r = runs[i]
@@ -568,7 +568,7 @@ fn fmt_main(path: str, o: Opts): int
               else if o.output == "-"
                 print(out.trim_end())
               else
-                write_file(f, out)
+                write_or_die(f, out)
                 print("reformatted #{f}")
   return status
 
@@ -754,7 +754,7 @@ fn main()
   phase("emit C:                   ")
   if cmd == "emit-c"
     if o.output.length() > 0
-      write_file(o.output, csrc)
+      write_or_die(o.output, csrc)
     else
       print(csrc)
     return
@@ -803,30 +803,30 @@ fn main()
         die("cannot make a temp directory: #{e}")
       | ok(d) =>
         jdir = d.trim()
-    write_file("#{jdir}/rt.h", runtime_header())
+    write_or_die("#{jdir}/rt.h", runtime_header())
     var jargs: array[str] = [path]
     for i in 1..(o.rest.len as int)
       jargs.push(o.rest[i])
     let jcode = jit_run(csrc, jdir, o.inc_dirs, o.lib_dirs, o.libs, o.defines, jargs)
-    run("rm -rf " + quote_shell(jdir))
+    let _ = run("rm -rf " + quote_shell(jdir))
     exit(jcode)
   if !compile_c(csrc, stem, o, exe)
     exit(3)
   phase("C compiler (and link):    ")
   if o.lib
     let header = dir_name(exe) + "/" + stem + ".h"
-    write_file(header, emit_header(prog, stem))
+    write_or_die(header, emit_header(prog, stem))
     eprint("texelc: wrote #{exe} and #{header}")
   if cmd == "debug"
     # gdb on the compiled program: its source is your .texel file (the generated C carries `#line`), and str and array values are printed as text
     # and lists (runtime/texel-gdb.py)
-    write_file("#{run_dir}/texel-gdb.py", embed("../runtime/texel-gdb.py"))
+    write_or_die("#{run_dir}/texel-gdb.py", embed("../runtime/texel-gdb.py"))
     var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (dir_name(path).length() > 0 ? dir_name(path) : "."))
     gcmd += " -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args " + quote_shell(exe)
     for i in 1..(o.rest.len as int)
       gcmd += " " + quote_shell(o.rest[i])
     let gcode = run(gcmd)
-    run("rm -rf " + quote_shell(run_dir))
+    let _ = run("rm -rf " + quote_shell(run_dir))
     exit(gcode)
   if cmd == "prof"
     # perf on the program built with -O2 -g, three views of the same samples: by library (your program, libc, ...), by function (the generated
@@ -845,16 +845,16 @@ fn main()
     print("")
     print("texel profile (perf, 4999 samples per second, time spent in each place itself, not in what it calls)")
     print("by library:")
-    run(rep + "--sort dso --percent-limit 1" + tidy)
+    let _ = run(rep + "--sort dso --percent-limit 1" + tidy)
     print("by function:")
-    run(rep + "--sort symbol --percent-limit 0.5" + tidy + " | sed -E 's/\\bu_([A-Za-z0-9_]+)__([A-Za-z0-9_]+)/\\1.\\2/; s/\\bu_([A-Za-z0-9_]+)/\\1/'")
+    let _ = run(rep + "--sort symbol --percent-limit 0.5" + tidy + " | sed -E 's/\\bu_([A-Za-z0-9_]+)__([A-Za-z0-9_]+)/\\1.\\2/; s/\\bu_([A-Za-z0-9_]+)/\\1/'")
     print("by source line:")
-    run(rep + "--sort srcline --percent-limit 1.5" + tidy)
+    let _ = run(rep + "--sort srcline --percent-limit 1.5" + tidy)
     if o.keep_c
       print("")
       print("kept in #{run_dir}: perf.data and the program (perf annotate -i perf.data shows the instructions)")
     else
-      run("rm -rf " + quote_shell(run_dir))
+      let _ = run("rm -rf " + quote_shell(run_dir))
     exit(pcode)
     return
   if cmd == "run"
@@ -869,7 +869,7 @@ fn main()
     for i in 1..(o.rest.len as int)
       run_cmd += " " + quote_shell(o.rest[i])
     let code = run(run_cmd)
-    run("rm -rf " + quote_shell(run_dir))
+    let _ = run("rm -rf " + quote_shell(run_dir))
     if o.safe && code == 0
       eprint(safe_summary(o, "ran clean"))
     exit(code)

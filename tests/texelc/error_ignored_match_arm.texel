@@ -1,0 +1,7 @@
+# expect-error: is not used
+fn f(): int = 1
+fn main()
+  var k = 2
+  match k
+    2 => f()
+    _ => k = 0

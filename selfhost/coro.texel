@@ -389,7 +389,7 @@ fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_
     c.used.set(p.name, true)
     c.slots.push(CoSlot(name: p.name, ty: p.ty))
     c.scopes[0].set(p.name, p.name)
-  c.new_block()
+  let _ = c.new_block()
   c.flat(body)
   c.goto_stmts(-1, l)
   ## The dispatcher: one `if` per state, in order.

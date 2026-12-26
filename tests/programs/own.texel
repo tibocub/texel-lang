@@ -29,10 +29,10 @@ fn make(x: f64): own[Point]
 
 fn pick(flag: bool, p: own[Point], q: own[Point]): f64
   if flag
-    consume(p)
+    let _ = consume(p)
     1.0
   else
-    consume(q)
+    let _ = consume(q)
     2.0
 
 fn main()

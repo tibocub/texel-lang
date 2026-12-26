@@ -102,7 +102,7 @@ fn same_lines(a: array[str], b: array[str]): bool
 ## A one-line script that is a C compiler for one `zig cc -target` (`--cc` takes one program name, not a command line).
 fn zig_wrapper(target: str, static_link: bool): str
   let path = exec("pwd").out.trim() + "/build/cross/zig-cc-" + target     # absolute: the compiler is run from another directory
-  os.run("mkdir -p build/cross && printf '#!/bin/sh\\nexec zig cc -target " + target + (static_link ? " -static" : "") + " \"$@\"\\n' > " + path + " && chmod +x " + path)
+  let _ = os.run("mkdir -p build/cross && printf '#!/bin/sh\\nexec zig cc -target " + target + (static_link ? " -static" : "") + " \"$@\"\\n' > " + path + " && chmod +x " + path)
   return path
 
 fn flag_text(flags: array[str]): str

@@ -46,7 +46,7 @@ fn add_all(box: Mailbox[int]): int
 
 fn emit(box: Mailbox[str]): int
   for i in 0..10
-    box.send("line #{i}")
+    let _ = box.send("line #{i}")
   box.close()
   return 10
 
@@ -54,13 +54,13 @@ fn compute(job: Job): int
   var t = 0
   for i in 0..250
     t += 1
-  job.out.send(Result2(id: job.id, total: t))
+  let _ = job.out.send(Result2(id: job.id, total: t))
   return t
 
 fn main()
   let nums = Mailbox[int].new()
   for i in 1..101
-    nums.send(i)
+    let _ = nums.send(i)
   nums.close()
   print("sum #{spawn_thread(add_all, nums).join()}")
 
@@ -71,7 +71,7 @@ fn main()
     match lines.recv()
       | some(s) => acc.line(s)
       | none => acc.stop()
-  w.join()
+  let _ = w.join()
   print("got #{acc.count} #{acc.first} #{acc.last}")
 
   let results = Mailbox[Result2].new()
@@ -84,7 +84,7 @@ fn main()
       | some(r) => tot.add(r.total)
       | none => tot.stop()
   for t in ws
-    t.join()
+    let _ = t.join()
   print("fan #{tot.count} total #{tot.total}")
 
   let closed = Mailbox[int].new()

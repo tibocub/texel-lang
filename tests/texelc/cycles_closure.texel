@@ -22,7 +22,7 @@ fn main()
   print("#{make()}")
   var i = 0
   while i < 100
-    make()
+    let _ = make()
     i += 1
   collect_cycles()
   print("#{alive}")

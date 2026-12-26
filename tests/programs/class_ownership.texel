@@ -32,7 +32,7 @@ fn main()
   let b = mk(2)
   let c = mk(3)
   print("#{a.v} #{b.v} #{c.v}")
-  mk(99)                      # discarded owned result
+  let _ = mk(99)                      # discarded owned result
   let d = id(id(mk(7)))       # borrowed param returned (retained), nested owned temp
   let e = d
   print("#{d.v} #{e.get()}")

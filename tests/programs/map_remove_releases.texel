@@ -17,7 +17,7 @@ fn alive(w: weak[Thing]): bool
 fn main()
   let m: Map[str, Thing] = {}
   let w = put(m, "k")
-  put(m, "keep")
+  let _ = put(m, "keep")
   print("alive #{alive(w)}")
   m.remove("k")
   print("after remove: alive #{alive(w)}, #{m.count} left")

@@ -225,6 +225,7 @@ class Lexer
     return err(self.fail("unknown escape `\\#{char_str(c)}`", self.i - 2, self.i))
 
   ## The digits of one number from `self.i`, where a `_` is allowed between two digits (`1_000_000`, `0xFF_FF`).
+  @discardable
   fn digits(self, kind: int): Result[bool, TexelError]
     let text = self.text
     while self.i < text.length()
@@ -241,6 +242,7 @@ class Lexer
 
   ## In a block string, after a newline: drop up to `n` leading spaces (the indentation of the closing quotes); a line that is not
   ## blank must have all of them.
+  @discardable
   fn skip_indent(self, n: int, quote_lo: int): Result[bool, TexelError]
     let text = self.text
     var k = 0
