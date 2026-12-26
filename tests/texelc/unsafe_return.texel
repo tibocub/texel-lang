@@ -1,0 +1,11 @@
+# expect: 7
+fn make(): int
+  unsafe
+    let p = alloc(int, 1)
+    p[0] = 7
+    let v = p[0]
+    free(p)
+    return v
+
+fn main()
+  print("#{make()}")

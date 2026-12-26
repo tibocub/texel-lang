@@ -383,7 +383,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
   var lf = ""
   if o.sanitize
-    cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined"
+    # -fno-builtin-*: or the C compiler removes a malloc/free pair nobody reads, and a double free with it
+    cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-free"
     lf += " -fsanitize=undefined,address"
   if csrc.contains("#define TX_THREADS")
     if o.cc.contains("mingw") || o.cc.ends_with(".exe")

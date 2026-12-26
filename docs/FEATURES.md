@@ -152,6 +152,9 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - Runtime errors (overflow, index out of range, NULL reference, `panic`) print
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
+- **Do not change the length of an array inside `for x in a`:** a `push` or `pop` there aborts with the file and line, on every backend (as adding a key to
+  a `Map` does). Writing elements is fine, and so is changing the array and then leaving the loop with `break` or `return`. To grow an array from its
+  own elements, loop over `0..n` with `n` read before the loop.
 - `match` arms: a leading `|` is optional (`| 1 => ...` and `1 => ...` are the same), a comma means one of several (`1, 2 => "low"`; each alternative
   is its own arm with a copy of the body, so they cannot bind names yet), and `pattern if condition => body` is a guard: the first arm whose pattern fits
   and whose guard holds runs. The guard sees the names the pattern binds. Guards are evaluated in order and only until one holds; an arm with a guard

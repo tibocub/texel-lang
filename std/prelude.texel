@@ -242,8 +242,9 @@ fn array_eq[T](a: array[T], b: array[T]): bool
   return true
 
 fn extend[T](dst: array[T], src: array[T])
-  for x in src
-    dst.push(x)
+  let n = src.len      # `dst` may be `src` itself
+  for i in 0..n
+    dst.push(src[i])
 
 fn filter[T](a: array[T], f: fn(T): bool): array[T]
   var res: array[T] = []

@@ -1,0 +1,6 @@
+# expect-exit: 101
+# expect-stderr: an array was changed
+fn main()
+  var a = [1, 2, 3]
+  for x in a
+    a.pop()

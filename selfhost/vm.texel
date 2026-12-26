@@ -97,32 +97,33 @@ fn iw(v: i64): u64 = v as u64
 fn wi(w: u64): i64 = w as i64
 fn bw(b: bool): u64 = b ? 1 : 0
 
+# the bits of one type as another go through memcpy: reading through a cast pointer is undefined behaviour in C (strict aliasing)
 fn fw(f: f64): u64
   var x = f
   var w: u64 = 0
   unsafe
-    w = *(&x as u64*)
+    cs.memcpy(&w as void*, &x as void*, 8)
   return w
 
 fn wf(w: u64): f64
   var x = w
   var f: f64 = 0.0
   unsafe
-    f = *(&x as f64*)
+    cs.memcpy(&f as void*, &x as void*, 8)
   return f
 
 fn f32_of(w: u64): f64          # the float stored in the low 32 bits
   var x = w as u32
   var f: f32 = 0.0
   unsafe
-    f = *(&x as f32*)
+    cs.memcpy(&f as void*, &x as void*, 4)
   return f as f64
 
 fn f32_bits(f: f64): u32
   var x = f as f32
   var w: u32 = 0
   unsafe
-    w = *(&x as u32*)
+    cs.memcpy(&w as void*, &x as void*, 4)
   return w
 
 # ---------------------------------------------------------------- output, aborts

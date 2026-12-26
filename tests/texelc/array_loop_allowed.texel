@@ -1,0 +1,15 @@
+# What stays allowed: writing an element, changing the array and leaving the loop, extending an array with itself.
+# expect: [10, 20, 30, 0]
+# expect: [1, 2, 1, 2]
+fn main()
+  var a = [1, 2, 3]
+  for i, x in a
+    a[i] = x * 10
+  for x in a
+    if x == 20
+      a.push(0)
+      break
+  print("#{a}")
+  var b = [1, 2]
+  extend(b, b)
+  print("#{b}")

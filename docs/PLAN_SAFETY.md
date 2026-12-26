@@ -1,7 +1,6 @@
 # Plan: the first safety work
 
-Agreed 2026-12-26 from `MEMORY_SAFETY.md`: D's rule with `@trusted`, and the order of work. Nothing here is started (another worker is
-on the compiler).
+Agreed 2026-12-26 from `MEMORY_SAFETY.md`: D's rule with `@trusted`, and the order of work.
 
 ## Rules
 
@@ -34,6 +33,12 @@ A fix that keeps the program as safe as before (such as `let _ =`) may be offere
 is never applied automatically: the suggestion says what the programmer has to check.
 
 This is the first half of stage 7 (`diag.texel`, `langserver.texel`); severities and warnings stay there.
+
+## Done
+
+Stages 1 to 3 (2026-12-26). Also fixed: `selfhost/vm.texel` read floats through a cast pointer (undefined behaviour in C).
+Still open for the "no undefined behaviour" rule: a pointer cast in a user's `unsafe` code can break C's strict-aliasing rule; decide whether
+the generated C is compiled with `-fno-strict-aliasing` or such casts are rejected.
 
 ## Stages
 

@@ -1,0 +1,8 @@
+# A push in the last pass must abort too, not end the loop quietly.
+# expect-exit: 101
+# expect-stderr: an array was changed
+fn main()
+  var a = [1, 2, 3]
+  for x in a
+    if x == 3
+      a.push(4)

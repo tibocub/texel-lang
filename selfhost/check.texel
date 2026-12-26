@@ -3714,12 +3714,26 @@ class Checker
     let arr_ref = var_ref(at, at_ty, l)
     let pos_ref = var_ref(pos, sz, l)
     let len = IExpr.new(kind: ExprKind.Builtin, builtin: is_str ? Builtin.StrLen : Builtin.ArrLen, ty: sz, args: [arr_ref], loc: l)
-    let cnd = binary(Op.Lt, t_bool(), pos_ref, len, l)
+    var cnd = binary(Op.Lt, t_bool(), pos_ref, len, l)
+    var len0 = ""
+    if !is_str
+      # the loop also goes on when the length changed, so that its body can abort: also after a push in the last pass
+      len0 = self.new_tmp()
+      self.emit(stmt(StmtKind.Var, l, name: len0, ty: sz, a: len))
+      cnd = binary(Op.LOr, t_bool(), binary(Op.Ne, t_bool(), len, var_ref(len0, sz, l), l), cnd, l)
+      self.scopes[(self.scopes.len as int) - 1].set(at, VarInfo.new(ty: at_ty, mut: false, loop_depth: self.loops))
+      self.scopes[(self.scopes.len as int) - 1].set(len0, VarInfo.new(ty: sz, mut: false, loop_depth: self.loops))
     self.loops += 1
     self.loop_frames.push(self.frames.len as int)
     let saved = self.begin()
     self.push_scope()
     let cur = self.new_tmp()
+    if !is_str
+      let now = new_node(NodeKind.Field, it.lo, it.hi, "len", [new_node(NodeKind.Name, it.lo, it.hi, at)])
+      let msg = new_node(NodeKind.Str, it.lo, it.hi, "an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy")
+      let abort = new_node(NodeKind.Call, it.lo, it.hi, "", [new_node(NodeKind.Name, it.lo, it.hi, "panic"), msg])
+      self.stmt(new_node(NodeKind.If, it.lo, it.hi, "", [new_node(NodeKind.Binary, it.lo, it.hi, "!=", [now, new_node(NodeKind.Name, it.lo, it.hi, len0)]),
+                         new_node(NodeKind.Block, it.lo, it.hi, "", [abort]), new_node(NodeKind.Empty, it.hi, it.hi)]))?
     self.emit(stmt(StmtKind.Var, l, name: cur, ty: sz, a: pos_ref))
     self.emit(stmt(StmtKind.Assign, l, a: pos_ref, b: binary(Op.Add, sz, pos_ref, int_lit(sz, 1, l), l)))
     let cur_ref = var_ref(cur, sz, l)
@@ -5056,6 +5070,8 @@ fn divergent(n: Node): bool
     return true
   if n.kind == NodeKind.Block
     return n.kids.len > 0 && divergent(n.kids[(n.kids.len as int) - 1])
+  if n.kind == NodeKind.Unsafe
+    return divergent(n.kids[0])
   if n.kind == NodeKind.If
     return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
   if n.kind == NodeKind.Match
