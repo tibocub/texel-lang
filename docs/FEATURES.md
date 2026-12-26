@@ -148,6 +148,17 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - Everything is an expression: `let x = if c ... else ...`, a `match` returns a value, the last
   expression of a function is its result.
 - `defer expr` runs when the scope ends, on every way out (`return`, `break`, `continue`).
+- `errdefer expr` is a `defer` that runs only when the function then returns an `err` (from `?` or `return err(...)`); it needs a function that returns a `Result`.
+- **Contracts:** lines at the start of a function say what it needs and what it gives, checked in every build:
+
+  ```
+  fn take(k: int, items: array[int]): int
+    require k >= 0, "k is positive"     # the message is optional
+    ensure result <= k                  # `result` is the returned value
+  ```
+
+  A failed `require` names the line of the call (not through a function value or an interface); a call whose constants break one is a compile error.
+  `ensure` is checked on every `return` and at the end of the body, not when `?` passes an error up. Not for generator or async functions.
 - `Result[T, E]` / `Option[T]` are ordinary enums; `expr?` returns early from the function on
   an error, `ok(v)`, `err(e)`, `some(v)`, `none` build them. There are no exceptions.
 - Runtime errors (overflow, index out of range, NULL reference, `panic`) print

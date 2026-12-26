@@ -42,6 +42,7 @@ class Sig
   gen_elem: Ty? = NULL          # a `gen fn`: the type it yields (`ret` is then `Gen[that]`)
   task_elem: Ty? = NULL         # an `async fn`: the type of its result (`ret` is then `Task[that]`)
   task_unit: bool = false       # ... written without a result type: the result is `Unit`
+  requires: array[Node] = []    # its `require` lines: a call that breaks one with constants is refused
   raw: bool = false             # a raw pointer in the written signature and no `@trusted`: calling it needs `unsafe`
 
 class CaptureCtx                  # a lambda being lowered
@@ -246,6 +247,7 @@ class Checker
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
   c_dropped: array[Node] = []                      # statements that drop what a C function returned, where that result reports failure
   float_eq: array[Node] = []                       # `==` and `!=` between two floats of which neither is a constant
+  ensures: array[Node] = []                        # the `ensure` lines of the function being lowered
   distinct_math: array[Node] = []                  # `*` and `/` between two values of a distinct type
   homes: Map[str, Node] = Map[str, Node].new()      # struct and class declarations by name: which file may set up its pointers
   repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
@@ -525,9 +527,15 @@ class Checker
         let t = self.new_tmp()
         self.emit(stmt(StmtKind.Var, l, name: t, ty: r.ty, a: r))
         rv = var_ref(t, r.ty as Ty, l)
+    var failed: IExpr? = NULL       # is the value being returned an err? (asked only when an `errdefer` is pending)
+    for f in self.frames
+      for it in f
+        if it.name == "?err" && v != NULL
+          let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [rv as IExpr], loc: l)
+          failed = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), variant_index(self.ret_ty, "err") as i64, l), l)
     var i = (self.frames.len as int) - 1
     while i >= 0
-      for st in release_stmts(self.frames[i], l, skip)
+      for st in release_stmts(self.frames[i], l, skip, failed)
         self.outp.push(st)
       i -= 1
     self.emit(stmt(StmtKind.Return, l, a: rv))
@@ -2762,6 +2770,13 @@ class Checker
         let a = out[i]
         if a.kind == ExprKind.Var && needs_rc(a.ty as Ty) && !moves_only(a.ty as Ty) && name_in(lent, a.sval)
           out[i] = self.hold_arg(a)
+    if sig.requires.len > 0
+      # the arguments run first: one of them may call a function with contracts of its own
+      for i in 0..out.len
+        let a = out[i]
+        if a.kind != ExprKind.Var && a.kind != ExprKind.Int && a.kind != ExprKind.Float && a.kind != ExprKind.Bool && a.kind != ExprKind.Str && !moves_only(a.ty as Ty)
+          out[i] = self.hold_arg(a)
+      let _ = self.call_contract(n, what, sig, first, arg_nodes)?
     return ok(out)
 
   ## A struct or class that holds a raw pointer relies on its other fields agreeing with it (`len` with `ptr`), and the compiler cannot tell
@@ -4405,12 +4420,16 @@ class Checker
       self.emit(self.cancel_list(l))
       self.emit(stmt(StmtKind.Expr, l, a: call("__yield", t_void(), [wrapped], l)))
       return ok(true)
+    if k == NodeKind.Contract
+      return err(bad(n, "`#{n.text}` lines go at the start of a function"))
     if k == NodeKind.Defer
       # runs when the enclosing scope ends, on every way out (end, return, break, continue)
       let saved = self.begin()
       self.stmt(n.kids[0])?
       let code = self.finish(saved)
-      self.frames[(self.frames.len as int) - 1].push(FrameItem(name: "", ty: NULL, code: code))
+      if n.text == "err" && !(self.ret_ty.kind == TyKind.Enum && self.ret_ty.gname == "Result")
+        return err(bad(n, "`errdefer` runs when the function returns an err, and this one does not return a Result", "use `defer`"))
+      self.frames[(self.frames.len as int) - 1].push(FrameItem(name: n.text == "err" ? "?err" : "", ty: NULL, code: code))
       return ok(true)
     if k == NodeKind.If
       return self.if_stmt(n)
@@ -4456,7 +4475,7 @@ class Checker
       if self.ret_ty.kind == TyKind.Void
         if v.kind != NodeKind.Empty
           return err(bad(v, "this function returns nothing"))
-        self.emit_return(l, NULL)
+        self.return_checked(n, NULL)?
       else
         if v.kind == NodeKind.Empty
           return err(bad(n, "this function must return a #{ty_name(self.ret_ty)}"))
@@ -4464,7 +4483,7 @@ class Checker
         let e = self.coerce(e0, self.ret_ty)
         if e == NULL
           return err(mismatch(v, "returned value", self.ret_ty, e0.ty as Ty))
-        self.emit_return(l, e)
+        self.return_checked(n, e)?
       return ok(true)
     if k == NodeKind.Break
       if self.loops == 0
@@ -4597,6 +4616,12 @@ class Checker
         never_fns.set(n.text, true)           # known before any body is checked, so a caller defined earlier sees it
     if n.has(FL_TRUSTED)
       sig.raw = false
+    if n.kids[2].kind == NodeKind.Block
+      for s in n.kids[2].kids
+        if s.kind != NodeKind.Contract
+          break
+        if s.text == "require"
+          sig.requires.push(s)
     if n.has(FL_GEN)
       # `gen fn f(...): T` is called like any function and gives a `Gen[T]`; its body is lowered by lower_gen
       if self_ty != NULL
@@ -5027,6 +5052,8 @@ class Checker
     if ret == NULL && has_return_value(n.kids[1])
       return err(bad(n, "a `return` with a value in a function written inline needs its result type", "write it after the parameters: `fn(a: int): int ...`, or pass the function where its type is known"))
     self.ret_ty = ret == NULL ? t_void() : ret as Ty
+    let s_ensures = self.ensures
+    self.ensures = []
     self.push_scope()
     cx.frame = 0
     for p in ptypes
@@ -5063,6 +5090,7 @@ class Checker
     self.frames = s_frames
     self.loop_frames = s_loop_frames
     self.ret_ty = s_ret
+    self.ensures = s_ensures
     self.loops = s_loops
     self.tmp_n = s_tmp
     self.unsafe_depth = s_unsafe
@@ -5239,6 +5267,71 @@ class Checker
     let info = self.lookup(nm.text)
     return ok(self.own(self.var_of(nm.text, info as VarInfo, l)))
 
+  ## `if !(cond): panic(why + from)`, the check a contract line stands for.
+  @discardable
+  fn contract_check(self, c: Node, what: str, from_name: Node?): Result[bool, TexelError]
+    let why = c.kids.len > 1 ? "#{what}: #{c.kids[1].text}" : what
+    var msg = new_node(NodeKind.Str, c.lo, c.hi, why)
+    if from_name != NULL
+      msg = new_node(NodeKind.Binary, c.lo, c.hi, "+", [msg, from_name as Node])
+    let abort = new_node(NodeKind.Call, c.lo, c.hi, "", [new_node(NodeKind.Name, c.lo, c.hi, "panic"), msg])
+    let broken = new_node(NodeKind.Unary, c.lo, c.hi, "!", [c.kids[0]])
+    return self.stmt(new_node(NodeKind.If, c.lo, c.hi, "", [broken, new_node(NodeKind.Block, c.lo, c.hi, "", [abort]), new_node(NodeKind.Empty, c.lo, c.hi, "")]))
+
+  ## The `require` lines, run on entry. The caller left its own file and line in `tx_caller`; take it, so a later call that
+  ## leaves none (through a function value, say) is not blamed on this one.
+  @discardable
+  fn check_requires(self, requires: array[Node]): Result[bool, TexelError]
+    if requires.len == 0
+      return ok(true)
+    let at = requires[0]
+    let global = new_node(NodeKind.Name, at.lo, at.hi, "tx_caller")
+    let from_name = self.park_name(self.own(self.expr(global, NULL)?), at.lo, at.hi)
+    self.stmt(new_node(NodeKind.Assign, at.lo, at.hi, "=", [global, new_node(NodeKind.Str, at.lo, at.hi, "")]))?
+    for c in requires
+      let _ = self.contract_check(c, "require failed", from_name)?
+    return ok(true)
+
+  ## Return `v`, after the `ensure` lines, which see it as `result`.
+  @discardable
+  fn return_checked(self, at: Node, v: IExpr?): Result[bool, TexelError]
+    let l = self.loc_of(at)
+    if self.ensures.len == 0
+      self.emit_return(l, v)
+      return ok(true)
+    self.push_scope()
+    let first = self.ensures[0]
+    let result_name = new_node(NodeKind.Name, first.lo, first.hi, "result")
+    if v != NULL
+      let held = self.park_name(v as IExpr, first.lo, first.hi)
+      self.stmt(new_node(NodeKind.Let, first.lo, first.hi, "", [result_name, new_node(NodeKind.Empty, first.lo, first.hi, ""), held]))?
+    for c in self.ensures
+      let _ = self.contract_check(c, "ensure failed", NULL)?
+    if v != NULL
+      self.emit_return(l, self.expr(result_name, NULL)?)
+    else
+      self.emit_return(l, NULL)
+    self.pop_scope()
+    return ok(true)
+
+  ## At a call of a function with `require` lines: refuse constants that break one, and leave this file and line for the message.
+  @discardable
+  fn call_contract(self, n: Node, what: str, sig: Sig, first: int, args: array[Node]): Result[bool, TexelError]
+    let known = Map[str, f64].new()
+    for i in 0..(args.len as int)
+      let (yes, v) = const_value(args[i], known)
+      if yes
+        known.set(sig.params[first + i].name, v)
+    for c in sig.requires
+      let (yes, v) = const_value(c.kids[0], known)
+      if yes && v > -0.5 && v < 0.5
+        var e = bad(n, "this call breaks a `require` of `#{what}`#{c.kids.len > 1 ? ": " + c.kids[1].text : ""}", "")
+        e.code = "require"
+        return err(e)
+    let (file, line) = self.sm.line_at(n.lo)
+    let text = new_node(NodeKind.Str, n.lo, n.hi, " (called from #{file}:#{line})")
+    return self.stmt(new_node(NodeKind.Assign, n.lo, n.hi, "=", [new_node(NodeKind.Name, n.lo, n.hi, "tx_caller"), text]))
+
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
@@ -5281,6 +5374,22 @@ class Checker
     var body = n.kids[2]
     if self.tp.count > 0
       body = self.prune(body)
+    self.ensures = []
+    if body.kind == NodeKind.Block && body.kids.len > 0 && body.kids[0].kind == NodeKind.Contract
+      var rest: array[Node] = []
+      var requires: array[Node] = []
+      for s in body.kids
+        if rest.len == 0 && s.kind == NodeKind.Contract
+          if s.text == "require"
+            requires.push(s)
+          else
+            self.ensures.push(s)
+        else
+          rest.push(s)
+      if sig.gen_elem != NULL || sig.task_elem != NULL
+        return err(unsupported(body.kids[0], "`require` and `ensure` in a generator or async function"))
+      body = new_node(NodeKind.Block, body.lo, body.hi, body.text, rest)
+      self.check_requires(requires)?
     if is_repl
       for s in body.kids
         self.stmt(s)?
@@ -5302,6 +5411,8 @@ class Checker
         for s in body.kids
           self.stmt(s)?
         self.pop_scope()
+        if self.ensures.len > 0
+          self.return_checked(n, NULL)?
       else
         self.mark_discards(body)
         let e = self.expr_raw(body, NULL)?
@@ -5324,7 +5435,7 @@ class Checker
         let cv = self.coerce(v, rt)
         if cv == NULL
           return err(mismatch(body, "the value of `#{n.text}`", rt, v.ty as Ty))
-        self.emit_return(v.loc, cv)
+        self.return_checked(body.kids.len > 0 && body.kind == NodeKind.Block ? body.kids[body.kids.len as int - 1] : n, cv)?
     var stmts = self.finish(saved)
     self.in_async = false
     if sig.gen_elem != NULL || sig.task_elem != NULL
@@ -5389,12 +5500,15 @@ fn cat(a: array[IStmt], b: array[IStmt]): array[IStmt]
     out.push(x)
   return out
 
-fn release_stmts(items: array[FrameItem], loc: Loc, skip: str): array[IStmt]
+fn release_stmts(items: array[FrameItem], loc: Loc, skip: str, failed: IExpr? = NULL): array[IStmt]
   var out: array[IStmt] = []
   var i = (items.len as int) - 1
   while i >= 0
     let it = items[i]
-    if it.code.len > 0
+    if it.name == "?err"
+      if failed != NULL
+        out.push(stmt(StmtKind.If, loc, a: failed as IExpr, body: it.code))
+    else if it.code.len > 0
       out.push(stmt(StmtKind.Block, loc, body: it.code))
     else if it.name != skip
       out.push(stmt(StmtKind.Release, loc, a: var_ref(it.name, it.ty as Ty, loc)))
@@ -5502,6 +5616,67 @@ var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a lo
 ## C functions whose result is how they report that they failed (CERT ERR33-C). Other C calls may be written for their effect alone, as may
 ## `fflush` and `fputs`, which are too routine to warn about.
 fn c_result_matters(name: str): bool = in_list(name, ["fclose", "fwrite", "fseek", "remove", "rename", "close", "write", "unlink", "mkdir", "rmdir", "chdir", "system"])
+
+fn has_require(n: Node): bool
+  if n.kind == NodeKind.Contract && n.text == "require"
+    return true
+  for k in n.kids
+    if has_require(k)
+      return true
+  return false
+
+## The value of a condition over constants, as far as it goes: (false, _) when it cannot be known here. A bool is 0 or 1.
+@allow(float_equality)
+fn const_value(n: Node, known: Map[str, f64]): (bool, f64)
+  if n.kind == NodeKind.Int
+    let p = parse_int_text(n.text)
+    return (p.ok && p.val < 9007199254740992ull, p.val as% i64 as f64)
+  if n.kind == NodeKind.Float
+    return (true, parse_float(n.text))
+  if n.kind == NodeKind.Bool
+    return (true, n.text == "true" ? 1.0 : 0.0)
+  if n.kind == NodeKind.Name && known.has(n.text)
+    return (true, known.at(n.text))
+  if n.kind == NodeKind.Unary && (n.text == "-" || n.text == "!")
+    let (yes, v) = const_value(n.kids[0], known)
+    return (yes, n.text == "-" ? -v : (v == 0.0 ? 1.0 : 0.0))
+  if n.kind != NodeKind.Binary
+    return (false, 0.0)
+  let (ya, a) = const_value(n.kids[0], known)
+  let (yb, b) = const_value(n.kids[1], known)
+  let op = n.text
+  if op == "&&" && ((ya && a == 0.0) || (yb && b == 0.0))
+    return (true, 0.0)
+  if op == "||" && ((ya && a != 0.0) || (yb && b != 0.0))
+    return (true, 1.0)
+  if !ya || !yb
+    return (false, 0.0)
+  if op == "+"
+    return (true, a + b)
+  if op == "-"
+    return (true, a - b)
+  if op == "*"
+    return (true, a * b)
+  var r = false
+  if op == "=="
+    r = a == b
+  else if op == "!="
+    r = a != b
+  else if op == "<"
+    r = a < b
+  else if op == "<="
+    r = a <= b
+  else if op == ">"
+    r = a > b
+  else if op == ">="
+    r = a >= b
+  else if op == "&&"
+    r = a != 0.0 && b != 0.0
+  else if op == "||"
+    r = a != 0.0 || b != 0.0
+  else
+    return (false, 0.0)
+  return (true, r ? 1.0 : 0.0)
 
 ## Two declarations that say the same thing, wherever they are written.
 fn same_tree(a: Node, b: Node): bool
@@ -6316,6 +6491,9 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
       c.ensure_resolved(n.text)?
   for aname, anode in c.aliases
     c.alias_target(aname, anode)?                # a bad alias is an error even when nothing uses it yet
+  if has_require(tree)                  # where a call leaves its file and line for the callee's message
+    let z = tree.lo
+    c.global_decls.push(new_node(NodeKind.Var, z, z, "", [new_node(NodeKind.Name, z, z, "tx_caller"), new_node(NodeKind.Empty, z, z, ""), new_node(NodeKind.Str, z, z, "")]))
   ## Top-level variables: their type is written, or follows from a literal; `__init_globals` assigns the initial values.
   var init_body: array[Node] = []
   for n in c.global_decls

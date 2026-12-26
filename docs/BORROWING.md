@@ -44,7 +44,7 @@ already carry their length. C3's temporary pool: its FAQ describes nothing that 
 
 ## 5. Order
 
-Built: 1 to 6, 9 and 10.
+Built: 1 to 6 and 8 to 11. 7 (range types) is skipped, since `require` covers most of it. 12 is planned in `CONCURRENCY.md`.
 
 1 to 5, then 10, then 9 (it removes `unsafe` code), then 6 to 8, 11, 12.
 

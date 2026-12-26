@@ -1,0 +1,7 @@
+# expect-error: go at the start of a function
+fn f(k: int)
+  print("#{k}")
+  require k > 0
+
+fn main()
+  f(1)

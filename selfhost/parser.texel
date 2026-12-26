@@ -1172,6 +1172,22 @@ class Parser
       if distinct
         kids.push(new_node(NodeKind.Name, word.lo, word.hi, "distinct"))
       return ok(self.mk(NodeKind.Alias, t.lo, name.text, kids))
+    # `errdefer x`, `require x > 0, "why"` and `ensure result > 0`: words only when something follows on the line (`require(x)` is a call)
+    if t.kind == TokKind.Ident && (t.text == "errdefer" || t.text == "require" || t.text == "ensure")
+      let after = self.peek()
+      let starts = after.kind != TokKind.Op || after.is_op("!") || ((after.is_op("(") || after.is_op("-")) && after.space_before)
+      if !after.first_on_line && starts
+        self.advance()
+        var kids = [self.parse_expr()?]
+        if t.text == "errdefer"
+          return ok(self.mk(NodeKind.Defer, t.lo, "err", kids))
+        if self.tk().is_op(",")
+          self.advance()
+          let why = self.parse_expr()?
+          if why.kind != NodeKind.Str
+            return err(fail_at(self.tk(), "the message of `#{t.text}` is a plain string", ""))
+          kids.push(why)
+        return ok(self.mk(NodeKind.Contract, t.lo, t.text, kids))
     # `gen fn name(...)` is a generator, `async fn name(...)` a task; `gen` and `async` are words only before `fn`
     if t.kind == TokKind.Ident && (t.text == "gen" || t.text == "async") && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
       self.advance()

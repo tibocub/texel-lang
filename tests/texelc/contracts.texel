@@ -1,0 +1,50 @@
+# expect: 3 2 cap=10
+# expect: open 1
+# expect: open 2
+# expect: close 2
+# expect: err bad
+# expect: ok 1
+# A function says what it needs (`require`) and what it gives (`ensure`); `errdefer` cleans up only when an err leaves.
+
+class Box
+  n: int = 0
+
+  fn take(self, k: int): int
+    require k > 0, "k is positive"
+    ensure result <= self.n
+    return k < self.n ? k : self.n
+
+fn half(x: f64): f64
+  require x >= 0.0
+  ensure result >= 0.0
+  x / 2.0
+
+fn name(cap: int): str
+  require cap > 0
+  ensure result.len > 0
+  return "cap=#{cap}"
+
+fn fail(broken: bool): Result[int, str]
+  if broken
+    return err("bad")
+  return ok(1)
+
+fn use(broken: bool): Result[int, str]
+  let id = broken ? 2 : 1
+  print("open #{id}")
+  errdefer print("close #{id}")
+  let v = fail(broken)?
+  return ok(v)
+
+fn show(r: Result[int, str])
+  match r
+    | ok(v) => print("ok #{v}")
+    | err(e) => print("err #{e}")
+
+fn main()
+  let b = Box.new(n: 5)
+  print("#{b.take(3)} #{half(4.0)} #{name(2 * 5)}")
+  let a = use(false)
+  let c = use(true)
+  show(c)
+  show(a)

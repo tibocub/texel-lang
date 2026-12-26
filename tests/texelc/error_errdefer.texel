@@ -1,0 +1,3 @@
+# expect-error: does not return a Result
+fn main()
+  errdefer print("x")

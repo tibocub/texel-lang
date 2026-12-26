@@ -1,0 +1,7 @@
+# expect-error: this call breaks a `require` of `take`: k is positive
+fn take(k: int): int
+  require k > 0, "k is positive"
+  return k
+
+fn main()
+  print("#{take(0 - 1)}")
