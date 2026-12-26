@@ -246,6 +246,7 @@ class File
   fn sync(self): Result[bool, IoError] = _sys_sync(self.fd, self.path)
 
   ## Closes now, and says whether that worked (a write can fail at this point). Closing twice is fine.
+  @discardable
   fn close(self): Result[bool, IoError]
     if self.fd < 0
       return ok(true)
@@ -269,12 +270,14 @@ fn read_file(path: str): Result[str, IoError]
   return f.read_all()
 
 ## Creates the file or empties it, then writes `data`.
+@discardable
 fn write_file(path: str, data: str): Result[bool, IoError]
   let f = open(path, "w")?
   f.write(data)?
   return f.close()
 
 ## Adds `data` to the end of the file, creating it if it is missing.
+@discardable
 fn append_file(path: str, data: str): Result[bool, IoError]
   let f = open(path, "a")?
   f.write(data)?
@@ -282,6 +285,7 @@ fn append_file(path: str, data: str): Result[bool, IoError]
 
 ## Writes a temporary file next to `path`, puts it on the disk, then renames it over `path`: a reader sees the old content or the new, never
 ## half of it, even if the program is killed meanwhile. (The rename is atomic on the same file system, which a neighbour file always is.).
+@discardable
 fn write_file_atomic(path: str, data: str): Result[bool, IoError]
   var n = 0
   while true
@@ -308,6 +312,7 @@ fn write_file_atomic(path: str, data: str): Result[bool, IoError]
                 return ok(true)
   return ok(true)
 
+@discardable
 fn _fill(f: File, data: str): Result[bool, IoError]
   f.write(data)?
   f.sync()?
@@ -331,6 +336,7 @@ fn list_dir(path: str): Result[array[DirEntry], IoError]
   return ok(out)
 
 ## One directory (the parent must exist).
+@discardable
 fn make_dir(path: str): Result[bool, IoError] = _sys_mkdir(path)
 
 ## The directory and any missing parents; not an error if it is there already.
@@ -359,9 +365,11 @@ fn make_dir_all(path: str): Result[bool, IoError]
   return ok(true)
 
 ## Deletes a file or a symbolic link (not what the link points to). Use `remove_dir` or `remove_all` for a directory.
+@discardable
 fn remove_file(path: str): Result[bool, IoError] = _sys_unlink(path)
 
 ## An empty directory.
+@discardable
 fn remove_dir(path: str): Result[bool, IoError] = _sys_rmdir(path)
 
 ## A file, or a directory with everything in it. A symlink is removed itself, never followed. It is not an error if `path` is already gone.
@@ -380,9 +388,11 @@ fn remove_all(path: str): Result[bool, IoError]
   return _sys_rmdir(path)
 
 ## Moves `from` to `to`, replacing `to` if it is a file (atomically where the system allows it).
+@discardable
 fn rename(from: str, to: str): Result[bool, IoError] = _sys_rename(from, to)
 
 ## Copies the content and the permission bits; `to` is created or emptied.
+@discardable
 fn copy_file(from: str, to: str): Result[bool, IoError]
   let src = open(from, "r")?
   let dst = open(to, "w")?
@@ -403,9 +413,11 @@ fn _mode_of(path: str): int
 
 ## The directory relative paths are read from (`current_dir`), and a way to change it for the whole process (`set_current_dir`).
 fn current_dir(): Result[str, IoError] = _sys_getcwd()
+@discardable
 fn set_current_dir(path: str): Result[bool, IoError] = _sys_chdir(path)
 
 ## Sets the permission bits (like 0644). On Windows only "may be written" is real: any mode without a write bit makes the file read-only.
+@discardable
 fn set_mode(path: str, mode: int): Result[bool, IoError] = _sys_chmod(path, mode)
 
 ## The directory for temporary files: `$TMPDIR` if set, else `/tmp` (on Windows `%TEMP%`, `%TMP%`, else `C:/Windows/Temp`).
@@ -529,6 +541,7 @@ fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
   return ok("")
 
 @posix
+@discardable
 fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
   var done = 0
   let total = s.length()
@@ -551,6 +564,7 @@ fn _sys_close(fd: int)
     un.close(fd as c.int)
 
 @posix
+@discardable
 fn _sys_close_checked(fd: int, path: str): Result[bool, IoError]
   var r = 0
   unsafe
@@ -581,6 +595,7 @@ fn _sys_size(fd: int, path: str): Result[i64, IoError]
   return ok(size)
 
 @posix
+@discardable
 fn _sys_sync(fd: int, path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -651,6 +666,7 @@ fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
   return ok(true)
 
 @posix
+@discardable
 fn _sys_mkdir(path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -660,6 +676,7 @@ fn _sys_mkdir(path: str): Result[bool, IoError]
   return ok(true)
 
 @posix
+@discardable
 fn _sys_unlink(path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -669,6 +686,7 @@ fn _sys_unlink(path: str): Result[bool, IoError]
   return ok(true)
 
 @posix
+@discardable
 fn _sys_rmdir(path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -678,6 +696,7 @@ fn _sys_rmdir(path: str): Result[bool, IoError]
   return ok(true)
 
 @posix
+@discardable
 fn _sys_rename(from: str, to: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -738,6 +757,7 @@ fn _sys_getcwd(): Result[str, IoError]
   return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: "getcwd", path: ""))
 
 @posix
+@discardable
 fn _sys_chdir(path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -907,6 +927,7 @@ fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
   return ok(text)
 
 @windows
+@discardable
 fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
   var done = 0
   let total = s.length()
@@ -927,6 +948,7 @@ fn _sys_close(fd: int)
     wio._close(fd as c.int)
 
 @windows
+@discardable
 fn _sys_close_checked(fd: int, path: str): Result[bool, IoError]
   var r = 0
   unsafe
@@ -957,6 +979,7 @@ fn _sys_size(fd: int, path: str): Result[i64, IoError]
   return ok(size)
 
 @windows
+@discardable
 fn _sys_sync(fd: int, path: str): Result[bool, IoError]
   var r = -1
   unsafe
@@ -1005,6 +1028,7 @@ fn _sys_chmod(path: str, mode: int): Result[bool, IoError]
   return ok(true)
 
 @windows
+@discardable
 fn _sys_mkdir(path: str): Result[bool, IoError]
   let w = _wide(path)
   var r = -1
@@ -1015,6 +1039,7 @@ fn _sys_mkdir(path: str): Result[bool, IoError]
   return ok(true)
 
 @windows
+@discardable
 fn _sys_rmdir(path: str): Result[bool, IoError]
   let w = _wide(path)
   var r = -1
@@ -1027,6 +1052,7 @@ fn _sys_rmdir(path: str): Result[bool, IoError]
 # A file, or a link to a directory (which Windows removes like a directory, and which must not be followed). A read-only file is made writable
 # first: on POSIX such a file can be removed, and `remove_all` relies on that.
 @windows
+@discardable
 fn _sys_unlink(path: str): Result[bool, IoError]
   let attrs = _attrs(path)
   if attrs != -1 && (attrs & 0x400) != 0 && (attrs & 0x10) != 0
@@ -1044,6 +1070,7 @@ fn _sys_unlink(path: str): Result[bool, IoError]
 
 # replaces `to` if it is there (MoveFileExW), which is atomic
 @windows
+@discardable
 fn _sys_rename(from: str, to: str): Result[bool, IoError]
   let a = _wide(from)
   let b = _wide(to)
@@ -1109,6 +1136,7 @@ fn _sys_getcwd(): Result[str, IoError]
   return err(IoError(kind: ErrorKind.NameTooLong, code: 0, op: "getcwd", path: ""))
 
 @windows
+@discardable
 fn _sys_chdir(path: str): Result[bool, IoError]
   let w = _wide(path)
   var r = -1
