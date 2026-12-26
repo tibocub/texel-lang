@@ -180,4 +180,12 @@ $TEXELC check "$T/w.texel" > "$T/out" 2>&1; rc=$?
 if [ $rc = 0 ] && grep -q 'w.texel:4:12: warning: .*\[escaping-local\]' "$T/out" && grep -q 'w.texel:11:7: warning: `unused` is never used \[unused-variable\]' "$T/out" && grep -q 'w.texel:17:3: warning: .*\[unreachable-code\]' "$T/out" && [ "$(grep -c 'warning:' "$T/out")" = 3 ]; then ok "warnings, @allow and _names"; else bad "warnings: rc=$rc $(cat "$T/out")"; fi
 $TEXELC check --deny-warnings "$T/w.texel" > "$T/out" 2>&1; rc=$?
 [ $rc = 1 ] && ok "--deny-warnings" || bad "--deny-warnings: rc=$rc"
+# recursion past the end of the stack says so (POSIX), and a C result that reports failure is not dropped in silence
+printf '%s\n' 'fn f(n: int): int' '  var pad: array[int] = [n]' '  let r = f(n + 1)' '  return r + pad[0]' 'fn main()' '  print("#{f(0)}")' > "$T/so.texel"
+$TEXELC run "$T/so.texel" > "$T/out" 2>&1; rc=$?
+if [ $rc = 101 ] && grep -q 'texel: stack overflow' "$T/out"; then ok "stack overflow message"; else bad "stack overflow: rc=$rc"; fi
+printf '%s\n' 'import c "stdio.h" as io' 'fn main()' '  unsafe' '    io.remove(c_str("/nonexistent/x"))' '    let _ = io.remove(c_str("/nonexistent/x"))' > "$T/cr.texel"
+$TEXELC check "$T/cr.texel" > "$T/out" 2>&1
+if [ "$(grep -c 'c-result-ignored' "$T/out")" = 1 ]; then ok "warning: an ignored C result"; else bad "c-result-ignored"; fi
+
 exit $fail

@@ -11,6 +11,8 @@ unsigned comparison, a missing `match` case, a variable without a value, `if a =
 
 ## 2. Holes found (do these first)
 
+1, 4 and 5 are built. 2 and 3 wait on how they should be written.
+
 | # | Today | From | Change | Checked |
 |---|---|---|---|---|
 | 1 | deep recursion in compiled code segfaults (the interpreter reports it) | CERT MEM05 | a stack overflow message, through a small platform layer | run time |

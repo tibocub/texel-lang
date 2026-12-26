@@ -63,6 +63,47 @@ static TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
   exit(101);
 }
 
+/* A crash that C leaves to the system (recursion past the end of the stack, a NULL pointer in `unsafe` code) says what happened before the
+ * process ends. It runs on its own stack, since the program's is the one that is full. Only a message: nothing relies on the fault happening.
+ * Any other fault is passed on, so debuggers and core dumps see it as before. Off under the sanitizers, which report more.
+ * shortcut: the main thread on POSIX only; give each started thread its own signal stack, and Windows a vectored handler, when needed. */
+#if defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#    define TX_HAS_ASAN 1
+#  endif
+#endif
+#if !defined(_WIN32) && !defined(__TINYC__) && !defined(__EMSCRIPTEN__) && !defined(__SANITIZE_ADDRESS__) && !defined(TX_HAS_ASAN)
+#  include <signal.h>
+#endif
+#if defined(SA_ONSTACK) && defined(SA_SIGINFO)
+#  include <sys/resource.h>
+#  include <unistd.h>
+static uintptr_t tx_stack_top, tx_stack_size;
+static void tx_on_fault(int sig, siginfo_t *si, void *ctx) {
+  uintptr_t at = (uintptr_t)si->si_addr;
+  const char *msg = NULL;
+  (void)ctx;
+  if (at < 65536) msg = "texel: read or write through a NULL pointer\n";
+  else if (at < tx_stack_top && tx_stack_top - at < tx_stack_size + 65536) msg = "texel: stack overflow (recursion too deep)\n";
+  if (msg && si->si_code > 0) { if (write(2, msg, strlen(msg)) < 0) {} _exit(101); }
+  signal(sig, SIG_DFL);                 /* returning faults again, now with the default action */
+}
+static inline void tx_crash_guard(void) {
+  static char stack[65536];
+  char here;
+  stack_t ss; struct sigaction sa; struct rlimit rl;
+  tx_stack_top = (uintptr_t)&here;
+  tx_stack_size = getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? (uintptr_t)rl.rlim_cur : (uintptr_t)1 << 30;
+  memset(&ss, 0, sizeof ss); ss.ss_sp = stack; ss.ss_size = sizeof stack;
+  if (sigaltstack(&ss, NULL) != 0) return;
+  memset(&sa, 0, sizeof sa); sa.sa_sigaction = tx_on_fault; sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGSEGV, &sa, NULL); sigaction(SIGBUS, &sa, NULL);
+}
+#else
+static inline void tx_crash_guard(void) {}
+#endif
+
 /* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.
  * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
 #ifdef TX_STATS

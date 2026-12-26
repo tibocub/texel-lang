@@ -197,6 +197,7 @@ fn parse_opts(first: int): Opts
   if !(o.cc.contains("mingw") || o.cc.ends_with(".exe"))
     o.defines.push("_POSIX_C_SOURCE=200809L")        # the platform's POSIX.1-2008 interfaces (lstat, openat, fsync, nanosecond times, ...) next to ISO C11
     o.defines.push("_DARWIN_C_SOURCE")               # macOS names `st_mtimespec` and friends only with this next to _POSIX_C_SOURCE (no effect elsewhere)
+    o.defines.push("_XOPEN_SOURCE=700")              # sigaltstack, for the stack overflow message (rt.h)
     o.defines.push("_FILE_OFFSET_BITS=64")           # file sizes and positions past 2 GB on 32-bit systems (off_t is 64 bits everywhere else already)
   if o.safe
     apply_safe(o)

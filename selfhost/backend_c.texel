@@ -341,6 +341,9 @@ fn ex_list(args: array[IExpr?]): array[str]
     parts.push(ex(a as IExpr))
   return parts
 
+## The pointer `e` reads through, checked for NULL.
+fn checked_ptr(e: IExpr): str = "((" + c_type(ty_of(arg_of(e, 0))) + ")tx_nn(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + "))"
+
 fn ex(e: IExpr): str
   let k = e.kind
   if k == ExprKind.None
@@ -497,10 +500,11 @@ fn ex(e: IExpr): str
     return "((" + c_type(ty_of(e)) + "){ " + parts.join(", ") + " })"
   if k == ExprKind.Addr
     return "(&" + ex(arg_of(e, 0)) + ")"
+  # reading through NULL is undefined in C: an optimizing compiler may delete it, so every raw pointer read is checked first
   if k == ExprKind.Deref
-    return "(*" + ex(arg_of(e, 0)) + ")"
+    return "(*" + checked_ptr(e) + ")"
   if k == ExprKind.Index
-    return ex(arg_of(e, 0)) + "[" + ex(arg_of(e, 1)) + "]"
+    return checked_ptr(e) + "[" + ex(arg_of(e, 1)) + "]"
   if k == ExprKind.Null
     # NULL for the pointer types; a Null of any other type is its zero value (the slots of a coroutine's frame start so)
     let nk = ty_of(e).kind
@@ -1155,7 +1159,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   result.add(vc_bodies.to_str())
   for f in prog.funcs
     if f.name == "main" && !lib
-      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
+      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n  tx_crash_guard();\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
       if f.ret.kind == TyKind.Void
         result.add("  " + c_fn("main") + "();\n  return 0;\n")
       else

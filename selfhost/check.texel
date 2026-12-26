@@ -236,6 +236,7 @@ fn name_in(xs: array[str], s: str): bool
 class Checker
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
+  c_dropped: array[Node] = []                      # statements that drop what a C function returned, where that result reports failure
   homes: Map[str, Node] = Map[str, Node].new()      # struct and class declarations by name: which file may set up its pointers
   repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
   file: str
@@ -3527,6 +3528,8 @@ class Checker
     if n.has(FL_DISCARD)
       let t = r.ty as Ty
       let is_result = t.kind == TyKind.Enum && t.gname == "Result"
+      if r.kind == ExprKind.CCall && t.kind != TyKind.Void && n.kind == NodeKind.Call && c_result_matters(n.kids[0].text)
+        self.c_dropped.push(n)
       if t.kind != TyKind.Void && !(t.kind == TyKind.Struct && t.sname == "Unit") && (is_result || !n.has(FL_QUIET))
         return err(ignored_result(n, t, is_result))
     return ok(r)
@@ -5216,6 +5219,10 @@ fn is_stmt_kind(k: NodeKind): bool
 
 var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a local function that shadows one of these could be taken for `noreturn`
 
+## C functions whose result is how they report that they failed (CERT ERR33-C). Other C calls may be written for their effect alone, as may
+## `fflush` and `fputs`, which are too routine to warn about.
+fn c_result_matters(name: str): bool = in_list(name, ["fclose", "fwrite", "fseek", "remove", "rename", "close", "write", "unlink", "mkdir", "rmdir", "chdir", "system"])
+
 ## The error for a value a statement throws away, with the edit that says the throwing away is meant.
 fn ignored_result(n: Node, t: Ty, is_result: bool): TexelError
   var inner = n
@@ -5325,9 +5332,17 @@ fn lint(n: Node, locals: Map[str, bool], out: array[TexelError])
     lint(k, here, out)
 
 ## Every warning of the program, in source order: not those of std/, and not the `@allow`ed ones.
-fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed]): array[TexelError]
+fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node]): array[TexelError]
   var found: array[TexelError] = []
   lint(tree, Map[str, bool].new(), found)
+  let seen = Map[str, bool].new()     # a generic body is checked once per instance
+  for n in c_dropped
+    if seen.has("#{n.lo}")
+      continue
+    seen.set("#{n.lo}", true)
+    var w = warning(n, "c-result-ignored", "what `#{n.kids[0].text}` returns says whether it failed, and nothing reads it", "check it, or write `let _ = ...`")
+    w.fixes.push(Fix(label: "discard it with `let _ =`", lo: n.lo, hi: n.lo, text: "let _ = "))
+    found.push(w)
   # a generic body is checked once per instance: a name any of them uses is used
   let used = Map[str, bool].new()
   for v in locals
@@ -5946,6 +5961,6 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   check_nogc(prog, nogc_fns, nogc_generic)?
   c.build_exports(prog, exported)?
   if repl == NULL
-    for w in collect_warnings(sm, tree, c.locals, allowed)
+    for w in collect_warnings(sm, tree, c.locals, allowed, c.c_dropped)
       warnings.push(w)
   return ok(prog)
