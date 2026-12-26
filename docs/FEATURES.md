@@ -47,6 +47,7 @@ Three rings of types, from everyday to raw:
 | `fn(A): R`                              | closure: code plus the variables it captured (copies)                                                                                                                                                                                  | a counted struct `{ fn pointer, captured values }` called as `f->fn(f, args)`                                        |
 | `fnptr(A): R`                           | a plain C function pointer, nothing captured                                                                                                                                                                                           | `R (*)(A)`                                                                                                           |
 | `type Name = T`                         | another name for a type, as C's `typedef`: the same type, so `Meters` and `f64` mix freely; top level only, no type parameters                                                                                                         |
+| `type Name = distinct T`                | a new number type that does not mix with `T` or other types                                                                                                                                                                            |
 | generics `[T]`                          | one copy of the code per concrete type                                                                                                                                                                                                 | what C macros or templates would produce                                                                             |
 
 ### Slices
@@ -382,7 +383,12 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   conversion and converted to the exact C type (`c-format`): `lc.printf("%d of %lld\n", n, total)`. `%n` is refused.
 - `a.ptr` is the element pointer of an array;
   `sizeof(T)`, `alloc(T, n)`, `free(p)` as in C, in `unsafe`.
-- **Type aliases:** `type Meters = f64` (C: `typedef double Meters;`) gives a type another name. It is the **same** type, not a new one (a distinct type would not mix: that is a different
+- **Distinct types:** `type UserId = distinct int` is a new number type, stored as an `int`. With itself and with written numbers it works like its base type
+  (`price + 2.0`, `id == 0`, `price * price`); it never mixes with another type, so passing an `OrderId` or a plain `int` where a `UserId` is wanted is an
+  error. `UserId(x)` makes one from the base type (`var best = Meters(1.0)` also works at the top level), `id as int` gets the number back. Only numbers
+  can be distinct; for anything else, write a struct. Units are not tracked: `Meters * Meters` is `Meters`, as in C. Indexing an array accepts any integer
+  type, distinct ones too.
+- **Type aliases:** `type Meters = f64` (C: `typedef double Meters;`) gives a type another name. It is the **same** type, not a new one (for that, see "Distinct types" below; it is a different
   feature), so error messages and `sizeof` see the target. The target can be anything that can be written as a type: `array[str]`, `fn(int): int`, `u8*`, `Box[int]`, another alias.
   An alias of a struct, class or enum also builds values and reaches variants: `type Pt = Point` then `Pt(x: 1)`, `Pt.new()`, `Dir.North` through `type D = Dir; D.North`; a variable of the same name
   still wins, as it does over a type. Aliases are visible across modules as `mod.Name`, private with a leading `_`, and shown by `doc.gen` and `texelc doc` as items of kind `alias`. Not built: an alias with

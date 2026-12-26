@@ -193,6 +193,7 @@ class Ty
   elem: Ty? = NULL       # Ptr, Array, Weak, Own: the element (void for `void*`)
   origin: Ty? = NULL     # Ptr to void: the element type of the typed pointer it was converted from; ignored by `==`
   cname: str = ""        # Int: C's spelling for a `c.*` type; Struct: the spelling of an imported C type; Fn: exact C spelling
+  dname: str = ""        # Int, Float: the name of a `type X = distinct ...`, which keeps it apart from its base type
   chr: str = ""          # Int: "char" (an unsigned byte that prints as a character) or "rune" (a 32-bit code point); in C they are uint8_t and uint32_t
   opaque: bool = false   # Struct from C whose fields texel does not know
   is_union: bool = false # Struct from C that is a `union`: its fields share the same bytes (every offset is 0)
@@ -336,7 +337,7 @@ fn ty_eq(a: Ty, b: Ty): bool
     if a.params.len != b.params.len || a.variadic != b.variadic || !ty_eq_n(a.ret, b.ret)
       return false
     return tys_equal(a.params, b.params)
-  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.isize == b.isize && a.cname == b.cname && a.chr == b.chr
+  return a.bits == b.bits && a.signed == b.signed && a.size_t == b.size_t && a.isize == b.isize && a.cname == b.cname && a.chr == b.chr && a.dname == b.dname
 
 ## How messages, the IR dump and the debugger spell a type: the short names (`i32`, `u8`, `usize`, `f64`).
 fn ty_name(t: Ty): str = ty_text(t, true)
@@ -347,6 +348,8 @@ fn ty_cname(t: Ty): str = ty_text(t, false)
 
 fn ty_text(t: Ty, short: bool): str
   let k = t.kind
+  if t.dname.length() > 0
+    return t.dname              # also in names derived from a type: `Box[UserId]` is not `Box[int]`. The C backend asks for `base_of`.
   if k == TyKind.Void
     return "void"
   if k == TyKind.Bool
@@ -426,6 +429,9 @@ fn utf8_str(c0: u32): str
   if c < 0x10000u
     return char_str((0xE0u | (c >> 12)) as u8) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as u8) + char_str((0x80u | (c & 0x3Fu)) as u8)
   return char_str((0xF0u | (c >> 18)) as u8) + char_str((0x80u | ((c >> 12) & 0x3Fu)) as u8) + char_str((0x80u | ((c >> 6) & 0x3Fu)) as u8) + char_str((0x80u | (c & 0x3Fu)) as u8)
+## The type a distinct number is stored as.
+fn base_of(t: Ty): Ty = Ty.new(kind: t.kind, bits: t.bits, signed: t.signed, size_t: t.size_t, isize: t.isize, cname: t.cname)
+
 fn char_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 8, signed: false, chr: "char")
 fn rune_ty(): Ty = Ty.new(kind: TyKind.Int, bits: 32, signed: false, chr: "rune")
 fn is_int(t: Ty): bool = t.kind == TyKind.Int

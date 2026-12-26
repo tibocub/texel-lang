@@ -1,0 +1,7 @@
+# expect-error: mismatched types for `+`: UserId and i32
+type UserId = distinct int
+type OrderId = distinct int
+fn load(u: UserId): int = u as int
+fn main()
+  let n = 3
+  print("#{UserId(1) + n}")

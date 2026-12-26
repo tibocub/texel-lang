@@ -1,0 +1,6 @@
+# expect-error: mismatched types for `==`
+type UserId = distinct int
+type OrderId = distinct int
+fn load(u: UserId): int = u as int
+fn main()
+  print("#{UserId(1) == OrderId(1)}")

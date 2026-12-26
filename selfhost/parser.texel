@@ -1165,8 +1165,13 @@ class Parser
       if self.tk().is_op("[")
         return err(fail_at(self.tk(), "an alias takes no type parameters", "write `type IntList = List[int]` with real types"))
       self.expect_op("=")?
-      let target = self.parse_type()?
-      return ok(self.mk(NodeKind.Alias, t.lo, name.text, [target]))
+      # `distinct` is a word only here, before the type it makes a separate copy of
+      let distinct = self.tk().kind == TokKind.Ident && self.tk().text == "distinct" && self.peek().kind == TokKind.Ident && !self.peek().first_on_line
+      let word = distinct ? self.advance() : self.tk()
+      var kids = [self.parse_type()?]
+      if distinct
+        kids.push(new_node(NodeKind.Name, word.lo, word.hi, "distinct"))
+      return ok(self.mk(NodeKind.Alias, t.lo, name.text, kids))
     # `gen fn name(...)` is a generator, `async fn name(...)` a task; `gen` and `async` are words only before `fn`
     if t.kind == TokKind.Ident && (t.text == "gen" || t.text == "async") && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
       self.advance()

@@ -292,7 +292,7 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
       m.children.push(it)
     else if k == NodeKind.Alias
       let it = new_item(c, "alias", n.text, name + "." + n.text, s, n, tags)
-      it.sig = "type " + n.text + " = " + text_of(n.kids[0])
+      it.sig = "type " + n.text + " = " + (n.kids.len > 1 ? "distinct " : "") + text_of(n.kids[0])
       it.type = text_of(n.kids[0])
       m.children.push(it)
     else if k == NodeKind.Const || k == NodeKind.Var

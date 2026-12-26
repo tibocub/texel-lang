@@ -1,0 +1,41 @@
+# expect: 7 7
+# expect: 7 true false
+# expect: 9 -2
+# expect: [1, 2] 2 b
+# expect: 30 0 big
+# A distinct number works like its base type with itself and with written numbers, and never mixes with another type.
+type UserId = distinct int
+type Meters = distinct f64
+type Seconds = distinct f64
+type Speed = distinct f64
+
+struct Run
+  length: Meters
+  time: Seconds
+
+const NOBODY = UserId(0)
+var best = Meters(1.0)
+
+fn load(u: UserId): int = u as int
+
+fn speed(r: Run): Speed
+  return Speed((r.length as f64) / (r.time as f64))
+
+fn largest[T](a: T, b: T): T = a > b ? a : b
+
+fn main()
+  let u = UserId(7)
+  print("#{u} #{load(u)}")
+  var m = Meters(2.0) + 1.0
+  m += 1.5
+  m = m * 2.0 - Meters(2.0)
+  print("#{m} #{m > 2.0} #{u == NOBODY}")
+  best = largest(best, Meters(9.0))
+  print("#{best} #{-Meters(2.0)}")
+  var ids: array[UserId] = [UserId(1)]
+  ids.push(UserId(2))
+  var names: Map[UserId, str] = Map.new()
+  names.set(ids[1], "b")
+  print("#{ids} #{ids.len} #{names.at(UserId(2))}")
+  let x: f64 = 60.0
+  print("#{speed(Run(length: Meters(x), time: Seconds(2.0))) as f64} #{NOBODY as int} #{u > 5 ? "big" : "small"}")

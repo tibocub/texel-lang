@@ -124,7 +124,9 @@ fn is_pure_value(n: Node): bool
 
 fn mismatch(n: Node, what: str, want: Ty, got: Ty): TexelError
   var hint = ""
-  if is_numeric(want) && is_numeric(got)
+  if want.dname != "" && ty_eq(base_of(want), got)
+    hint = "write `#{want.dname}(...)`"
+  else if is_numeric(want) && is_numeric(got)
     hint = "convert explicitly with `as #{ty_name(want)}`"
   return bad(n, "#{what}: expected #{ty_name(want)}, found #{ty_name(got)}", hint)
 
@@ -605,8 +607,15 @@ class Checker
     self.alias_busy.set(name, true)
     let saved = self.tp
     self.tp = Map[str, Ty].new()                 # an alias has no type parameters: a `T` in scope where it is used is not its `T`
-    let target = self.type_of(self.aliases.at(name).kids[0])?
+    let decl = self.aliases.at(name)
+    var target = self.type_of(decl.kids[0])?
     self.tp = saved
+    if decl.kids.len > 1
+      if !is_numeric(target) || target.chr.length() > 0
+        return err(bad(decl.kids[0], "only a number type can be distinct, not #{ty_name(target)}", "for other types, write a struct"))
+      let d = base_of(target)
+      d.dname = name
+      target = d
     self.alias_busy.remove(name)
     self.alias_done.set(name, target)
     return ok(target)
@@ -964,7 +973,7 @@ class Checker
     var ty = int_ty(32, true)
     if p.suffix == ""
       if hint != NULL && is_int(hint as Ty)
-        ty = hint as Ty
+        ty = (hint as Ty).dname == "" ? (hint as Ty) : base_of(hint as Ty)
       else if hint != NULL && is_float(hint as Ty)
         return err(bad(n, "expected #{ty_name(hint as Ty)}, found an integer literal", "write #{n.text}.0"))
     else if p.suffix == "u"
@@ -1004,7 +1013,7 @@ class Checker
       text = text.slice(0, text.length() - 1)
       ty = t_f32()
     else if hint != NULL && is_float(hint as Ty)
-      ty = hint as Ty
+      ty = (hint as Ty).dname == "" ? (hint as Ty) : base_of(hint as Ty)
     var v = parse_float(text)
     if neg
       v = -v
@@ -1595,11 +1604,19 @@ class Checker
     if t0.kind == TyKind.Class && bt0.kind == TyKind.Class && t0.sname == bt0.sname && t0.nullable != bt0.nullable
       a = self.coerce(a0, nullable_of(t0, true)) as IExpr
       b = self.coerce(b0, nullable_of(t0, true)) as IExpr
+    # a distinct number works with written numbers as its base type does: `price + 2.0`, `id == 0`
+    # (in a `match` arm, `n` is the written number itself)
+    if a.ty.dname != "" && self.lit_like(n.kids.len > 1 ? n.kids[1] : n) && ty_eq(base_of(a.ty as Ty), b.ty as Ty)
+      b = cast_to(a.ty as Ty, b, l)
+    else if b.ty.dname != "" && self.lit_like(n.kids[0]) && ty_eq(base_of(b.ty as Ty), a.ty as Ty)
+      a = cast_to(b.ty as Ty, a, l)
     let t = a.ty as Ty
     let bt = b.ty as Ty
     if !is_shift && !ty_eq(t, bt)
       var hint = ""
-      if is_numeric(t) && is_numeric(bt)
+      if t.dname != "" || bt.dname != ""
+        hint = "a distinct type mixes only with itself and written numbers; convert with `as`"
+      else if is_numeric(t) && is_numeric(bt)
         hint = "texel does no implicit conversions; use `as`"
       else if is_user_ty(t) || is_user_ty(bt)
         hint = "define it with `fn #{op}(a: #{ty_name(t)}, b: #{ty_name(bt)}): ...`"
@@ -3419,6 +3436,15 @@ class Checker
   fn is_generic_ref(self, n: Node): bool
     return n.kind == NodeKind.Index && n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
 
+  ## `UserId(x)`: the base type's value, seen as the distinct type.
+  fn distinct_value(self, n: Node, d: Ty): Result[IExpr, TexelError]
+    if n.kids.len != 2
+      return err(bad(n, "`#{d.dname}(...)` takes one #{ty_name(base_of(d))}"))
+    var e = self.expr(n.kids[1], base_of(d))?
+    if !ty_eq(e.ty as Ty, base_of(d))
+      return err(mismatch(n.kids[1], "argument of `#{d.dname}`", base_of(d), e.ty as Ty))
+    return ok(cast_to(d, e, self.loc_of(n)))
+
   fn call_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     for i in 1..(n.kids.len as int)
       let sp = n.kids[i]
@@ -3429,6 +3455,10 @@ class Checker
     let aliased = callee.kind == NodeKind.Field ? self.alias_nominal(callee.kids[0]) : self.alias_nominal(callee)
     if aliased != NULL
       return self.call_expr(self.with_head(n, callee.kind == NodeKind.Field ? self.with_head(callee, aliased as Node) : (aliased as Node)), hint)
+    if callee.kind == NodeKind.Name && self.aliases.has(callee.text) && self.lookup(callee.text) == NULL
+      let d = self.alias_target(callee.text, callee)?
+      if d.dname != ""
+        return self.distinct_value(n, d)
     if self.is_generic_ref(callee)             # Pair[int, str](first: 1, ...)
       let t = self.type_of(to_type_node(callee))?
       if t.kind == TyKind.Struct
@@ -6296,6 +6326,10 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
         gty = t_str()
       else if ik == NodeKind.Bool
         gty = t_bool()
+      else if ik == NodeKind.Call && n.kids[2].kids.len == 2 && n.kids[2].kids[0].kind == NodeKind.Name && c.aliases.has(n.kids[2].kids[0].text) && c.lit_like(n.kids[2].kids[1])
+        let d = c.alias_target(n.kids[2].kids[0].text, n)?      # `var best = Meters(1.0)` is as constant as `1.0`
+        if d.dname != ""
+          gty = d
     if gty == NULL
       if n.kids[2].kind != NodeKind.Empty
         return err(bad(n, "a top-level variable starts as a constant (a number, a string, `true` or `false`), not a computed value", "start it with a constant and set the real value at the beginning of `main`: `var #{name}: T = 0`"))

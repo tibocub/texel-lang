@@ -1,0 +1,7 @@
+# expect-error: expected UserId, found i32
+type UserId = distinct int
+type OrderId = distinct int
+fn load(u: UserId): int = u as int
+fn main()
+  let u: UserId = 42
+  print("#{u}")

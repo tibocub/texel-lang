@@ -1,0 +1,6 @@
+# expect-error: argument of `UserId`: expected i32, found OrderId
+type UserId = distinct int
+type OrderId = distinct int
+fn load(u: UserId): int = u as int
+fn main()
+  print("#{load(UserId(OrderId(1)))}")

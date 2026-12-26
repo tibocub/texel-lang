@@ -147,6 +147,8 @@ fn c_type(t: Ty): str
       fn_types.push(t)
       idx = (fn_types.len as int) - 1
     return "tx_fn_#{idx}"
+  if t.dname.length() > 0
+    return c_type(base_of(t))
   if k == TyKind.Int
     if t.chr.length() > 0
       return t.bits == 8 ? "uint8_t" : "uint32_t"
