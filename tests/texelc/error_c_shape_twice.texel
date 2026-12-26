@@ -1,0 +1,7 @@
+# expect-error: is declared twice with different arguments
+import c "unistd.h" as un
+  fn write(fd, data, data.len)
+  fn write(fd, text, text.len)
+
+fn main()
+  print("x")

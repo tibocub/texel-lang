@@ -1284,7 +1284,7 @@ class Checker
       if !readonly && !item.has(FL_VAR)
         return err(shape_error(item, "C may write through this pointer", "write `var #{item.text}`"))
     let key = "#{alias}.#{name}"
-    if self.c_shapes.has(key) && print_node(self.c_shapes.at(key).node) != print_node(node)
+    if self.c_shapes.has(key) && !same_tree(self.c_shapes.at(key).node, node)
       return err(shape_error(node, "`#{name}` is declared twice with different arguments", "keep one declaration"))
     self.c_shapes.set(key, shape)
     return ok(true)
@@ -5468,6 +5468,15 @@ var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a lo
 ## C functions whose result is how they report that they failed (CERT ERR33-C). Other C calls may be written for their effect alone, as may
 ## `fflush` and `fputs`, which are too routine to warn about.
 fn c_result_matters(name: str): bool = in_list(name, ["fclose", "fwrite", "fseek", "remove", "rename", "close", "write", "unlink", "mkdir", "rmdir", "chdir", "system"])
+
+## Two declarations that say the same thing, wherever they are written.
+fn same_tree(a: Node, b: Node): bool
+  if a.kind != b.kind || a.text != b.text || a.has(FL_VAR) != b.has(FL_VAR) || a.kids.len != b.kids.len
+    return false
+  for i in 0..(a.kids.len as int)
+    if !same_tree(a.kids[i], b.kids[i])
+      return false
+  return true
 
 fn shape_error(n: Node, msg: str, hint: str): TexelError
   var e = bad(n, msg, hint)
