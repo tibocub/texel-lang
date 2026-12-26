@@ -166,7 +166,7 @@ C expands to the same blocks, statements and expressions; only how they are writ
   `continue`, `panic`, or a `match` whose arms all leave) and `escaping-local` (returning `&x` of a local) and `c-result-ignored` (a C function that reports failure in its result, such as `fclose` or `remove`, called for its effect), `shadowed-variable` (an inner name hides a
   variable of the function; not when the new one is made from the old, as in `let x = x + 1` or `if let some(v) = v`), `unused-parameter` (plain
   functions only: not methods, `@export`s, lambdas or functions passed as values) and `float-equality` (`==` or `!=` between two floats when neither
-  is a literal). The program is still accepted;
+  is a literal), and `distinct-math` (`*` or `/` between two values of a distinct type). The program is still accepted;
   `--deny-warnings` refuses it, `@allow(unused_variable)` on a function or type silences one, and `std/` is never reported. The editor shows them.
 - **Crashes C leaves to the system.** Reading through a NULL raw pointer is checked and stops like any runtime error. Recursion past the end of the
   stack prints `texel: stack overflow` (compiled programs on Linux, macOS and BSD, main thread; not on Windows or in other threads).
@@ -386,7 +386,7 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - **Distinct types:** `type UserId = distinct int` is a new number type, stored as an `int`. With itself and with written numbers it works like its base type
   (`price + 2.0`, `id == 0`, `price * price`); it never mixes with another type, so passing an `OrderId` or a plain `int` where a `UserId` is wanted is an
   error. `UserId(x)` makes one from the base type (`var best = Meters(1.0)` also works at the top level), `id as int` gets the number back. Only numbers
-  can be distinct; for anything else, write a struct. Units are not tracked: `Meters * Meters` is `Meters`, as in C. Indexing an array accepts any integer
+  can be distinct; for anything else, write a struct. Units are not tracked: `Meters * Meters` is `Meters`, as in C, with a `distinct-math` warning. Indexing an array accepts any integer
   type, distinct ones too.
 - **Type aliases:** `type Meters = f64` (C: `typedef double Meters;`) gives a type another name. It is the **same** type, not a new one (for that, see "Distinct types" below; it is a different
   feature), so error messages and `sizeof` see the target. The target can be anything that can be written as a type: `array[str]`, `fn(int): int`, `u8*`, `Box[int]`, another alias.

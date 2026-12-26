@@ -246,6 +246,7 @@ class Checker
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
   c_dropped: array[Node] = []                      # statements that drop what a C function returned, where that result reports failure
   float_eq: array[Node] = []                       # `==` and `!=` between two floats of which neither is a constant
+  distinct_math: array[Node] = []                  # `*` and `/` between two values of a distinct type
   homes: Map[str, Node] = Map[str, Node].new()      # struct and class declarations by name: which file may set up its pointers
   repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
   file: str
@@ -1650,6 +1651,9 @@ class Checker
       return err(bad(n, "the operator `#{op}` cannot be applied to #{ty_name(t)}" + (is_shift ? " and #{ty_name(bt)}" : ""),
                      is_user_ty(t) ? "define it with `fn #{op}(a: #{ty_name(t)}, b: #{ty_name(bt)}): ...`" : ""))
     let is_cmp = o == Op.Eq || o == Op.Ne || o == Op.Lt || o == Op.Le || o == Op.Gt || o == Op.Ge
+    # an id times an id is nonsense and metres times metres are not metres; a written number as one side is neither
+    if t.dname != "" && (o == Op.Mul || o == Op.Div || o == Op.WMul || o == Op.SMul) && !self.lit_like(n.kids[0]) && !self.lit_like(n.kids[1])
+      self.distinct_math.push(n)
     return ok(binary(o, is_cmp ? t_bool() : t, a, b, l))
 
   fn logical(self, n: Node): Result[IExpr, TexelError]
@@ -5771,7 +5775,7 @@ fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], im
     let _ = scopes.pop()
 
 ## Every warning of the program, in source order: not those of std/, and not the `@allow`ed ones.
-fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node], float_eq: array[Node]): array[TexelError]
+fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node], float_eq: array[Node], distinct_math: array[Node]): array[TexelError]
   var found: array[TexelError] = []
   lint(tree, Map[str, bool].new(), found)
   let values = Map[str, bool].new()
@@ -5781,6 +5785,9 @@ fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: 
   lint_names(tree, scopes, values, false, named)
   for n in float_eq
     named.push(warning(n, "float-equality", "two computed floats are rarely exactly equal", "compare with a tolerance, such as `abs(a - b) < 1e-9`"))
+  for n in distinct_math
+    let word = n.text.starts_with("/") ? "divided by" : "times"
+    named.push(warning(n, "distinct-math", "one distinct value #{word} another gives the same type, which is often not what the result means", "convert with `as` first, or mark the function `@allow(distinct_math)`"))
   let once = Map[str, bool].new()     # an arm with several patterns, or a generic body, is seen more than once
   for w in named
     if !once.has("#{w.code} #{w.lo}")
@@ -6419,6 +6426,6 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   check_nogc(prog, nogc_fns, nogc_generic)?
   c.build_exports(prog, exported)?
   if repl == NULL
-    for w in collect_warnings(sm, tree, c.locals, allowed, c.c_dropped, c.float_eq)
+    for w in collect_warnings(sm, tree, c.locals, allowed, c.c_dropped, c.float_eq, c.distinct_math)
       warnings.push(w)
   return ok(prog)

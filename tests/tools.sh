@@ -208,5 +208,9 @@ TX
 $TEXELC check "$T/w.texel" > "$T/out" 2>&1
 got=$(grep -oE ':[0-9]+:[0-9]+: warning:.*\[[a-z-]+\]' "$T/out" | sed -E 's/^:([0-9]+):.*\[([a-z-]+)\]$/\1 \2/' | tr '\n' ',')
 if [ "$got" = "1 unused-parameter,10 shadowed-variable,12 float-equality," ]; then ok "warnings: shadowing, unused parameters, float =="; else bad "new warnings: $got"; fi
+printf '%s\n' 'type Id = distinct int' 'fn main()' '  var a = Id(2)' '  a *= a' '  print("#{a * a} #{a / a} #{a * 2} #{2 * a} #{a + a}")' > "$T/w.texel"
+$TEXELC check "$T/w.texel" > "$T/out" 2>&1
+got=$(grep -oE ':[0-9]+:[0-9]+: warning:.*\[[a-z-]+\]' "$T/out" | sed -E 's/^:([0-9]+):.*\[([a-z-]+)\]$/\1 \2/' | tr '\n' ',')
+if [ "$got" = "4 distinct-math,5 distinct-math,5 distinct-math," ]; then ok "warnings: distinct times distinct"; else bad "distinct-math: $got"; fi
 
 exit $fail
