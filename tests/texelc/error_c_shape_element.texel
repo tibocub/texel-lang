@@ -1,0 +1,6 @@
+# expect-error: takes a str or an array of bytes, found array[i32]
+import c "unistd.h" as un
+  fn write(fd, data, data.len)
+
+fn main()
+  let _ = un.write(1, [1, 2])

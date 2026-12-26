@@ -1,0 +1,6 @@
+# expect-error: takes 3 argument(s), the declaration lists 2
+import c "unistd.h" as un
+  fn write(fd, data.len)
+
+fn main()
+  print("x")

@@ -1076,7 +1076,33 @@ class Parser
       alias = new_node(NodeKind.Name, a.lo, a.hi, a.text)
     node.kids = [alias]
     node.hi = self.prev_hi()
+    # the indented `fn name(...)` lines under `import c`: how C functions that take a pointer and a length are called
+    while node.kind == NodeKind.ImportC && self.tk().first_on_line && self.tk().col > kw.indent && self.tk().is_kw("fn")
+      node.kids.push(self.parse_c_shape()?)
+      node.hi = self.prev_hi()
     return ok(node)
+
+  ## `fn write(fd, data, data.len)`: what C receives, by position. A shape is a `Call` node, the name first; `var data` marks what C writes into.
+  fn parse_c_shape(self): Result[Node, TexelError]
+    let kw = self.advance()
+    let name = self.expect_ident("the name of a C function")?
+    self.expect_op("(")?
+    self.nest += 1
+    var kids = [new_node(NodeKind.Name, name.lo, name.hi, name.text)]
+    while !self.tk().is_op(")")
+      let is_var = self.tk().is_kw("var")
+      if is_var
+        self.advance()
+      let item = self.parse_expr()?
+      if is_var
+        item.set(FL_VAR)
+      kids.push(item)
+      if !self.tk().is_op(",")
+        break
+      self.advance()
+    self.expect_op(")")?
+    self.nest -= 1
+    return ok(self.mk(NodeKind.Call, kw.lo, name.text, kids))
 
   ## `name arg` with no parentheses: a call written as a command (`test "x"`, `unless c`).
   fn is_command_start(self): bool

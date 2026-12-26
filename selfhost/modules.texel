@@ -295,7 +295,7 @@ class Loader
   shown_as: Map[str, str] = Map[str, str].new()              # module key -> name for messages
   seen: Map[str, bool] = Map[str, bool].new()                # modules already loaded
   active: array[str] = []                                    # modules being loaded, to catch import cycles
-  c_imports: Map[str, bool] = Map[str, bool].new()           # `header as alias`, so two modules may import the same header
+  c_imports: Map[str, Node] = Map[str, Node].new()           # `header as alias`, so two modules may import the same header
   mods: array[Mod] = []
   declared: Map[str, Map[str, bool]] = Map[str, Map[str, bool]].new()   # module key -> its top-level names
   srcs: Map[str, str] = Map[str, str].new()                  # module key -> its source text, for `doc.gen`
@@ -457,8 +457,11 @@ class Loader
       if n.kind == NodeKind.ImportC
         let id = n.text + " as " + (n.kids[0].kind == NodeKind.Name ? n.kids[0].text : "")
         if self.c_imports.has(id)
+          let first = self.c_imports.at(id)
+          for i in 1..(n.kids.len as int)
+            first.kids.push(n.kids[i])
           continue
-        self.c_imports.set(id, true)
+        self.c_imports.set(id, n)
       let nm = decl_name(n)
       if nm.length() > 0 && self.owner.has(nm)
         if self.owner.at(nm) == "std:prelude" && !is_prelude

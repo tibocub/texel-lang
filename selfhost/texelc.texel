@@ -530,6 +530,11 @@ fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines:
         let (file, line) = sm.line_at(n.lo)
         if !file.starts_with("std/") || all
           lines.push("#{file}:#{line}: @trusted `#{n.kids[n.kids.len as int - 1].text}`")
+  if n.kind == NodeKind.ImportC
+    for i in 1..(n.kids.len as int)
+      let (file, line) = sm.line_at(n.kids[i].lo)
+      if !file.starts_with("std/") || all
+        lines.push("#{file}:#{line}: C call shape `#{n.kids[i].text}`")
   var cur = fname
   var own = owner
   if n.kind == NodeKind.Class || n.kind == NodeKind.Struct || n.kind == NodeKind.Interface || n.kind == NodeKind.Enum
@@ -548,7 +553,7 @@ fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines:
 fn trusted_lines(lines: array[str]): int
   var n = 0
   for l in lines
-    if l.contains(": @trusted `")
+    if l.contains(": @trusted `") || l.contains(": C call shape `")
       n += 1
   return n
 

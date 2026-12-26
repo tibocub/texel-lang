@@ -14,6 +14,12 @@ import nogc
 import cimport
 import parser
 
+## A declared way of calling a C function (`fn write(fd, data, data.len)` under its `import c`).
+class CShape
+  node: Node                       # the declaration: kids[1..] are what C receives, by position
+  params: array[str] = []          # what a texel caller passes, in order
+  buffers: Map[str, bool] = Map[str, bool].new()   # the parameters whose `.len` is passed too
+
 class VarInfo
   ty: Ty
   mut: bool
@@ -282,6 +288,7 @@ class Checker
   globals: array[Global] = []
   ops: Map[str, Op] = Map[str, Op].new()
   imports: Map[str, Header] = Map[str, Header].new()     # `import c "x.h" as ns`
+  c_shapes: Map[str, CShape] = Map[str, CShape].new()    # "ns.name" -> its declared call shape
   include_dirs: array[str] = []
   cflags: array[str] = []
   includes: array[Include] = []
@@ -1164,8 +1171,11 @@ class Checker
           return err(bad(callee, "#{ty_name(st)} has fields texel cannot see#{st.opaque_why.length() > 0 ? " (" + st.opaque_why + ")" : ""}, so it cannot be built here", "pass a pointer to it, or fill it in with a C function"))
         return self.struct_literal(n, st)
       return err(bad(callee, failure.length() > 0 ? failure : "`#{callee.text}` is not a function"))
-    self.need_unsafe(callee, "calling a C function")?
     let ft = m.ty as Ty
+    let key = n.kids[0].kids[0].text + "." + callee.text
+    if self.c_shapes.has(key)
+      return self.shaped_call(n, self.c_shapes.at(key), ft, callee.text)
+    self.need_unsafe(callee, "calling a C function")?
     let given = (n.kids.len as int) - 1
     let nparams = ft.params.len as int
     if given < nparams || (given > nparams && !ft.variadic)
@@ -1219,6 +1229,141 @@ class Checker
     for a in args
       as_opt.push(a)
     return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as i64) : -1))
+
+  ## Checks a declared call shape against the header's prototype and keeps it.
+  fn add_c_shape(self, alias: str, h: Header, node: Node): Result[bool, TexelError]
+    let name = node.text
+    var found: CMember = CMember.new(kind: MemberKind.Type)
+    match member(h, name)
+      | err(e) =>
+        return err(shape_error(node, e, "name a function of the header"))
+      | ok(m) =>
+        found = m
+    if found.kind != MemberKind.Func
+      return err(shape_error(node, "`#{name}` is not a C function", "name a function of the header"))
+    let ft = found.ty as Ty
+    let given = (node.kids.len as int) - 1
+    if ft.variadic
+      return err(shape_error(node, "`#{name}` takes a variable number of arguments, so its call cannot be declared", "write a function that wraps it"))
+    if given != (ft.params.len as int)
+      return err(shape_error(node, "C's `#{name}` takes #{ft.params.len} argument(s), the declaration lists #{given}", "list what C receives, by position: `fn write(fd, data, data.len)`"))
+    let shape = CShape.new(node: node)
+    var seen = Map[str, bool].new()
+    var lengths = Map[str, bool].new()
+    for i in 0..given
+      let item = node.kids[i + 1]
+      let want = ft.params[i]
+      if item.kind == NodeKind.Name
+        if seen.has(item.text)
+          return err(shape_error(item, "`#{item.text}` is listed twice", "give the two arguments different names"))
+        seen.set(item.text, true)
+        shape.params.push(item.text)
+      else if item.kind == NodeKind.Field && item.text == "len" && item.kids[0].kind == NodeKind.Name
+        if !is_int(want)
+          return err(shape_error(item, "C takes #{ty_name(want)} here, not a length", "put `.len` where C takes the number of elements"))
+        lengths.set(item.kids[0].text, true)
+      else if item.kind != NodeKind.Int && item.kind != NodeKind.Str && item.kind != NodeKind.CStr
+        return err(shape_error(item, "a call shape lists names, `name.len` and constants", "compute other values in a function of your own"))
+    for p, _ in lengths
+      if !seen.has(p)
+        return err(shape_error(node, "`#{p}.len` is passed, but `#{p}` is not", "list `#{p}` where C takes its pointer"))
+      shape.buffers.set(p, true)
+    for i in 0..given
+      let item = node.kids[i + 1]
+      let buffer = item.kind == NodeKind.Name && shape.buffers.has(item.text)
+      if !buffer
+        if item.has(FL_VAR)
+          return err(shape_error(item, "`var` marks a buffer C writes into, and `#{item.text}` has no `.len` here", "remove `var`"))
+        continue
+      let want = ft.params[i]
+      if want.kind != TyKind.Ptr
+        return err(shape_error(item, "C takes #{ty_name(want)} here, not a pointer to `#{item.text}`", "check the order of the arguments"))
+      let readonly = i < (ft.pspell.len as int) && ft.pspell[i].starts_with("const ") && !ft.pspell[i].contains("**")
+      if readonly && item.has(FL_VAR)
+        return err(shape_error(item, "C does not write through this pointer (`#{ft.pspell[i]}`)", "remove `var`"))
+      if !readonly && !item.has(FL_VAR)
+        return err(shape_error(item, "C may write through this pointer", "write `var #{item.text}`"))
+    let key = "#{alias}.#{name}"
+    if self.c_shapes.has(key) && print_node(self.c_shapes.at(key).node) != print_node(node)
+      return err(shape_error(node, "`#{name}` is declared twice with different arguments", "keep one declaration"))
+    self.c_shapes.set(key, shape)
+    return ok(true)
+
+  ## A call through a declared shape. It becomes the C call one would write by hand, with the pointer and the length taken from the same value,
+  ## so it needs no `unsafe`; a raw pointer the caller has to pass still does.
+  fn shaped_call(self, n: Node, shape: CShape, ft: Ty, name: str): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let given = (n.kids.len as int) - 1
+    if given != (shape.params.len as int)
+      return err(bad(n, "`#{name}` takes #{shape.params.len} argument(s) here: #{shape.params.join(", ")}", ""))
+    var passed = Map[str, Node].new()
+    for i in 0..given
+      let an = n.kids[i + 1]
+      if an.kind == NodeKind.NamedArg || an.kind == NodeKind.Block
+        return err(unsupported(an, "named and block arguments"))
+      passed.set(shape.params[i], an)
+    var held = Map[str, IExpr].new()            # each buffer is evaluated once, then both its pointer and its length are read
+    var args: array[IExpr] = []
+    for i in 0..(ft.params.len as int)
+      let item = shape.node.kids[i + 1]
+      let want = ft.params[i]
+      if item.kind == NodeKind.Field
+        let buf = held.at(item.kids[0].text)
+        let is_str = (buf.ty as Ty).kind == TyKind.Str
+        let count = IExpr.new(kind: ExprKind.Builtin, builtin: is_str ? Builtin.StrLen : Builtin.ArrLen, ty: size_ty(self.target), args: [buf], loc: l)
+        let size = cast_to(want, count, l)
+        if !keeps_every_value(size_ty(self.target), want)
+          size.ival = 1                         # checked when the program runs, as `as` is
+        args.push(size)
+        continue
+      let an = item.kind == NodeKind.Name ? passed.at(item.text) : item
+      if item.kind == NodeKind.Name && shape.buffers.has(item.text)
+        var buf = self.expr(an, NULL)?
+        let t = buf.ty as Ty
+        let elem = want.elem as Ty
+        let bytes = is_int(elem) && elem.bits == 8
+        var fits_c = false
+        if t.kind == TyKind.Str
+          fits_c = !item.has(FL_VAR) && (bytes || elem.kind == TyKind.Void)
+        else if t.kind == TyKind.Array
+          let a = t.elem as Ty
+          let byte_array = is_int(a) && a.bits == 8
+          fits_c = elem.kind == TyKind.Void ? byte_array : ((byte_array && bytes) || (ty_eq(a, elem) && (is_numeric(a) || a.kind == TyKind.Bool || is_c_struct(a))))
+        if !fits_c
+          let takes = elem.kind == TyKind.Void || bytes ? (item.has(FL_VAR) ? "an array of bytes" : "a str or an array of bytes") : "an array[#{ty_name(elem)}]"
+          return err(bad(an, "`#{item.text}` of `#{name}` takes #{takes}, found #{ty_name(t)}", ""))
+        if buf.kind != ExprKind.Var
+          let tmp = self.new_tmp()
+          self.emit(stmt(StmtKind.Var, l, name: tmp, ty: buf.ty, a: self.own(buf)))
+          self.track(tmp, t)
+          buf = var_ref(tmp, t, l)
+        held.set(item.text, buf)
+        let is_str = t.kind == TyKind.Str
+        let first = is_str ? Ty.new(kind: TyKind.Int, bits: 8, signed: false) : (t.elem as Ty)
+        var ptr = IExpr.new(kind: ExprKind.Builtin, builtin: is_str ? Builtin.StrPtr : Builtin.ArrPtr, ty: ptr_to(first), args: [buf], loc: l)
+        ptr = cast_to(want, ptr, l)
+        if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0
+          ptr = cast_to(Ty.new(kind: TyKind.Ptr, elem: elem, cname: ft.pspell[i]), ptr, l)
+        args.push(ptr)
+        continue
+      # any other argument is passed as in any C call
+      let literal = an.kind == NodeKind.Str && i < (ft.pspell.len as int) && is_const_text(want, ft.pspell[i])
+      var e = literal ? self.c_literal(an)? : self.expr(an, want)?
+      if want.kind == TyKind.Ptr && !literal && an.kind != NodeKind.CStr
+        self.need_unsafe(an, "passing the raw pointer `#{item.text}` to C")?
+      if !ty_eq(e.ty as Ty, want)
+        let cv = self.coerce(e, want)
+        if cv == NULL
+          return err(mismatch(an, "`#{item.text}` of `#{name}`", want, e.ty as Ty))
+        e = (e.ty as Ty).kind == TyKind.Ptr && want.kind == TyKind.Ptr ? cast_to(want, e, e.loc) : (cv as IExpr)
+      if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0 && (e.ty as Ty).kind == TyKind.Ptr
+        e = cast_to(Ty.new(kind: TyKind.Ptr, elem: (e.ty as Ty).elem, cname: ft.pspell[i]), e, e.loc)
+      args.push(e)
+    self.sequenced(args)
+    var as_opt: array[IExpr?] = []
+    for a in args
+      as_opt.push(a)
+    return ok(c_call(name, ft.ret as Ty, as_opt, l, -1))
 
   ## A plain literal passed to C as text.
   fn c_literal(self, n: Node): Result[IExpr, TexelError]
@@ -5324,6 +5469,11 @@ var never_fns: Map[str, bool] = Map.new()     # shortcut: by plain name, so a lo
 ## `fflush` and `fputs`, which are too routine to warn about.
 fn c_result_matters(name: str): bool = in_list(name, ["fclose", "fwrite", "fseek", "remove", "rename", "close", "write", "unlink", "mkdir", "rmdir", "chdir", "system"])
 
+fn shape_error(n: Node, msg: str, hint: str): TexelError
+  var e = bad(n, msg, hint)
+  e.code = "c-shape"
+  return e
+
 ## The position of the format among the arguments of the printf family, or -1.
 fn format_arg(name: str): int
   if name == "printf"
@@ -6101,6 +6251,8 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
           return err(bad(n, e))
         | ok(h) =>
           c.imports.set(alias, h)
+          for i in 1..(n.kids.len as int)
+            let _ = c.add_c_shape(alias, h, n.kids[i])?
       c.includes.push(Include(name: n.text, quoted: quoted))
     else if n.kind == NodeKind.Let
       return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))

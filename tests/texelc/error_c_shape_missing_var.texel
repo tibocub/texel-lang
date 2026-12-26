@@ -1,0 +1,6 @@
+# expect-error: write `var data`
+import c "unistd.h" as un
+  fn read(fd, data, data.len)
+
+fn main()
+  print("x")

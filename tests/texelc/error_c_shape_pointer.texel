@@ -1,0 +1,6 @@
+# expect-error: passing the raw pointer `stream` to C is only allowed inside `unsafe`
+import c "stdio.h" as io
+  fn fwrite(data, 1, data.len, stream)
+
+fn main()
+  let _ = io.fwrite("a", io.stdout)

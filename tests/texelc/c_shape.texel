@@ -1,0 +1,22 @@
+# expect: hello
+# expect: hi
+# expect: 6 3
+# expect: [65, 65] 6
+# A C function declared under its `import c` takes a str or an array where C takes a pointer and a length: no `unsafe`, no length to get wrong.
+import c "unistd.h" as un
+  fn write(fd, data, data.len)
+import c "string.h" as cs
+  fn memset(var data, byte, data.len)
+  fn strnlen(text, text.len)
+
+fn made(): array[u8]
+  return [104, 105, 10]
+
+fn main()
+  let msg = "hello\n"
+  let n = un.write(1, msg)
+  let m = un.write(1, made())     # evaluated once
+  print("#{n} #{m}")
+  var buf: array[u8] = [0, 0]
+  let _ = cs.memset(buf, 65)
+  print("#{buf} #{cs.strnlen(msg)}")

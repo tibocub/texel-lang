@@ -356,6 +356,21 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   (`var s: st.stat`) or made with `zeroed(st.stat)`: all bytes 0, like `= {0}`. Both are allowed only for C structs. A C `union` is a struct whose
   members share their bytes: `Num(i: 5)` sets one member, any can be read. Bit-fields (`s.a`, wrapping to their width) and nameless struct or union
   members (`s.i`) work like ordinary members; a struct with a member of an unnamed type stays opaque (pointers still work, and the error says why).
+- **Call shapes.** Lines under an `import c` say what a C function receives, by position, when it takes a pointer and a length:
+
+  ```
+  import c "unistd.h" as un
+    fn write(fd, data, data.len)
+    fn read(fd, var data, data.len)
+
+  let sent = un.write(1, data)     # a str or an array of bytes; no `unsafe`
+  let got = un.read(0, buf)        # fills at most buf.len
+  ```
+
+  The caller passes each name once. `var data` is a buffer C writes into (required when C's pointer is not `const`). A `void*` or `char*` takes
+  bytes; a typed pointer takes an array of that type, and the length counts elements. Constants may be listed (`fn fwrite(data, 1, data.len, f)`),
+  and any other raw pointer the caller passes still needs `unsafe`. Like `@trusted`, a shape is a promise the compiler cannot check: that C
+  stays within the length and does not keep the pointer after the call. `check --unsafe-report` lists every one.
 - `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
   libffi call, so the three backends agree. Read it before calling anything else.
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.

@@ -1,0 +1,6 @@
+# expect-error: takes an array of bytes, found str
+import c "unistd.h" as un
+  fn read(fd, var data, data.len)
+
+fn main()
+  let _ = un.read(0, "abc")
