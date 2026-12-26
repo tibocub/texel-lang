@@ -304,14 +304,15 @@ fn front_end(path: str, o: Opts): IProgram
         all_dirs.push(d)
       for d in o.inc_dirs
         all_dirs.push(d)
-      match check_module(sm, base_name(path), tree, all_dirs, clang_flags(o))
+      var found: array[TexelError] = []
+      match check_module(sm, base_name(path), tree, all_dirs, clang_flags(o), NULL, found)
         | err(e) =>
           fail_at(sm, e)
         | ok(prog) =>
           phase("type check to IR:         ")
-          for w in prog.warnings
+          for w in found
             eprint(g_short_errors ? sm.render_short(w) : sm.render_error(w))
-          if o.deny_warnings && prog.warnings.len > 0
+          if o.deny_warnings && found.len > 0
             exit(1)
           return prog
   die("unreachable")

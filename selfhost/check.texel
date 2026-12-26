@@ -5736,8 +5736,9 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
   return ok(true)
 
 ## Checks a whole program, whose modules the loader has joined into `tree`, and lowers it to the IR; the first error stops it. `include_dirs`
-## and `cflags` are where C headers are looked for and with which flags; `repl` carries what earlier REPL inputs defined.
-fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL): Result[IProgram, TexelError]
+## and `cflags` are where C headers are looked for and with which flags; `repl` carries what earlier REPL inputs defined. The warnings of an accepted
+## program are added to `warnings`, in source order.
+fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL, warnings: array[TexelError] = []): Result[IProgram, TexelError]
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()
   let nogc_generic: array[str] = []
@@ -5945,5 +5946,6 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   check_nogc(prog, nogc_fns, nogc_generic)?
   c.build_exports(prog, exported)?
   if repl == NULL
-    prog.warnings = collect_warnings(sm, tree, c.locals, allowed)
+    for w in collect_warnings(sm, tree, c.locals, allowed)
+      warnings.push(w)
   return ok(prog)

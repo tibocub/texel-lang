@@ -3,7 +3,6 @@
 ## nothing from the parser or the AST.
 import std/str
 import std/fmt
-import diag
 
 struct Target
   ptr_bits: int = 64     # width of size_t and pointers
@@ -287,7 +286,6 @@ class IProgram
   funcs: array[IFunc] = []
   closures: array[IClosure] = []   # closure id n is closures[n - 1]
   globals: array[Global] = []      # top-level `var`s
-  warnings: array[diag.TexelError] = []   # in source order, those of std/ and the `@allow`ed ones left out
 
 ## The types every program uses.
 fn t_void(): Ty = Ty.new(kind: TyKind.Void)

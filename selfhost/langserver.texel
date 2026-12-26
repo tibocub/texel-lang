@@ -620,12 +620,12 @@ fn check_unit(srv: Server, u: Unit)
           var dirs = [parent_dir(u.path) == "" ? "." : parent_dir(u.path)]
           for d in srv.inc_dirs
             dirs.push(d)
-          match check_module(sm, base_name(u.path), tree, dirs, srv.cflags)
+          match check_module(sm, base_name(u.path), tree, dirs, srv.cflags, NULL, warnings)
             | err(e) =>
               failed = true
               e0 = e
             | ok(prog) =>
-              warnings = prog.warnings
+              let _ = 0
   var places: array[str] = []
   if warnings.len > 0
     let by_file = Map[str, array[json.Json]].new()
