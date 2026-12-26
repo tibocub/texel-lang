@@ -473,7 +473,7 @@ class Lexer
         self.add(TokKind.Op, m, start, self.i, no_parts, false)
       # whether whitespace follows the token just added
       if self.toks.len > 0
-        let last = self.toks[self.toks.len as int - 1]
+        let _last = self.toks[self.toks.len as int - 1]
         let ch = self.i >= text.length() ? ' ' : text[self.i]
         self.toks[self.toks.len as int - 1].space_after = self.i >= text.length() || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
     self.toks.push(Token(kind: TokKind.Eof, lo: self.base + text.length(), hi: self.base + text.length(), col: 1,

@@ -104,9 +104,9 @@ fn main()
   print( "#{s} #{t} #{u} #{v[0]} #{w} #{ok} #{z}" ) ; print("done")
 TX
 cp "$T/sp0.texel" "$T/sp.texel"
-$TEXELC run "$T/sp0.texel" > "$T/sp0.out" 2>&1
+$TEXELC run "$T/sp0.texel" > "$T/sp0.out" 2>/dev/null
 $TEXELC fmt "$T/sp.texel" > /dev/null 2>&1
-$TEXELC run "$T/sp.texel" > "$T/sp.out" 2>&1
+$TEXELC run "$T/sp.texel" > "$T/sp.out" 2>/dev/null
 if cmp -s "$T/sp0.out" "$T/sp.out" && [ "$(head -1 "$T/sp.out")" = "4 3 -4 1 1 true 5" ]; then ok "fmt spacing: the program prints the same"; else bad "fmt spacing changed the program: $(cat "$T/sp.out")"; fi
 for want in 'import std/str' '  x: int' 'fn add(a: int, b: int): int' 'fn <(a: P, b: P): bool = a.x < b.x' '  return a + b*2 - 1' '  let p = P(x: 1, y: 2)' '  let s = add(1, 2)' '  let t = s - 1' '  let u = -s' '  let v = [1, 2, 3]' '  let w = p.x' '  let ok = (s > t && u < t) || false' '  let z: int = 5' '  let aligned = 1      # kept'; do
   if ! grep -qxF -- "$want" "$T/sp.texel"; then bad "fmt spacing: missing the line  $want"; fi
@@ -157,4 +157,27 @@ $TEXELC run --safe tests/texelc/leak_report.texel > "$T/out" 2>&1; rc=$?
 if [ $rc = 102 ] && grep -q 'allocated at leak_report.texel:' "$T/out" && ! grep -q -- '--safe: ran clean' "$T/out"; then ok "run --safe (a leak: exit 102, with sites)"; else bad "run --safe on a leak: rc=$rc"; fi
 $TEXELC check --unsafe-report docs/examples/04_memory.texel > "$T/out" 2>&1
 if grep -q '04_memory.texel:25: unsafe in `sum_raw`' "$T/out" && grep -q '^unsafe: 2 block(s) in your files' "$T/out"; then ok "check --unsafe-report"; else bad "unsafe report: $(cat "$T/out")"; fi
+cat > "$T/w.texel" <<'TX'
+fn here(): i32*
+  var x: i32 = 1
+  unsafe
+    return &x
+
+@allow(unused_variable)
+fn quiet()
+  let hushed = 1
+
+fn main()
+  let unused = 2
+  let _kept = 3
+  quiet()
+  let p = unsafe here()
+  print("#{p == NULL}")
+  return
+  print("no")
+TX
+$TEXELC check "$T/w.texel" > "$T/out" 2>&1; rc=$?
+if [ $rc = 0 ] && grep -q 'w.texel:4:12: warning: .*\[escaping-local\]' "$T/out" && grep -q 'w.texel:11:7: warning: `unused` is never used \[unused-variable\]' "$T/out" && grep -q 'w.texel:17:3: warning: .*\[unreachable-code\]' "$T/out" && [ "$(grep -c 'warning:' "$T/out")" = 3 ]; then ok "warnings, @allow and _names"; else bad "warnings: rc=$rc $(cat "$T/out")"; fi
+$TEXELC check --deny-warnings "$T/w.texel" > "$T/out" 2>&1; rc=$?
+[ $rc = 1 ] && ok "--deny-warnings" || bad "--deny-warnings: rc=$rc"
 exit $fail

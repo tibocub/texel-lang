@@ -324,9 +324,9 @@ fn top_item(srv: Server, u: Unit, name: str): Option[(Unit, doc.Item)]
         | some(it) =>
           return some((u, it))
         | none =>
-          let a = 0
+          let _ = 0
     | none =>
-      let a = 0
+      let _ = 0
   match unit_of_std(srv, "prelude")
     | some(pu) =>
       match module_item(pu)
@@ -353,7 +353,7 @@ fn members_of(srv: Server, u: Unit, tname: str): array[(Unit, doc.Item)]
     | some(pu) =>
       places.push(pu)
     | none =>
-      let a = 0
+      let _ = 0
   for p in places
     match module_item(p)
       | some(m) =>
@@ -389,9 +389,9 @@ fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
             | some(it) =>
               out.push(Found(unit: iu, item: it))
             | none =>
-              let a = 0
+              let _ = 0
         | none =>
-          let a = 0
+          let _ = 0
       return out
     ## A member: of the type the receiver is known to have, else of any type that has one by that name.
     var tname = ""
@@ -399,7 +399,7 @@ fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
       | some(l) =>
         tname = l.ty
       | none =>
-        let a = 0
+        let _ = 0
     if tname != ""
       for pair in members_of(srv, u, tname)
         let (pu, c) = pair
@@ -424,14 +424,14 @@ fn resolve(srv: Server, u: Unit, off: int, sp: Spot): array[Found]
       | some(m) =>
         out.push(Found(unit: imports.at(sp.word), item: m))
       | none =>
-        let a = 0
+        let _ = 0
     return out
   match top_item(srv, u, sp.word)
     | some(pair) =>
       let (pu, it) = pair
       out.push(Found(unit: pu, item: it))
     | none =>
-      let a = 0
+      let _ = 0
   return out
 
 # ---- LSP shapes
@@ -578,7 +578,7 @@ fn diagnostic(u: Unit, e: TexelError, local_lo: int, local_hi: int): json.Json
   if hi <= local_lo
     hi = local_lo + 1
   json.put(d, "range", u.idx.range(local_lo, hi))
-  json.put(d, "severity", lsp.jnum(1))
+  json.put(d, "severity", lsp.jnum(e.warning ? 2 : 1))
   json.put(d, "source", lsp.jstr("texel"))
   json.put(d, "message", lsp.jstr(e.hint.length() > 0 ? e.msg + "\nhelp: " + e.hint : e.msg))
   if e.code.length() > 0
@@ -606,6 +606,7 @@ fn check_unit(srv: Server, u: Unit)
   let sm = SourceMap.new()
   var failed = false
   var e0 = new_err("", 0, 0)
+  var warnings: array[TexelError] = []
   match load_program(sm, u.path, u.text, srv.tags)
     | err(e) =>
       failed = true
@@ -624,8 +625,22 @@ fn check_unit(srv: Server, u: Unit)
               failed = true
               e0 = e
             | ok(prog) =>
-              let a = 0
+              warnings = prog.warnings
   var places: array[str] = []
+  if warnings.len > 0
+    let by_file = Map[str, array[json.Json]].new()
+    for w in warnings
+      let f = sm.files[sm.file_at(w.lo)]
+      match unit_of_path(srv, f.shown)
+        | some(fu) =>
+          let at = uri_of(fu)
+          var list = by_file.get(at) ?? []
+          list.push(diagnostic(fu, w, w.lo - f.base, w.hi - f.base))
+          by_file.set(at, list)
+        | none => places = places
+    for at, list in by_file
+      publish(at, list)
+      places.push(at)
   if failed
     let e = e0
     if true
@@ -669,7 +684,7 @@ fn text_document(params: json.Json): (str, str)
   return (uri, lsp.uri_to_path(uri))
 
 fn open_unit(srv: Server, params: json.Json): Option[Unit]
-  let (uri, path) = text_document(params)
+  let (_uri, path) = text_document(params)
   if srv.units.has(path)
     return some(srv.units.at(path))
   return unit_of_path(srv, path)
@@ -700,7 +715,7 @@ fn hover(srv: Server, params: json.Json): json.Json
             json.put(h, "range", u.idx.range(sp.lo, sp.hi))
             return h
           | none =>
-            let a = 0
+            let _ = 0
       let found = resolve(srv, u, off, sp)
       if found.len == 0
         return json.Json.Null
@@ -727,7 +742,7 @@ fn definition(srv: Server, params: json.Json): json.Json
           | some(l) =>
             return location(u, l.lo, l.hi)
           | none =>
-            let a = 0
+            let _ = 0
       var out: array[json.Json] = []
       for f in resolve(srv, u, off, sp)
         if f.unit.path.starts_with("std/")
@@ -749,7 +764,7 @@ fn document_symbols(srv: Server, params: json.Json): json.Json
             if it.kind != "import"
               out.push(symbol_json(u, it))
         | none =>
-          let a = 0
+          let _ = 0
       return lsp.jarr(out)
 
 ## The fixes that came with the diagnostics of the range, as quick fixes.
@@ -820,18 +835,18 @@ fn completion(srv: Server, params: json.Json): json.Json
                 if it.vis == "public" && it.kind != "import"
                   out.push(completion_item(it, ""))
             | none =>
-              let a = 0
+              let _ = 0
           return lsp.jarr(out)
         var tname = ""
         match find_local(locals, sp.recv)
           | some(l) =>
             tname = l.ty
           | none =>
-            let a = 0
+            let _ = 0
         var seen: Map[str, bool] = Map[str, bool].new()
         if tname != ""
           for pair in members_of(srv, u, tname)
-            let (pu, c) = pair
+            let (_pu, c) = pair
             if !seen.has(c.name)
               seen.set(c.name, true)
               out.push(completion_item(c, ""))
@@ -864,7 +879,7 @@ fn completion(srv: Server, params: json.Json): json.Json
               seen.set(it.name, true)
               out.push(completion_item(it, ""))
         | none =>
-          let a = 0
+          let _ = 0
       for alias, iu in imports
         out.push(simple_item(alias, 9, iu.path))
       match unit_of_std(srv, "prelude")
@@ -876,9 +891,9 @@ fn completion(srv: Server, params: json.Json): json.Json
                   seen.set(it.name, true)
                   out.push(completion_item(it, ""))
             | none =>
-              let a = 0
+              let _ = 0
         | none =>
-          let a = 0
+          let _ = 0
       for k in keyword_items()
         out.push(k)
       return lsp.jarr(out)
@@ -998,7 +1013,7 @@ fn initialize(srv: Server, params: json.Json): json.Json
 
 ## The document a didOpen / didChange / didClose names, with the new text.
 fn on_text(srv: Server, params: json.Json, text: str): Unit
-  let (uri, path) = text_document(params)
+  let (_uri, path) = text_document(params)
   if srv.units.has(path)
     let known = srv.units.at(path)
     rebuild(srv, known, text)
@@ -1065,17 +1080,17 @@ fn handle(srv: Server, msg: json.Json): bool
                 let u = on_text(srv, params, lsp.dig_str(ch, ["text"]))
                 check_unit(srv, u)
               | none =>
-                let a = 0
+                let _ = 0
           | none =>
-            let a = 0
+            let _ = 0
       else if method == "textDocument/didSave"
         match open_unit(srv, params)
           | some(u) =>
             check_unit(srv, u)
           | none =>
-            let a = 0
+            let _ = 0
       else if method == "textDocument/didClose"
-        let (uri, path) = text_document(params)
+        let (_uri, path) = text_document(params)
         if srv.units.has(path)
           let u = srv.units.at(path)
           u.open = false

@@ -15,7 +15,7 @@ fn main()
   let app = b.exe("app", "src/main.texel")
   app.link(sqlite)
 
-  let lib = b.shared_lib("vec", "src/vec.texel")
+  let _lib = b.shared_lib("vec", "src/vec.texel")
 
   b.step("run", fn() app.run())
   b.step("check", fn() app.check())      # sanitizers; fails loudly if the compiler has none

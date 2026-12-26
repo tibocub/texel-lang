@@ -36,6 +36,10 @@ This is the first half of stage 7 (`diag.texel`, `langserver.texel`); severities
 
 ## Done
 
+Stage 7 (2026-12-26): warning severity, `--deny-warnings`, `@allow`, the editor, and `unused-variable`, `unreachable-code`, `escaping-local`
+(only `return &local`; a pointer from a local arena or `c_str` of a local is not found). Still open: unknown `@name` warning, the
+use-after-free and leak warnings of MEMORY_SAFETY section 6, and warnings in the REPL.
+
 Stage 6 (2026-12-26): `as` checked, `as%` wraps. A cast on a path no test runs can now abort where it used to wrap. Found on the way:
 `Rng.range` over more than half of `int` computed with a negative number. Cost on `bench/`: within a few percent,
 except `fib`, about 15% slower although its own generated C is unchanged (only code outside the loop gained checks).

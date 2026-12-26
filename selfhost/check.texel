@@ -22,6 +22,8 @@ class VarInfo
   captured: bool = false        # a copy a closure made of an outer variable
   moved: bool = false           # an `own[T]` whose value has been handed on (reading it is an error until it is assigned again)
   global: bool = false          # a top-level `var`: static storage
+  used: bool = false            # read, assigned or captured somewhere
+  decl: Node? = NULL            # the name in the `let` or `var` that a user wrote, for the unused warning
 
 class Sig
   params: array[Param] = []
@@ -233,6 +235,7 @@ fn name_in(xs: array[str], s: str): bool
 
 class Checker
   repl: ReplInfo? = NULL
+  locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
   homes: Map[str, Node] = Map[str, Node].new()      # struct and class declarations by name: which file may set up its pointers
   repl_seeded: Map[str, bool] = Map[str, bool].new()    # variables of earlier inputs: a new `let` of the same name replaces them
   file: str
@@ -320,6 +323,7 @@ class Checker
     while i >= 0
       if self.scopes[i].has(name)
         var info = self.scopes[i].at(name)
+        info.used = true
         if info.global
           return info
         var at = i
@@ -3995,6 +3999,9 @@ class Checker
         return err(mismatch(n.kids[2], "initializer of `#{name_node.text}`", ann as Ty, v.ty as Ty))
       v = cv as IExpr
     self.declare(name_node, name_node.text, v.ty as Ty, n.kind == NodeKind.Var)?
+    let made = self.scopes[(self.scopes.len as int) - 1].at(name_node.text)
+    made.decl = name_node
+    self.locals.push(made)
     self.emit(stmt(StmtKind.Var, l, name: name_node.text, ty: v.ty, a: v))
     self.track(name_node.text, v.ty as Ty)
     return ok(true)
@@ -5262,6 +5269,99 @@ fn has_ptr_field(st: Ty): bool
       return true
   return false
 
+# ---- warnings: things that are almost surely mistakes but do not make the program unsound to accept ----
+
+## `@allow(unused_variable)` silences that warning inside the declaration it is written on.
+struct Allowed
+  lo: int
+  hi: int
+  code: str
+
+fn find_allows(n: Node, out: array[Allowed])
+  if n.kind == NodeKind.Annotated
+    let d = n.kids[(n.kids.len as int) - 1]
+    for i in 0..(n.kids.len as int) - 1
+      let a = n.kids[i]
+      if a.text == "allow"
+        for arg in a.kids
+          out.push(Allowed(lo: n.lo, hi: d.hi, code: arg.text.replace("_", "-")))
+  for k in n.kids
+    find_allows(k, out)
+
+fn warning(n: Node, code: str, msg: str, hint: str): TexelError
+  var e = bad(n, msg, hint)
+  e.code = code
+  e.warning = true
+  return e
+
+## The name a place is rooted at when it is one of `locals`: `x` for `&x` and `c_str(x)`.
+fn escaping_name(v: Node, locals: Map[str, bool]): str
+  if v.kind == NodeKind.Unary && v.text == "&" && v.kids[0].kind == NodeKind.Name && locals.has(v.kids[0].text)
+    return v.kids[0].text
+  if v.kind == NodeKind.Unsafe
+    return escaping_name(v.kids[0], locals)
+  return ""
+
+## The checks that need only the syntax: code after a jump, and the address of a local leaving its function.
+fn lint(n: Node, locals: Map[str, bool], out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  var here = locals
+  if n.kind == NodeKind.Fn
+    here = Map[str, bool].new()
+  else if (n.kind == NodeKind.Let || n.kind == NodeKind.Var) && n.kids[0].kind == NodeKind.Name
+    here.set(n.kids[0].text, true)
+  else if n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int) - 1
+      let s = n.kids[i]
+      if divergent(s) || s.kind == NodeKind.Break || s.kind == NodeKind.Continue
+        out.push(warning(n.kids[i + 1], "unreachable-code", "this can never run", "the line before it always leaves"))
+        break
+  else if n.kind == NodeKind.Return && n.kids.len > 0
+    let name = escaping_name(n.kids[0], here)
+    if name.length() > 0
+      out.push(warning(n.kids[0], "escaping-local", "the address of `#{name}` is returned, but `#{name}` is gone once the function returns", "return the value, or allocate it with `alloc`"))
+  for k in n.kids
+    lint(k, here, out)
+
+## Every warning of the program, in source order: not those of std/, and not the `@allow`ed ones.
+fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed]): array[TexelError]
+  var found: array[TexelError] = []
+  lint(tree, Map[str, bool].new(), found)
+  # a generic body is checked once per instance: a name any of them uses is used
+  let used = Map[str, bool].new()
+  for v in locals
+    if v.used
+      used.set("#{(v.decl as Node).lo}", true)
+  for v in locals
+    let d = v.decl as Node
+    if used.has("#{d.lo}") || d.text.starts_with("_") || d.text.contains("#") || d.text.starts_with("tx_")
+      continue
+    used.set("#{d.lo}", true)
+    var e = warning(d, "unused-variable", "`#{d.text}` is never used", "remove it, or name it `_#{d.text}` to keep it")
+    e.fixes.push(Fix(label: "rename to `_#{d.text}`", lo: d.lo, hi: d.lo, text: "_"))
+    found.push(e)
+  var out: array[TexelError] = []
+  for e in found
+    if sm.files[sm.file_at(e.lo)].shown.starts_with("std/")
+      continue
+    var silenced = false
+    for a in allowed
+      if a.code == e.code && e.lo >= a.lo && e.lo <= a.hi
+        silenced = true
+    if silenced
+      continue
+    var at = 0
+    while at < (out.len as int) && out[at].lo <= e.lo
+      at += 1
+    out.push(e)
+    var j = (out.len as int) - 1
+    while j > at
+      out[j] = out[j - 1]
+      j -= 1
+    out[at] = e
+  return out
+
 fn divergent(n: Node): bool
   if n.kind == NodeKind.Return
     return true
@@ -5422,7 +5522,7 @@ fn add_interface_defaults(tree: Node): Result[bool, TexelError]
     else if n.kind == NodeKind.Interface
       ifaces.set(n.text, n)
   let done = Map[str, bool].new()
-  for name, n in classes
+  for name, _n in classes
     fill_defaults(name, classes, ifaces, done)?
   return ok(true)
 
@@ -5573,7 +5673,7 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
       decls.push(n)
       continue
     let d = n.kids[(n.kids.len as int) - 1]
-    if d.kind != NodeKind.Fn && d.kind != NodeKind.Class && !(d.kind == NodeKind.Struct && n.kids.len == 2 && n.kids[0].text == "trusted")
+    if d.kind != NodeKind.Fn && d.kind != NodeKind.Class && n.kids[0].text != "allow" && !(d.kind == NodeKind.Struct && n.kids.len == 2 && n.kids[0].text == "trusted")
       return err(unsupported(n, "attributes on this declaration"))
     var i = 0
     while i < (n.kids.len as int) - 1
@@ -5590,6 +5690,8 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
         d.set(FL_DISCARDABLE)
       else if a.text == "trusted"
         d.set(FL_TRUSTED)
+      else if a.text == "allow"
+        i += 0
       else if a.text == "nogc"
         if d.kind != NodeKind.Fn
           return err(bad(a, "@nogc applies to a function or a method"))
@@ -5619,12 +5721,14 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
             fn_node.set(FL_DISCARDABLE)
           else if a.text == "trusted"
             fn_node.set(FL_TRUSTED)
+          else if a.text == "allow"
+            ai += 0
           else if a.text == "nogc"
             if d.tparams.len > 0
               return err(unsupported(a, "@nogc in a generic class"))
             nogc_fns.set(d.text + "__" + fn_node.text, true)
           else
-            return err(bad(a, "only @nogc, @discardable and @trusted can be written on a method", "@export goes on the whole class"))
+            return err(bad(a, "only @nogc, @discardable, @trusted and @allow can be written on a method", "@export goes on the whole class"))
           ai += 1
         d.kids[j] = fn_node
       j += 1
@@ -5646,6 +5750,8 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
       c.closures.push(cl)
     c.lam_n = info.lam_n
   c.cflags = cflags
+  var allowed: array[Allowed] = []
+  find_allows(tree, allowed)
   unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
   for d in tree.kids
     if d.kind == NodeKind.Class || d.kind == NodeKind.Struct
@@ -5838,4 +5944,6 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
   c.build_exports(prog, exported)?
+  if repl == NULL
+    prog.warnings = collect_warnings(sm, tree, c.locals, allowed)
   return ok(prog)

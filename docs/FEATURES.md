@@ -161,6 +161,9 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - **`as` never changes a value.** Between integer types, a conversion that can lose data (narrower, or signed to unsigned and back) is checked
   when the program runs and aborts if the value does not exist in the target; a constant that does not fit is a compile error
   (`cast-may-lose-data`). `x as% u8` keeps the low bits, for hashing and bit work. Enum and `bool` to integer are not checked.
+- **Warnings.** `unused-variable` (a `let` or `var` nothing reads; a name starting `_` is exempt), `unreachable-code` (after `return`, `break`,
+  `continue`, `panic`, or a `match` whose arms all leave) and `escaping-local` (returning `&x` of a local). The program is still accepted;
+  `--deny-warnings` refuses it, `@allow(unused_variable)` on a function or type silences one, and `std/` is never reported. The editor shows them.
 - **A result must be used.** A statement that calls a function and drops what it returns is an error (`ignored-result`), wherever the statement is: also
   at the end of an `if` or `match` branch. `let _ = f()` drops it on purpose (it binds nothing, so it can be repeated). A function written `@discardable`
   may be called for its effect alone (`advance`, `Map.remove`); that never silences a `Result`, whose error would be lost. `await` and `?` follow the

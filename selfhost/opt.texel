@@ -33,7 +33,7 @@ class Eff
     if o.top && !self.top
       self.top = true
       grew = true
-    for k, v in o.keys
+    for k, _v in o.keys
       if !self.keys.has(k)
         self.keys.set(k, true)
         grew = true
@@ -147,7 +147,7 @@ class Opt
 
   ## Add what the functions it calls may write.
   fn close(self, w: Eff)
-    for c, v in w.calls
+    for c, _v in w.calls
       if self.sums.has(c)
         let _ = w.merge(self.sums.at(c))
       else
@@ -202,7 +202,7 @@ class Opt
       let own = Eff.new()
       own.top = w.top
       own.calls = w.calls
-      for k, v in w.keys
+      for k, _v in w.keys
         if !k.starts_with("%")
           own.add(k)
       self.sums.set(f.name, own)
@@ -211,7 +211,7 @@ class Opt
       changed = false
       for f in self.prog.funcs
         let w = self.sums.at(f.name)
-        for c, v in w.calls
+        for c, _v in w.calls
           if self.sums.has(c)
             if w.merge(self.sums.at(c))
               changed = true

@@ -187,6 +187,14 @@ def main():
     c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 31}, "contentChanges": [{"text": text}]})
     c.diagnostics(u)
 
+    # a warning has severity 2, its code, and a fix
+    loose = text + "\nfn loose()\n  let idle = 1\n"
+    c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 32}, "contentChanges": [{"text": loose}]})
+    d = c.diagnostics(u)
+    check("an unused variable is a warning", len(d) == 1 and d[0]["severity"] == 2 and d[0]["code"] == "unused-variable" and d[0]["data"][0]["newText"] == "_", str(d))
+    c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 33}, "contentChanges": [{"text": text}]})
+    check("and is cleared when gone", c.diagnostics(u) == [])
+
     # a syntax error, then positions after an emoji (UTF-16: the emoji is two units)
     broken = text.replace("return a + b", "return a +")
     c.notify("textDocument/didChange", {"textDocument": {"uri": u, "version": 4}, "contentChanges": [{"text": broken}]})

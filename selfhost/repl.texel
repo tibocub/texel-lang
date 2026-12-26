@@ -66,7 +66,6 @@ fn repl_runner(driver: str, what: str): str
             macro_failed = "the compile-time program for #{what} failed"
             return ""
           return r.output
-  return ""
 
 fn is_decl_kind(k: NodeKind): bool
   return k == NodeKind.Fn || k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Enum || k == NodeKind.Interface || k == NodeKind.Alias || k == NodeKind.Macro || k == NodeKind.Import || k == NodeKind.ImportC || k == NodeKind.Const || k == NodeKind.Annotated
@@ -312,7 +311,6 @@ fn incomplete(src: str): bool
       return e.lo >= src.trim_end().length() - 1 || e.msg.starts_with("expected an indented block") || e.msg.starts_with("this `{` is never closed")
     | ok(t) =>
       return false
-  return false
 
 const HELP = "commands:  :help  :vars  :reset  :quit  :break NAME  :breaks  :delete  :debug on|off\nEnter statements, declarations or expressions. A block continues on the following lines;\nan empty line ends it. `x` and `y` declared with let/var stay available in later inputs.\n"
 

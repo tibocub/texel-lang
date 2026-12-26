@@ -124,7 +124,7 @@ fn ambiguous_mix(parent: str, child: str): bool
   return false
 
 fn op_prec(op: str): int
-  let (prec, r) = bin_info(Token(kind: TokKind.Op, text: op, space_before: true))
+  let (prec, _) = bin_info(Token(kind: TokKind.Op, text: op, space_before: true))
   return prec
 
 fn cons(first: Node, rest: array[Node]): array[Node]
@@ -755,7 +755,7 @@ class Parser
       self.advance()
       var hi = empty_node(t.hi)
       if !self.tk().is_op("]")
-        let (prec, rassoc) = bin_info(t)
+        let (prec, _) = bin_info(t)
         hi = self.parse_expr(prec + 1)?
       return ok(new_node(NodeKind.Range, t.lo, self.prev_hi(), t.text, [empty_node(t.lo), hi]))
     return self.parse_expr()

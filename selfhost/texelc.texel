@@ -38,6 +38,7 @@ class Opts
   keep_c: bool = false
   no_line: bool = false
   werror: bool = false
+  deny_warnings: bool = false   # --deny-warnings: texel's own warnings refuse the program
   item: str = ""               # doc: only the item with this path, `geometry.Polygon.sides`
   format: str = "json"        # doc: the output, `json` (the model) or `md`
   check_only: bool = false      # fmt: change nothing, say which files would change
@@ -145,6 +146,8 @@ fn parse_opts(first: int): Opts
         o.output = v
     else if a == "--sanitize"
       o.sanitize = true
+    else if a == "--deny-warnings"
+      o.deny_warnings = true
     else if a == "--werror"
       o.werror = true
     else if a == "--check"
@@ -306,6 +309,10 @@ fn front_end(path: str, o: Opts): IProgram
           fail_at(sm, e)
         | ok(prog) =>
           phase("type check to IR:         ")
+          for w in prog.warnings
+            eprint(g_short_errors ? sm.render_short(w) : sm.render_error(w))
+          if o.deny_warnings && prog.warnings.len > 0
+            exit(1)
           return prog
   die("unreachable")
   return IProgram.new()
@@ -648,7 +655,7 @@ fn main()
   if arg_count() >= 2 && arg(1) == "jit-available"       # exit status 0 when libtcc is there (`run --jit` works), 1 when it is not
     exit(jit_available() ? 0 : 1)
   if arg_count() < 2
-    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|tokens|ast|expand|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc lsp   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|tokens|ast|expand|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc lsp   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --deny-warnings  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   var cmd = arg(1)
   if cmd == "repl"
     repl_main()

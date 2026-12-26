@@ -20,7 +20,7 @@ fn builtin_tags(): array[str]
 
 ## Attributes that are not tags.
 fn real_attrs(): array[str]
-  return ["export", "cabi", "nogc", "discardable", "trusted"]
+  return ["export", "cabi", "nogc", "discardable", "trusted", "allow"]
 
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
 var host_jit: bool = false             # the TinyCC JIT has no thread-local storage, so no `threads` tag
@@ -626,7 +626,7 @@ class Loader
     for key, names in self.declared
       if key == "std:prelude"
         continue
-      for nm, flag in names
+      for nm, _flag in names
         if nm.starts_with("_") && !clash.has(nm)
           private_owner.set(nm, key)
     let fields = Map[str, Map[str, bool]].new()          # module key -> the `_fields` its structs and classes declare
