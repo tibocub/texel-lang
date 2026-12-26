@@ -20,7 +20,7 @@ fn builtin_tags(): array[str]
 
 ## Attributes that are not tags.
 fn real_attrs(): array[str]
-  return ["export", "cabi", "nogc", "discardable"]
+  return ["export", "cabi", "nogc", "discardable", "trusted"]
 
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
 var host_jit: bool = false             # the TinyCC JIT has no thread-local storage, so no `threads` tag

@@ -1,6 +1,6 @@
 # expect-error: pointer arithmetic is only allowed inside `unsafe`
 fn main()
-  let b = unsafe_buf()
+  let b = unsafe unsafe_buf()
   let p = b + 1
   print("#{p == b}")
 

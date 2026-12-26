@@ -152,6 +152,12 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - Runtime errors (overflow, index out of range, NULL reference, `panic`) print
   `texel: message at file:line` to stderr and exit with status 101, in every build mode.
 - `do` starts a scope of its own inside a block.
+- **A raw pointer in a signature needs `unsafe`.** Calling a function, or using it as a value, when a parameter or the result holds a `T*` is
+  only allowed inside `unsafe` (`needs-unsafe`), so safe code cannot hand a helper a bad pointer. `@trusted` on the function says "no argument can
+  make this corrupt memory" and lifts that; the compiler does not check the promise, and `check --unsafe-report` lists every one.
+- **A type that holds a raw pointer belongs to its file.** Outside it, changing any field, or building it with fields given, needs `unsafe`
+  (`pointer-field`), since a length must agree with its pointer and the compiler cannot tell which field that is. `@trusted` on the type makes
+  building it free (`Arena`), not changing it.
 - **A result must be used.** A statement that calls a function and drops what it returns is an error (`ignored-result`), wherever the statement is: also
   at the end of an `if` or `match` branch. `let _ = f()` drops it on purpose (it binds nothing, so it can be repeated). A function written `@discardable`
   may be called for its effect alone (`advance`, `Map.remove`); that never silences a `Result`, whose error would be lost. `await` and `?` follow the

@@ -1,0 +1,8 @@
+# a safe `main` cannot drive a pointer helper into a use after free
+# expect-error: takes or returns a raw pointer
+fn release(p: u8*)
+  unsafe
+    free(p)
+
+fn main()
+  release(NULL)

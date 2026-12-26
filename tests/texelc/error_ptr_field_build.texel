@@ -1,0 +1,6 @@
+# expect-error: building it from outside its file
+import lib/ptr_buf
+
+fn main()
+  let b = ptr_buf.PtrBuf(len: 100)
+  print("#{b.len}")

@@ -138,7 +138,7 @@ fn mbox_new_raw(): c.void*
 
 @threads
 class Mailbox[T]
-  state: c.void* = mbox_new_raw()
+  state: c.void* = unsafe mbox_new_raw()
 
   ## The message as a pointer; built here so that its temporaries are gone before the queue (and so another thread) can see it.
   fn pack(self, x: T): c.void*
@@ -154,7 +154,7 @@ class Mailbox[T]
     return (m as Msg[T]).v
 
   fn send(self, x: T): bool
-    let raw = self.pack(x)
+    let raw = unsafe self.pack(x)
     var sent = false
     unsafe
       rt_call(c.void, "tx_mbox_set_drop", self.state, msg_drop[T])
@@ -170,7 +170,7 @@ class Mailbox[T]
       raw = rt_ptr("tx_mbox_recv", self.state, true)
     if raw == NULL
       return none
-    return some(self.take(raw))
+    return some(unsafe self.take(raw))
 
   ## Closed and empty: nothing can ever arrive.
   fn finished(self): bool
@@ -191,7 +191,7 @@ class Mailbox[T]
       raw = rt_ptr("tx_mbox_recv", self.state, false)
     if raw == NULL
       return none
-    return some(self.take(raw))
+    return some(unsafe self.take(raw))
 
   fn close(self)
     unsafe

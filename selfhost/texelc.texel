@@ -514,6 +514,13 @@ fn same_main(path: str): int
 ## `texelc check --unsafe-report FILE`: every `unsafe` block of the program (and of the files it imports), with the function it is in, so the places a
 ## person must audit are one command away. Blocks in std/ are only counted, unless --all.
 fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines: array[str], std_count: Map[str, int])
+  # each `@trusted` is a promise a person made and the compiler did not check: always listed, in std/ too when --all
+  if n.kind == NodeKind.Annotated
+    for i in 0..(n.kids.len as int) - 1
+      if n.kids[i].text == "trusted"
+        let (file, line) = sm.line_at(n.lo)
+        if !file.starts_with("std/") || all
+          lines.push("#{file}:#{line}: @trusted `#{n.kids[n.kids.len as int - 1].text}`")
   var cur = fname
   var own = owner
   if n.kind == NodeKind.Class || n.kind == NodeKind.Struct || n.kind == NodeKind.Interface || n.kind == NodeKind.Enum
@@ -528,6 +535,13 @@ fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines:
       lines.push("#{file}:#{line}: unsafe in #{cur.length() > 0 ? "`" + cur + "`" : "the top level"}")
   for k in n.kids
     unsafe_walk(sm, k, own, cur, all, lines, std_count)
+
+fn trusted_lines(lines: array[str]): int
+  var n = 0
+  for l in lines
+    if l.contains(": @trusted `")
+      n += 1
+  return n
 
 fn unsafe_report_main(path: str, o: Opts): int
   let sm = SourceMap.new()
@@ -544,7 +558,7 @@ fn unsafe_report_main(path: str, o: Opts): int
       var std_total = 0
       for f, n in std_count
         std_total += n
-      print("unsafe: #{lines.len} block(s) in your files, #{std_total} in the standard library#{std_total > 0 ? " (texelc check --unsafe-report --all lists them)" : ""}")
+      print("unsafe: #{(lines.len as int) - trusted_lines(lines)} block(s) in your files, #{std_total} in the standard library#{std_total > 0 ? " (texelc check --unsafe-report --all lists them)" : ""}")
   return 0
 
 ## `texelc fmt FILE...`: rewrites each file in place (see fmt.texel); `--check` writes nothing and exits 1 if any file would change; `-o -` prints to stdout.

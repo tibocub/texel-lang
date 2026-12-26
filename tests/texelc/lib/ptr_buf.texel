@@ -1,0 +1,6 @@
+## A buffer whose length and pointer must agree: only this file may set them.
+struct PtrBuf
+  data: u8* = NULL
+  len: usize = 0
+
+fn empty(): PtrBuf = PtrBuf(len: 0)

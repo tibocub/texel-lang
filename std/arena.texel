@@ -7,6 +7,7 @@
 ## Everything lives until the arena is released (or `reset()` is called, which makes the space
 ## reusable and invalidates every pointer handed out). The capacity is fixed: running out aborts,
 ## because growing would move memory that pointers already point into.
+@trusted          # every `cap` is safe: the block is allocated to match
 class Arena
   cap: usize
   used: usize = 0

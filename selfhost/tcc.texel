@@ -109,7 +109,7 @@ fn jit_run(csrc: str, rt_dir: str, inc_dirs: array[str], lib_dirs: array[str], l
   var incs: array[str] = [rt_dir]
   for d in inc_dirs
     incs.push(d)
-  let s = new_state(report, incs, lib_dirs, defines)
+  let s = new_state(unsafe report, incs, lib_dirs, defines)
   if s == 0
     eput("texel: tcc_new failed\n")
     return 3
@@ -175,7 +175,7 @@ fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[st
       incs.push(d)
     for d in inc_dirs
       incs.push(d)
-    let s = new_state(collect, incs, lib_dirs, defines)
+    let s = new_state(unsafe collect, incs, lib_dirs, defines)
     if s == 0
       return "tcc_new failed"
     var bad = false

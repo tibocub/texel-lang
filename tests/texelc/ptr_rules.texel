@@ -1,0 +1,22 @@
+# `@trusted` and `unsafe` allow pointer signatures; a pointer-holding type is free to build from its defaults, and in its own file.
+# expect: 7 0 0 3
+import std/arena
+import lib/ptr_buf
+
+@trusted
+fn size_of_nothing(p: u8*): int = 7
+
+fn give(): u8*
+  return NULL
+
+struct Own
+  p: u8* = NULL
+  n: int = 0
+
+fn main()
+  let p = unsafe give()
+  var a = Arena.new(cap: 64)
+  let b = ptr_buf.empty()
+  var o = Own(n: 1)
+  o.n = 3
+  print("#{size_of_nothing(p)} #{a.used} #{b.len} #{o.n}")

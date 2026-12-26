@@ -14,6 +14,7 @@ import c "sqlite3.h" as sql
 #
 # C strings are explicit: `c"literal"`, and `c_str(s)` for a texel `str`
 # (never an implicit conversion).                                      # ?
+@trusted                  # takes a str and hands out only a database that opened
 fn open_db(path: str): Result[sql.sqlite3*, str]
   unsafe
     var db: sql.sqlite3* = NULL
@@ -39,7 +40,7 @@ fn run(): Result[void, str]
   defer unsafe sql.sqlite3_close(db)     # runs when `run` exits, on every path   # ?
   unsafe
     sql.sqlite3_exec(db, c"create table t(x); insert into t values (1),(2),(3);", NULL, NULL, NULL)
-  let n = scalar(db, "select count(*) from t")?
+  let n = unsafe scalar(db, "select count(*) from t")?
   print("rows: #{n}")
   ok(void)
 

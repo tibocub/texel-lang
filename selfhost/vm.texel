@@ -501,12 +501,14 @@ var s_pending: array[u64] = []
 var s_clo_lay: array[Layout] = []
 var s_globals: Map[str, u64] = Map[str, u64].new()
 
+@trusted          # only reads the address, never what is there
 fn w_of(p: void*): u64
   var w: u64 = 0
   unsafe
     w = p as u64
   return w
 
+@trusted          # only reads the address, never what is there
 fn w_of_pp(p: void**): u64
   var w: u64 = 0
   unsafe
@@ -801,7 +803,7 @@ fn drop_idx(kind: DropKind, ty: Ty?): int
     return drop_by_key.at(key)
   drop_infos.push(DropInfo.new(kind: kind, ty: ty))
   let i = (drop_infos.len as int) - 1
-  let code = make_callback(t_ffi_void(), [t_ffi_pointer()], drop_tramp, ((i + 1) as u64))
+  let code = make_callback(t_ffi_void(), [t_ffi_pointer()], unsafe drop_tramp, ((i + 1) as u64))
   drop_infos[i].code = code
   drop_by_key.set(key, i)
   drop_by_code.set(code, i)
@@ -1515,7 +1517,7 @@ fn callback_for(name: str, t: Ty, l: Loc): u64
   var ats: array[u64] = []
   for p in t.params
     ats.push(ffi_of(p))
-  let code = make_callback(ffi_of(t.ret as Ty), ats, trampoline, (cbs.len as u64))
+  let code = make_callback(ffi_of(t.ret as Ty), ats, unsafe trampoline, (cbs.len as u64))
   if code == 0
     unsupported("libffi could not make a callback for #{name}", l)
   cb_cache.set(key, code)
@@ -2753,7 +2755,7 @@ fn run_main(prog: IProgram, args: array[str], leakcheck: bool, dbg: Debugger? = 
   run_leak = leakcheck
   run_dbg = dbg
   var code = 0
-  if catch_run(main_body)
+  if catch_run(unsafe main_body)
     code = run_code
   else
     code = abort_code
@@ -2780,7 +2782,7 @@ fn run_capture(prog: IProgram): Captured
   run_leak = false
   run_dbg = NULL
   var code = 0
-  if catch_run(main_body)
+  if catch_run(unsafe main_body)
     code = run_code
   else
     code = abort_code
@@ -2817,7 +2819,7 @@ fn run_repl(rf: ReplFrame, prog: IProgram, dbg: Debugger? = NULL): bool
   f.fn_name = "repl_input"
   let nm = f.names.len
   sp = rf.top
-  if catch_run(repl_body)
+  if catch_run(unsafe repl_body)
     flush_out()
     rf.top = sp
     return true
@@ -2858,7 +2860,7 @@ fn run_repl_in(rf: ReplFrame, prog: IProgram, show: str): ReplResult
   let depth0 = s_depth
   rin_frame = f
   var res = ReplResult(ok: true, shown: "")
-  if catch_run(repl_in_body)
+  if catch_run(unsafe repl_in_body)
     flush_out()
     if show.length() > 0          # the value of the variable the caller made, as the debugger shows values
       var k = (f.names.len as int) - 1

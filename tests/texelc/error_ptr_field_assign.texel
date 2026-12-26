@@ -1,0 +1,6 @@
+# expect-error: changing its fields outside its file
+import std/arena
+
+fn main()
+  var a = Arena.new(cap: 64)
+  a.used = 1000

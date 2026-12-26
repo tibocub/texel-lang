@@ -1,0 +1,9 @@
+# nor by first putting the helper in a variable
+# expect-error: takes or returns a raw pointer
+fn release(p: u8*)
+  unsafe
+    free(p)
+
+fn main()
+  let f = release
+  print("#{f == f}")
