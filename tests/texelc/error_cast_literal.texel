@@ -1,0 +1,3 @@
+# expect-error: does not fit in u8
+fn main()
+  print("#{300 as u8}")

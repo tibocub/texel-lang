@@ -1,0 +1,16 @@
+# `as` keeps the value or aborts; `as%` keeps the low bits; the conversions that cannot lose anything are not checked.
+# expect: 44 255 -1 200 5 3
+# expect: before
+# expect-exit: 101
+# expect-stderr: `as` would change the value
+fn low(x: u64): u8 = x as% u8
+
+fn main()
+  let big: u64 = 300
+  let minus = -1
+  let wrapped = minus as% u8
+  let back = 18446744073709551615ull as% i64
+  let small: u8 = 200
+  print("#{low(big)} #{wrapped} #{back} #{small as int} #{5 as u8} #{[1, 2, 3].len as int}")
+  print("before")
+  print("#{big as u8}")

@@ -430,7 +430,11 @@ class Lexer
         while self.i < text.length() && is_ident_char(text[self.i])
           self.i += 1
         let word = text.slice(start, self.i)
-        self.add(is_keyword(word) ? TokKind.Kw : TokKind.Ident, word, start, self.i, no_parts, false)
+        if word == "as" && self.i < text.length() && text[self.i] == '%'
+          self.i += 1                       # `as%`, the wrapping conversion, is one word
+          self.add(TokKind.Kw, "as%", start, self.i, no_parts, false)
+        else
+          self.add(is_keyword(word) ? TokKind.Kw : TokKind.Ident, word, start, self.i, no_parts, false)
       else if is_digit(c)
         var is_float = false
         if c == '0' && self.i + 1 < text.length() && (text[self.i + 1] == 'x' || text[self.i + 1] == 'X')

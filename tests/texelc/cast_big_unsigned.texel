@@ -1,0 +1,5 @@
+# expect-exit: 101
+# expect-stderr: `as` would change the value
+fn main()
+  let n = 18446744073709551615ull
+  print("#{n as i64}")

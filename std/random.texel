@@ -10,8 +10,8 @@ class Rng
   fn next_u32(self): u32
     let old = self.state
     self.state = old *% 6364136223846793005 +% self.inc
-    let xorshifted = (((old >> 18) ^ old) >> 27) as u32
-    let rot = (old >> 59) as u32
+    let xorshifted = (((old >> 18) ^ old) >> 27) as% u32
+    let rot = (old >> 59) as% u32
     return (xorshifted >> rot) | (xorshifted << ((32 - rot) & 31))
 
   ## A number from 0 up to n (n not included), every value equally likely; n must be above 0.
@@ -32,8 +32,8 @@ class Rng
       panic("Rng.range: hi is below lo")
     let span = (hi as i64) - (lo as i64) + 1
     if span > 4294967295
-      return lo + (self.next_u32() as int)
-    return lo + (self.below(span as u32) as int)
+      return ((lo as i64) + (self.next_u32() as i64)) as int
+    return ((lo as i64) + (self.below(span as u32) as i64)) as int
 
   ## A double from 0 up to 1 (1 not included), 53 random bits.
   fn next_float(self): f64

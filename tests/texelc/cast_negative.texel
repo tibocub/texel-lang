@@ -1,0 +1,7 @@
+# a negative value has no unsigned form
+# expect-exit: 101
+# expect-stderr: `as` would change the value
+fn main()
+  let n = -1
+  let u = n as u64
+  print("#{u}")

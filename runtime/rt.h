@@ -100,6 +100,15 @@ static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
 #pragma GCC diagnostic pop
 #endif
 
+/* ---- checked `as`: the value must exist in the type it is converted to ---- */
+#define TX_CVT_MSG "`as` would change the value (write `as%` to wrap)"
+static inline int64_t tx_cvt_s(int64_t v, int64_t lo, uint64_t hi, const char *loc) {
+  if (v < lo || (v >= 0 && (uint64_t)v > hi)) tx_panic(TX_CVT_MSG, loc);
+  return v; }
+static inline uint64_t tx_cvt_u(uint64_t v, uint64_t hi, const char *loc) {
+  if (v > hi) tx_panic(TX_CVT_MSG, loc);
+  return v; }
+
 /* ---- signed integers narrower than 64 bits ---- */
 #if (defined(__GNUC__) || defined(__clang__)) && !defined(TX_PORTABLE) && !defined(__TINYC__)
 /* the compiler's overflow built-ins: one add and one jump on overflow */

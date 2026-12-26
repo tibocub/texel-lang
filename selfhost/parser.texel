@@ -39,7 +39,7 @@ fn is_infix_only(s: str): bool
 
 ## (precedence, right associative); precedence -1: not a binary operator here.
 fn bin_info(t: Token): (int, bool)
-  if t.is_kw("as") || t.is_kw("is")
+  if t.is_kw("as") || t.is_kw("as%") || t.is_kw("is")
     return (130, false)
   if t.kind != TokKind.Op
     return (-1, false)
@@ -207,7 +207,7 @@ class Parser
     # a line starting with `|` is a `match` arm, never a continuation
     if t.col <= self.indent || t.text == "|"
       return false
-    if (t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("is")
+    if (t.kind == TokKind.Op && is_infix_only(t.text)) || t.is_kw("as") || t.is_kw("as%") || t.is_kw("is")
       return true
     # in a value, any binary operator on a deeper line goes on with it (`let x = a` and, deeper, `- b`). Not in a header, where the deeper line is the body.
     return self.deep && t.kind == TokKind.Op && in_list(t.text, ["+", "-", "*", "&", "?"])
@@ -775,9 +775,9 @@ class Parser
       chain += 1
       if chain > MAX_CHAIN
         return err(fail_at(t, "this chain of operators is too long (more than #{MAX_CHAIN} in a row)", "build it in steps, or put the pieces in an array"))
-      if t.is_kw("as") || t.is_kw("is")
+      if t.is_kw("as") || t.is_kw("as%") || t.is_kw("is")
         let ty = self.parse_type()?
-        left = self.mk(t.is_kw("as") ? NodeKind.Cast : NodeKind.Is, left.lo, "", [left, ty])
+        left = self.mk(t.is_kw("is") ? NodeKind.Is : NodeKind.Cast, left.lo, t.is_kw("as%") ? "%" : "", [left, ty])
       else if t.text == "?"
         let mid = self.parse_expr()?
         self.expect_op(":")?

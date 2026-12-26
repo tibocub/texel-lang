@@ -673,7 +673,7 @@ fn show(e: IExpr?): str
     let t = x.ty as Ty
     if t.signed
       return "#{x.ival}:#{ty_name(t)}"
-    return "#{x.ival as u64}:#{ty_name(t)}"
+    return "#{x.ival as% u64}:#{ty_name(t)}"
   if k == ExprKind.Float
     return float_repr(x.fval) + ":" + ty_name(x.ty as Ty)
   if k == ExprKind.Bool

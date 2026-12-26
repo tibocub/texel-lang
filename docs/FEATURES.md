@@ -158,6 +158,9 @@ C expands to the same blocks, statements and expressions; only how they are writ
 - **A type that holds a raw pointer belongs to its file.** Outside it, changing any field, or building it with fields given, needs `unsafe`
   (`pointer-field`), since a length must agree with its pointer and the compiler cannot tell which field that is. `@trusted` on the type makes
   building it free (`Arena`), not changing it.
+- **`as` never changes a value.** Between integer types, a conversion that can lose data (narrower, or signed to unsigned and back) is checked
+  when the program runs and aborts if the value does not exist in the target; a constant that does not fit is a compile error
+  (`cast-may-lose-data`). `x as% u8` keeps the low bits, for hashing and bit work. Enum and `bool` to integer are not checked.
 - **A result must be used.** A statement that calls a function and drops what it returns is an error (`ignored-result`), wherever the statement is: also
   at the end of an `if` or `match` branch. `let _ = f()` drops it on purpose (it binds nothing, so it can be repeated). A function written `@discardable`
   may be called for its effect alone (`advance`, `Map.remove`); that never silences a `Result`, whose error would be lost. `await` and `?` follow the

@@ -973,9 +973,9 @@ class Checker
       if p.suffix == "" && ty.bits == 32
         hint2 = "add `ll` for a 64-bit literal"
       return err(bad(whole, "the literal #{neg ? "-" : ""}#{n.text} does not fit in #{ty_name(ty)}", hint2))
-    var bits = p.val as i64
+    var bits = p.val as% i64
     if neg
-      bits = (0ull -% p.val) as i64
+      bits = (0ull -% p.val) as% i64
     return ok(int_lit(ty, bits, self.loc_of(whole)))
 
   fn float_literal(self, n: Node, hint: Ty?, neg: bool, whole: Node): Result[IExpr, TexelError]
@@ -1120,7 +1120,7 @@ class Checker
         h = c_type_named(self.target, fits_int ? "int" : "long")
       if is_float(h as Ty)
         return err(bad(n, "`#{n.text}` is an integer constant, expected #{ty_name(h as Ty)}", "convert with `as`"))
-      let mag = m.ival < 0 ? (0ull - (m.ival as u64)) : (m.ival as u64)
+      let mag = m.ival < 0 ? (0ull - (m.ival as% u64)) : (m.ival as u64)
       let node = new_node(NodeKind.Int, n.lo, n.hi, "#{mag}")
       return self.int_literal(node, h, m.ival < 0, n)
     if m.kind == MemberKind.Float
@@ -2143,7 +2143,15 @@ class Checker
       return err(bad(n, "cannot convert #{ty_name(et)} to #{ty_name(target)}"))
     if ty_eq(et, target)
       return ok(e)
-    return ok(cast_to(target, e, self.loc_of(n)))
+    let r = cast_to(target, e, self.loc_of(n))
+    if n.text != "%" && is_int(et) && is_int(target) && !keeps_every_value(et, target)
+      let lit = n.kids[0]
+      if lit.kind == NodeKind.Int && !fits(parse_int_text(lit.text).val, false, target)
+        var bad_lit = bad(n, "#{lit.text} does not fit in #{ty_name(target)}", "write `as%` to keep only the low bits")
+        bad_lit.code = "cast-may-lose-data"
+        return err(bad_lit)
+      r.ival = 1                  # the backends check this conversion when the program runs
+    return ok(r)
 
   ## Join two branches: a `select` when both are plain values, otherwise a temporary assigned in an `if`.
   fn finish_select(self, n: Node, cnd: IExpr, t: Branch, e: Branch): Result[IExpr, TexelError]
@@ -5237,6 +5245,16 @@ fn writes_ptr(n: Node): bool
     if writes_ptr(k)
       return true
   return false
+
+## Does every value of integer type `from` exist in `to`? `usize` and `isize` count as their widest when read and narrowest when written.
+fn keeps_every_value(from: Ty, to: Ty): bool
+  let have = from.size_t || from.isize ? 64 : from.bits
+  let room = to.size_t || to.isize ? 32 : to.bits
+  if (from.size_t && to.size_t) || (from.isize && to.isize)
+    return true
+  if from.signed == to.signed
+    return have <= room
+  return to.signed && have < room
 
 fn has_ptr_field(st: Ty): bool
   for f in field_list(st)

@@ -480,7 +480,7 @@ fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): i64
       bad.set("x", true)
       return 0
     v = v *% b +% (d as u64)
-  return v as i64
+  return v as% i64
 
 class ConstParser
   h: Header

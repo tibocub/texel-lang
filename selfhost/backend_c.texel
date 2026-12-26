@@ -219,6 +219,16 @@ fn loc_str(l: Loc): str = "\"" + c_str_bytes(l.file + ":#{l.line}") + "\""
 ## Suffix of the runtime helper family for an integer type: i32, u8, ...
 fn key(t: Ty): str = (t.signed ? "i" : "u") + "#{t.bits}"
 
+## The smallest and largest value of an integer type, as the C macros.
+fn int_limits(t: Ty): (str, str)
+  if t.size_t
+    return ("0", "SIZE_MAX")
+  if t.isize
+    return ("PTRDIFF_MIN", "PTRDIFF_MAX")
+  if t.signed
+    return ("INT#{t.bits}_MIN", "INT#{t.bits}_MAX")
+  return ("0", "UINT#{t.bits}_MAX")
+
 fn int_literal(e: IExpr): str
   let t = ty_of(e)
   let v = e.ival
@@ -236,7 +246,7 @@ fn int_literal(e: IExpr): str
       return "INT" + b + "_MIN"
     r = "INT" + b + "_C(#{v})"
   else
-    r = "UINT" + b + "_C(#{v as u64})"
+    r = "UINT" + b + "_C(#{v as% u64})"
   if t.size_t || t.isize
     r = "((" + (t.size_t ? "size_t" : "ptrdiff_t") + ")" + r + ")"
   return r
@@ -382,7 +392,12 @@ fn ex(e: IExpr): str
       let inner = ty_of(a).bits == 32 ? "(double)" + ex(a) : ex(a)
       let call = "tx_f2i_" + key(ty_of(e)) + "(" + inner + ", " + loc_str(e.loc) + ")"
       return ty_of(e).size_t ? "((size_t)" + call + ")" : (ty_of(e).isize ? "((ptrdiff_t)" + call + ")" : call)
-    return "((" + c_type(ty_of(e)) + ")" + ex(a) + ")"
+    let dst = ty_of(e)
+    var inner = ex(a)
+    if e.ival == 1              # a checked `as`
+      let (lo, hi) = int_limits(dst)
+      inner = ty_of(a).signed ? "tx_cvt_s((int64_t)(#{inner}), #{lo}, #{hi}, #{loc_str(e.loc)})" : "tx_cvt_u((uint64_t)(#{inner}), #{hi}, #{loc_str(e.loc)})"
+    return "((" + c_type(dst) + ")" + inner + ")"
   if k == ExprKind.Call
     var parts = ex_list(e.args)
     if e.vcls.length() > 0

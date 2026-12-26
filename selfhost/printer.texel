@@ -136,7 +136,7 @@ fn p_expr(w: W, n: Node, min_prec: int = 0)
     p_operand(w, n.kids[2], 20)
   else if k == NodeKind.Cast || k == NodeKind.Is
     p_operand(w, n.kids[0], 130)
-    w.put(k == NodeKind.Cast ? " as " : " is ")
+    w.put(k == NodeKind.Is ? " is " : (n.text == "%" ? " as% " : " as "))
     p_expr(w, n.kids[1])
   else if k == NodeKind.Range
     p_operand(w, n.kids[0], 46)
