@@ -1,0 +1,16 @@
+# expect: 100
+# match on `c ? f() : g()`: the chosen value is a fresh counted value and the match must release it (it leaked before)
+import std/str
+class Ty
+  name: str
+fn a(): Result[Ty, str]
+  return ok(Ty.new(name: "a"))
+fn b(): Result[Ty, str]
+  return err("b")
+fn main()
+  var n = 0
+  for i in 0..100
+    match (i % 2 == 0 ? a() : b())
+      | ok(t) => n += t.name.length()
+      | err(e) => n += e.length()
+  print("#{n}")

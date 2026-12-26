@@ -1706,7 +1706,7 @@ class Checker
     var sc = self.expr_raw(n.kids[0], NULL)?
     if (sc.ty as Ty).kind == TyKind.Void
       return err(bad(n.kids[0], "this expression has no value to match on"))
-    if sc.kind != ExprKind.Var || self.is_global_var(sc.sval)       # look at the value once, in a variable of our own (a global can be assigned by anything the arms call)
+    if sc.kind != ExprKind.Var || sc.owned || self.is_global_var(sc.sval)       # look at the value once, in a variable of our own (a global can be assigned by anything the arms call; `c ? f() : g()` is a fresh value held in a temporary: ours to release)
       let t = self.new_tmp()
       self.emit(stmt(StmtKind.Var, l, name: t, ty: sc.ty, a: self.own(sc)))
       self.track(t, sc.ty as Ty)

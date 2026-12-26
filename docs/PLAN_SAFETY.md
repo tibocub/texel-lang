@@ -3,8 +3,16 @@
 Agreed 2026-12-26 from `MEMORY_SAFETY.md`: D's rule with `@trusted`, and the order of work. Nothing here is started (another worker is
 on the compiler).
 
+## Rules
+
+- **C's defined behaviour is the reference, and nothing may rely on undefined behaviour**, neither in texel's semantics nor in the C it
+  writes. Unsigned arithmetic therefore keeps wrapping, `usize` included (`a.len - 2` on a short array is a large number).
+- **To do once texel has project files and packages: a dependency needs explicit permission to use `unsafe` and `@trusted`.** Until
+  then both are allowed everywhere and `check --unsafe-report` lists them.
+
 ## Before starting
 
+- Work directly on the compiler only when no one else is: wait for other workers, no parallel branch (the code is too tightly bound).
 - The other worker's changes are committed (at planning time: `selfhost/cimport.texel`, `bootstrap/texelc.c`, tests, `README.md`).
   `bootstrap/texelc.c` is generated: never merge it, regenerate it.
 - One `tests/run.sh --quick` on the clean tree, so later failures are known to be ours.

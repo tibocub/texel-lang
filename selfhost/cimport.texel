@@ -221,6 +221,12 @@ fn flush_pending()
         fa_ok = false
         fa_why = "a nameless member: " + e
 
+## The type of a named member; a member whose struct type has no name is reached only through the member, so it needs no C spelling.
+fn member_ty(ft: cl.CXType, nameless: bool): Result[Ty, str]
+  if nameless
+    return record_ty(fa_h as Header, ft, "", true)
+  return cvt(fa_h as Header, ft, "")
+
 fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChildVisitResult
   unsafe
     let k = cl.tx_clang_getCursorKind(cur) as int
@@ -272,7 +278,7 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       unsafe
         let sp = spell(cl.tx_clang_getTypeSpelling(ft))
         nameless = (sp.contains("unnamed ") || sp.contains("anonymous ")) && type_kind(cl.tx_clang_getCanonicalType(ft)) == 105
-      match nameless ? record_ty(fa_h as Header, ft, "", true) : cvt(fa_h as Header, ft, "")
+      match member_ty(ft, nameless)
         | ok(t) =>
           fa_fields.push(Field(name: name, ty: t, coff: bitoff / 8))
         | err(e) =>
