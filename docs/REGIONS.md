@@ -1,9 +1,143 @@
-# Regions: Goose's memory management as a third option in texel
+# Regions: checked, manual memory for texel
 
-Status: proposal. Nothing here is built. Goose was studied from its specification (`docs/goose_spec.md`) and probed with a compiler built
-from commit `6a4acbf2` (2026-12-26).
+Status: design, for review. Nothing here is built, and the rules are not proven. Regions are a third way to hold data, beside counted
+values and `unsafe`. The idea and most of the spelling come from Goose (studied from its specification and design notes, and probed with a
+compiler built from commit `6a4acbf2`, 2026-12-26). The checking rules are our own and much smaller.
 
-## 1. What Goose does
+## 1. In one example
+
+```
+struct Item
+  name: u8[:]          # a view into `text`
+  next: Item?          # a link to another item
+
+fn add(items: Item[>..]&, text: u8[>..]&, name: str, head: Item?): Item&
+  let copied .= text.append(name)
+  return items.push(Item(name: copied, next: head))
+
+fn main()
+  var text: u8[>..] = [..4096]          # capacity 4096, released when main ends
+  var items: Item[>..] = [..100]
+  var head: Item? = NULL
+  head .= add(items, text, "sword", head)
+  head .= add(items, text, "shield", head)
+  while head != NULL
+    print(str.from_bytes(head.name))    # `from_bytes`, `append`: placeholder names
+    head .= head.next
+```
+
+No counts, no collector, no `free`. A push never moves an element, so references stay valid. What the compiler refuses:
+
+```
+text.clear()          # error if `items` is used later: it holds views into `text`
+return items[0]       # error: `items` is local to this function
+registry.push(head)   # error: a counted array cannot keep a region reference
+```
+
+## 2. The pieces
+
+| Piece            | Written                     | Notes                                                                                   |
+|------------------|-----------------------------|-----------------------------------------------------------------------------------------|
+| region           | `var a: T[>..] = [..cap]`   | a local; grows up to `cap`, then aborts; never copied or returned                       |
+| region parameter | `a: T[>..]&`                | how a function builds results: the caller owns the storage                              |
+| reference        | `T&`, `T?`                  | points at a region element or a field of one                                            |
+| view             | `T[:]`, from `a[i..j]`      | a run of elements                                                                       |
+| rebind, identity | `r .= x`, `a .== b`         | `=` writes through; it is an error when the right side is itself a reference            |
+| stack use        | `a.pop()`, `a.clear()`      | allowed where nothing can still see the removed elements (rule 3)                       |
+| compact link     | `a.index_of(r)`, `a[i]`     | a plain integer: any width, serializable, bounds checked, no checker work               |
+
+References point into regions only. Lending an ordinary local to a function stays `ref p: T` and `var p: T`.
+
+## 3. The rules
+
+A **root** is the region a reference may point into. Every value that holds a reference or view (the value itself, or a struct or enum
+containing one) has a set of roots. Nobody writes them.
+
+1. **Outlives.** A value may be bound, stored or returned only where all its roots live at least as long: the same block or an outer one.
+   A returned root must come from a parameter.
+2. **Links.** For each region the checker records which regions its elements refer to (`items` refers to `items` and `text` above).
+   Reading a reference out of a region gives it those roots. `clear` empties the record; `pop` does not.
+3. **Shrink.** `pop` or `clear` on `a` is an error if something used later has `a` as a root: a variable, a `for` over it, a `ref` or `var`
+   argument, or a region that links to it.
+4. **Plain data.** A region element holds numbers, `bool`, enums, structs of these, and references or views. No `class`, `array`, `str`,
+   closure or raw pointer.
+5. **No way out.** A region reference is never stored in a class, an array, a global or a closure, and never crosses a thread.
+6. **Enum payloads.** No reference may point inside one: assigning another variant would change the type under it.
+7. **Function values.** A function can be used as a value or an interface method only if it stores no reference, shrinks no region and
+   returns none. It may still read through references it is given.
+
+`unsafe` may turn a reference into a `T*`; its lifetime is then yours.
+
+## 4. Checking across functions
+
+Goose re-checks a function for every combination of roots it is called with. We check each function once and keep a **summary**:
+
+| The summary says                                       | The caller then                                              |
+|--------------------------------------------------------|--------------------------------------------------------------|
+| the result may point into these parameters             | gives the result the roots of those arguments                |
+| what parameter `x` refers to is stored into `y`        | adds it to `y`'s links and applies rule 1                    |
+| parameter `p` is shrunk, while these are used after it | checks none of those arguments is rooted in `p`'s, then rule 3 |
+
+A callee cannot know what a region parameter already links to, so "anything reachable from parameter `p`" is one more kind of root, which
+the caller replaces with the real regions. Root sets are finite and only grow, so recursive functions are solved by repeating until nothing
+changes. Goose's limits on recursion come from its stacks and do not apply: a recursive function may even declare its own region.
+
+The price is precision: a function that returns into `a` or `b` depending on a flag counts as both. Each refusal needs a stable code
+(`region-escape`, `region-shrink`, `region-counted`, `region-fn-value`) and names the line holding the reference, so the REPL and editor can
+suggest the fix.
+
+This is a pass of its own over the typed program, as `selfhost/nogc.texel` is, not more code inside `check.texel`.
+
+## 5. Storage in ISO C
+
+The checks happen in the compiler and ask nothing of C. A region is a typed array (`Node *data`, length, capacity) from one `malloc`, so no
+byte buffer is reinterpreted and no behaviour is undefined. Later, a platform layer (`mmap`, `VirtualAlloc`), as `TX_TLS` is for
+thread-local storage, can make `[..cap]` optional: `= []` then means "no set limit". A program written with a capacity keeps working.
+
+## 6. What we leave out, and why
+
+| Goose                                    | Instead                                  | Why                                                                                 |
+|------------------------------------------|------------------------------------------|-------------------------------------------------------------------------------------|
+| variable-size elements, nested growth    | nodes linked by references               | its nested-growth note needs recursive types, size walkers and a run-time open-container check |
+| relative references `T&<u32 in pool>`    | `index_of` and `a[i]`                    | the pool-named form is an index; narrow self-relative links add rules and aborts    |
+| grow-shrink `T[>..<]`                    | `pop` on a region, under rule 3          | one region type                                                                     |
+| `root struct`                            | several region parameters                | add it if signatures get long                                                       |
+| `recursive fn`, `return ... from`        | nothing                                  | not needed without data stacks                                                      |
+| stale pool slot reads the new value      | `Pool[T]` with generation-checked handles | a stale handle aborts (`MEMORY_SAFETY.md`, section 3)                              |
+
+`Pool[T]` is a library type for lifetimes that do not nest, and needs no region rules for its handles. A `T&` taken from a pool and kept
+across `free` can still see the slot's next value: a wrong value of the right type, never bad memory.
+
+## 7. Stages
+
+| # | Adds                                                             | Programs it enables                  |
+|---|------------------------------------------------------------------|--------------------------------------|
+| 1 | regions, references, links within one region; no shrinking       | entity lists, trees, graphs          |
+| 2 | views, links between regions, the summaries for them             | parsers, string tables               |
+| 3 | `pop` and `clear`                                                | scratch buffers, stacks              |
+| 4 | `Pool[T]` in `std/`                                              | lifetimes that do not nest           |
+| 5 | unbounded regions through the platform layer                     | inputs of unknown size               |
+
+**Testing comes first.** A rule that is wrong in one case is worse than `unsafe`, because people trust it. Before each rule, write the
+programs it must reject, starting from Goose's `test/errors` and `test/lifetimes` (Apache 2.0, keep the notice) and these traps:
+
+- clear a region passed both as a region and, through one of its elements, as a `var` argument;
+- clear, inside a callee, a region that another argument links to;
+- bind a reference inside a loop to a region declared in the loop body, and use it after;
+- hold a reference into an enum payload and assign another variant;
+- keep a reference through a function value or an interface method.
+
+Every accepted test also runs under `--safe`. Before stage 1, write a JSON parser and a game entity list by hand in this syntax; if they
+read badly, change the design while it is free.
+
+## 8. Choices assumed here
+
+1. Parameters: `ref p: T` and `var p: T` stay; `T&` is for what is stored or returned.
+2. `T[:]` (checked at compile time) exists beside `slice[T]` (counted).
+3. Lengths are `usize`, as for `array`.
+4. A full region aborts; `push` does not return a `Result`.
+
+## 9. Background: what Goose does
 
 No heap, no collector, no `free`. Every dynamic value belongs to a variable and lives on one of a few **data stacks**: large reservations
 of address space where growing is a pointer bump and nothing ever moves. Leaving a scope resets the top.
@@ -33,99 +167,7 @@ Measured with the built compiler:
 | index into an array of strings                                 | rejected: variable-size elements are walked      |
 | assign a longer string to a stored string field                | rejected: frozen at construction                 |
 
-## 2. What it costs
-
-- **A way of thinking.** The programmer decides who owns data and for how long. Goose's own list of limits: no escaping closures, no
-  function pointers, no dynamic dispatch beyond enum tags, whole-program compilation only.
-- **Checker size.** Its type checker is about 27,700 lines of C++; `selfhost/check.texel` is about 6,000. Much of it serves variable-size
-  inline values, relative references and per-root specialization.
-- **Address space.** It reserves 2 GB per stack and relies on the OS to commit pages on use. That is not ISO C.
-- Its speed figures (about 1.2x over hand-written C++) are its own benchmarks; not reproduced here.
-
-## 3. Proposal: take the core, not the whole language
-
-Three ways to write the same program, mixable function by function:
-
-| Level    | Data is                                      | Freed            | Safety                        |
-|----------|----------------------------------------------|------------------|-------------------------------|
-| counted  | `class`, `array`, `str`, closures (today)    | automatically    | run time                      |
-| regions  | region arrays, references and views into them | at end of scope | compile time                  |
-| unsafe   | `alloc`, `T*`, `Arena` (today)               | by hand          | yours, `--safe` helps         |
-
-```
-struct Node
-  value: int
-  next: Node?
-
-fn build(out: Node[>..]&, n: int): Node?
-  var head: Node? = NULL
-  for i in 0..n
-    let node .= out.push(Node(value: i, next: head))    # never moves, stays valid
-    head .= node
-  return head
-
-fn main()
-  var nodes: Node[>..] = []                             # released when main ends
-  var h .= build(nodes, 3)
-  while h
-    print("#{h.value}")
-    h .= h.next
-```
-
-The spelling is Goose's where texel allows it (section 6).
-
-**Rules that keep the two safe worlds apart**
-
-1. A region element is plain data: numbers, `bool`, enums, structs of these, and references or views into regions. No `class`, `array`,
-   `str` or closure. Regions therefore need no destructors and no counts.
-2. A region reference or view lives only in locals, parameters, results and other region elements. It is never stored in a class, an array,
-   a global, a closure, or sent to a thread. Otherwise counted data, which lives arbitrarily long, could outlive the region.
-3. Counted code may hold a whole region only as a local variable, and pass it down.
-4. A function called through a value or an interface may read through a region reference but not keep it. Texel has both kinds of call,
-   which Goose does not.
-
-**How the checker can be smaller than Goose's.** Goose re-checks each function for every combination of roots it is called with. Instead,
-compute one summary per function: which parameters the result can point into, and which parameter is stored into which. Callers apply
-the summary. No code is duplicated, at the price of some precision, which section 1 shows Goose also gives up in places.
-
-**Memory without leaving ISO C.** The checks happen in the compiler and ask nothing of C. The storage is a typed array per region
-(`Node *data`), so no byte buffer is reinterpreted and no behaviour is undefined. Growing without moving has three choices:
-
-| Storage                                             | ISO C        | Limit          | Cost                                                  |
-|-----------------------------------------------------|--------------|----------------|-------------------------------------------------------|
-| one block, capacity given (`malloc`, abort if full) | yes, C89     | fixed          | none                                                  |
-| chain of blocks, each twice the last                | yes, C89     | memory         | indexing finds the block; a view cannot cross blocks  |
-| reserved address space (`mmap`, `VirtualAlloc`)     | no, per OS   | very large     | a platform layer                                      |
-
-Proposed: the first for stage 1, then the third behind a platform layer (as `TX_TLS` does for thread-local storage) with the first as
-the fallback. The second is for targets that have no virtual memory and cannot fix a capacity.
-
-## 4. Stages
-
-| # | Adds                                                                                | Why this order                              |
-|---|-------------------------------------------------------------------------------------|---------------------------------------------|
-| 1 | grow-only `region[T]` of plain data, references that cannot escape their function    | already replaces most unsafe `Arena` use    |
-| 2 | views (`view[u8]`), results that borrow from parameters, references inside elements  | strings, parsers, linked structures         |
-| 3 | `clear` and `pop` under the shrink rule                                              | reusable scratch buffers, stacks            |
-| 4 | `Pool[T]` with generation-checked handles                                            | lifetimes that do not nest                  |
-| 5 | maybe: inline variable-size elements, relative references, serialization             | the most checker work for the fewest users  |
-
-Stage 4 departs from Goose on purpose: a stale handle aborts instead of reading the new occupant (`MEMORY_SAFETY.md`, section 3).
-
-**Testing.** A borrow rule that is wrong in one case is worse than `unsafe`, because people trust it. Goose's `test/errors` (120 files)
-and `test/lifetimes` list the programs that must be rejected; port the relevant ones before writing each rule (Apache 2.0, keep the
-notice). Every accepted test also runs under `--safe`, whose sanitizer sees what the checker missed.
-
-**Before stage 1:** write a JSON parser and a game entity list by hand in the proposed syntax. If they read badly, change the design
-while it is free.
-
-## 5. To decide
-
-1. Core subset (stages 1 to 4), or all of Goose's model including inline variable-size values? Recommended: core.
-2. Pools: abort on a stale handle (recommended), or Goose's read of the new value?
-3. The three choices at the end of section 6.
-
-## 6. Goose's syntax in texel
+## 10. Goose's syntax against texel's
 
 Each form was fed to `build/texelc` (2026-12-26).
 
@@ -164,15 +206,3 @@ Braces and `;` need no change: both already work. `copy(x)` can be a built-in, a
   `Option[int]` still does.
 - `==` on references compares what they point at; on class values it compares identity, as now.
 
-**Three choices**
-
-1. Parameters: texel's `ref p: T` and `var p: T` already lend a value. Keep them for parameters and use `T&` for what is stored or
-   returned (recommended), or also accept `p: T&`.
-2. Views: `T[:]` and today's `slice[T]` (which keeps its `array` alive by counting) look alike. Recommended: both spellings, two types.
-3. Lengths: `usize` as for `array` (recommended, one rule), or Goose's signed `.len`.
-
-## 7. From Goose's ownership note
-
-`docs/design/ownership.md` separates an **obligation** (checked: hand this handle back exactly once) from a **release** (code the compiler
-inserts). Goose built only the first, as `linear`, and lists as its biggest gap that any code can write a pool's fields. Texel already has
-that guard for types holding pointers (`pointer-field`), and `own[T]` has the release half.
