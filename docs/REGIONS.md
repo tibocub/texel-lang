@@ -55,23 +55,24 @@ Three ways to write the same program, mixable function by function:
 ```
 struct Node
   value: int
-  next: &Node?
+  next: Node?
 
-fn build(out: var region[Node], n: int): &Node?
-  var head: &Node? = NULL
+fn build(out: Node[>..]&, n: int): Node?
+  var head: Node? = NULL
   for i in 0..n
-    head = out.push(Node(value: i, next: head))    # never moves, stays valid
+    let node .= out.push(Node(value: i, next: head))    # never moves, stays valid
+    head .= node
   return head
 
 fn main()
-  var nodes: region[Node] = []                     # released when main ends
-  var h = build(nodes, 3)
-  while h != NULL
+  var nodes: Node[>..] = []                             # released when main ends
+  var h .= build(nodes, 3)
+  while h
     print("#{h.value}")
-    h = h.next
+    h .= h.next
 ```
 
-The spelling (`region[T]`, `&T`, `view[T]`) is a placeholder.
+The spelling is Goose's where texel allows it (section 6).
 
 **Rules that keep the two safe worlds apart**
 
@@ -113,5 +114,57 @@ while it is free.
 ## 5. To decide
 
 1. Core subset (stages 1 to 4), or all of Goose's model including inline variable-size values? Recommended: core.
-2. Syntax: `region[T]` and `&T`, or Goose's `T[>..]` and `T&`?
-3. Pools: abort on a stale handle (recommended), or Goose's read of the new value?
+2. Pools: abort on a stale handle (recommended), or Goose's read of the new value?
+3. The three choices at the end of section 6.
+
+## 6. Goose's syntax in texel
+
+Each form was fed to `build/texelc` (2026-12-26).
+
+**Free today (an error now), so it can be taken as it is**
+
+| Form | Meaning | Parser work |
+|---|---|---|
+| `T[>..]` `T[>..<]` `T[..k]` `T[..]` `T[]` `T[k]` `T[:]` | the array family (texel has no fixed-array syntax today) | accept them in the brackets, and repeated: `u8[][>..]` |
+| `T&` `T&<u32>` `T&<u32 in pool>` | references | a suffix like `*`, with no space before it |
+| `T?` on a struct or a scalar | optional reference (today: "only classes can be nullable") | none |
+| `r .= x`, `let r .= x`, `a .== b`, `a .!= b` | rebind, identity | three operators |
+| `a[^1]`, `[v; n]`, `[..cap]` | from the end, fill, empty limited array | expression forms |
+| `const T&`, `root struct`, `recursive fn`, `return x from f` | | `root`, `recursive` and `from` stay usable as names |
+
+**Already taken, so something has to give**
+
+| Goose | Texel today | Resolution |
+|---|---|---|
+| `T[u8]`: length stored as `u8` | `Name[u8]` is a generic type's argument | no new syntax: the checker reads it by what `Name` is. A generic type always needs arguments, so there is no overlap |
+| `x as T&` | `x as u8&3` is `(x as u8) & 3` | no `&` directly after `as` or `is` |
+| `T&=` | `&=` is one token | split it in a type |
+| `let r = &x` infers a reference | in `unsafe` it is a pointer `T*` | pointer in `unsafe` unless the declared type is `T&`; reference outside (an error today) |
+| `X { a: 1 }` | `X(a: 1)`; `{` opens a block | keep texel's: `if a == X {` would be ambiguous |
+| `fn f<T>()` | `fn f[T]()` | keep texel's |
+| `-> T` | `: T` | keep texel's |
+| `null`, `as!`, `//` | `NULL`, `as%`, `#` | keep texel's |
+
+Braces and `;` need no change: both already work. `copy(x)` can be a built-in, as `box` is.
+
+**Same characters, different behaviour.** These matter more than the parser.
+
+- `r = v` writes through a reference in Goose. A texel class variable or pointer is re-pointed by `=`. So `h = h.next` would quietly copy a
+  node over another. Proposed: when the right side is itself a reference, `=` is an error, and the programmer writes `.=` (re-point) or
+  `copy(...)` (write through). This is stricter than Goose.
+- `T?` means a nullable counted object for a class and a borrowed reference for anything else. `age: int?` does not hold an optional number.
+  `Option[int]` still does.
+- `==` on references compares what they point at; on class values it compares identity, as now.
+
+**Three choices**
+
+1. Parameters: texel's `ref p: T` and `var p: T` already lend a value. Keep them for parameters and use `T&` for what is stored or
+   returned (recommended), or also accept `p: T&`.
+2. Views: `T[:]` and today's `slice[T]` (which keeps its `array` alive by counting) look alike. Recommended: both spellings, two types.
+3. Lengths: `usize` as for `array` (recommended, one rule), or Goose's signed `.len`.
+
+## 7. From Goose's ownership note
+
+`docs/design/ownership.md` separates an **obligation** (checked: hand this handle back exactly once) from a **release** (code the compiler
+inserts). Goose built only the first, as `linear`, and lists as its biggest gap that any code can write a pool's fields. Texel already has
+that guard for types holding pointers (`pointer-field`), and `own[T]` has the release half.
