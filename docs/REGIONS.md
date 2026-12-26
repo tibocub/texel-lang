@@ -88,9 +88,17 @@ The spelling is Goose's where texel allows it (section 6).
 compute one summary per function: which parameters the result can point into, and which parameter is stored into which. Callers apply
 the summary. No code is duplicated, at the price of some precision, which section 1 shows Goose also gives up in places.
 
-**Memory without leaving ISO C.** A region takes its capacity when declared (`region[Node].new(cap: 10000)`, one `malloc`, abort when
-full, as `Arena` does now). A platform layer with `mmap`/`VirtualAlloc` can then make the capacity optional on desktop systems, as
-`TX_TLS` does for thread-local storage.
+**Memory without leaving ISO C.** The checks happen in the compiler and ask nothing of C. The storage is a typed array per region
+(`Node *data`), so no byte buffer is reinterpreted and no behaviour is undefined. Growing without moving has three choices:
+
+| Storage                                             | ISO C        | Limit          | Cost                                                  |
+|-----------------------------------------------------|--------------|----------------|-------------------------------------------------------|
+| one block, capacity given (`malloc`, abort if full) | yes, C89     | fixed          | none                                                  |
+| chain of blocks, each twice the last                | yes, C89     | memory         | indexing finds the block; a view cannot cross blocks  |
+| reserved address space (`mmap`, `VirtualAlloc`)     | no, per OS   | very large     | a platform layer                                      |
+
+Proposed: the first for stage 1, then the third behind a platform layer (as `TX_TLS` does for thread-local storage) with the first as
+the fallback. The second is for targets that have no virtual memory and cannot fix a capacity.
 
 ## 4. Stages
 
