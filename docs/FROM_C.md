@@ -27,8 +27,7 @@ Operator spellings and precedence, `a ? b : c`, conditions on integers and point
 
 - Unsigned arithmetic wraps: `var x: u32 = 0; x -= 1` gives 4294967295, and `a.len - 2` on a one-element array gives a huge number,
   because lengths are `usize`.
-- `as` drops bits silently: `300u64 as u8` is 44, `-1 as u64` is 18446744073709551615.
-  **Proposed:** `as` aborts when the value does not fit, `as%` wraps, as `+` and `+%` already do.
+- `as` never changes a value: `big as u8` aborts when `big` is 300, and `300 as u8` does not compile. `as%` keeps the low bits, as `+%` wraps.
 
 ## What happens without you writing it
 
@@ -61,13 +60,14 @@ fn main()
   print("#{a.n} #{c.n}")     # 1 2
 ```
 
-## Silent mistakes texel should stop (proposed)
+## Silent mistakes texel stops
 
-| Today | Proposal |
+| Mistake | What happens |
 |---|---|
-| a bare call to a function returning `err("boom")` compiles, runs and exits 0 | an ignored result is an error; `let _ = f()` or `discard f()` says you meant it; `@discardable` on functions made to be chained |
-| pushing to an array inside `for x in a` visits the new elements | abort, as `Map` already does ("a map was changed ... while this loop was walking it") |
-| an unused variable is accepted | a warning |
+| a bare call that drops a result, such as an `err("boom")` | error `ignored-result`; `let _ = f()` says you meant it, `@discardable` on functions called for their effect |
+| changing an array's length inside `for x in a` | abort |
+| an unused variable, code that can never run, `return &local` | warning; `--deny-warnings`, `@allow(unused_variable)` |
+| handing a helper a bad pointer from safe code | error `needs-unsafe`; `@trusted` on functions no argument can break |
 
 ## Unsafe code
 

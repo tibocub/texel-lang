@@ -17,7 +17,7 @@ So the promise should be about where mistakes can be, not that there are none:
 
 |    | Promise                                                                                                    | Today                                                                              |
 |----|------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| P1 | Code with no `unsafe` of its own cannot corrupt memory                                                     | **Not true**, see section 4: a safe function can hold, pass and keep a raw pointer |
+| P1 | Code with no `unsafe` of its own cannot corrupt memory                                                     | Holds if every `@trusted` is right (section 5); section 4 is from before          |
 | P2 | Every place that can corrupt memory is marked, and one command lists them                                  | Mostly (`check --unsafe-report`)                                                   |
 | P3 | A mistake in marked code is caught: at compile time where that is cheap, otherwise by `--safe` at run time | Partly, see section 4                                                              |
 
@@ -84,7 +84,10 @@ Where the speed can still come from, most value first:
 OCaml's performance branch (OxCaml) shows the other route: optional, mostly inferred "this value does not escape" annotations that give
 stack allocation on a collected language. It fits level 1, but it is a type-system project. Not now.
 
-## 4. Measured: what gets through today
+## 4. Measured: what got through before the changes of section 5 and 6
+
+Since then: calling a helper with a raw pointer needs `unsafe`, `&local` returned is a texel warning, `--safe` reports the double free, and
+`return` inside `unsafe` counts. The other rows were not measured again.
 
 Programs run with `build/texelc` on 2026-12-26, Linux, gcc.
 
@@ -108,20 +111,20 @@ Also found:
   -fno-builtin-free` the address sanitizer reports it (checked by compiling the emitted C). `--safe` should pass these.
 - `return` inside an `unsafe` block does not count as returning: the function is rejected with "must end with a value". This looks like a bug.
 
-## 5. Close the holes in the interface (proposed)
+## 5. Close the holes in the interface (built)
 
 **A function with a raw pointer in its parameters or result is itself unsafe to call.** Calling it needs `unsafe`, unless it is marked
 `@trusted`, which means "I checked that no argument can make this corrupt memory". This is D's rule (`@system` / `@trusted`). The check is
-on signatures only, so it is cheap. A class or struct with a pointer field follows the same idea: the field is readable only in `unsafe`,
-as `.ptr` already is. With this, the three "silent" helper cases above need an `unsafe` the reader can see, and P1 becomes true for
+on signatures only, so it is cheap. Using such a function as a value needs `unsafe` too. A class or struct with a pointer field follows the same idea: outside its own file,
+changing any field, or building it with fields given, needs `unsafe`. With this, the three "silent" helper cases above need an `unsafe` the reader can see, and P1 becomes true for
 programs, given that each `@trusted` is correct.
 
 Then, per package: `unsafe` in a dependency is an error unless the project's build file allows it (Blood's `allow_ffi` grant).
 
-## 6. Warnings (proposed)
+## 6. Warnings (the first three built)
 
-Needed first: a severity on `TexelError`, printed by `check`, sent to the editor by the LSP, `--deny-warnings` for CI, and
-`@allow(name)` to silence one place. A warning must be nearly always right, or people stop reading them.
+Built: a severity on diagnostics, shown by `check` and the editor, `--deny-warnings`, `@allow(name)`, unused variable, unreachable code and
+returning `&local`; an ignored result became an error. The other rows below are not built. A warning must be nearly always right, or people stop reading them.
 
 | Warning                                                               | How hard                         | What it cannot see                    |
 |-----------------------------------------------------------------------|----------------------------------|---------------------------------------|
@@ -159,18 +162,11 @@ The C11 output stays the reference: nothing in the model may depend on something
 
 ## 8. Order
 
-1. `--safe` passes the `-fno-builtin-*` flags; `return` inside `unsafe`; a message for stack overflow.
-2. Ignored `Result` is an error, with `discard` or `let _ =` and `@discardable`.
-3. Pointer signatures need `unsafe` or `@trusted` (section 5).
-4. Warning severity and the three easy warnings.
-5. Checked `as` (`FROM_C.md`) and the array-changed-while-looping abort.
-6. `--opt` by default.
-7. `Pool[T]` with generational handles.
+Done: the `--safe` flags, `return` inside `unsafe`, ignored results, pointer signatures and fields, the array-changed abort, checked `as`, and
+the first warnings (details in `PLAN_SAFETY.md`). Left: a stack overflow message, the remaining warnings, `--opt` by default, `Pool[T]`.
 
 ## To decide
 
-- Section 5: `@trusted` as the name?
-- Ignored results: all non-`void` results (Nim), or only `Result`? Recommended: all, with `@discardable`.
 - Should `Arena.alloc` become safe (checked handles) or stay a level 3 tool? Recommended: stay, add `Pool[T]`.
 
 ## Sources
