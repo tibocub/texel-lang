@@ -78,6 +78,7 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 | `MEMORY_SAFETY.md` | proposal: what safety can be promised, the steps from counted to manual memory, the holes measured today, warnings, the order of work |
 | `REGIONS.md` | deferred design: regions, memory checked at compile time without counts or a collector, after Goose |
 | `BORROWING.md` | holes found at the C boundary and in recursion, and features to take from other languages |
+| `CONCURRENCY.md` | plan: threads without forced copies, what async still needs |
 | `FROM_C.md` | what stays C, what differs, what happens without you writing it |
 | `APPS.md` | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it |
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
