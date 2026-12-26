@@ -6,6 +6,7 @@
 # expect: made 3
 # expect: made 4
 # expect: end
+# expect: gone
 class C
   n: int
   fn drop(self)
@@ -30,4 +31,11 @@ fn main()
   let _ = box(S(n: 1))
   let _ = box(S(n: 2))
   chain(4)
+  let xs = [1, 2, 3]
+  let c = C.new(n: 5)
+  let _ = xs[1]
+  let _ = c.n
+  let _ = c.n + 1
+  for _ in xs[0..2]
+    let _ = 0
   print("end")

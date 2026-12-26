@@ -733,7 +733,9 @@ fn stmt1(em: Em, s: IStmt)
       put(em, "return " + ex(s.a as IExpr) + ";")
     return
   if k == StmtKind.Expr
-    put(em, ex(s.a as IExpr) + ";")
+    let e = s.a as IExpr
+    # a value nothing reads (`let _ = a[i]`) is cast away, or the C compiler rejects the statement
+    put(em, ((e.ty as Ty).kind == TyKind.Void ? ex(e) : "(void)(" + ex(e) + ")") + ";")
     return
   # a plain block
   put(em, "{")
