@@ -1,0 +1,10 @@
+# needs: tasks
+# expect-error: would leave a `tasks?` block
+fn f(): Result[int, str]
+  for i in 0..3
+    tasks?
+      break
+  return ok(1)
+
+fn main()
+  let _ = f()

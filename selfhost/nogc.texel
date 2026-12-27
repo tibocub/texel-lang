@@ -17,6 +17,7 @@ struct CallSite
 class NoGcWalk
   prog: IProgram
   names: Map[str, bool] = Map[str, bool].new()
+  waits: bool = false             # `@nowait`: look for calls that can switch tasks instead
   found: bool = false
   first: Why = Why(loc: Loc(), msg: "")
   calls: array[CallSite] = []
@@ -36,11 +37,32 @@ class NoGcWalk
       cur = c.super
     return ""
 
+  fn add_calls(self, x: IExpr)
+    if x.vcls.length() > 0
+      let want = Ty.new(kind: TyKind.Class, sname: x.vcls)
+      for t in self.prog.structs
+        if t.kind == TyKind.Class && is_subclass(t, want)
+          let impl = self.impl_of(t, x.vname)
+          if impl.length() > 0
+            self.calls.push(CallSite(callee: impl, loc: x.loc))
+    else
+      self.calls.push(CallSite(callee: x.sval, loc: x.loc))
+
   fn walk(self, e: IExpr?)
     if e == NULL
       return
     let x = e as IExpr
     let k = x.kind
+    if self.waits
+      if k == ExprKind.CallClosure
+        self.flag(x.loc, "calls a function value here, and nothing says it cannot wait")
+      else if k == ExprKind.Call && x.vcls.length() == 0 && (x.sval.ends_with("task_suspend__") || x.sval.ends_with("task_step__"))
+        self.flag(x.loc, "waits here")
+      else if k == ExprKind.Call
+        self.add_calls(x)
+      for a in x.args
+        self.walk(a)
+      return
     if k == ExprKind.Retain
       self.flag(x.loc, "copies a counted reference here")
     else if k == ExprKind.New
@@ -64,22 +86,14 @@ class NoGcWalk
       else if b == Builtin.WeakNew || b == Builtin.WeakGet
         self.flag(x.loc, "uses a weak reference here")
     else if k == ExprKind.Call
-      if x.vcls.length() > 0
-        let want = Ty.new(kind: TyKind.Class, sname: x.vcls)
-        for t in self.prog.structs
-          if t.kind == TyKind.Class && is_subclass(t, want)
-            let impl = self.impl_of(t, x.vname)
-            if impl.length() > 0
-              self.calls.push(CallSite(callee: impl, loc: x.loc))
-      else
-        self.calls.push(CallSite(callee: x.sval, loc: x.loc))
+      self.add_calls(x)
     for a in x.args
       self.walk(a)
 
   fn stmts(self, ss: array[IStmt])
     for s in ss
       # a release without a source span closes a scope; whatever created the value is flagged on its own
-      if s.kind == StmtKind.Release && needs_rc((s.a as IExpr).ty as Ty) && !(s.loc.lo == 0 && s.loc.hi == 0)
+      if !self.waits && s.kind == StmtKind.Release && needs_rc((s.a as IExpr).ty as Ty) && !(s.loc.lo == 0 && s.loc.hi == 0)
         self.flag(s.loc, "drops a counted reference here")
       self.walk(s.a)
       self.walk(s.b)
@@ -90,10 +104,10 @@ fn replace_here(s: str): str = s.replace("here", "inside it")
 
 ## Err at the first marked function that is not free of counted-reference traffic.
 @discardable
-fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]): Result[bool, TexelError]
+fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str], waits: bool = false): Result[bool, TexelError]
   var why = Map[str, Why].new()
   var calls = Map[str, array[CallSite]].new()
-  let w = NoGcWalk.new(prog: prog)
+  let w = NoGcWalk.new(prog: prog, waits: waits)
   for f in prog.funcs
     w.names.set(f.name, true)
   for f in prog.funcs
@@ -127,5 +141,7 @@ fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]
       if ww.loc.lo == 0 && ww.loc.hi == 0
         lo = f.loc.lo
         hi = f.loc.hi
+      if waits
+        return err(new_err("`#{f.name}` is @nowait but #{ww.msg}", lo, hi, "a @nowait function runs without any other task running in between"))
       return err(new_err("`#{f.name}` is @nogc but #{ww.msg}", lo, hi, "a @nogc function may read the counted objects it is given, but not copy, create or drop them; use raw pointers or `own` values for what it keeps"))
   return ok(true)

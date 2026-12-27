@@ -1,5 +1,5 @@
 ## Tasks: functions that take turns on one thread, each on its own stack (docs/CONCURRENCY.md). `spawn f(x)` needs no import;
-## `import std/task` for `task.sleep` and `task.yield_now`. Not in the REPL yet.
+## `import std/task` for `task.sleep`, `task.yield_now` and `task.cancelled`. Not in the REPL yet.
 ##
 ##   fn greet(name: str)
 ##     let _ = task.sleep(10)          # other tasks run meanwhile
@@ -11,10 +11,19 @@
 ## The thread's own stack is the hub: a task runs when the hub resumes it, and goes back to the hub when it waits.
 import std/time
 
+## The tasks of one `tasks` block (the root group holds those outside any).
+class TaskGroup
+  parent: TaskGroup? = NULL
+  live: int = 0                      # its tasks still running
+  dead: bool = false                 # cancelled: one of its tasks failed, or the block was left early
+  waiting: array[int] = []           # tasks waiting for it to empty
+
 ## A task as the scheduler sees it.
 class TaskState
   id: int
   body: fn()
+  group: TaskGroup                   # the group it was spawned in
+  inner: TaskGroup                   # the group of the `tasks` block it is in now; `group` outside any
   fib: u64 = 0                       # the C fiber
   done: bool = false
   waiting: array[int] = []           # tasks waiting for this one to finish
@@ -43,7 +52,8 @@ class TaskSched
   asked: int = 0
   next_id: int = 1
   current: int = 0                   # the task running now; 0 in the hub
-  hub_woke: bool = false             # the hub's own `sleep` is over
+  root: TaskGroup = TaskGroup.new()
+  hub_inner: TaskGroup? = NULL       # the thread's own stack is in a `tasks` block
 
 var TASKS: TaskSched = TaskSched.new()
 
@@ -64,9 +74,23 @@ fn task_suspend__(dead: bool)
   unsafe
     rt_call(c.void, "tx_fib_suspend", (dead ? 1 : 0) as i32)
 
-fn task_new__(body: fn()): TaskState
-  let t = TaskState.new(id: TASKS.next_id, body: body)
+## The group of the innermost `tasks` block around the code running now.
+fn task_group__(): TaskGroup
+  if TASKS.current != 0
+    return TASKS.tasks.at(TASKS.current).inner
+  return TASKS.hub_inner ?? TASKS.root
+
+fn task_enter__(g: TaskGroup)
+  if TASKS.current != 0
+    TASKS.tasks.at(TASKS.current).inner = g
+  else
+    TASKS.hub_inner = g
+
+fn task_new__(body: fn(), background: bool): TaskState
+  let g = background ? TASKS.root : task_group__()
+  let t = TaskState.new(id: TASKS.next_id, body: body, group: g, inner: g)
   TASKS.next_id += 1
+  g.live += 1
   unsafe
     t.fib = rt_call(u64, "tx_fib_new", task_main__, 0 as i32)
   TASKS.tasks.set(t.id, t)
@@ -78,12 +102,39 @@ fn task_new__(body: fn()): TaskState
 fn task_start__[T](f: fn(): T): Spawned[T]
   let out: array[T] = []
   let body = fn() out.push(f())
-  return Spawned[T].new(state: task_new__(body), out: out)
+  return Spawned[T].new(state: task_new__(body, false), out: out)
+
+## `spawn background f()`: the task belongs to the program, not to the `tasks` block around it.
+@discardable
+fn task_background__[T](f: fn(): T): Spawned[T]
+  let out: array[T] = []
+  let body = fn() out.push(f())
+  return Spawned[T].new(state: task_new__(body, true), out: out)
+
+@discardable
+fn task_background_unit__(f: fn()): SpawnedUnit
+  return SpawnedUnit.new(state: task_new__(f, true))
+
+## A `spawn` in a `tasks?` block, of a function that returns a Result: the first `err` is kept for the block, which cancels the rest.
+@discardable
+fn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Spawned[Result[T, E]]
+  let out: array[Result[T, E]] = []
+  let body = fn()
+    let r = f()
+    out.push(r)
+    match r
+      | err(e) =>
+        if failed.len == 0
+          failed.push(e)
+          task_cancel__(g)
+      | ok(_value) =>
+        let _ = 0
+  return Spawned[Result[T, E]].new(state: task_new__(body, false), out: out)
 
 ## The same for a function without a result.
 @discardable
 fn task_unit__(f: fn()): SpawnedUnit
-  return SpawnedUnit.new(state: task_new__(f))
+  return SpawnedUnit.new(state: task_new__(f, false))
 
 class SpawnedUnit
   state: TaskState
@@ -120,23 +171,21 @@ fn task_timer_pop__(): TaskTimer
     TASKS.timers[i as usize] = last
   return first
 
-## Wakes what is due; true if that includes the hub.
-@discardable
+## Wakes what is due.
 fn task_fire__(): bool
-  var hub = false
+  var any = false
   let now = now_ms()
   while TASKS.timers.len > 0 && TASKS.timers[0].at <= now
     let t = task_timer_pop__()
-    if t.id == 0
-      TASKS.hub_woke = true
-      hub = true
-    else
+    if t.id != 0
       TASKS.ready.push(t.id)
-  return hub
+    any = true
+  return any
 
-## The hub's loop body: run one ready task, or sleep until a timer is due. Only the hub calls it.
+## The hub's loop body: run one ready task, or sleep until a timer is due. Only the hub calls it. Whoever waits checks what it
+## waits for again when resumed: a task can be woken for something it no longer waits for.
 fn task_step__()
-  if task_fire__()
+  if task_fire__() && TASKS.head >= (TASKS.ready.len as int)
     return
   if TASKS.head >= (TASKS.ready.len as int)
     TASKS.ready = []
@@ -150,6 +199,8 @@ fn task_step__()
     return
   let id = TASKS.ready[TASKS.head as usize]
   TASKS.head += 1
+  if !TASKS.tasks.has(id)
+    return                                                    # woken twice, and it has ended since
   let t = TASKS.tasks.at(id)
   TASKS.current = id
   unsafe
@@ -160,39 +211,98 @@ fn task_step__()
       rt_call(c.void, "tx_fib_free", t.fib)
     TASKS.tasks.remove(id)
     TASKS.live -= 1
+    let g = t.group
+    g.live -= 1
+    if g.live == 0
+      for w in g.waiting
+        TASKS.ready.push(w)
+      g.waiting = []
+
+## One turn of waiting: the hub runs a task, a task goes back to the hub.
+fn task_turn__()
+  if TASKS.current == 0
+    task_step__()
+  else
+    task_suspend__(false)
 
 fn task_wait__(t: TaskState)
-  if t.done
-    return
-  if TASKS.current == 0
-    while !t.done
-      task_step__()
-  else
-    t.waiting.push(TASKS.current)
-    task_suspend__(false)
+  while !t.done
+    if TASKS.current != 0
+      t.waiting.push(TASKS.current)
+    task_turn__()
+
+## Every way of returning out of a `tasks?` block: a task that failed wins over what was about to be returned (its failure is
+## why the block's own waiting calls say "cancelled"). Returning success waits for the tasks first, so none can fail unseen.
+fn task_result__[T, E](g: TaskGroup, failed: array[E], r: Result[T, E]): Result[T, E]
+  match r
+    | ok(_value) => task_join__(g)
+    | err(_why) =>
+      let _ = 0
+  if failed.len > 0
+    return err(failed[0])
+  return r
+
+## `tasks`: a new group for what is spawned from here until `task_close__`.
+fn task_open__(): TaskGroup
+  let g = TaskGroup.new(parent: task_group__())
+  task_enter__(g)
+  return g
+
+## Waits for every task of the block.
+fn task_join__(g: TaskGroup)
+  while g.live > 0
+    if TASKS.current != 0
+      g.waiting.push(TASKS.current)
+    task_turn__()
+
+## The end of the block, on every way out of it.
+fn task_close__(g: TaskGroup)
+  task_join__(g)
+  task_enter__(g.parent ?? TASKS.root)
+
+fn task_dead__(g: TaskGroup): bool
+  var x: TaskGroup? = g
+  while x != NULL
+    let y = x as TaskGroup
+    if y.dead
+      return true
+    x = y.parent
+  return false
+
+## Every waiting call of the block's tasks, and of the block itself, now fails: wake them so they notice.
+fn task_cancel__(g: TaskGroup)
+  g.dead = true
+  for i, id in TASKS.tasks.keys
+    if TASKS.tasks.alive[i] && task_dead__(TASKS.tasks.at(id).group)
+      TASKS.ready.push(id)
+
+## Has the `tasks` block around this code been cancelled? For a loop that never waits.
+fn cancelled(): bool = task_dead__(task_group__())
 
 ## Runs every task to its end: the compiler puts this at the end of `main` in a program that spawns.
 fn task_finish__()
   while TASKS.live > 0
     task_step__()
 
-## Waits `ms` milliseconds while other tasks run. The error is for cancellation, which is not built yet.
+## Waits `ms` milliseconds while other tasks run. An error once the `tasks` block around it is cancelled.
 fn sleep(ms: int): Result[Unit, str]
-  let me = TASKS.current
+  if cancelled()
+    return err("cancelled")
+  let at = now_ms() + (ms as i64)
   TASKS.asked += 1
-  task_timer_push__(TaskTimer(at: now_ms() + (ms as i64), id: me, seq: TASKS.asked))
-  if me == 0
-    TASKS.hub_woke = false
-    while !TASKS.hub_woke
-      task_step__()
-  else
-    task_suspend__(false)
+  task_timer_push__(TaskTimer(at: at, id: TASKS.current, seq: TASKS.asked))
+  var waiting = true
+  while waiting
+    task_turn__()
+    waiting = now_ms() < at && !cancelled()
+  if cancelled()
+    return err("cancelled")
   return ok(Unit())
 
 ## Lets every other ready task run once.
 fn yield_now()
   if TASKS.current == 0
-    task_fire__()
+    let _ = task_fire__()
     var n = (TASKS.ready.len as int) - TASKS.head
     while n > 0
       task_step__()

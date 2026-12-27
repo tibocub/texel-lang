@@ -725,12 +725,16 @@ class Parser
     # `spawn f(x)` starts a task. `spawn(t)` is still an ordinary call.
     if self.at_spawn()
       self.advance()
+      var how = ""
+      if self.tk().text == "background" && self.peek().kind == TokKind.Ident && !self.peek().first_on_line
+        self.advance()
+        how = "background"
       self.enter()?
       let call = self.parse_unary()?
       self.depth -= 1
       if call.kind != NodeKind.Call
         return err(fail_at(t, "`spawn` needs a call: `spawn f(x)`"))
-      return ok(self.mk(NodeKind.Call, t.lo, "", [new_node(NodeKind.Name, t.lo, t.hi, "spawn__"), call]))
+      return ok(self.mk(NodeKind.Call, t.lo, how, [new_node(NodeKind.Name, t.lo, t.hi, "spawn__"), call]))
     if t.kind == TokKind.Op
       if t.text == "!" || t.text == "~" || t.text == "-" || t.text == "+" || t.text == "*" || t.text == "&" || t.text == "..."
         self.advance()                 # `...xs` spreads inside an array or struct literal
@@ -1201,6 +1205,16 @@ class Parser
             return err(fail_at(self.tk(), "the message of `#{t.text}` is a plain string", ""))
           kids.push(why)
         return ok(self.mk(NodeKind.Contract, t.lo, t.text, kids))
+    # `tasks` or `tasks?` over an indented block (or `{ }`): every task spawned in it has ended when it does
+    if t.kind == TokKind.Ident && t.text == "tasks"
+      let q = self.peek().is_op("?") && !self.peek().first_on_line
+      let next = self.toks[self.pos + (q ? 2 : 1)]
+      if next.is_op("{") || (next.first_on_line && next.col > t.col)
+        self.advance()
+        if q
+          self.advance()
+        let body = self.parse_block()?
+        return ok(self.mk(NodeKind.Call, t.lo, "", [new_node(NodeKind.Name, t.lo, t.hi, q ? "tasks?__" : "tasks__"), body]))
     # `gen fn name(...)` is a generator, `async fn name(...)` a task; `gen` and `async` are words only before `fn`
     if t.kind == TokKind.Ident && (t.text == "gen" || t.text == "async") && self.peek().is_kw("fn") && !self.toks[self.pos + 1].first_on_line
       self.advance()

@@ -1,0 +1,6 @@
+# needs: tasks
+# expect-error: nothing would see the error of this task
+fn f(): Result[int, str] = err("x")
+
+fn main()
+  spawn f()

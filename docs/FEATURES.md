@@ -253,7 +253,36 @@ fn main()
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
 - A wait that nothing can end stops the program (`deadlock`), and so does overflowing a task's 256 KB stack.
 - Runs compiled, in the JIT and in the interpreter; on x86, ARM, RISC-V, Windows and other Unix systems, and compiled to wasm
-  (Asyncify). **Not yet:** the REPL, `tasks` blocks, cancellation, and waiting for tasks at the end of a thread's function (`wait()` for them there).
+  (Asyncify). **Not yet:** the REPL, deadlines, cancelling one task by hand, and waiting for tasks at the end of a thread's
+  function (`wait()` for them there, or spawn them in a `tasks` block).
+
+### `tasks` blocks, errors and cancellation
+
+```
+fn fetch(url: str): Result[int, str]
+  task.sleep(10)?                 # an error once this task is cancelled
+  return ok(url.len as int)
+
+fn total(): Result[int, str]
+  var sizes: array[Spawned[Result[int, str]]] = []
+  tasks?
+    sizes.push(spawn fetch("a"))
+    sizes.push(spawn fetch("bb"))
+  # both have ended here, and neither failed
+  return ok((sizes[0].wait() ?? 0) + (sizes[1].wait() ?? 0))
+```
+
+- A `tasks` block ends only when every task spawned in it has ended, also those spawned by functions it calls. So does every way
+  out of it: `return`, `?`, `break`.
+- `tasks?` also watches the tasks it spawns that return a `Result`: the first `err` cancels the others and is returned from the
+  enclosing function, whatever that function was about to return. Their error type must be the function's. It applies to the
+  `spawn`s written in the block, not to those inside functions it calls. `break` and `continue` cannot leave one.
+- Cancellation is cooperative: from then on `task.sleep` returns an `err` in that block and its tasks, so `?` leaves and `defer`
+  runs. A loop that never sleeps can ask `task.cancelled()`.
+- Leaving a block with an `err` of its own (in a function returning a `Result`) cancels its tasks.
+- A `spawn` of a function returning a `Result`, with nobody to see it, is a compile error: use `tasks?`, `wait()`, or `let _ =`.
+- `spawn background f()` leaves the task outside the block: it belongs to the program.
+- `@nowait` on a function or method is a compile error if anything it calls may let another task run.
 
 ## Tasks (`async fn`, `await`)
 

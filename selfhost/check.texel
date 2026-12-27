@@ -17,6 +17,12 @@ import parser
 import printer
 
 ## A declared way of calling a C function (`fn write(fd, data, data.len)` under its `import c`).
+struct TaskBlock
+  group: str               # the variable holding its group
+  failed: str              # `tasks?`: the variable collecting the first error
+  fails: Ty?               # `tasks?`: the type of that error
+  loops: int               # how many loops were around it
+
 class CShape
   node: Node                       # the declaration: kids[1..] are what C receives, by position
   params: array[str] = []          # what a texel caller passes, in order
@@ -254,6 +260,7 @@ fn name_in(xs: array[str], s: str): bool
 
 class Checker
   spawn_count: int = 0                           # to name what each `spawn` holds
+  task_blocks: array[TaskBlock] = []             # the `tasks` blocks written around the code being checked
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
   c_dropped: array[Node] = []                      # statements that drop what a C function returned, where that result reports failure
@@ -519,7 +526,10 @@ class Checker
 
   ## Return `v` (NULL: nothing). The value is evaluated first, then every counted local of every open scope is released,
   ## then the function returns. `return x` of a counted local hands its reference over instead of retaining a second one.
-  fn emit_return(self, l: Loc, v: IExpr?)
+  fn emit_return(self, l: Loc, given: IExpr?)
+    var v = given
+    if given != NULL && self.task_blocks.len > 0
+      v = self.from_task_blocks(given as IExpr, l)
     var skip = ""
     var rv = v
     if v != NULL
@@ -555,6 +565,32 @@ class Checker
         self.outp.push(st)
       i -= 1
     self.emit(stmt(StmtKind.Return, l, a: rv))
+
+  ## The value returned from inside `tasks?` blocks, passed through each of them, the innermost first (std/task `task_result__`).
+  fn from_task_blocks(self, v: IExpr, l: Loc): IExpr
+    var out = v
+    var i = (self.task_blocks.len as int) - 1
+    while i >= 0
+      let block = self.task_blocks[i]
+      if block.fails != NULL
+        let t = self.new_tmp()
+        self.emit(stmt(StmtKind.Var, l, name: t, ty: out.ty, a: self.own(out)))
+        self.track(t, out.ty as Ty)
+        self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: out.ty as Ty, mut: false, loop_depth: self.loops))
+        let name = fn(s: str) new_node(NodeKind.Name, l.lo, l.hi, s)
+        let call = new_node(NodeKind.Call, l.lo, l.hi, "", [name("task_result__"), name(block.group), name(block.failed), name(t)])
+        match self.expr(call, NULL)
+          | ok(x) => out = x
+          | err(e) => panic("task_result__: #{e.msg}")
+      i -= 1
+    return out
+
+  fn leaves_task_block(self, n: Node): Result[bool, TexelError]
+    for block in self.task_blocks
+      if block.fails != NULL && block.loops == self.loops
+        let word = n.kind == NodeKind.Break ? "break" : "continue"
+        return err(bad(n, "`#{word}` would leave a `tasks?` block and lose the error of a task still running", "use `return`, or put the loop inside the block"))
+    return ok(true)
 
   fn instantiate_type(self, at: Node, gname: str, args: array[Ty]): Result[Ty, TexelError]
     let decl = self.generics.at(gname)
@@ -4304,6 +4340,49 @@ class Checker
 
   ## `spawn f(a, b)`: the arguments are worked out now, then a closure that makes the call is handed to the scheduler (std/task).
   ## Gives the expression that starts the task.
+  ## `tasks` is a scope with its tasks waited for on every way out; `tasks?` also returns the first `err` of the tasks spawned in it.
+  fn tasks_block(self, n: Node): Result[bool, TexelError]
+    let q = n.kids[0].text == "tasks?__"
+    let is_result = self.ret_ty.kind == TyKind.Enum && self.ret_ty.gname == "Result"
+    if q && !is_result
+      return err(bad(n, "`tasks?` returns a task's error from this function, which does not return a Result", "return a Result, or use `tasks` and `wait()` for each task"))
+    let name = fn(s: str) new_node(NodeKind.Name, n.lo, n.hi, s)
+    let call = fn(f: str, args: array[Node]) new_node(NodeKind.Call, n.lo, n.hi, "", [name(f), ...args])
+    self.spawn_count += 1
+    let group = "tasks#{self.spawn_count}__"
+    let failed = "failed#{self.spawn_count}__"
+    let saved = self.begin()
+    let empty = new_node(NodeKind.Empty, n.lo, n.hi)
+    self.stmt(new_node(NodeKind.Let, n.lo, n.hi, "", [name(group), empty, call("task_open__", [])]))?
+    self.stmt(new_node(NodeKind.Defer, n.lo, n.hi, "", [call("task_close__", [name(group)])]))?
+    if is_result
+      # leaving early with an error cancels what is still running
+      self.stmt(new_node(NodeKind.Defer, n.lo, n.hi, "err", [call("task_cancel__", [name(group)])]))?
+    var fails: Ty? = NULL
+    if q
+      fails = self.ret_ty.targs[1]
+      let t = self.new_tmp()
+      let arr = Ty.new(kind: TyKind.Array, elem: fails)
+      self.emit(stmt(StmtKind.Var, self.loc_of(n), name: t, ty: arr, a: IExpr.new(kind: ExprKind.ArrayLit, ty: arr, args: [], loc: self.loc_of(n), owned: true)))
+      self.track(t, arr)
+      self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: arr, mut: false, loop_depth: self.loops))
+      self.task_blocks.push(TaskBlock(group: group, failed: t, fails: fails, loops: self.loops))
+    else
+      self.task_blocks.push(TaskBlock(group: group, failed: "", fails: NULL, loops: self.loops))
+    let inner = self.stmt(n.kids[1])
+    let block = self.task_blocks[self.task_blocks.len - 1]
+    let _ = self.task_blocks.pop()
+    let _ = inner?
+    if q
+      self.stmt(call("task_join__", [name(group)]))?
+      let first = new_node(NodeKind.Index, n.lo, n.hi, "", [name(block.failed), new_node(NodeKind.Int, n.lo, n.hi, "0")])
+      let give = new_node(NodeKind.Return, n.lo, n.hi, "", [call("err", [first])])
+      let some = new_node(NodeKind.Binary, n.lo, n.hi, ">", [new_node(NodeKind.Field, n.lo, n.hi, "len", [name(block.failed)]), new_node(NodeKind.Int, n.lo, n.hi, "0")])
+      self.stmt(new_node(NodeKind.If, n.lo, n.hi, "", [some, new_node(NodeKind.Block, n.lo, n.hi, "", [give]), empty]))?
+    let code = self.finish(saved)
+    self.emit(stmt(StmtKind.Block, self.loc_of(n), body: code))
+    return ok(true)
+
   fn spawn_call(self, n: Node): Result[Node, TexelError]
     let call = n.kids[1]
     let kids: array[Node] = [call.kids[0]]
@@ -4335,7 +4414,16 @@ class Checker
       | ok(_done) =>
         let _ = 0
     let t = self.expr(name(f), NULL)?.ty as Ty
-    let start = (t.ret as Ty).kind == TyKind.Void ? "task_unit__" : "task_start__"
+    var start = (t.ret as Ty).kind == TyKind.Void ? "task_unit__" : "task_start__"
+    if n.text == "background"
+      start = (t.ret as Ty).kind == TyKind.Void ? "task_background_unit__" : "task_background__"
+    else if self.task_blocks.len > 0 && (t.ret as Ty).kind == TyKind.Enum && (t.ret as Ty).gname == "Result"
+      let block = self.task_blocks[self.task_blocks.len - 1]
+      if block.fails != NULL
+        let fails = (t.ret as Ty).targs[1]
+        if !ty_eq(fails, block.fails as Ty)
+          return err(bad(n, "this task fails with #{ty_name(fails)}, and this `tasks?` block returns #{ty_name(block.fails as Ty)}", "convert the error in a function around it"))
+        return ok(new_node(NodeKind.Call, n.lo, n.hi, "", [name("task_try__"), name(block.group), name(block.failed), name(f)]))
     return ok(new_node(NodeKind.Call, n.lo, n.hi, "", [name(start), name(f)]))
 
   fn declare_local(self, n: Node, l: Loc): Result[bool, TexelError]
@@ -4493,7 +4581,15 @@ class Checker
     let l = self.loc_of(n)
     let k = n.kind
     if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "spawn__"
-      return self.stmt(self.spawn_call(n)?)
+      # nobody keeps the handle: a Result the task returns must have somewhere else to go
+      let start = self.spawn_call(n)?
+      let spawned = self.expr(start.kids[start.kids.len - 1], NULL)?.ty as Ty
+      let ret = spawned.ret as Ty
+      if ret.kind == TyKind.Enum && ret.gname == "Result" && start.kids[0].text != "task_try__"
+        return err(bad(n, "nothing would see the error of this task", "spawn it in a `tasks?` block, keep the handle and `wait()` for it, or write `let _ = spawn ...`"))
+      return self.stmt(start)
+    if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && (n.kids[0].text == "tasks__" || n.kids[0].text == "tasks?__")
+      return self.tasks_block(n)
     if k == NodeKind.Let && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "_" && n.kids[2].kind != NodeKind.Empty
       # `let _ = e` throws the value away: it binds nothing, so it can be written as often as needed
       let want: Ty? = n.kids[1].kind == NodeKind.Empty ? NULL : self.type_of(n.kids[1])?
@@ -4584,6 +4680,8 @@ class Checker
           return err(mismatch(v, "returned value", self.ret_ty, e0.ty as Ty))
         self.return_checked(n, e)?
       return ok(true)
+    if k == NodeKind.Break || k == NodeKind.Continue
+      let _ = self.leaves_task_block(n)?
     if k == NodeKind.Break
       if self.loops == 0
         return err(bad(n, "`break` outside of a loop"))
@@ -5125,6 +5223,8 @@ class Checker
     # lower the body as a function of its own
     let s_outp = self.outp
     let s_frames = self.frames
+    let s_task_blocks = self.task_blocks
+    self.task_blocks = []
     let s_loop_frames = self.loop_frames
     let s_ret = self.ret_ty
     let s_loops = self.loops
@@ -5187,6 +5287,7 @@ class Checker
     self.captures.pop()
     self.outp = s_outp
     self.frames = s_frames
+    self.task_blocks = s_task_blocks
     self.loop_frames = s_loop_frames
     self.ret_ty = s_ret
     self.ensures = s_ensures
@@ -6414,7 +6515,7 @@ fn exportable(t: Ty, is_ret: bool): str
 ## Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
 ## The tree comes back without the `Annotated` wrappers.
 @discardable
-fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nogc_generic: array[str]): Result[bool, TexelError]
+fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nogc_generic: array[str], nowait_fns: Map[str, bool], nowait_generic: array[str]): Result[bool, TexelError]
   var decls: array[Node] = []
   for n in tree.kids
     if n.kind != NodeKind.Annotated
@@ -6440,6 +6541,13 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
         d.set(FL_TRUSTED)
       else if a.text == "allow"
         i += 0
+      else if a.text == "nowait"
+        if d.kind != NodeKind.Fn
+          return err(bad(a, "@nowait applies to a function or a method"))
+        if d.kids[0].kids.len > 0
+          nowait_generic.push(d.text)
+        else
+          nowait_fns.set(d.text, true)
       else if a.text == "nogc"
         if d.kind != NodeKind.Fn
           return err(bad(a, "@nogc applies to a function or a method"))
@@ -6471,12 +6579,16 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
             fn_node.set(FL_TRUSTED)
           else if a.text == "allow"
             ai += 0
+          else if a.text == "nowait"
+            if d.tparams.len > 0
+              return err(unsupported(a, "@nowait in a generic class"))
+            nowait_fns.set(d.text + "__" + fn_node.text, true)
           else if a.text == "nogc"
             if d.tparams.len > 0
               return err(unsupported(a, "@nogc in a generic class"))
             nogc_fns.set(d.text + "__" + fn_node.text, true)
           else
-            return err(bad(a, "only @nogc, @discardable, @trusted and @allow can be written on a method", "@export goes on the whole class"))
+            return err(bad(a, "only @nogc, @nowait, @discardable, @trusted and @allow can be written on a method", "@export goes on the whole class"))
           ai += 1
         d.kids[j] = fn_node
       j += 1
@@ -6518,6 +6630,8 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()
   let nogc_generic: array[str] = []
+  let nowait_fns = Map[str, bool].new()
+  let nowait_generic: array[str] = []
   let c = new_checker(sm, file)
   c.include_dirs = include_dirs
   c.repl = repl
@@ -6529,7 +6643,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   c.cflags = cflags
   var allowed: array[Allowed] = []
   find_allows(tree, allowed)
-  unwrap_attrs(tree, exported, nogc_fns, nogc_generic)?
+  unwrap_attrs(tree, exported, nogc_fns, nogc_generic, nowait_fns, nowait_generic)?
   for d in tree.kids
     if d.kind == NodeKind.Class || d.kind == NodeKind.Struct
       c.homes.set(d.text, d)
@@ -6729,6 +6843,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   for f in c.lambdas
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
+  check_nogc(prog, nowait_fns, nowait_generic, true)?
   guard_lent(prog)
   c.build_exports(prog, exported)?
   if repl == NULL

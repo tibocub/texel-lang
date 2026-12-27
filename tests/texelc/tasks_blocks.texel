@@ -1,0 +1,87 @@
+# needs: tasks
+# tasks / tasks? blocks: what ends them, what a failing task cancels, and which error comes out
+# expect: from helper
+# expect: plain block over
+# expect: done a
+# expect: background
+# expect: done b
+# expect: block over
+# expect: 1
+# expect: done a
+# expect: done b
+# expect: got a failed
+# expect: done boom
+# expect: got boom failed
+# expect: done left
+# expect: got left early
+# expect: done inner-bad
+# expect: done inner-slow
+# expect: got inner-bad failed
+# expect: main end
+# expect: background
+import std/task
+
+fn work(name: str, ms: int, fail: bool): Result[int, str]
+  defer print("done #{name}")
+  task.sleep(ms)?
+  if fail
+    return err("#{name} failed")
+  return ok(ms)
+
+fn note(name: str, ms: int)
+  let _ = task.sleep(ms)
+  print(name)
+
+fn both(a_fails: bool): Result[int, str]
+  var out = 0
+  tasks?
+    spawn work("a", 20, a_fails)
+    spawn work("b", 200, false)
+    spawn background note("background", 120)
+    out = 1
+  print("block over")
+  return ok(out)
+
+fn helper()
+  spawn note("from helper", 30)
+
+fn endless(): Result[int, str]
+  tasks?
+    spawn work("boom", 30, true)
+    while true
+      task.sleep(5)?
+  return ok(0)
+
+fn early(): Result[int, str]
+  tasks?
+    spawn work("left", 500, false)
+    task.sleep(5)?
+    return err("left early")
+  return ok(0)
+
+fn nested(): Result[int, str]
+  tasks?
+    tasks?
+      spawn work("inner-bad", 10, true)
+      spawn work("inner-slow", 300, false)
+    print("not reached")
+  return ok(1)
+
+fn main()
+  tasks
+    helper()
+  print("plain block over")
+  print(both(false) ?? -1)
+  match both(true)
+    | err(e) => print("got #{e}")
+    | ok(v) => print(v)
+  match endless()
+    | err(e) => print("got #{e}")
+    | ok(v) => print(v)
+  match early()
+    | err(e) => print("got #{e}")
+    | ok(v) => print(v)
+  match nested()
+    | err(e) => print("got #{e}")
+    | ok(v) => print(v)
+  print("main end")

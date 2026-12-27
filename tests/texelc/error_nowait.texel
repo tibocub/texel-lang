@@ -1,0 +1,13 @@
+# needs: tasks
+# expect-error: is @nowait but calls `pause`
+import std/task
+
+fn pause()
+  let _ = task.sleep(1)
+
+@nowait
+fn bad()
+  pause()
+
+fn main()
+  bad()

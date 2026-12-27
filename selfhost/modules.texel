@@ -20,7 +20,7 @@ fn builtin_tags(): array[str]
 
 ## Attributes that are not tags.
 fn real_attrs(): array[str]
-  return ["export", "cabi", "nogc", "discardable", "trusted", "allow"]
+  return ["export", "cabi", "nogc", "nowait", "discardable", "trusted", "allow"]
 
 var host_interp: bool = false          # tags: `interp` instead of `compiled` when the program is run by the interpreter
 var host_jit: bool = false             # the TinyCC JIT has no thread-local storage, so no `threads` tag
@@ -703,8 +703,10 @@ fn collect_private_fields(d: Node, out: Map[str, bool])
 ## The merged top-level declarations of `path` and everything it imports, prelude first.
 ## The first `spawn` in `n`, or NULL.
 fn first_spawn(n: Node): Node?
-  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "spawn__"
-    return n
+  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && (n.kids[0].text == "spawn__" || n.kids[0].text.starts_with("tasks"))
+    let name = n.kids[0].text
+    if name == "spawn__" || name == "tasks__" || name == "tasks?__"
+      return n
   for k in n.kids
     let found = first_spawn(k)
     if found != NULL

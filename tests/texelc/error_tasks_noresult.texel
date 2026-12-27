@@ -1,0 +1,7 @@
+# needs: tasks
+# expect-error: which does not return a Result
+fn f() = print(1)
+
+fn main()
+  tasks?
+    spawn f()
