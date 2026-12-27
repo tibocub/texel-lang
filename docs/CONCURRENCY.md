@@ -28,6 +28,48 @@ Goose's notes are research, partly built (`~/Code/goose/docs/design/child_thread
 4. **Reuse threads.** Creating one costs tens of microseconds; waking a parked one is far cheaper.
 5. **One event loop per thread**, and only messages between them. Texel already has this shape.
 
+## How waiting code should look (open: to be decided before more syntax is built)
+
+Concurrency (many things waiting) and parallelism (many things computing) are separate problems. Fibers are not a third
+thing next to them: they are one way to write and implement concurrency. Two choices are independent:
+
+| | marked (`async fn`, `await`) | unmarked (looks blocking) |
+|---|---|---|
+| stackless (compiler builds a state machine) | today; Rust, Nim | possible here: the compiler sees the whole program |
+| stackful (each task has a stack) | rare | fibers, goroutines, Lua coroutines, revo |
+
+Stackful needs a stack switch per CPU or OS (ISO C has none, `ucontext` left POSIX), and in wasm either Asyncify or JSPI
+(stack switching is not in the standard yet). Stackless is plain C everywhere. So: **keep stackless**, and take the fiber
+*look* from the compiler if wanted, by working out which functions can wait.
+
+Three looks:
+
+- **A, both marked (today):** `async fn` on the function, `await` at the call. Explicit, but `async` spreads by hand.
+- **B, unmarked:** neither. As easy as Go or revo; a call may wait without showing it, and data may change across it.
+- **C, `await` only (recommended):** no `async` on declarations; the compiler finds which functions can wait and requires
+  `await` on calls to them. Nothing to annotate, and every place other tasks may run is visible. B can be allowed later
+  (making `await` optional) without breaking C code; the other direction would break code.
+
+Limits of working it out, for B and C: a call through a function value or an interface needs the type to say whether it may
+wait; a callback given to C cannot wait; a recursive function that waits allocates its frames.
+
+With any of them:
+
+- **Structured by default.** A `tasks` block: every task started in it has finished (or is cancelled) when the block ends,
+  and an error cancels the rest. A task that outlives its starter (a shell's background job) is asked for by name.
+- **One scheduler per thread, nothing shared.** No moving tasks between threads over shared memory as Go does: that needs
+  atomic counts and allows data races. Threads stay explicit (below).
+
+Measured on this machine (100,000 tasks or fibers parked, 2,000,000 resumes):
+
+| | memory | time |
+|---|---|---|
+| Texel tasks today | 56 MB | 0.9 s |
+| C `ucontext` fibers, 64 KB stacks | 496 MB peak | 1.9 s |
+
+Texel's time is mostly our scheduler (it looks tasks up in a map) and can be lowered. Hand-written assembly switching is
+much faster than `ucontext`; it was not measured.
+
 ## Proposal: three ways to hand data to a thread
 
 | Way | For | How it stays safe | Where without threads |
