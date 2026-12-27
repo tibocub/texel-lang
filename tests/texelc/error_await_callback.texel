@@ -1,0 +1,13 @@
+# needs: tasks
+# expect-error: C cannot be given a function that may wait
+import std/task
+import c "stdlib.h" as std
+
+fn cmp(a: void*, b: void*): i32
+  let _ = await task.sleep(1)
+  return 0
+
+fn main()
+  unsafe
+    var x: array[i32] = [2, 1]
+    std.qsort(x.ptr as void*, 2, 4, cmp)

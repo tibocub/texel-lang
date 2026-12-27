@@ -5,18 +5,18 @@ import std/task
 
 fn down(d: int, x: f64): f64
   if d == 0
-    let _ = task.sleep(1)
+    let _ = await task.sleep(1)
     return x
-  let y = down(d - 1, x + 1.5)
+  let y = await down(d - 1, x + 1.5)
   return y + x - x
 
 fn job(i: int): f64
   var total = 0.0
   var a = [i]
   for round in 0..3
-    total += down(40, i as f64)
+    total += await down(40, i as f64)
     a.push(round)
-    task.yield_now()
+    await task.yield_now()
   return total + (a.len as f64)
 
 fn main()
@@ -26,5 +26,5 @@ fn main()
     for i in 0..200
       hs.push(spawn job(i))
     for h in hs
-      sum += h.wait()
+      sum += await h.wait()
   print(sum)

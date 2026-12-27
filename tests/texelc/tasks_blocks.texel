@@ -23,13 +23,13 @@ import std/task
 
 fn work(name: str, ms: int, fail: bool): Result[int, str]
   defer print("done #{name}")
-  task.sleep(ms)?
+  await task.sleep(ms)?
   if fail
     return err("#{name} failed")
   return ok(ms)
 
 fn note(name: str, ms: int)
-  let _ = task.sleep(ms)
+  let _ = await task.sleep(ms)
   print(name)
 
 fn both(a_fails: bool): Result[int, str]
@@ -49,13 +49,13 @@ fn endless(): Result[int, str]
   tasks?
     spawn work("boom", 30, true)
     while true
-      task.sleep(5)?
+      await task.sleep(5)?
   return ok(0)
 
 fn early(): Result[int, str]
   tasks?
     spawn work("left", 500, false)
-    task.sleep(5)?
+    await task.sleep(5)?
     return err("left early")
   return ok(0)
 
@@ -71,17 +71,17 @@ fn main()
   tasks
     helper()
   print("plain block over")
-  print(both(false) ?? -1)
-  match both(true)
+  print(await both(false) ?? -1)
+  match await both(true)
     | err(e) => print("got #{e}")
     | ok(v) => print(v)
-  match endless()
+  match await endless()
     | err(e) => print("got #{e}")
     | ok(v) => print(v)
-  match early()
+  match await early()
     | err(e) => print("got #{e}")
     | ok(v) => print(v)
-  match nested()
+  match await nested()
     | err(e) => print("got #{e}")
     | ok(v) => print(v)
   print("main end")

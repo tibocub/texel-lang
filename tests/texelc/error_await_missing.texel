@@ -1,0 +1,9 @@
+# needs: tasks
+# expect-error: write `await` in front of it
+import std/task
+
+fn nap()
+  let _ = await task.sleep(1)
+
+fn main()
+  nap()

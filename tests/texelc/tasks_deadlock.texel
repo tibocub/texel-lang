@@ -2,7 +2,7 @@
 # expect-exit: 101
 # expect-stderr: deadlock
 fn me(h: array[SpawnedUnit])
-  h[0].wait()
+  await h[0].wait()
 
 fn main()
   var h: array[SpawnedUnit] = []

@@ -260,6 +260,8 @@ fn name_in(xs: array[str], s: str): bool
 
 class Checker
   spawn_count: int = 0                           # to name what each `spawn` holds
+  awaited: Map[str, Loc] = Map[str, Loc].new()   # where `await` marks a call, for check_await
+  spawned: Map[str, bool] = Map[str, bool].new() # and where `spawn` stands before one
   task_blocks: array[TaskBlock] = []             # the `tasks` blocks written around the code being checked
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
@@ -3922,7 +3924,16 @@ class Checker
     let k = n.kind
     if k == NodeKind.Await
       if !self.in_async
-        return err(bad(n, "`await` is only for an `async fn`", "an ordinary function cannot wait: make it `async fn`, or poll the task yourself"))
+        let inner = n.kids[0]
+        if inner.kind == NodeKind.Propagate
+          # `await f()?` waits and then checks, so the mark belongs to the call under the `?`
+          let call_marked = new_node(NodeKind.Await, n.lo, n.hi, "", [inner.kids[0]])
+          let tried = new_node(NodeKind.Propagate, inner.lo, inner.hi, inner.text, [call_marked])
+          return self.expr_raw(tried, hint)
+        if inner.kind != NodeKind.Call
+          return err(bad(n, "`await` goes in front of a call that may wait"))
+        self.mark_awaited(inner)
+        return self.expr_raw(inner, hint)
       let t = self.expr(n.kids[0], NULL)?
       let tt = t.ty as Ty
       if !(tt.kind == TyKind.Class && !tt.nullable && tt.gname == "Task")
@@ -4383,6 +4394,16 @@ class Checker
     self.emit(stmt(StmtKind.Block, self.loc_of(n), body: code))
     return ok(true)
 
+  ## One `await` covers a whole method chain (`await a.wait().is_ok()`), though not the arguments of its calls.
+  fn mark_awaited(self, call: Node)
+    let outer = self.loc_of(call)
+    var x = call
+    while x.kind == NodeKind.Call || x.kind == NodeKind.Field || x.kind == NodeKind.Propagate || x.kind == NodeKind.Index
+      if x.kind == NodeKind.Call
+        let at = self.loc_of(x)
+        self.awaited.set("#{at.lo}:#{at.hi}", outer)
+      x = x.kids[0]
+
   fn spawn_call(self, n: Node): Result[Node, TexelError]
     let call = n.kids[1]
     let kids: array[Node] = [call.kids[0]]
@@ -4404,6 +4425,8 @@ class Checker
       self.stmt(hold(held, value))?
       kids.push(named ? new_node(NodeKind.NamedArg, a.lo, a.hi, a.text, [name(held)]) : name(held))
     let body = new_node(NodeKind.Call, call.lo, call.hi, "", kids)
+    let at = self.loc_of(body)
+    self.spawned.set("#{at.lo}:#{at.hi}", true)
     let lambda = new_node(NodeKind.Lambda, n.lo, n.hi, "", [new_node(NodeKind.Params, n.lo, n.hi), body])
     let f = "spawn#{id}_f__"
     match self.stmt(hold(f, lambda))
@@ -6844,6 +6867,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
   check_nogc(prog, nowait_fns, nowait_generic, true)?
+  check_await(prog, c.awaited, c.spawned)?
   guard_lent(prog)
   c.build_exports(prog, exported)?
   if repl == NULL

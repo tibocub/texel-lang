@@ -9,4 +9,4 @@ fn job(n: int): int
 fn main()
   print("before")
   let t = spawn job(5)
-  print(t.wait())
+  print(await t.wait())

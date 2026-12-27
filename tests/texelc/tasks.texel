@@ -24,30 +24,30 @@ class Adder
 fn worker(name: str, n: int, bag: Bag)
   for i in 0..n
     bag.items.push("#{name}#{i}")
-    task.yield_now()
+    await task.yield_now()
 
 fn square(x: int): int
-  task.yield_now()
+  await task.yield_now()
   return x * x
 
 # a wait far down the call stack
 fn deep(n: int): int
   if n == 0
-    let _ = task.sleep(1)
+    let _ = await task.sleep(1)
     return 0
-  return 1 + deep(n - 1)
+  return 1 + await deep(n - 1)
 
 fn both(a: int, b: int = 2): int = a + b
 fn id[T](x: T): T = x
 fn fails(): Result[int, str] = err("no")
 
 fn slow(tag: str): str
-  task.yield_now()
+  await task.yield_now()
   return tag
 
 # a line that waits half-way is not split by another task's output
 fn line(who: str)
-  print("#{who}: #{slow(who + "1")} then #{slow(who + "2")} end")
+  print("#{who}: #{await slow(who + "1")} then #{await slow(who + "2")} end")
 
 # reference cycles made and dropped while tasks take turns
 fn cycles(done: array[int])
@@ -56,11 +56,11 @@ fn cycles(done: array[int])
     let b = Link.new(other: a)
     a.other = b
     if i % 100 == 0
-      task.yield_now()
+      await task.yield_now()
     done[0] += 1
 
 fn last()
-  let _ = task.sleep(5)
+  let _ = await task.sleep(5)
   print("after main")
 
 fn main()
@@ -70,26 +70,26 @@ fn main()
   print("spawned, nothing has run: #{bag.items.len}")
   let s = spawn square(7)
   let d = spawn deep(500)
-  print("square #{s.wait()} deep #{d.wait()}")
+  print("square #{await s.wait()} deep #{await d.wait()}")
   print(bag.items[0..5])
   let c = Adder.new()
   let w = spawn both(1, b: 10)
   let x = spawn c.add(1)
   let y = spawn id("s" + "!")
   let z = spawn fails()
-  print("#{w.wait()} #{x.wait()} #{y.wait()} #{z.wait().is_ok()}")
+  print("#{await w.wait()} #{await x.wait()} #{await y.wait()} #{await z.wait().is_ok()}")
   var handles: array[SpawnedUnit] = []
   handles.push(spawn line("a"))
   handles.push(spawn line("bb"))
   for h in handles
-    h.wait()
+    await h.wait()
   let done = [0]
   let c1 = spawn cycles(done)
   let c2 = spawn cycles(done)
   let c3 = spawn cycles(done)
-  c1.wait()
-  c2.wait()
-  c3.wait()
+  await c1.wait()
+  await c2.wait()
+  await c3.wait()
   print("cycles done #{done[0]}")
   spawn last()
   print("end of main")

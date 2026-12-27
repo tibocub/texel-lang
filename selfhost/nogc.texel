@@ -17,7 +17,9 @@ struct CallSite
 class NoGcWalk
   prog: IProgram
   names: Map[str, bool] = Map[str, bool].new()
-  waits: bool = false             # `@nowait`: look for calls that can switch tasks instead
+  waits: bool = false             # `@nowait` and `await`: look for calls that can switch tasks instead
+  closures: bool = true           # does calling a function value count as waiting? (for `@nowait`, not for `await`)
+  refs: array[CallSite] = []      # waits mode: the functions whose C function pointer is taken
   found: bool = false
   first: Why = Why(loc: Loc(), msg: "")
   calls: array[CallSite] = []
@@ -54,7 +56,9 @@ class NoGcWalk
     let x = e as IExpr
     let k = x.kind
     if self.waits
-      if k == ExprKind.CallClosure
+      if k == ExprKind.FnRef
+        self.refs.push(CallSite(callee: x.sval, loc: x.loc))
+      if k == ExprKind.CallClosure && self.closures
         self.flag(x.loc, "calls a function value here, and nothing says it cannot wait")
       else if k == ExprKind.Call && x.vcls.length() == 0 && (x.sval.ends_with("task_suspend__") || x.sval.ends_with("task_step__"))
         self.flag(x.loc, "waits here")
@@ -102,12 +106,15 @@ class NoGcWalk
 
 fn replace_here(s: str): str = s.replace("here", "inside it")
 
-## Err at the first marked function that is not free of counted-reference traffic.
-@discardable
-fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str], waits: bool = false): Result[bool, TexelError]
-  var why = Map[str, Why].new()
-  var calls = Map[str, array[CallSite]].new()
-  let w = NoGcWalk.new(prog: prog, waits: waits)
+## What the walk found in one function.
+class Found
+  why: Map[str, Why] = Map[str, Why].new()                       # the functions that are not free of the thing looked for
+  calls: Map[str, array[CallSite]] = Map[str, array[CallSite]].new()
+
+## Walks every function, then spreads the finding up the call graph.
+fn survey(w: NoGcWalk): Found
+  let out = Found.new()
+  let prog = w.prog
   for f in prog.funcs
     w.names.set(f.name, true)
   for f in prog.funcs
@@ -116,19 +123,70 @@ fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str]
     w.calls = []
     w.stmts(f.body)
     if w.found
-      why.set(f.name, w.first)
-    calls.set(f.name, w.calls)
+      out.why.set(f.name, w.first)
+    out.calls.set(f.name, w.calls)
   var changed = true
   while changed
     changed = false
     for f in prog.funcs
-      if why.has(f.name)
+      if out.why.has(f.name)
         continue
-      for cs in calls.at(f.name)
-        if why.has(cs.callee)
-          why.set(f.name, Why(loc: cs.loc, msg: "calls `#{cs.callee}`, which #{replace_here(why.at(cs.callee).msg)}"))
+      for cs in out.calls.at(f.name)
+        if out.why.has(cs.callee)
+          out.why.set(f.name, Why(loc: cs.loc, msg: "calls `#{cs.callee}`, which #{replace_here(out.why.at(cs.callee).msg)}"))
           changed = true
           break
+  return out
+
+## std/task's own machinery, and what the compiler writes itself (`tasks` blocks, the end of `main`, the wrapper around `main`):
+## nobody writes `await` there.
+fn hidden_wait(callee: str): bool
+  for own in ["tx_user_main", "task_main__", "task_turn__", "task_step__", "task_suspend__", "task_wait__", "task_run_body__", "task_join__", "task_close__", "task_result__", "task_finish__"]
+    if callee.starts_with(own)                                    # a generic one carries its types after the name
+      return true
+  return false
+
+## The chain of calls that reaches a wait, unless it only leads into std/task, whose names would say nothing.
+fn why_waits(msg: str): str = msg.contains("`task_") ? "it waits for a task or a timer" : "it #{replace_here(msg)}"
+
+fn loc_key(l: Loc): str = "#{l.lo}:#{l.hi}"
+
+## Every call that may let other tasks run is written `await f()`, and only those. `awaited` maps each call an `await` covers to where it was written; `spawned` says
+## where `spawn` was (the call inside runs in the new task). A function that may wait cannot be given to C, which would call it from a
+## frame no other kind of task could leave.
+@discardable
+fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool]): Result[bool, TexelError]
+  let w = NoGcWalk.new(prog: prog, waits: true, closures: false)
+  let found = survey(w)
+  let needed = Map[str, bool].new()
+  for f in prog.funcs
+    for cs in found.calls.at(f.name)
+      if !found.why.has(cs.callee) || hidden_wait(cs.callee) || (hidden_wait(f.name) && f.name != "tx_user_main")
+        continue
+      let key = loc_key(cs.loc)
+      needed.set(key, true)
+      if !awaited.has(key) && !spawned.has(key)
+        var e = new_err("this call may let other tasks run: write `await` in front of it", cs.loc.lo, cs.loc.hi, why_waits(found.why.at(cs.callee).msg))
+        e.code = "needs-await"
+        e.fixes.push(Fix(label: "add `await`", lo: cs.loc.lo, hi: cs.loc.lo, text: "await "))
+        return err(e)
+  let used = Map[str, bool].new()
+  for key, l in awaited
+    if needed.has(key)
+      used.set(loc_key(l), true)
+  for _key, l in awaited
+    if !used.has(loc_key(l))
+      return err(new_err("nothing here waits: `await` is for a call that may let other tasks run", l.lo, l.hi, "remove `await`"))
+  for r in w.refs
+    if found.why.has(r.callee) && !hidden_wait(r.callee)
+      return err(new_err("C cannot be given a function that may wait", r.loc.lo, r.loc.hi, "do the waiting outside the callback"))
+  return ok(true)
+
+## Err at the first marked function that is not free of counted-reference traffic (or, with `waits`, of calls that may wait).
+@discardable
+fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str], waits: bool = false): Result[bool, TexelError]
+  let found = survey(NoGcWalk.new(prog: prog, waits: waits))
+  let why = found.why
   for f in prog.funcs
     var is_marked = marked.has(f.name)
     for g in marked_generic

@@ -2,7 +2,7 @@
 ## `import std/task` for `task.sleep`, `task.yield_now` and `task.cancelled`. Not in the REPL yet.
 ##
 ##   fn greet(name: str)
-##     let _ = task.sleep(10)          # other tasks run meanwhile
+##     let _ = await task.sleep(10)    # other tasks run meanwhile
 ##     print("hi #{name}")
 ##
 ##   fn main()

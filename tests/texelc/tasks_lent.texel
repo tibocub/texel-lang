@@ -56,20 +56,20 @@ fn wreck(b: Box)
   G = Box.new()
 
 fn through_var(var s: str)
-  task.yield_now()
+  await task.yield_now()
   print("var param sees #{s}")
   s = s + "+written"
 
 fn through_var_int(var n: int)
-  task.yield_now()
+  await task.yield_now()
   n += 100
 
 fn through_ref(ref s: str)
-  task.yield_now()
+  await task.yield_now()
   print("ref param sees #{s}")
 
 fn by_value(s: str, it: Item, row: array[str])
-  task.yield_now()
+  await task.yield_now()
   print("params: #{s} #{it.name} #{row}")
 
 fn locals(b: Box)
@@ -77,7 +77,7 @@ fn locals(b: Box)
   let it = b.one as Item
   let g = G
   let row = b.grid[0]
-  task.yield_now()
+  await task.yield_now()
   print("locals: #{s} #{it.name} #{g.items.len} #{row}")
 
 fn run_one(which: int)
@@ -89,49 +89,49 @@ fn run_one(which: int)
   G = b
   spawn wreck(b)
   if which == 0
-    through_var(b.items[0])
+    await through_var(b.items[0])
     print("after: #{b.items[0]} #{b.items.len}")
   else if which == 1
-    through_var_int(b.nums[0])
+    await through_var_int(b.nums[0])
     print("after: #{b.nums[0]} #{b.nums.len}")
   else if which == 2
-    through_ref(b.items[0])
+    await through_ref(b.items[0])
   else if which == 3
-    by_value(b.items[0], b.one as Item, b.grid[0])
+    await by_value(b.items[0], b.one as Item, b.grid[0])
   else if which == 4
-    locals(b)
+    await locals(b)
   else if which == 5
-    b.nums[0] += task_value()
+    b.nums[0] += await task_value()
     print("compound: #{b.nums[0]}")
   else if which == 6
     for x in b.items
-      task.yield_now()
+      await task.yield_now()
       print("loop #{x}")
       break
 
 fn task_value(): int
-  task.yield_now()
+  await task.yield_now()
   return 41
 
 fn in_task(which: int)
-  run_one(which)
+  await run_one(which)
 
 # a wait in the middle of an expression that changes what it reads
 fn churn(b: Box): str
   let w = spawn wreck(b)
-  w.wait()
+  await w.wait()
   return "+churn"
 
 fn main()
   for w in 0..7
     print("-- #{w} from main")
-    run_one(w)
+    await run_one(w)
     print("-- #{w} inside a task")
     let t = spawn in_task(w)
-    t.wait()
+    await t.wait()
   let a = Box.new()
   a.items.push("first" + "!")
-  a.items[0] = a.items[0] + churn(a)
+  a.items[0] = a.items[0] + await churn(a)
   print("first!+churn #{a.items.len}")
-  a.items.push(a.items[0] + churn(a))
+  a.items.push(a.items[0] + await churn(a))
   print(a.items.len)

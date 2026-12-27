@@ -232,22 +232,26 @@ closure. A `match` arm takes an expression, so a `yield` goes in an `if`/`else` 
 
 ## Tasks on fibers (`spawn`)
 
-`spawn f(x)` starts `f(x)` as a task: it takes turns with the other tasks of the thread, on its own stack. `f` is an ordinary function, and a
-call that waits is written like any other (`docs/CONCURRENCY.md`). This is replacing `async` / `await` below.
+`spawn f(x)` starts `f(x)` as a task: it takes turns with the other tasks of the thread, on its own stack. `f` is an ordinary function. A call that may
+let other tasks run is written `await f()` (`docs/CONCURRENCY.md`). This is replacing `async` / `await` below.
 
 ```
 import std/task
 
 fn square(n: int): int
-  let _ = task.sleep(10)        # other tasks run meanwhile
+  let _ = await task.sleep(10)  # other tasks run meanwhile
   return n * n
 
 fn main()
   let a = spawn square(3)       # nothing runs until this task waits
   let b = spawn square(4)
-  print(a.wait() + b.wait())    # 25
+  print(await a.wait() + await b.wait())    # 25
 ```
 
+- **`await` marks every call that may wait**, so you see where other tasks can change your data. There is no `async` on the
+  function: the compiler works out which ones wait, and an `await` is an error where it is missing and where nothing waits. One
+  `await` covers a method chain (`await a.wait().is_ok()`), not the arguments of its calls. `await f()?` waits, then `?`.
+  A function that may wait cannot be given to C as a callback. **Not yet marked:** calls through function values.
 - The arguments are worked out when `spawn` runs. A task cannot be lent a variable (`var` parameters): share a class object or an array.
 - `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
@@ -260,7 +264,7 @@ fn main()
 
 ```
 fn fetch(url: str): Result[int, str]
-  task.sleep(10)?                 # an error once this task is cancelled
+  await task.sleep(10)?           # an error once this task is cancelled
   return ok(url.len as int)
 
 fn total(): Result[int, str]
@@ -269,7 +273,7 @@ fn total(): Result[int, str]
     sizes.push(spawn fetch("a"))
     sizes.push(spawn fetch("bb"))
   # both have ended here, and neither failed
-  return ok((sizes[0].wait() ?? 0) + (sizes[1].wait() ?? 0))
+  return ok((await sizes[0].wait() ?? 0) + (await sizes[1].wait() ?? 0))
 ```
 
 - A `tasks` block ends only when every task spawned in it has ended, also those spawned by functions it calls. So does every way
