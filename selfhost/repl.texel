@@ -7,7 +7,7 @@
 ##   * a final expression is printed (`1 + 2` shows `3`); anything that cannot be printed is just run
 ##   * an input that fails to check or aborts changes nothing
 ##
-## What is not here: line editing, history, completion (use `rlwrap texelc repl`), and the debugger commands (`:break`, `:debug`) of the Nim REPL.
+## At a terminal the lines are edited with std/readline: history (kept in `~/.texel_history`) and Tab completion.
 import std/str
 import std/os
 import ir
@@ -23,6 +23,7 @@ import tcc
 import errout
 import dbg
 import backend_c
+import std/readline
 
 struct Decl
   name: str
@@ -368,23 +369,51 @@ fn sorted_vars(vs: array[ReplVar]): array[ReplVar]
     out[i] = v
   return out
 
+## Tab: the `:` commands at the start of a line, else the session's variables and declarations and the language's words.
+fn completions(r: Repl, line: str, word: str): array[str]
+  var names: array[str] = []
+  if line == word && word.starts_with(":")
+    names = [":help", ":vars", ":c ", ":reset", ":quit", ":break ", ":breaks", ":delete", ":debug on", ":debug off"]
+  else
+    for v in r.vars
+      names.push(v.name)
+    for d in r.decls
+      if !d.name.starts_with("import ")
+        names.push(d.name)
+    for w in ["let ", "var ", "fn ", "class ", "struct ", "enum ", "import ", "match ", "return ", "print", "true", "false"]
+      names.push(w)
+  var out: array[str] = []
+  for name in names
+    if word.len > 0 && name.starts_with(word) && !out.has(name)
+      out.push(name)
+  return out
+
 fn repl_main()
   host_interp = true
   var tty = false
   unsafe
     tty = ux.isatty(0) != 0
   let r = Repl.new()
+  let editor = Editor.new()
+  var history_file = ""
   if tty
+    editor.complete = fn(line: str, word: str) completions(r, line, word)
+    let home = getenv("HOME") ?? (getenv("USERPROFILE") ?? "")
+    if home.length() > 0
+      history_file = home + "/.texel_history"
+      editor.load_history(history_file)
     print("texel repl (interpreter). :help for help, :quit or Ctrl-D to leave.")
   var buf = ""
   var running = true
   while running
-    if tty
-      print_no_nl(buf.length() == 0 ? "texel> " : "  ...> ")
-    match read_line()
-      | none =>
+    match editor.read(buf.length() == 0 ? "texel> " : "  ...> ")
+      | Eof =>
         running = false
-      | some(line) =>
+      | Interrupt =>
+        buf = ""                      # Ctrl-C gives up the input being typed
+      | Line(line) =>
+        if history_file.length() > 0
+          editor.save_history(history_file)
         let cmd = line.trim()
         var consumed = false
         if buf.length() == 0

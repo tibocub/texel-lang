@@ -1,0 +1,283 @@
+## A line editor for prompts: cursor movement, history, completion. `import std/readline`.
+##
+## `read` shows the prompt and returns what was typed, `Input.Interrupt` for Ctrl-C and `Input.Eof` for Ctrl-D on an empty
+## line. When standard input or output is not a terminal it reads plain lines and prints no prompt, so a piped program works.
+##
+## Keys: arrows, Home, End and Ctrl-A/E/B/F move; Ctrl-Left/Right and Alt-B/F move by words; Backspace and Delete erase,
+## Ctrl-W a word, Ctrl-U to the start, Ctrl-K to the end; Up, Down and Ctrl-P/N walk the history; Tab completes, or
+## indents at the start of a line; Ctrl-L clears the screen. A line longer than the terminal scrolls sideways. Every code
+## point is taken to be one column wide, so wide characters (CJK, emoji) put the cursor a little off.
+##
+## # Examples
+## ```texel
+## import std/readline
+## import std/term
+## fn main()
+##   let editor = readline.Editor.new()
+##   editor.begin()
+##   for k in term.decode_keys("helo\x1b[Dl")
+##     let _ = editor.press(k)
+##   print(editor.line())
+## # expect: hello
+## ```
+
+import std/term
+import std/terminal
+import std/str
+import std/os
+import c "stdio.h" as rlio
+
+enum Input
+  Line(text: str)
+  Interrupt
+  Eof
+
+## A line of standard input without its newline, for when there is no terminal. `none` at the end of the input.
+fn _plain_line(): Option[str]
+  var bytes: array[u8] = []
+  while true
+    var ch = 0
+    unsafe
+      ch = rlio.getchar() as int
+    if ch < 0
+      if bytes.len == 0
+        return none
+      break
+    if ch == 10
+      break
+    bytes.push(ch as u8)
+  if bytes.len > 0 && bytes[bytes.len - 1] == 13
+    let _ = bytes.pop()
+  if bytes.len == 0
+    return some("")
+  unsafe
+    return some(str_from(bytes.ptr, bytes.len))
+
+fn _no_completion(line: str, word: str): array[str] = []
+
+## The characters of `s`, each as its own string.
+fn _chars(s: str): array[str]
+  var out: array[str] = []
+  var start = 0
+  var i = 1
+  while i <= s.len as int
+    if i == s.len as int || (s[i] & 0xC0) != 0x80
+      out.push(s.slice(start, i))
+      start = i
+    i += 1
+  return out
+
+fn _is_word(ch: str): bool = ch.len > 1 || (ch[0] >= 'a' && ch[0] <= 'z') || (ch[0] >= 'A' && ch[0] <= 'Z') || (ch[0] >= '0' && ch[0] <= '9') || ch[0] == '_'
+
+class Editor
+  history: array[str] = []
+  ## Lines kept; the oldest go first.
+  max_history: int = 1000
+  ## The words that could stand where `word` is: the text before the cursor back to a space, a bracket or an operator.
+  ## `line` is everything before the cursor. Candidates start with `word`.
+  complete: fn(str, str): array[str] = _no_completion
+
+  _buf: array[str] = []
+  _pos: int = 0
+  _at: int = 0                # the history line shown; `history.len` is the line being typed
+  _draft: str = ""            # that line, kept while history is shown
+  _tabs: int = 0
+  _listing: str = ""          # candidates to print above the prompt
+
+  ## Starts an empty line.
+  fn begin(self)
+    self._buf = []
+    self._pos = 0
+    self._at = self.history.len as int
+    self._draft = ""
+    self._tabs = 0
+    self._listing = ""
+
+  ## The line as it is now.
+  fn line(self): str = self._buf.join("")
+
+  ## Keeps `line` in the history, unless it is blank or the same as the last one.
+  fn remember(self, line: str)
+    if line.trim().len == 0 || (self.history.len > 0 && self.history[self.history.len - 1] == line)
+      return
+    self.history.push(line)
+    while self.history.len as int > self.max_history
+      let _ = remove_at(self.history, 0)
+
+  ## Adds the lines of the file, when there is one.
+  fn load_history(self, path: str)
+    match read_file(path)
+      | ok(text) =>
+        for l in text.split("\n")
+          self.remember(l)
+      | err(_) =>
+        return
+
+  fn save_history(self, path: str)
+    let _ = write_file(path, self.history.join("\n") + "\n")
+
+  fn _set(self, text: str)
+    self._buf = _chars(text)
+    self._pos = self._buf.len as int
+
+  fn _insert(self, text: str)
+    for ch in _chars(text)
+      insert_at(self._buf, self._pos, ch)
+      self._pos += 1
+
+  fn _erase(self, from: int, to: int)
+    for _i in from..to
+      let _ = remove_at(self._buf, from)
+    self._pos = from
+
+  fn _word_left(self): int
+    var i = self._pos
+    while i > 0 && !_is_word(self._buf[i - 1])
+      i -= 1
+    while i > 0 && _is_word(self._buf[i - 1])
+      i -= 1
+    return i
+
+  fn _word_right(self): int
+    var i = self._pos
+    let n = self._buf.len as int
+    while i < n && !_is_word(self._buf[i])
+      i += 1
+    while i < n && _is_word(self._buf[i])
+      i += 1
+    return i
+
+  fn _browse(self, step: int)
+    let to = self._at + step
+    if to < 0 || to > self.history.len as int
+      return
+    if self._at == self.history.len as int
+      self._draft = self.line()
+    self._at = to
+    self._set(to == self.history.len as int ? self._draft : self.history[to])
+
+  fn _complete(self)
+    var before = ""
+    for i in 0..self._pos
+      before += self._buf[i]
+    if before.trim().len == 0
+      self._insert("  ")
+      return
+    var start = self._pos
+    while start > 0 && !" ()[]{},;=+-*/<>!&|\"'".contains(self._buf[start - 1])
+      start -= 1
+    var word = ""
+    for i in start..self._pos
+      word += self._buf[i]
+    let completer = self.complete
+    let found = completer(before, word)
+    if found.len == 0
+      return
+    var common = found[0]
+    for c in found
+      var n = 0
+      while n < common.len as int && n < c.len as int && common[n] == c[n]
+        n += 1
+      common = common.slice(0, n)
+    if common.len > word.len
+      self._erase(start, self._pos)
+      self._insert(common)
+    else if found.len > 1 && self._tabs > 1
+      self._listing = found.join("  ")
+
+  ## Applies one key. `some` when the line is finished (or given up).
+  fn press(self, k: Key): Option[Input]
+    self._tabs = k.code == KeyCode.Tab ? self._tabs + 1 : 0
+    let n = self._buf.len as int
+    var name = key_name(k)
+    if k.code == KeyCode.Char && !k.ctrl && !k.alt
+      self._insert(k.text)
+    else if name == "Enter"
+      return some(Input.Line(self.line()))
+    else if name == "Ctrl-c"
+      return some(Input.Interrupt)
+    else if name == "Ctrl-d" && n == 0
+      return some(Input.Eof)
+    else if name == "Left" || name == "Ctrl-b"
+      if self._pos > 0
+        self._pos -= 1
+    else if name == "Right" || name == "Ctrl-f"
+      if self._pos < n
+        self._pos += 1
+    else if name == "Ctrl-Left" || name == "Alt-b" || name == "Alt-Left"
+      self._pos = self._word_left()
+    else if name == "Ctrl-Right" || name == "Alt-f" || name == "Alt-Right"
+      self._pos = self._word_right()
+    else if name == "Home" || name == "Ctrl-a"
+      self._pos = 0
+    else if name == "End" || name == "Ctrl-e"
+      self._pos = n
+    else if name == "Backspace" || name == "Ctrl-h"
+      if self._pos > 0
+        self._erase(self._pos - 1, self._pos)
+    else if name == "Delete" || name == "Ctrl-d"
+      if self._pos < n
+        self._erase(self._pos, self._pos + 1)
+    else if name == "Ctrl-w" || name == "Alt-Backspace"
+      self._erase(self._word_left(), self._pos)
+    else if name == "Ctrl-u"
+      self._erase(0, self._pos)
+    else if name == "Ctrl-k"
+      self._erase(self._pos, n)
+      self._pos = self._buf.len as int
+    else if name == "Up" || name == "Ctrl-p"
+      self._browse(-1)
+    else if name == "Down" || name == "Ctrl-n"
+      self._browse(1)
+    else if name == "Tab"
+      self._complete()
+    return none
+
+  fn _draw(self, prompt: str)
+    var room = term.width() - terminal.width(prompt) - 1
+    if room < 10
+      room = 10
+    let from = self._pos > room ? self._pos - room : 0
+    let to = from + room < self._buf.len as int ? from + room : self._buf.len as int
+    var shown = ""
+    for i in from..to
+      shown += self._buf[i]
+    let col = terminal.width(prompt) + self._pos - from
+    write("\r" + prompt + shown + "\x1b[K\r" + (col > 0 ? "\x1b[#{col}C" : ""))
+
+  ## Prompts for one line.
+  fn read(self, prompt: str): Input
+    self.begin()
+    if !is_tty() || !raw_on()
+      match _plain_line()
+        | some(l) => return Input.Line(l)
+        | none => return Input.Eof
+    var result = Input.Eof
+    self._draw(prompt)
+    var reading = true
+    while reading
+      match read_key()
+        | none =>
+          reading = false
+        | some(k) =>
+          if key_name(k) == "Ctrl-l"
+            write("\x1b[H\x1b[2J")
+          match self.press(k)
+            | some(done) =>
+              result = done
+              reading = false
+            | none =>
+              if self._listing.len > 0
+                write("\n" + self._listing + "\n")
+                self._listing = ""
+              self._draw(prompt)
+    self._pos = self._buf.len as int
+    self._draw(prompt)
+    match result
+      | Interrupt => write("^C\n")
+      | _ => write("\n")
+    raw_off()
+    match result
+      | Line(text) => self.remember(text)
+      | _ => return result
+    return result

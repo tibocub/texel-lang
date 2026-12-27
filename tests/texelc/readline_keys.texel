@@ -1,0 +1,40 @@
+# std/readline: the editing keys, history and completion, fed as the bytes a terminal sends.
+# expect: [hello] line hello
+# expect: [>hélo!] editing
+# expect: [one three] editing
+# expect: [second] editing
+# expect: [first] editing
+# expect: [typed] editing
+# expect: [print] editing
+# expect: [p] editing
+# expect: [   x] editing
+# expect: [ab] interrupt
+# expect: [] eof
+import std/readline
+import std/term
+import std/str
+
+fn words(line: str, word: str): array[str]
+  var out: array[str] = []
+  for w in ["print", "println", "panic"]
+    if w.len >= word.len && w.slice(0, word.len as int) == word
+      out.push(w)
+  return out
+
+fn main()
+  let ed = readline.Editor.new()
+  ed.complete = words
+  ed.remember("first")
+  ed.remember("second")
+  for input in ["helo\x1b[Dl\r", "héllo\x1b[D\x1b[D\x7f\x01>\x05!", "one two\x17three", "abc\x15xyz\x01\x0b\x1b[A", "\x1b[A\x1b[A", "typed\x1b[A\x1b[B", "pr\t", "p\t\t", "\t x", "ab\x03", "\x04"]
+    ed.begin()
+    var how = "editing"
+    for k in term.decode_keys(input)
+      match ed.press(k)
+        | some(r) =>
+          match r
+            | Line(t) => how = "line #{t}"
+            | Interrupt => how = "interrupt"
+            | Eof => how = "eof"
+        | none => how = "editing"
+    print("[#{ed.line()}] #{how}")

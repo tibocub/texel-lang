@@ -1,0 +1,12 @@
+# A parameter or local shadows a function of the same name, also when two imported modules define one (std/term and
+# std/terminal both have `width`).
+# expect: 5 9
+import std/term
+import std/terminal
+
+fn f(width: int): int = width + 1
+
+fn main()
+  var width = 8
+  width += 1
+  print("#{f(4)} #{width}")

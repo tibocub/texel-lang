@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "cli", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "cli", "readline", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -150,6 +150,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/lsp.texel"))
   if name == "terminal"
     return ok(embed("../std/terminal.texel"))
+  if name == "readline"
+    return ok(embed("../std/readline.texel"))
   if name == "cli"
     return ok(embed("../std/cli.texel"))
   if name == "term"
@@ -291,6 +293,7 @@ class Mod
   aliases: Map[str, str]            # import alias -> module key
 
 class Loader
+  local_names: Map[str, bool] = Map[str, bool].new()   # while renaming: what the function being walked binds
   sm: SourceMap
   tags: Map[str, bool]              # what `@linux`, `@!windows`, `@any(a, b)` test
   decls: array[Node] = []
@@ -560,6 +563,18 @@ class Loader
   fn walk_names(self, key: str, aliases: Map[str, str], imported: Map[str, str], private_owner: Map[str, str],
                 clash: Map[str, Map[str, str]], fields: Map[str, Map[str, bool]], n: Node): Result[bool, TexelError]
     let mine = self.declared.at(key)
+    if n.kind == NodeKind.Fn || n.kind == NodeKind.Lambda
+      # a parameter or local shadows a function of the same name, however many modules define one
+      let outer = self.local_names
+      let inner = Map[str, bool].new()
+      for name, _ in outer
+        inner.set(name, true)
+      bound_names(n, inner)
+      self.local_names = inner
+      for k in n.kids
+        self.walk_names(key, aliases, imported, private_owner, clash, fields, k)?
+      self.local_names = outer
+      return ok(true)
     if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Field && n.kids[0].text == "gen" && n.kids[0].kids.len == 1 && n.kids[0].kids[0].kind == NodeKind.Name && self.is_doc_form(n.kids[0].kids[0].text, imported, mine)
       let text = self.doc_gen(key, imported, n)?
       n.kind = NodeKind.Str
@@ -579,7 +594,7 @@ class Loader
       n.kids = []
       if clash.has(n.text) && clash.at(n.text).has(target)
         n.text = clash.at(n.text).at(target)
-    else if n.kind == NodeKind.Name && clash.has(n.text) && !mine.has(n.text)
+    else if n.kind == NodeKind.Name && clash.has(n.text) && !mine.has(n.text) && !self.local_names.has(n.text)
       ## A plain name that several modules define: the one module among this one's imports that has it.
       var from0: array[str] = []
       for a, target in imported            # every import, also one whose name a variable of this module shadows: that only stops `alias.name`
@@ -592,7 +607,7 @@ class Loader
         for t in from0
           shown.push("`#{file_stem(self.shown_as.at(t))}.#{n.text}`")
         return err(new_err("`#{n.text}` is defined in #{from0.len} of the modules imported here", n.lo, n.hi, "write #{shown.join(" or ")}"))
-    if n.kind == NodeKind.Name && private_owner.has(n.text) && private_owner.at(n.text) != key && !mine.has(n.text)
+    if n.kind == NodeKind.Name && private_owner.has(n.text) && private_owner.at(n.text) != key && !mine.has(n.text) && !self.local_names.has(n.text)
       return err(new_err("`#{n.text}` is private to module `#{self.shown_as.at(private_owner.at(n.text))}`", n.lo, n.hi,
                          "names starting with `_` can only be used in the file that defines them"))
     for k in n.kids

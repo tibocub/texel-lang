@@ -449,7 +449,7 @@ a closure through it; there is no helper for that yet.
 ## Running without compiling
 
 - `texelc repl`: an interactive session (declarations, variables that persist, macros, expression echo), run by the
-  interpreter. For history and line editing: `rlwrap texelc repl`.
+  interpreter. At a terminal the lines are edited with `std/readline`: history (kept in `~/.texel_history`), Tab completion, Ctrl-C to give up the input.
 - `texelc run --jit FILE`: the same generated C, compiled in memory by TinyCC (about 10 ms, no C compiler needed) and run. Optional:
   needs a shared `libtcc` (`tools/build-libtcc.sh` builds one next to the texel binary; `TEXEL_LIBTCC` names another). texel loads
   it at run time and never links it (it is LGPL), so a texel without it still works. `texelc same FILE` compares compiled, interpreted
@@ -500,6 +500,7 @@ a closure through it; there is no helper for that yet.
   message from `groff -ww` (`tests/man.sh`). `std/markdown/text` (`to_text`, `to_text_with(doc, Opts)`) writes terminal text: wrapped at a width, lists and quotes indented, tables with bars, optional styles. `std/terminal` has the ANSI styles
   (`bold`, `italic`, `underline`, `fg`, `rgb`, ...) plus `strip` and `width`, which look at text that already holds escapes. All three writers run clean under the sanitizers on every spec example.
 - `std/cli`: command line programs. `cli("name")` with an indented block of `desc`, `alias`, `command("add <title> [notes...]")`, `opt(name, type, "-s", "--long", "help", default)`, `action()`, `preRun()` and `postRun()`; options and arguments are variables inside the blocks, `-h`/`--help` is generated, a mistake prints the usage and exits with status 2. It reads `args`, so `main` is `fn main(args)`. The `cli` macro only makes calls on `CliCommand`, which can be used by hand. See `docs/examples/15_cli_packages.texel` and `16_cli_git.texel`.
+- `std/readline`: a line editor for prompts (movement, history, completion). `readline.Editor.new().read("> ")` gives `Input.Line(text)`, `Input.Interrupt` or `Input.Eof`; piped input is read line by line with no prompt.
 - `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
