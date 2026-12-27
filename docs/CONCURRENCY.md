@@ -1,168 +1,181 @@
-# Threads and async: plan
+# Tasks and threads: design
 
-Nothing here is built. It plans how to stop forcing copies between threads and what async still needs. What exists today is described in
-`FEATURES.md` and, with the reasons, in `DESIGN.md` ("Concurrency").
+**Status: designed, not built.** What exists today (`async fn` / `await` in `std/async`, threads that share nothing) is described
+in `FEATURES.md` and `DESIGN.md`. This document says what replaces it and why. "Open" marks what is not decided yet.
 
-## Constraints
+## Goals
 
-- **Lightweight and optional:** a program that imports neither `std/async` nor `std/thread` carries none of it.
-- **No libuv**, and no other library. Texel does not use one today.
-- **Every target:** native, the interpreter, the JIT, wasm, and later small machines without threads. A program that uses a feature
-  a target lacks runs it one step at a time where that gives the same result, or fails to compile; never silently differs.
-- **No data race in safe code.** Reference counts stay non-atomic, so two threads never count the same object.
+- Waiting code that reads like ordinary code, and is easy to get right.
+- The same behaviour compiled, in the JIT, in the interpreter, natively, on Windows and in wasm.
+- No data race in safe code. No libuv or other runtime library. No cost for programs that use neither tasks nor threads.
 
-## What we have
+## Two problems, two tools
 
-- `async fn` / `await`: stackless, lowered before the backends, a scheduler and channels written in Texel (`std/async`). Works on
-  every backend. Stackless is the right base for wasm, which cannot switch stacks cheaply.
-- Threads that share nothing: the argument and the result are deep copies; `Mailbox[T]` copies each message.
-
-## Ideas to take from Goose (concepts, not code)
-
-Goose's notes are research, partly built (`~/Code/goose/docs/design/child_threads.md`, `coroutines.md`). Their useful points:
-
-1. **Copying is the cost that matters on big data.** Their measurement, 128 MB transformed 20 times on 8 cores: 151 ms on one core,
-   418 ms with workers fed through queues, 50 ms with workers reading and writing in place.
-2. **While the parent waits, children may read its data.** Nothing can free or change it, so no counting and no locks are needed.
-3. **Writes are safe when each iteration owns its part:** element `i`, or chunk `i`.
-4. **Reuse threads.** Creating one costs tens of microseconds; waking a parked one is far cheaper.
-5. **One event loop per thread**, and only messages between them. Texel already has this shape.
-
-## How waiting code should look (open: to be decided before more syntax is built)
-
-Concurrency (many things waiting) and parallelism (many things computing) are separate problems. Fibers are not a third
-thing next to them: they are one way to write and implement concurrency. Two choices are independent:
-
-| | marked (`async fn`, `await`) | unmarked (looks blocking) |
+| | for | tool |
 |---|---|---|
-| stackless (compiler builds a state machine) | today; Rust, Nim | possible here: the compiler sees the whole program |
-| stackful (each task has a stack) | rare | fibers, goroutines, Lua coroutines, revo |
+| **concurrency** | many things waiting (connections, timers, keys, processes) | **tasks**: fibers on one thread |
+| **parallelism** | many things computing | **threads** that share nothing |
 
-Stackful needs a stack switch per CPU or OS (ISO C has none, `ucontext` left POSIX), and in wasm either Asyncify or JSPI
-(stack switching is not in the standard yet). Stackless is plain C everywhere. So: **keep stackless**, and take the fiber
-*look* from the compiler if wanted, by working out which functions can wait.
+## Tasks
 
-Three looks:
+```
+fn handle(conn: net.Conn)
+  defer conn.close()
+  for chunk in conn                 # waits here; other tasks run
+    conn.write(chunk)?
 
-- **A, both marked (today):** `async fn` on the function, `await` at the call. Explicit, but `async` spreads by hand.
-- **B, unmarked:** neither. As easy as Go or revo; a call may wait without showing it, and data may change across it.
-- **C, `await` only (recommended):** no `async` on declarations; the compiler finds which functions can wait and requires
-  `await` on calls to them. Nothing to annotate, and every place other tasks may run is visible. B can be allowed later
-  (making `await` optional) without breaking C code; the other direction would break code.
+fn main()
+  for conn in net.listen(8080)?
+    spawn handle(conn)              # the only thing that creates concurrency
+```
 
-Limits of working it out, for B and C: a call through a function value or an interface needs the type to say whether it may
-wait; a callback given to C cannot wait; a recursive function that waits allocates its frames.
+- A call that waits is written like any call. No `async`, no `await`.
+- `spawn f(x)` starts a task and gives a handle; `t.wait()` gives the result. The new task first runs when the current one
+  waits or ends: `spawn` itself never switches.
+- Tasks take turns: one runs until it waits. Nothing interrupts it, so no locks are needed between tasks of a thread.
+- Each task has its own stack, so it can wait at any depth, through function values, interfaces and C callbacks.
+- `Chan[T]` passes values between tasks (`for msg in ch`).
+- `@nowait` on a function or block (like `@nogc`): a compile error if anything inside may wait. For code that must see shared
+  data unchanged.
 
-**Revised, leaning to B on stackful fibers** (not yet decided). Preferred look: B. A stack per task makes B simple: no
-analysis of which functions wait, and it works through function values, interfaces and C callbacks, the same way in compiled,
-JIT and interpreted programs (the interpreter's calls are C calls, so stackless would not give it the look for free). It
-replaces "keep stackless" above. Costs: a few instructions of assembly per CPU (or a vendored library such as minicoro),
-about 4 KB per parked task against 0.5 KB, fiber annotations for ASan and Valgrind, and wasm needs Asyncify or JSPI. A
-minimal x86-64 switch did 2,000,000 round trips in 39 ms (Texel's scheduler: 0.9 s; `ucontext`: 1.9 s) and 100,000 parked
-fibers took 392 MB. To verify before deciding: TinyCC with the switch, the interpreter's stack use per call, and wasm cost.
-Under B `spawn f(x)` has to be a form of its own, as `f(x)` no longer makes a task.
+### Structured: `tasks`
 
-Chosen for a throwaway test (awaiting the final word): B on fibers, started with `spawn f(x)`. The test (a C file with a
-minimal switch, called from Texel; not kept in the repository): 30 tasks yielding 20 calls deep ran right compiled and in
-the JIT. The interpreter **silently corrupted** locals, because its own variable stack was shared; giving every task its
-own, and restoring the caller's after each C call, fixed it. Not tried: a task that aborts, cycle collection across tasks,
-wasm, ASan, memory per interpreted task.
+```
+tasks
+  spawn download(a)
+  spawn download(b)
+# both have finished here
+```
 
-To settle in the design: cancellation (a waiting call returns an error, `defer` runs), and blocking C calls, which would
-stop every task of the thread (a pool of workers to run them on).
+- A block ends only when every task spawned in it, also by the functions it calls, has finished or been cancelled.
+- If one fails (returns `err`) the others are cancelled and the block reports that error.
+- A task meant to outlive its block is asked for by name (`spawn background f()`).
+- A panic ends the program, as today. Restarting failed tasks (Erlang) is not planned.
 
-With any of them:
+**Open 1:** a `spawn` outside any `tasks` block. Proposed: it belongs to the nearest enclosing block, or else the program, which
+waits for it at the end of `main`. Alternative: a compile error.
 
-- **Structured by default.** A `tasks` block: every task started in it has finished (or is cancelled) when the block ends,
-  and an error cancels the rest. A task that outlives its starter (a shell's background job) is asked for by name.
-- **One scheduler per thread, nothing shared.** No moving tasks between threads over shared memory as Go does: that needs
-  atomic counts and allows data races. Threads stay explicit (below).
+**Open 2:** how a block reports a failure. Proposed: `tasks?`, returning the error from the enclosing function, visibly, as `?`
+does. Alternative: a plain `tasks` that returns it silently, or a value to match on.
 
-Measured on this machine (100,000 tasks or fibers parked, 2,000,000 resumes):
+### Cancellation
 
-| | memory | time |
+Cooperative: nothing kills a task. A cancelled task's waiting call, and every later one, returns an error at once, so `?` leaves
+the function and `defer` runs. There is no hidden unwinding (Texel has no exceptions, and a jump out of C frames would leak).
+A task that never waits, or ignores errors, is not stopped, and its block waits for it.
+
+**Open 3:** `sleep`, which has nothing else to return. Proposed: it returns a `Result`, written `sleep(1)?`, so cancellation
+cannot be missed. Alternative: plain `sleep(1)`, and loops ask `cancelled()` themselves.
+
+A deadline belongs to a `tasks` block (spelling later): past it, the block's tasks are cancelled.
+
+### Blocking
+
+Sockets, pipes and timers wait in the event loop (`poll`, `WSAPoll`). What cannot be polled (name resolution, slow C calls) goes
+to a small pool of threads with `run_blocking(f)`; without threads it runs in place and stops the other tasks. Ordinary C calls
+are never moved silently. A C callback may wait, but the C library under it is then paused in the middle of its work: safe only
+if it allows other calls meanwhile.
+
+### Safety
+
+- **A waiting call may change anything another task can reach.** A reference lent across it (`ref`, `var`, a borrowed element,
+  a removed retain) must be kept alive as if the callee wrote it. `opt.texel` already summarises "may write anything" for
+  indirect calls; the switch is marked the same, and the summary carries it up. So the compiler does work out which calls may
+  wait, conservatively, for safety and `@nowait`, never for syntax. **This lands with the first switch, not after it**, and
+  every place that borrows without retaining is audited.
+- The cycle collector uses reference counts, which include what task stacks hold (to be tested).
+- Stack overflow in a task must give today's message: a guard page per stack.
+
+## Why this and not the others
+
+| Choice | Rejected | Reason |
+|---|---|---|
+| unmarked calls | `async` + `await` (today, JS, Rust); `await` only | `async` spreads through callers. `await` only would show where data may change, and `@nowait` covers the places that care |
+| stack per task | state machines made by the compiler | works through function values, interfaces and C callbacks, and alike in the interpreter. Price: per-CPU switch code |
+| one thread per scheduler | tasks moving between threads (Go) | counts stay non-atomic, no data races |
+| task blocks | loose tasks | the common complaints: forgotten tasks and lost errors |
+| cooperative cancel by errors | killing or unwinding | visible, and `defer` is enough |
+| own event loop | libuv | no dependency, wasm and small targets |
+
+Developer complaints this answers: coloring, orphaned tasks, lost errors, unreadable stack traces. Not answered by tasks:
+heavy computation freezes its thread (use threads), and a blocking C call stalls every task (Java calls it pinning).
+
+## The switch, per target
+
+| Target | Switch | Tasks | Threads | Tested |
+|---|---|---|---|---|
+| Linux, macOS, BSD: x86-64 | ~20 lines of assembly | yes | yes | Linux: compiled, JIT (TinyCC), interpreter |
+| aarch64, riscv64, Android, iOS | assembly | yes | yes | no |
+| Windows | the system's fiber functions | yes | yes | a C test under Wine |
+| wasm, emscripten (page or node) | emscripten fibers (Asyncify) | yes | with `-pthread` and a cross-origin isolated page | C tests under node, both |
+| wasm, WASI | Asyncify through `wasm-opt`, own switch | probably | no | no |
+| microcontrollers (Cortex-M, RP2040) | assembly | few: RAM holds the stacks | no | no |
+| any other | POSIX `ucontext` if there, else **compile error** | maybe | - | no |
+
+The last row is a loss against today: state machines are plain C and run everywhere.
+
+To try first: vendoring [minicoro](https://github.com/edubart/minicoro), which to my knowledge covers most of this table, against
+our own assembly (only x86-64 is written).
+
+**wasm.** When every task waits, the main fiber sleeps through emscripten, which gives the browser its event loop back (to be
+tested in a page). Costs, paid only by programs that use tasks: on a small test, calls through function pointers 45% slower and
+the file twice the size; about 1 µs a switch at 20 frames deep, growing with depth. A JSPI build did not run under node 24.
+Threads in wasm need `SharedArrayBuffer`; without it `spawn_thread` runs its work at once, as now.
+
+## Per backend
+
+- **Compiled and JIT:** the runtime's switch and a scheduler. Sanitizers and Valgrind need to be told about stacks.
+- **Interpreter:** each task also needs its own variable stack and call list. A test without that **silently corrupted**
+  values. Its C stacks must be large, as the tree walker recurses deeply; memory per task is not measured. It already overflows
+  at a recursion depth of 5,000, to look at first.
+
+## Memory and speed (measured, x86-64 Linux)
+
+| | 100,000 parked | 2,000,000 resumes |
 |---|---|---|
 | Texel tasks today | 56 MB | 0.9 s |
-| C `ucontext` fibers, 64 KB stacks | 496 MB peak | 1.9 s |
+| minimal assembly switch | 392 MB | 0.04 s |
+| C `ucontext`, 64 KB stacks | 496 MB | 1.9 s |
 
-Texel's time is mostly our scheduler (it looks tasks up in a map) and can be lowered. Hand-written assembly switching is
-much faster than `ucontext`; it was not measured.
+About 4 KB of real memory per task. Address space is reserved per stack and used as touched. A guard page makes two mappings per
+task, and Linux often allows 65,530 per process: beyond about 30,000 tasks, guards must be shared or the limit raised. In wasm
+each task took 48 KB (32 KB stack, 16 KB for Asyncify).
 
-## Proposal: three ways to hand data to a thread
+## Threads
 
-| Way | For | How it stays safe | Where without threads |
+Unchanged: nothing shared, one scheduler per thread, messages between them. Waiting on a thread or mailbox from a task suspends
+only that task.
+
+| Way to hand over data | For | How it stays safe | Without threads |
 |---|---|---|---|
 | copy (today) | small messages | nothing shared | same |
-| **move** | a big buffer or a whole structure handed over | checked when run: nothing else refers to it | same check, same result |
-| **parallel loop** | one job split over cores, in place | the parent waits; the body follows rules the compiler checks | runs in order |
+| **move** | a big buffer or structure | checked when run: nothing else refers to it, or the program stops | same |
+| **parallel loop** | one job split over cores, in place | the parent waits; the compiler checks the body | runs in order |
 
-**Move.** For an array of plain data (bytes, numbers, plain structs) the check is one comparison: is the array's count 1? That covers
-image, audio, file and vertex buffers. For a graph of objects it means walking it and comparing counts with the references found inside,
-which may cost nearly as much as copying: measure before building that part. If something else still refers to the value, the program
-stops (never copies in silence, so the cost stays visible).
+- **Move** costs one comparison for an array of plain data (is its count 1?). For a graph of objects it means a walk that may
+  cost as much as copying: measure before building that part.
+- **Parallel loop**, first version: the body reads arrays and plain values from outside, writes only `out[i]` or its own locals,
+  never creates, keeps or releases a counted object from before the loop, and no array is written and read at another index.
+- Threads are pooled and reused.
 
-**Parallel loop.** First version, deliberately narrow:
+Ideas, not code, come from Goose's notes (`child_threads.md`, `coroutines.md`): copying is what hurts on big data (their 128 MB
+test: 151 ms on one core, 418 ms through queues, 50 ms in place on 8 cores), children may read what a waiting parent holds, and
+each iteration owning its part makes writes safe. Our measurements are in `bench/threads/` and `GOOSE_IDEAS.md`.
 
-- the body reads arrays and values of plain data from the function around it,
-- it writes only `out[i]` of an array, or its own locals,
-- it does not create, keep or release a counted object that existed before the loop, so counts are never touched by two threads,
-- an array written may not also be read at another index (the compiler must know two names are not the same array).
+Known bug to fix on the way: where a worker runs at once, it shares the starter's globals (`DESIGN.md`).
 
-It waits for all workers before going on. Sharing anything longer than one loop (`shared`, frozen data with atomic counts) is left out
-until a real program needs it.
+## Build order
 
-## Async: what is missing
+Each step is tested on every target it claims before the next.
 
-| Gap | Note |
-|---|---|
-| waiting on sockets and files | a small layer over `poll` (POSIX) and `WSAPoll` (Windows); `epoll`, `kqueue`, IOCP only if measurements ask |
-| being woken by another thread | `recv_async` looks again every 2 ms today |
-| blocking C calls | `run_blocking(f)` on a small pool of workers |
-| `select`, timeouts, cancellation | library work; dropping a task already releases what it holds |
-| the browser | `run` waits in a loop, which freezes a page. The scheduler must also be driven one step at a time by the host's event loop. Decide this before adding I/O, so event sources are written for both |
+1. Switch, scheduler, `spawn`, `wait` and the safety analysis: compiled, JIT, Windows, wasm.
+2. The interpreter.
+3. `tasks`, cancellation, `@nowait`.
+4. Move `std/async`, `std/repl` and channels over; remove `async` / `await` (7 files and 48 `await`s use them today).
+5. Event loop and sockets (`for chunk in conn`, chunks are `str`), then child processes, then streams.
+6. Threads: move, pool, parallel loop, `run_blocking`.
 
-## Targets
+## Not checked
 
-| Target | async | threads | move | parallel loop |
-|---|---|---|---|---|
-| native | yes | yes | yes | parallel |
-| interpreter, JIT | yes | run at once | yes | in order |
-| wasm in a page with cross-origin isolation | yes, driven by the page | possible, not decided | yes | parallel if threads are on |
-| wasm otherwise, bare metal | yes | run at once | yes | in order |
-
-A known bug to fix on the way: where a worker runs at once, it shares the starter's globals, unlike a real thread (`DESIGN.md`).
-
-## Study before building
-
-The first two are written and measured (`bench/threads/`): copying is real but `memcpy` comes first, and safety checks cost more than
-threads do (`GOOSE_IDEAS.md`).
-
-Write these as programs with today's Texel, and measure where time and memory go:
-
-1. an image filter over a large buffer (copy against in place),
-2. a pipeline of workers passing large messages (copy against move),
-3. a server with many idle connections (memory per task, wake-up delay),
-4. a game frame: particles updated in parallel while a file loads,
-5. the same in a browser.
-
-## Order
-
-1. The programs above (the first two are written).
-2. The event layer over `poll` and `WSAPoll`, built for a blocking loop and a host loop alike: sockets first, child processes
-   soon after. It comes before threads because a shell (`std/repl`) or a peer needs it, and because it works in the interpreter,
-   where threads do not run at once. `std/repl` already runs tasks while it waits for keys, and should wait on this layer.
-3. Move for arrays of plain data.
-4. A reused pool of workers, then the parallel loop, and waking across threads.
-
-Later, if `spawn(f())` inside an `action()` grates: async closures, so a block can `await` directly.
-
-## Syntax
-
-To be chosen together when each is built; placeholders only:
-
-```
-let t = spawn_thread(blur, move(pixels))
-
-parallel for i in 0..out.len
-  out[i] = shade(input[i])
-```
+The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, a task that panics, cycle collection with tasks, sanitizers
+with our switch, interpreter memory per task.
