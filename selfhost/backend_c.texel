@@ -346,7 +346,8 @@ fn ex_list(args: array[IExpr?]): array[str]
 ## The pointer `e` reads through, checked for NULL (unless the loop around it already has).
 fn checked_ptr(e: IExpr): str
   let p = arg_of(e, 0)
-  if p.kind == ExprKind.Var && nn_known.has(p.sval)
+  let key = nn_path(p)
+  if key.len > 0 && nn_known.has(key)
     return ex(p)
   return "((" + c_type(ty_of(p)) + ")tx_nn(" + ex(p) + ", " + loc_str(e.loc) + "))"
 
@@ -354,11 +355,28 @@ fn checked_ptr(e: IExpr): str
 ## changes is written twice: without the checks when those pointers are all set, as before when one is NULL.
 var nn_locals: Map[str, bool] = Map[str, bool].new()   # parameters and variables of the function being written
 var nn_pinned: Map[str, bool] = Map[str, bool].new()   # ... whose address is taken somewhere, so anything may change them
+var nn_globals: Map[str, bool] = Map[str, bool].new()  # a local may share a global's name: never split on such a name
 var nn_done: Map[str, bool] = Map[str, bool].new()     # pointers an enclosing loop was already split on
 var nn_known: Map[str, bool] = Map[str, bool].new()    # ... and, in its unchecked copy, known not to be NULL
 
+## `p`, or `b.src` where `b` is a struct held by value; "" for anything else.
+fn nn_path(e: IExpr): str
+  if e.kind == ExprKind.Var
+    return e.sval
+  if e.kind == ExprKind.Field && (e.args[0] as IExpr).ty != NULL && ((e.args[0] as IExpr).ty as Ty).kind == TyKind.Struct
+    let base = nn_path(e.args[0] as IExpr)
+    return base.len > 0 ? base + "." + e.sval : ""
+  return ""
+
+## The variable a place is part of: `b` for `b.src`.
+fn nn_root(e: IExpr): str
+  var r = e
+  while (r.kind == ExprKind.Field || r.kind == ExprKind.VarField) && r.args.len > 0
+    r = r.args[0] as IExpr
+  return r.kind == ExprKind.Var ? r.sval : ""
+
 class NnScan
-  read: array[str] = []                            # variables read through, in order
+  read: array[IExpr] = []                          # pointers read through, in order
   seen: Map[str, bool] = Map[str, bool].new()
   changed: Map[str, bool] = Map[str, bool].new()   # assigned or declared here
   addressed: Map[str, bool] = Map[str, bool].new()
@@ -367,17 +385,13 @@ class NnScan
     if e == NULL
       return
     let x = e as IExpr
-    if (x.kind == ExprKind.Deref || x.kind == ExprKind.Index) && (x.args[0] as IExpr).kind == ExprKind.Var
-      let name = (x.args[0] as IExpr).sval
-      if !self.seen.has(name)
-        self.seen.set(name, true)
-        self.read.push(name)
+    if x.kind == ExprKind.Deref || x.kind == ExprKind.Index
+      let key = nn_path(x.args[0] as IExpr)
+      if key.len > 0 && !self.seen.has(key)
+        self.seen.set(key, true)
+        self.read.push(x.args[0] as IExpr)
     if x.kind == ExprKind.Addr
-      var r = x.args[0] as IExpr
-      while (r.kind == ExprKind.Field || r.kind == ExprKind.VarField) && r.args.len > 0
-        r = r.args[0] as IExpr
-      if r.kind == ExprKind.Var
-        self.addressed.set(r.sval, true)
+      self.addressed.set(nn_root(x.args[0] as IExpr), true)
     for a in x.args
       self.expr(a)
 
@@ -385,8 +399,8 @@ class NnScan
     if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
       self.changed.set(s.name, true)
       nn_locals.set(s.name, true)
-    if s.kind == StmtKind.Assign && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var
-      self.changed.set((s.a as IExpr).sval, true)
+    if s.kind == StmtKind.Assign && s.a != NULL
+      self.changed.set(nn_root(s.a as IExpr), true)
     self.expr(s.a)
     self.expr(s.b)
     for c in s.body
@@ -410,16 +424,18 @@ fn split_loop(em: Em, s: IStmt): bool
   let w = NnScan.new()
   w.stmt(s)
   var names: array[str] = []
-  for n in w.read
-    if nn_locals.has(n) && !nn_pinned.has(n) && !w.changed.has(n) && !nn_done.has(n)
-      names.push(n)
+  var tests: array[str] = []
+  for p in w.read
+    let root = nn_root(p)
+    let key = nn_path(p)
+    if nn_locals.has(root) && !nn_globals.has(root) && !nn_pinned.has(root) && !w.changed.has(root) && !nn_done.has(key)
+      names.push(key)
+      tests.push(ex(p))
   if names.len == 0
     return false
-  var tests: array[str] = []
   for n in names
     nn_done.set(n, true)
     nn_known.set(n, true)
-    tests.push(c_name(n))
   put(em, "if (" + tests.join(" && ") + ") {")
   em.ind += 1
   stmt1(em, s)
@@ -1103,6 +1119,9 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     em.last_line = 0
     em.o = StringBuilder.new()
     em.ind = 1
+    nn_globals = Map[str, bool].new()
+    for g in prog.globals
+      nn_globals.set(g.name, true)
     nn_function(f)
     stmts(em, f.body)
     bodies.add(fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n")

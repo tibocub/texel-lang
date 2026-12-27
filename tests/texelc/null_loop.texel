@@ -1,0 +1,45 @@
+# A loop that reads through a pointer it never changes is compiled twice, with and without the NULL check.
+# A pointer that is NULL, or becomes NULL, still stops the program.
+# expect: 0 6 6
+# expect: 12
+# expect-exit: 101
+struct Buf
+  p: i32*
+
+struct N
+  v: i32
+  next: N*
+
+var g: i32* = NULL
+
+fn sum(p: i32*, n: int): i32
+  var s: i32 = 0
+  unsafe
+    for i in 0..n
+      s += p[i]
+  return s
+
+fn field(b: Buf, n: int): i32
+  var s: i32 = 0
+  unsafe
+    for i in 0..n
+      s += b.p[i] + b.p[i]
+  return s
+
+fn walk(head: N*, steps: int): i32
+  var s: i32 = 0
+  unsafe
+    var p = head
+    for _ in 0..steps
+      s += p->v
+      p = p->next
+  return s
+
+fn main()
+  var a: array[i32] = [1, 2, 3]
+  unsafe
+    print("#{sum(NULL, 0)} #{sum(a.ptr, 3)} #{field(Buf(p: a.ptr), 2)}")
+    var x = N(v: 6, next: NULL)
+    var y = N(v: 6, next: &x)
+    print("#{walk(&y, 2)}")
+    let _ = walk(&y, 3)

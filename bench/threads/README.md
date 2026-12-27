@@ -28,7 +28,10 @@ Where the time goes, from editing the generated C by hand (`-O3`, one thread, `u
 | `usize` | removed | 70 (four threads: 51) |
 
 - **Texel's C can match C.** With `usize` indexes and no NULL check it does, on one thread and on four.
-- **The NULL check stops the compiler from vectorizing**, about 6x here. It was added with the safety work.
+- **The NULL check stopped the compiler from vectorizing** (about 6x here; added with the safety work). Fixed since the table above:
+  a loop that never changes a pointer (a local, or a field of a local struct) is compiled twice, and the copy without checks runs when
+  the pointer is set. With `usize` indexes and `b.src` copied to a local or not, one thread now takes 81-85 ms. Pointers kept in class
+  fields or globals are still checked on every read.
 - **So do checked `int` arithmetic and bounds checks.** In safe code nothing removes them today.
 
 ## Pipeline
