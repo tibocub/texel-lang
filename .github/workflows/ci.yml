@@ -4,7 +4,8 @@
 #                 the doc tests, the bootstrap fixpoint) on Ubuntu with gcc and clang
 #   windows-cross every push: programs cross-compiled with mingw and run under wine (TEXEL_WINDOWS=1)
 #   wasm          every push: programs compiled with emscripten and run under node (TEXEL_WASM=1)
-#   macos, freebsd  every push: the seed builds on those systems and a program runs compiled and interpreted
+#   macos, freebsd  every push: the seed builds on those systems and a program runs compiled and interpreted (macOS: tasks too)
+#   linux-arm     every push: the seed builds on 64-bit ARM and tasks run
 #   full          every night (and by hand): the whole suite, which is what runs before a release
 # The jobs marked `# experimental` are new and have not run on GitHub yet (nothing here can be run before it is pushed): they may not pass the
 # first time, and do not fail the workflow. Once one is green, delete its `continue-on-error` line.
@@ -76,6 +77,22 @@ jobs:
           build/texelc run docs/examples/01_basics.texel > compiled.out
           build/texelc run --interp docs/examples/01_basics.texel > interp.out
           cmp compiled.out interp.out
+      - name: tasks switch stacks on this processor (compiled, then interpreted)
+        run: |
+          test "$(build/texelc run tests/texelc/tasks_reuse.texel)" = 482500
+          test "$(build/texelc run --interp tests/texelc/tasks_reuse.texel)" = 482500
+
+  linux-arm:
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true      # experimental
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
+      - run: make
+      - name: tasks switch stacks on this processor (compiled, then interpreted)
+        run: |
+          test "$(build/texelc run tests/texelc/tasks_reuse.texel)" = 482500
+          test "$(build/texelc run --interp tests/texelc/tasks_reuse.texel)" = 482500
 
   freebsd:
     runs-on: ubuntu-latest

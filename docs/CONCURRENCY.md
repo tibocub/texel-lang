@@ -9,13 +9,6 @@
 - The same behaviour compiled, in the JIT, in the interpreter, natively, on Windows and in wasm.
 - No data race in safe code. No libuv or other runtime library. No cost for programs that use neither tasks nor threads.
 
-## Two problems, two tools
-
-| | for | tool |
-|---|---|---|
-| **concurrency** | many things waiting (connections, timers, keys, processes) | **tasks**: fibers on one thread |
-| **parallelism** | many things computing | **threads** that share nothing |
-
 ## Tasks
 
 ```
@@ -88,34 +81,31 @@ if it allows other calls meanwhile.
 
 ## Why this and not the others
 
-| Choice | Rejected | Reason |
-|---|---|---|
-| unmarked calls | `async` + `await` (today, JS, Rust); `await` only | `async` spreads through callers. `await` only would show where data may change, and `@nowait` covers the places that care |
-| stack per task | state machines made by the compiler | works through function values, interfaces and C callbacks, and alike in the interpreter. Price: per-CPU switch code |
-| one thread per scheduler | tasks moving between threads (Go) | counts stay non-atomic, no data races |
-| task blocks | loose tasks | the common complaints: forgotten tasks and lost errors |
-| cooperative cancel by errors | killing or unwinding | visible, and `defer` is enough |
-| own event loop | libuv | no dependency, wasm and small targets |
+| Choice                       | Rejected                                          | Reason                                                                                                                    |
+|------------------------------|---------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
+| unmarked calls               | `async` + `await` (today, JS, Rust); `await` only | `async` spreads through callers. `await` only would show where data may change, and `@nowait` covers the places that care |
+| stack per task               | state machines made by the compiler               | works through function values, interfaces and C callbacks, and alike in the interpreter. Price: per-CPU switch code       |
+| one thread per scheduler     | tasks moving between threads (Go)                 | counts stay non-atomic, no data races                                                                                     |
+| task blocks                  | loose tasks                                       | the common complaints: forgotten tasks and lost errors                                                                    |
+| cooperative cancel by errors | killing or unwinding                              | visible, and `defer` is enough                                                                                            |
+| own event loop               | libuv                                             | no dependency, wasm and small targets                                                                                     |
 
 Developer complaints this answers: coloring, orphaned tasks, lost errors, unreadable stack traces. Not answered by tasks:
 heavy computation freezes its thread (use threads), and a blocking C call stalls every task (Java calls it pinning).
 
 ## The switch, per target
 
-| Target | Switch | Tasks | Threads | Tested |
-|---|---|---|---|---|
-| Linux, macOS, BSD: x86-64 | ~20 lines of assembly | yes | yes | Linux: compiled, JIT (TinyCC), interpreter |
-| aarch64, riscv64, Android, iOS | assembly | yes | yes | no |
-| Windows | the system's fiber functions | yes | yes | a C test under Wine |
-| wasm, emscripten (page or node) | emscripten fibers (Asyncify) | yes | with `-pthread` and a cross-origin isolated page | C tests under node, both |
-| wasm, WASI | Asyncify through `wasm-opt`, own switch | probably | no | no |
-| microcontrollers (Cortex-M, RP2040) | assembly | few: RAM holds the stacks | no | no |
-| any other | POSIX `ucontext` if there, else **compile error** | maybe | - | no |
+| Target                                 | Switch                                  | Tasks | Tested (compiled)            |
+|----------------------------------------|-----------------------------------------|-------|------------------------------|
+| x86-64, x86, aarch64, ARM, riscv64 on Unix (Linux, macOS, BSD) | a few lines of assembly each | yes | Linux (QEMU for ARM, RISC-V); macOS built only |
+| Windows                                | the system's fiber functions            | yes   | Wine, x86-64 and x86         |
+| other Unix processors                  | `ucontext` (slower)                     | yes   | on x86-64 only               |
+| wasm, emscripten (page or node)        | emscripten fibers (Asyncify)            | yes   | node                         |
+| wasm, WASI                             | Asyncify through `wasm-opt`, not written | no   | -                            |
+| microcontrollers (Cortex-M, RP2040)    | assembly, not written                   | no    | -                            |
 
-The last row is a loss against today: state machines are plain C and run everywhere.
-
-To try first: vendoring [minicoro](https://github.com/edubart/minicoro), which to my knowledge covers most of this table, against
-our own assembly (only x86-64 is written).
+Threads work wherever `std/thread` does; on wasm they need `-pthread` and a cross-origin isolated page. Where there is no switch,
+tasks are a compile error: a loss against today's `async`, whose state machines are plain C.
 
 **wasm.** When every task waits, the main fiber sleeps through emscripten, which gives the browser its event loop back (to be
 tested in a page). Costs, paid only by programs that use tasks: on a small test, calls through function pointers 45% slower and
@@ -133,11 +123,11 @@ Threads in wasm need `SharedArrayBuffer`; without it `spawn_thread` runs its wor
 
 ## Memory and speed (measured, x86-64 Linux)
 
-| | 100,000 parked | 2,000,000 resumes |
-|---|---|---|
-| Texel tasks today | 56 MB | 0.9 s |
-| minimal assembly switch | 392 MB | 0.04 s |
-| C `ucontext`, 64 KB stacks | 496 MB | 1.9 s |
+|                            | 100,000 parked | 2,000,000 resumes |
+|----------------------------|----------------|-------------------|
+| Texel tasks today          | 56 MB          | 0.9 s             |
+| minimal assembly switch    | 392 MB         | 0.04 s            |
+| C `ucontext`, 64 KB stacks | 496 MB         | 1.9 s             |
 
 About 4 KB of real memory per task. Address space is reserved per stack and used as touched. A guard page makes two mappings per
 task, and Linux often allows 65,530 per process: beyond about 30,000 tasks, guards must be shared or the limit raised. In wasm
@@ -148,11 +138,11 @@ each task took 48 KB (32 KB stack, 16 KB for Asyncify).
 Unchanged: nothing shared, one scheduler per thread, messages between them. Waiting on a thread or mailbox from a task suspends
 only that task.
 
-| Way to hand over data | For | How it stays safe | Without threads |
-|---|---|---|---|
-| copy (today) | small messages | nothing shared | same |
-| **move** | a big buffer or structure | checked when run: nothing else refers to it, or the program stops | same |
-| **parallel loop** | one job split over cores, in place | the parent waits; the compiler checks the body | runs in order |
+| Way to hand over data | For                                | How it stays safe                                                 | Without threads |
+|-----------------------|------------------------------------|-------------------------------------------------------------------|-----------------|
+| copy (today)          | small messages                     | nothing shared                                                    | same            |
+| **move**              | a big buffer or structure          | checked when run: nothing else refers to it, or the program stops | same            |
+| **parallel loop**     | one job split over cores, in place | the parent waits; the compiler checks the body                    | runs in order   |
 
 - **Move** costs one comparison for an array of plain data (is its count 1?). For a graph of objects it means a walk that may
   cost as much as copying: measure before building that part.
@@ -182,11 +172,13 @@ Each step is tested on every target it claims before the next.
 Measurements in `bench/coro/README.md`.
 
 - **Our switch is as fast as the best** (11 ns, level with libaco at its fastest). **Creating a task is our weak point:** 13 µs, as
-  each one maps and unmaps its stack. Keeping finished stacks for reuse gave 30 ns. **To do.**
-- **minicoro** (public domain or MIT-0): switches for x86, ARM, RISC-V, Windows, wasm and a `ucontext` fallback. **Take its switch
-  routines for the processors we lack**, keeping our allocator and guard pages: its default uses 46 KB per task and has no guard
-  page. Its x86 and RISC-V lineage is LuaCoco (MIT, Mike Pall), whose notice has to come along. Under TinyCC it falls back to
-  `ucontext`, 40 times slower, so ours stays for the JIT.
+  each one mapped and unmapped its stack. **Now finished stacks are kept** (128 per thread) and reused: a `spawn` and `wait` costs
+  about 0.5 µs compiled.
+- **minicoro** (public domain or MIT-0): switches for x86, ARM, RISC-V, Windows, wasm and a `ucontext` fallback. **Its register
+  lists were used** to check ours for 32-bit x86, 32- and 64-bit ARM and 64-bit RISC-V; Valgrind and ThreadSanitizer hooks and the
+  `ucontext` fallback follow it too. Our allocator and guard pages stay: its default uses 46 KB per task and has no guard page.
+  Its x86 and RISC-V lineage is LuaCoco (MIT, Mike Pall), credited in `rt.h`. Under TinyCC it falls back to `ucontext`, 40 times
+  slower, so ours stays for the JIT.
 - **libaco** (Apache-2.0): x86 only, and TinyCC cannot assemble it. Its shared stack halves the memory of shallow tasks, but moves a
   task's stack away while it waits, so a pointer into it (from a C library, a worker thread or a lent value) goes stale. **Not
   used.** It also saves the floating-point control words at each switch, which we do not: only C code that changes the rounding
@@ -195,9 +187,14 @@ Measurements in `bench/coro/README.md`.
 - **async** (eerimoq) is a callback event loop, and **async-fibers** a fiber runtime with `epoll`/`kqueue`, channels and a stack
   pool: both worth reading for step 5.
 
-**A latent fault this turned up:** a C compiler run with `-fcf-protection=full` marks our program as fit for CET shadow stacks,
-while our switch does not exchange them. On hardware and a system with shadow stacks turned on it would crash. Not reproduced here;
-neither minicoro nor libaco handles it either.
+**Shadow stacks (x86 CET):** a compiler run with `-fcf-protection=full` (Ubuntu's default) marks a program as fit for them, while
+our switch does not exchange them. `texelc` now builds programs with tasks with `-fcf-protection=none`; a program compiled by hand
+stops with a message if shadow stacks are on. Not tested on hardware that has them.
+
+**Where tasks run** (`tools/check-arch.sh`): run and correct on 32- and 64-bit x86 Linux and Windows, 32-bit ARM (ARM and Thumb),
+64-bit ARM and RISC-V Linux (QEMU), and WebAssembly (node). Built but never run: macOS (both), 64-bit ARM Windows. Other Unix
+processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). Valgrind without its headers installed needs
+`--max-stackframe=100000` for programs with tasks in threads. WASI and microcontrollers have no tasks yet.
 
 ## Known limits of what is built
 
@@ -210,5 +207,5 @@ neither minicoro nor libaco handles it either.
 
 ## Not checked
 
-The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, threads
-sanitizer with tasks, the interpreter's tasks on Windows.
+The browser itself, a run on real ARM or Apple hardware, shadow stack hardware, ThreadSanitizer with gcc, the interpreter on other
+processors or on Windows.

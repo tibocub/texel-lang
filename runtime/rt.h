@@ -128,72 +128,166 @@ static inline void tx_fib_idle(int32_t ms) { Sleep((DWORD)ms); }
 #  include <poll.h>
 static inline void tx_fib_idle(int32_t ms) { poll(NULL, 0, ms); }
 #endif
+/* A finished task's stack is kept for the next one (mapping one costs several microseconds, reusing it tens of nanoseconds): the
+ * function on it loops, so it needs no setting up again. Each system below gives tx_fib_make, tx_fib_destroy, tx_fib_resume and
+ * tx_fib_suspend. */
+#define TX_FIB_KEPT 128
+typedef struct tx_fib {
+  struct tx_fib *next;                     /* in the list of finished ones */
+  void (*entry)(void);                     /* must end with tx_fib_suspend(1) */
+  size_t len;
+  int dead;
+  void *os;                                /* the saved stack pointer, or the Windows fiber */
+  char *mem, *aux;
+  void *asan, *tsan;
+  unsigned valgrind;
+} tx_fib;
+static TX_TLS tx_fib *tx_fib_cur;
+static TX_TLS tx_fib *tx_fib_kept;
+static TX_TLS int tx_fib_nkept;
+static void tx_fib_run(void) {
+  tx_fib *f = tx_fib_cur;
+  for (;;) {
+    f->entry();
+    if (!f->dead) abort();
+    f->dead = 0;                           /* resumed again: it has a new entry */
+  }
+}
+
 #if defined(_WIN32)
 #  include <windows.h>
 static TX_TLS void *tx_hub;
-static void (*tx_fib_entry)(void);
-static void CALLBACK tx_fib_start(void *p) { (void)p; tx_fib_entry(); abort(); }
-static inline uint64_t tx_fib_new(void (*entry)(void), int32_t kib) {
-  void *f;
+static void CALLBACK tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+static inline void tx_fib_make(tx_fib *f) {
   if (!tx_hub) tx_hub = ConvertThreadToFiber(NULL);
-  tx_fib_entry = entry;
-  f = CreateFiberEx(4096, kib ? (size_t)kib * 1024 : TX_FIB_STACK, 0, tx_fib_start, NULL);
-  if (!tx_hub || !f) tx_panic("out of memory", "spawn");
-  return (uint64_t)(uintptr_t)f;
+  f->os = CreateFiberEx(4096, f->len, 0, tx_fib_start, NULL);
+  if (!tx_hub || !f->os) tx_panic("out of memory for a task's stack", "spawn");
 }
-static inline void tx_fib_resume(uint64_t f) { SwitchToFiber((void *)(uintptr_t)f); }
-static inline void tx_fib_suspend(int32_t dead) { (void)dead; SwitchToFiber(tx_hub); }
-static inline void tx_fib_free(uint64_t f) { DeleteFiber((void *)(uintptr_t)f); }
+static inline void tx_fib_destroy(tx_fib *f) { DeleteFiber(f->os); }
+static inline void tx_fib_resume(uint64_t h) { tx_fib_cur = (tx_fib *)(uintptr_t)h; SwitchToFiber(tx_fib_cur->os); }
+static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; SwitchToFiber(tx_hub); }
 
 #elif defined(__EMSCRIPTEN__)
 #  include <emscripten/fiber.h>
 #define TX_FIB_C (64 * 1024)
 #define TX_FIB_A (32 * 1024)
-typedef struct { emscripten_fiber_t f; char *c, *a; } tx_fib;
 static TX_TLS emscripten_fiber_t tx_hub;
 static TX_TLS char tx_hub_a[TX_FIB_A];
-static TX_TLS tx_fib *tx_fib_cur;
 static TX_TLS int tx_hub_ready;
-static void (*tx_fib_entry)(void);
-static void tx_fib_start(void *p) { (void)p; tx_fib_entry(); abort(); }
-static inline uint64_t tx_fib_new(void (*entry)(void), int32_t kib) {
-  tx_fib *f = (tx_fib *)malloc(sizeof *f);
-  (void)kib;
+static void tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+static inline void tx_fib_make(tx_fib *f) {
   if (!tx_hub_ready) { emscripten_fiber_init_from_current_context(&tx_hub, tx_hub_a, sizeof tx_hub_a); tx_hub_ready = 1; }
-  if (!f || !(f->c = (char *)aligned_alloc(16, TX_FIB_C)) || !(f->a = (char *)malloc(TX_FIB_A))) tx_panic("out of memory", "spawn");
-  tx_fib_entry = entry;
-  emscripten_fiber_init(&f->f, tx_fib_start, NULL, f->c, TX_FIB_C, f->a, TX_FIB_A);
-  return (uint64_t)(uintptr_t)f;
+  if (!(f->os = malloc(sizeof(emscripten_fiber_t))) || !(f->mem = (char *)aligned_alloc(16, TX_FIB_C)) || !(f->aux = (char *)malloc(TX_FIB_A)))
+    tx_panic("out of memory for a task's stack", "spawn");
+  emscripten_fiber_init((emscripten_fiber_t *)f->os, tx_fib_start, NULL, f->mem, TX_FIB_C, f->aux, TX_FIB_A);
 }
-static inline void tx_fib_resume(uint64_t h) { tx_fib_cur = (tx_fib *)(uintptr_t)h; emscripten_fiber_swap(&tx_hub, &tx_fib_cur->f); }
-static inline void tx_fib_suspend(int32_t dead) { (void)dead; emscripten_fiber_swap(&tx_fib_cur->f, &tx_hub); }
-static inline void tx_fib_free(uint64_t h) { tx_fib *f = (tx_fib *)(uintptr_t)h; free(f->c); free(f->a); free(f); }
+static inline void tx_fib_destroy(tx_fib *f) { free(f->mem); free(f->aux); free(f->os); }
+static inline void tx_fib_resume(uint64_t h) { tx_fib_cur = (tx_fib *)(uintptr_t)h; emscripten_fiber_swap(&tx_hub, (emscripten_fiber_t *)tx_fib_cur->os); }
+static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; emscripten_fiber_swap((emscripten_fiber_t *)tx_fib_cur->os, &tx_hub); }
 
-#elif defined(__x86_64__)
+#else
 #  include <sys/mman.h>
-#  ifdef TX_HAS_ASAN
-#    define TX_FIB_ASAN 1
-#  elif defined(__SANITIZE_ADDRESS__)
-#    define TX_FIB_ASAN 1
+#  ifndef MAP_ANONYMOUS
+#    define MAP_ANONYMOUS MAP_ANON
 #  endif
-#  ifdef TX_FIB_ASAN
+#  ifndef MAP_NORESERVE
+#    define MAP_NORESERVE 0
+#  endif
+#  if defined(TX_HAS_ASAN) || defined(__SANITIZE_ADDRESS__)
+#    define TX_FIB_ASAN 1
 #    include <sanitizer/common_interface_defs.h>
 #  endif
-/* save the callee-saved registers and the stack pointer in *from, take up the stack at `to` */
-void tx_fib_swi(void **from, void *to);
+#  if defined(__SANITIZE_THREAD__)
+#    define TX_FIB_TSAN 1
+#  elif defined(__has_feature)
+#    if __has_feature(thread_sanitizer)
+#      define TX_FIB_TSAN 1
+#    endif
+#  endif
+#  ifdef TX_FIB_TSAN
+#    include <sanitizer/tsan_interface.h>
+static TX_TLS void *tx_hub_tsan;
+#  endif
+#  ifdef __has_include
+#    if __has_include(<valgrind/valgrind.h>)
+#      include <valgrind/valgrind.h>
+#      define TX_FIB_VALGRIND 1
+#    endif
+#  endif
+
+/* The switch: save the registers a called function must keep, and the stack pointer in *from; take up the stack at `to`. A new
+ * stack is laid out as if tx_fib_run had been switched away from: TX_FIB_WORDS words, the one at TX_FIB_PC being where to go.
+ * Register lists as in each system's calling convention, checked against minicoro (MIT-0) and LuaCoco (MIT, Mike Pall). */
 #  define TX_STR2(x) #x
 #  define TX_XSTR(x) TX_STR2(x)
 #  ifndef __USER_LABEL_PREFIX__
 #    define __USER_LABEL_PREFIX__           /* TinyCC: ELF, no prefix */
 #  endif
-#  define TX_SYM(x) TX_XSTR(__USER_LABEL_PREFIX__) #x
-__asm__(".text\n.globl " TX_SYM(tx_fib_swi) "\n" TX_SYM(tx_fib_swi) ":\n"
+#  define TX_SYM TX_XSTR(__USER_LABEL_PREFIX__) "tx_fib_swi"
+#  if !defined(TX_FIB_UCONTEXT) && defined(__x86_64__)
+#    define TX_FIB_WORDS 8
+#    define TX_FIB_PC 6
+__asm__(".text\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " pushq %rbp\n pushq %rbx\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
         " movq %rsp,(%rdi)\n movq %rsi,%rsp\n"
         " popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbx\n popq %rbp\n ret\n");
-typedef struct { void *sp; char *mem; size_t len; void (*entry)(void); void *fake; } tx_fib;
+#  elif !defined(TX_FIB_UCONTEXT) && defined(__i386__)
+#    define TX_FIB_WORDS 6
+#    define TX_FIB_PC 4
+__asm__(".text\n.globl " TX_SYM "\n" TX_SYM ":\n"
+        " movl 4(%esp),%eax\n movl 8(%esp),%edx\n pushl %ebp\n pushl %ebx\n pushl %esi\n pushl %edi\n"
+        " movl %esp,(%eax)\n movl %edx,%esp\n popl %edi\n popl %esi\n popl %ebx\n popl %ebp\n ret\n");
+#  elif !defined(TX_FIB_UCONTEXT) && defined(__aarch64__)
+#    define TX_FIB_WORDS 20
+#    define TX_FIB_PC 11                    /* x30 */
+__asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
+        " sub sp,sp,#160\n"
+        " stp x19,x20,[sp]\n stp x21,x22,[sp,#16]\n stp x23,x24,[sp,#32]\n stp x25,x26,[sp,#48]\n stp x27,x28,[sp,#64]\n stp x29,x30,[sp,#80]\n"
+        " stp d8,d9,[sp,#96]\n stp d10,d11,[sp,#112]\n stp d12,d13,[sp,#128]\n stp d14,d15,[sp,#144]\n"
+        " mov x9,sp\n str x9,[x0]\n mov sp,x1\n"
+        " ldp x19,x20,[sp]\n ldp x21,x22,[sp,#16]\n ldp x23,x24,[sp,#32]\n ldp x25,x26,[sp,#48]\n ldp x27,x28,[sp,#64]\n ldp x29,x30,[sp,#80]\n"
+        " ldp d8,d9,[sp,#96]\n ldp d10,d11,[sp,#112]\n ldp d12,d13,[sp,#128]\n ldp d14,d15,[sp,#144]\n"
+        " add sp,sp,#160\n ret\n");
+#  elif !defined(TX_FIB_UCONTEXT) && defined(__arm__) && (!defined(__ARM_ARCH_PROFILE) || __ARM_ARCH_PROFILE != 'M')
+#    ifdef __ARM_FP
+#      define TX_FIB_WORDS 26               /* d8-d15, r3-r11, lr */
+#      define TX_FIB_PC 25
+#      define TX_FIB_VPUSH " vpush {d8-d15}\n"
+#      define TX_FIB_VPOP " vpop {d8-d15}\n"
+#    else
+#      define TX_FIB_WORDS 10
+#      define TX_FIB_PC 9
+#      define TX_FIB_VPUSH ""
+#      define TX_FIB_VPOP ""
+#    endif
+__asm__(".text\n.arm\n.p2align 2\n.globl " TX_SYM "\n.type " TX_SYM ",%function\n" TX_SYM ":\n"
+        " push {r3-r11,lr}\n" TX_FIB_VPUSH " mov r2,sp\n str r2,[r0]\n mov sp,r1\n" TX_FIB_VPOP " pop {r3-r11,lr}\n bx lr\n");
+#  elif !defined(TX_FIB_UCONTEXT) && defined(__riscv) && __riscv_xlen == 64
+#    define TX_FIB_WORDS 26
+#    define TX_FIB_PC 0                     /* ra */
+#    define TX_RV_S(op, r) " " op " ra,0(sp)\n " op " s0,8(sp)\n " op " s1,16(sp)\n " op " s2,24(sp)\n " op " s3,32(sp)\n " op " s4,40(sp)\n " op " s5,48(sp)\n " \
+                          op " s6,56(sp)\n " op " s7,64(sp)\n " op " s8,72(sp)\n " op " s9,80(sp)\n " op " s10,88(sp)\n " op " s11,96(sp)\n"
+#    if defined(__riscv_flen) && __riscv_flen == 64
+#      define TX_RV_F(op) " " op " fs0,104(sp)\n " op " fs1,112(sp)\n " op " fs2,120(sp)\n " op " fs3,128(sp)\n " op " fs4,136(sp)\n " op " fs5,144(sp)\n " \
+                          op " fs6,152(sp)\n " op " fs7,160(sp)\n " op " fs8,168(sp)\n " op " fs9,176(sp)\n " op " fs10,184(sp)\n " op " fs11,192(sp)\n"
+#    else
+#      define TX_RV_F(op) ""
+#    endif
+__asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
+        " addi sp,sp,-208\n" TX_RV_S("sd", 0) TX_RV_F("fsd") " sd sp,0(a0)\n mv sp,a1\n" TX_RV_S("ld", 0) TX_RV_F("fld") " addi sp,sp,208\n ret\n");
+#  else
+#    ifndef TX_FIB_UCONTEXT
+#      define TX_FIB_UCONTEXT 1            /* any other Unix: slower (it saves the signal mask at each switch), but it runs */
+#    endif
+#    include <ucontext.h>
+#  endif
+
+#  ifndef TX_FIB_UCONTEXT
+void tx_fib_swi(void **from, void *to);
 static TX_TLS void *tx_hub_sp;
-static TX_TLS tx_fib *tx_fib_cur;
+#  else
+static TX_TLS ucontext_t tx_hub_uc;
+#  endif
 #  ifdef TX_FIB_ASAN
 static TX_TLS const void *tx_hub_low;
 static TX_TLS size_t tx_hub_len;
@@ -203,27 +297,45 @@ static void tx_fib_start(void) {
 #  ifdef TX_FIB_ASAN
   __sanitizer_finish_switch_fiber(NULL, &tx_hub_low, &tx_hub_len);
 #  endif
-  tx_fib_cur->entry();
-  abort();
+  tx_fib_run();
 }
-static inline uint64_t tx_fib_new(void (*entry)(void), int32_t kib) {
-  tx_fib *f = (tx_fib *)malloc(sizeof *f);
-  uint64_t *top;
-  int k;
-  if (!f) tx_panic("out of memory", "spawn");
-  f->len = kib ? (size_t)kib * 1024 : TX_FIB_STACK;
-#  ifndef MAP_NORESERVE
-#    define MAP_NORESERVE 0
-#  endif
+static inline void tx_fib_make(tx_fib *f) {
   f->mem = (char *)mmap(NULL, f->len + TX_FIB_GUARD, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (f->mem == (char *)MAP_FAILED || mprotect(f->mem, TX_FIB_GUARD, PROT_NONE) != 0) tx_panic("out of memory for a task's stack", "spawn");
-  f->entry = entry; f->fake = NULL;
-  top = (uint64_t *)(void *)(f->mem + TX_FIB_GUARD + f->len);
-  *--top = 0;                                   /* no return address: tx_fib_start never returns */
-  *--top = (uint64_t)(uintptr_t)tx_fib_start;
-  for (k = 0; k < 6; k++) *--top = 0;           /* the six registers */
-  f->sp = top;
-  return (uint64_t)(uintptr_t)f;
+#  ifndef TX_FIB_UCONTEXT
+  {
+    uintptr_t *sp = (uintptr_t *)(void *)(f->mem + TX_FIB_GUARD + f->len) - TX_FIB_WORDS;
+    memset(sp, 0, TX_FIB_WORDS * sizeof *sp);
+    sp[TX_FIB_PC] = (uintptr_t)tx_fib_start;
+    f->os = sp;
+  }
+#  else
+  {
+    ucontext_t *u = (ucontext_t *)malloc(sizeof *u);
+    if (!u || getcontext(u) != 0) tx_panic("out of memory", "spawn");
+    u->uc_stack.ss_sp = f->mem + TX_FIB_GUARD; u->uc_stack.ss_size = f->len; u->uc_link = NULL;
+    makecontext(u, tx_fib_start, 0);
+    f->os = u;
+  }
+#  endif
+#  ifdef TX_FIB_VALGRIND
+  f->valgrind = VALGRIND_STACK_REGISTER(f->mem + TX_FIB_GUARD, f->mem + TX_FIB_GUARD + f->len);
+#  endif
+#  ifdef TX_FIB_TSAN
+  f->tsan = __tsan_create_fiber(0);
+#  endif
+}
+static inline void tx_fib_destroy(tx_fib *f) {
+#  ifdef TX_FIB_TSAN
+  __tsan_destroy_fiber(f->tsan);
+#  endif
+#  ifdef TX_FIB_VALGRIND
+  VALGRIND_STACK_DEREGISTER(f->valgrind);
+#  endif
+#  ifdef TX_FIB_UCONTEXT
+  free(f->os);
+#  endif
+  munmap(f->mem, f->len + TX_FIB_GUARD);
 }
 static inline void tx_fib_resume(uint64_t h) {
   tx_fib_cur = (tx_fib *)(uintptr_t)h;
@@ -233,7 +345,15 @@ static inline void tx_fib_resume(uint64_t h) {
 #  ifdef TX_FIB_ASAN
   __sanitizer_start_switch_fiber(&tx_hub_fake, tx_fib_cur->mem + TX_FIB_GUARD, tx_fib_cur->len);
 #  endif
-  tx_fib_swi(&tx_hub_sp, tx_fib_cur->sp);
+#  ifdef TX_FIB_TSAN
+  tx_hub_tsan = __tsan_get_current_fiber();
+  __tsan_switch_to_fiber(tx_fib_cur->tsan, 0);
+#  endif
+#  ifndef TX_FIB_UCONTEXT
+  tx_fib_swi(&tx_hub_sp, tx_fib_cur->os);
+#  else
+  swapcontext(&tx_hub_uc, (ucontext_t *)tx_fib_cur->os);
+#  endif
 #  ifdef TX_FIB_ASAN
   __sanitizer_finish_switch_fiber(tx_hub_fake, NULL, NULL);
 #  endif
@@ -243,20 +363,62 @@ static inline void tx_fib_resume(uint64_t h) {
 }
 static inline void tx_fib_suspend(int32_t dead) {
   tx_fib *f = tx_fib_cur;
+  f->dead = dead;
 #  ifdef TX_FIB_ASAN
-  __sanitizer_start_switch_fiber(dead ? NULL : &f->fake, tx_hub_low, tx_hub_len);
-#  else
-  (void)dead;
+  __sanitizer_start_switch_fiber(&f->asan, tx_hub_low, tx_hub_len);
 #  endif
-  tx_fib_swi(&f->sp, tx_hub_sp);
+#  ifdef TX_FIB_TSAN
+  __tsan_switch_to_fiber(tx_hub_tsan, 0);
+#  endif
+#  ifndef TX_FIB_UCONTEXT
+  tx_fib_swi(&f->os, tx_hub_sp);
+#  else
+  swapcontext((ucontext_t *)f->os, &tx_hub_uc);
+#  endif
 #  ifdef TX_FIB_ASAN
-  __sanitizer_finish_switch_fiber(f->fake, &tx_hub_low, &tx_hub_len);
+  __sanitizer_finish_switch_fiber(f->asan, &tx_hub_low, &tx_hub_len);
 #  endif
 }
-static inline void tx_fib_free(uint64_t h) { tx_fib *f = (tx_fib *)(uintptr_t)h; munmap(f->mem, f->len + TX_FIB_GUARD); free(f); }
-#else
-#  error "texel: tasks (spawn) are not supported on this target yet"
 #endif
+
+/* x86 shadow stacks (CET) need their own switching, which is not written: say so instead of crashing. texelc builds with
+ * -fcf-protection=none, so this only meets a program someone compiled by hand, on a system with shadow stacks turned on. */
+static inline void tx_fib_check_shadow_stack(void) {
+#if defined(__CET__) && defined(__x86_64__) && !defined(_WIN32)
+#  if __CET__ & 2
+  uint64_t ssp = 0;
+  __asm__ volatile("rdsspq %0" : "+r"(ssp));
+  if (ssp) tx_panic("tasks cannot run with a shadow stack: compile with -fcf-protection=none", "spawn");
+#  endif
+#endif
+}
+
+/* `kib` is the stack's size in KiB, 0 for the usual one. */
+static inline uint64_t tx_fib_new(void (*entry)(void), int32_t kib) {
+  size_t len = kib ? (size_t)kib * 1024 : TX_FIB_STACK;
+  tx_fib *f = tx_fib_kept;
+  if (f && f->len == len) { tx_fib_kept = f->next; tx_fib_nkept--; }
+  else {
+    tx_fib_check_shadow_stack();
+    f = (tx_fib *)calloc(1, sizeof *f);
+    if (!f) tx_panic("out of memory", "spawn");
+    f->len = len;
+    tx_fib_make(f);
+  }
+  f->entry = entry;
+  return (uint64_t)(uintptr_t)f;
+}
+/* Only a finished one (or one never resumed). */
+static inline void tx_fib_free(uint64_t h) {
+  tx_fib *f = (tx_fib *)(uintptr_t)h;
+  if (tx_fib_nkept < TX_FIB_KEPT) { f->next = tx_fib_kept; tx_fib_kept = f; tx_fib_nkept++; return; }
+  tx_fib_destroy(f); free(f);
+}
+/* A thread that ends gives back what it kept. */
+static inline void tx_fib_drain(void) {
+  while (tx_fib_kept) { tx_fib *f = tx_fib_kept; tx_fib_kept = f->next; tx_fib_destroy(f); free(f); }
+  tx_fib_nkept = 0;
+}
 
 /* For the interpreter: libclang, loaded to read C headers, replaces the crash handler with one that cannot run on a full stack. */
 static inline void tx_fib_crash_guard(void) { tx_crash_guard(); }
@@ -612,6 +774,11 @@ static inline void tx_thread_register(void) {}
 /* Starting and joining a thread (texel's raw_thread_start / raw_thread_join; std/thread builds spawn_thread on them). The new thread runs
  * fn(arg) and nothing is shared with the starter except what arg points to, which the starter must not touch until the join. */
 #ifdef TX_THREADS
+#ifdef TX_TASKS
+#  define TX_FIB_DRAIN() tx_fib_drain()
+#else
+#  define TX_FIB_DRAIN() ((void)0)
+#endif
 typedef struct { void (*fn)(void *); void *arg;
 #  ifdef _WIN32
   HANDLE h;
@@ -620,9 +787,9 @@ typedef struct { void (*fn)(void *); void *arg;
 #  endif
 } tx_thr;
 #  ifdef _WIN32
-static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return 0; }
+static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); return 0; }
 #  else
-static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); return NULL; }
+static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); return NULL; }
 #  endif
 static inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {
   tx_thr *t = (tx_thr *)malloc(sizeof *t);

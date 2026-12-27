@@ -252,8 +252,8 @@ fn main()
 - `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
 - A wait that nothing can end stops the program (`deadlock`), and so does overflowing a task's 256 KB stack.
-- Runs compiled, in the JIT and in the interpreter on x86-64 and Windows, and compiled to wasm (Asyncify). **Not yet:** the REPL, other
-  CPUs, `tasks` blocks, cancellation, and waiting for tasks at the end of a thread's function (`wait()` for them there).
+- Runs compiled, in the JIT and in the interpreter; on x86, ARM, RISC-V, Windows and other Unix systems, and compiled to wasm
+  (Asyncify). **Not yet:** the REPL, `tasks` blocks, cancellation, and waiting for tasks at the end of a thread's function (`wait()` for them there).
 
 ## Tasks (`async fn`, `await`)
 

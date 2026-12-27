@@ -2488,6 +2488,7 @@ class VmStack
 var vm_tasks: Map[u64, VmStack] = Map[u64, VmStack].new()     # by fiber
 var vm_task_failed: bool = false
 var vm_task_guarded: bool = false
+var vm_spare_vars: array[u64] = []                             # of finished tasks, for the next ones
 const VM_TASK_VARS = 1048576             # bytes of variables a task may have alive
 const VM_TASK_STACK_KIB = 8192           # of C stack, reserved as the main one is
 
@@ -2517,14 +2518,12 @@ fn vm_task_body(x: void*)
   invoke(s_funcs.at("task_run_body__"), [], 0)
 
 ## The first function on a task's fiber. An abort inside is caught here and raised again on the main stack: a jump cannot cross stacks.
-@any(x86_64, windows)
 fn vm_task_main()
   if !catch_run(unsafe vm_task_body)
     vm_task_failed = true
   unsafe
     rt_call(c.void, "tx_fib_suspend", 1 as i32)
 
-@any(x86_64, windows)
 fn vm_fiber(f: Frame, e: IExpr, dst: u64)
   if e.sval == "tx_fib_new"
     if !vm_task_guarded
@@ -2532,7 +2531,9 @@ fn vm_fiber(f: Frame, e: IExpr, dst: u64)
       unsafe
         rt_call(c.void, "tx_fib_crash_guard")      # so overflowing a task's stack is still reported
     let t = VmStack.new()
-    t.base = c_calloc(1, VM_TASK_VARS)
+    t.base = vm_spare_vars.len > 0 ? vm_spare_vars[vm_spare_vars.len - 1] : c_calloc(1, VM_TASK_VARS)
+    if vm_spare_vars.len > 0
+      let _ = vm_spare_vars.pop()
     if t.base == 0
       internal("no memory for a task")
     t.limit = t.base + (VM_TASK_VARS as u64)
@@ -2558,7 +2559,10 @@ fn vm_fiber(f: Frame, e: IExpr, dst: u64)
       rt_call(c.void, "tx_fib_suspend", dead)
   else if e.sval == "tx_fib_free"
     let h = eval_w(f, ea(e, 0))
-    c_free(vm_tasks.at(h).base)
+    if vm_spare_vars.len < 64
+      vm_spare_vars.push(vm_tasks.at(h).base)
+    else
+      c_free(vm_tasks.at(h).base)
     vm_tasks.remove(h)
     unsafe
       rt_call(c.void, "tx_fib_free", h)
@@ -2567,10 +2571,6 @@ fn vm_fiber(f: Frame, e: IExpr, dst: u64)
     flush_out()
     unsafe
       rt_call(c.void, "tx_fib_idle", ms)
-
-@all(!x86_64, !windows)
-fn vm_fiber(f: Frame, e: IExpr, dst: u64)
-  vpanic("tasks are not available in the interpreter on this processor yet", e.loc)
 
 # ---------------------------------------------------------------- running a program
 

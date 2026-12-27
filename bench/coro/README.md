@@ -15,8 +15,8 @@ gcc 16, 4-core x86-64 Linux, 2026-12-27:
 
 | | switch | create + run + free | per parked task, 1 KB / 16 KB of stack used |
 |---|---|---|---|
-| ours | 11 ns | 12-14 µs | 4 / 20 KB |
-| ours, reusing stacks (scratch patch) | 11 ns | 30 ns | 4 KB / not run |
+| ours, before reusing stacks | 11 ns | 12-14 µs | 4 / 20 KB |
+| ours, reusing stacks (now in `rt.h`) | 11 ns | 30 ns | 4 KB / not run |
 | libaco | 26-34 ns; 11-13 ns without saving FPU control words | 50-120 ns | 4.4 / 20 KB |
 | libaco, shared stack | 33 ns, plus copying: 60 ns at 1 KB, 840 ns at 16 KB | 90 ns | 2.2 / 21 KB |
 | minicoro | 15-17 ns | 2 µs | 46 / 51 KB |
