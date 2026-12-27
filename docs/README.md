@@ -78,6 +78,7 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 | `MEMORY_SAFETY.md` | proposal: what safety can be promised, the steps from counted to manual memory, the holes measured today, warnings, the order of work |
 | `REGIONS.md` | deferred design: regions, memory checked at compile time without counts or a collector, after Goose |
 | `BORROWING.md` | holes found at the C boundary and in recursion, and features to take from other languages |
+| `MEMORY_MODEL.md` | how Goose manages memory, what of it is portable, and a proposal without a borrow checker |
 | `GOOSE_IDEAS.md` | array kinds and operations worth taking from Goose, and what slows Texel's C down |
 | `CONCURRENCY.md` | plan: threads without forced copies, what async still needs |
 | `FROM_C.md` | what stays C, what differs, what happens without you writing it |
