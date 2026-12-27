@@ -79,6 +79,13 @@ if it allows other calls meanwhile.
 - The cycle collector uses reference counts, which include what task stacks hold (to be tested).
 - Stack overflow in a task must give today's message: a guard page per stack.
 
+**Decided later (2026-12-27): waits are marked at the call, `await f()`, and there is no `async` on functions.** The compiler works
+out which functions wait. Not built yet; the unmarked calls described above are what runs today.
+
+Fibers against compiling waiting functions to state machines, measured with today's unoptimized `async fn` transform: a waiting call
+costs about 150 ns (it allocates a frame) where on a fiber it is an ordinary call that gcc can inline; 100,000 idle tasks take 56 MB
+against 392 MB.
+
 ## Why this and not the others
 
 | Choice                       | Rejected                                          | Reason                                                                                                                    |
