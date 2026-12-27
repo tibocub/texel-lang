@@ -1,9 +1,10 @@
 # expect: tasks 15 closed
 # expect: ticks ok
-# Several tasks of one scheduler talk through a mailbox: `await box.recv_async()` waits without blocking the others. This part runs the
+# needs: tasks
+# Several tasks of one thread talk through a mailbox: `await task.receive(box)` waits without blocking the others. This part runs the
 # same compiled, interpreted and jitted (the half with a real thread is thread_mailbox_async_threads).
 import std/thread
-import std/async
+import std/task
 
 class Tally
   total: int = 0
@@ -16,33 +17,29 @@ class Tally
   fn end(self)
     self.state = "closed"
 
-async fn producer(box: Mailbox[int])
+fn producer(box: Mailbox[int])
   for i in 1..6
     let _ = box.send(i)
-    await sleep(3)
+    let _ = await task.sleep(3)
   box.close()
 
-async fn consumer(box: Mailbox[int], t: Tally)
+fn consumer(box: Mailbox[int], t: Tally)
   while t.state == "open"
-    match await box.recv_async()
+    match await task.receive(box)
       | some(v) => t.add(v)
       | none => t.end()
 
-async fn ticker(t: Tally)
+fn ticker(t: Tally)
   while t.state == "open"
     t.ticks += 1
-    await sleep(1)
-
-async fn run_tasks()
-  let box = Mailbox[int].new()
-  let t = Tally.new()
-  spawn(producer(box))
-  let c = spawn(consumer(box, t))
-  let k = spawn(ticker(t))
-  await c
-  await k
-  print("tasks #{t.total} #{t.state}")
-  print("ticks #{t.ticks > 3 ? "ok" : "few"}")
+    let _ = await task.sleep(1)
 
 fn main()
-  run(run_tasks())
+  let box = Mailbox[int].new()
+  let t = Tally.new()
+  tasks
+    spawn producer(box)
+    spawn consumer(box, t)
+    spawn ticker(t)
+  print("tasks #{t.total} #{t.state}")
+  print("ticks #{t.ticks > 3 ? "ok" : "few"}")

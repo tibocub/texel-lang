@@ -48,8 +48,6 @@ class Sig
   refs: array[bool] = []        # per parameter: `var p: T` or `ref p: T`, passed as a pointer to the caller's value
   ro: array[bool] = []          # per parameter: it is a `ref` (the callee may only read it)
   gen_elem: Ty? = NULL          # a `gen fn`: the type it yields (`ret` is then `Gen[that]`)
-  task_elem: Ty? = NULL         # an `async fn`: the type of its result (`ret` is then `Task[that]`)
-  task_unit: bool = false       # ... written without a result type: the result is `Unit`
   requires: array[Node] = []    # its `require` lines: a call that breaks one with constants is refused
   raw: bool = false             # a raw pointer in the written signature and no `@trusted`: calling it needs `unsafe`
 
@@ -300,7 +298,6 @@ class Checker
   outp: array[IStmt] = []
   ret_ty: Ty = t_void()
   gen_elem: Ty? = NULL                          # inside a `gen fn`: the type `yield` takes
-  in_async: bool = false                        # inside an `async fn`: `await` is allowed
   tmp_n: int = 0
   loops: int = 0
   param_scope: int = 0                          # index of the scope that holds the current function's parameters
@@ -3937,27 +3934,16 @@ class Checker
     let l = self.loc_of(n)
     let k = n.kind
     if k == NodeKind.Await
-      if !self.in_async
-        let inner = n.kids[0]
-        if inner.kind == NodeKind.Propagate
-          # `await f()?` waits and then checks, so the mark belongs to the call under the `?`
-          let call_marked = new_node(NodeKind.Await, n.lo, n.hi, "", [inner.kids[0]])
-          let tried = new_node(NodeKind.Propagate, inner.lo, inner.hi, inner.text, [call_marked])
-          return self.expr_raw(tried, hint)
-        if inner.kind != NodeKind.Call
-          return err(bad(n, "`await` goes in front of a call that may wait"))
-        self.mark_awaited(inner)
-        return self.expr_raw(inner, hint)
-      let t = self.expr(n.kids[0], NULL)?
-      let tt = t.ty as Ty
-      if !(tt.kind == TyKind.Class && !tt.nullable && tt.gname == "Task")
-        return err(bad(n.kids[0], "`await` needs a Task, found #{ty_name(tt)}", "calling an `async fn` gives one"))
-      let nm = self.park_name(t, n.kids[0].lo, n.kids[0].hi)
-      let marker = call("__await", t_void(), [var_ref(nm.text, tt, l)], l)
-      marker.vname = tt.sname + "__poll"
-      self.emit(self.cancel_list(l))
-      self.emit(stmt(StmtKind.Expr, l, a: marker))
-      return self.expr_raw(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Field, n.lo, n.hi, "value", [nm])]), hint)
+      let inner = n.kids[0]
+      if inner.kind == NodeKind.Propagate
+        # `await f()?` waits and then checks, so the mark belongs to the call under the `?`
+        let call_marked = new_node(NodeKind.Await, n.lo, n.hi, "", [inner.kids[0]])
+        let tried = new_node(NodeKind.Propagate, inner.lo, inner.hi, inner.text, [call_marked])
+        return self.expr_raw(tried, hint)
+      if inner.kind != NodeKind.Call
+        return err(bad(n, "`await` goes in front of a call that may wait"))
+      self.mark_awaited(inner)
+      return self.expr_raw(inner, hint)
     if k == NodeKind.Int
       return self.int_literal(n, hint, false, n)
     if k == NodeKind.Float
@@ -4777,7 +4763,7 @@ class Checker
   @discardable
   fn register_fn(self, n: Node, key: str, self_ty: Ty?): Result[bool, TexelError]
     reserved(n, n.text)?
-    if !n.has(FL_ASYNC) && (n.has(FL_AWAITS) || body_waits(n.kids[2]))
+    if (n.has(FL_AWAITS) || body_waits(n.kids[2]))
       self.waiting.set(key, true)
     if n.has(FL_DISCARDABLE)
       self.discardable.set(key, true)
@@ -4879,20 +4865,6 @@ class Checker
           return err(unsupported(n, "an `own` parameter of a generator"))
       sig.gen_elem = sig.ret
       sig.ret = self.instantiate_type(n, "Gen", [sig.ret])?
-    if n.has(FL_ASYNC)
-      # `async fn f(...): T` is called like any function and gives a `Task[T]` that has not started; `await` runs it
-      if self_ty != NULL
-        return err(unsupported(n, "an async method"))
-      if n.tparams.len > 0
-        return err(unsupported(n, "a generic async function"))
-      for pi in 0..(sig.params.len as int)
-        if sig.refs[pi]
-          return err(bad(n, "an async function cannot take a `var` or `ref` parameter", "it would point into a caller's frame that may be gone when the task resumes; pass the value itself"))
-        if moves_only(sig.params[pi].ty)
-          return err(unsupported(n, "an `own` parameter of an async function"))
-      sig.task_unit = n.kids[1].kind == NodeKind.Empty
-      sig.task_elem = sig.task_unit ? self.type_of(new_node(NodeKind.Name, n.lo, n.hi, "Unit"))? : sig.ret
-      sig.ret = self.instantiate_type(n, "Task", [sig.task_elem as Ty])?
     let bare = self_ty != NULL && (self_ty as Ty).iface
     if n.kids[2].kind == NodeKind.Empty && !bare
       return err(bad(n, "`#{n.text}` has no body"))
@@ -5279,9 +5251,7 @@ class Checker
     let s_tmp = self.tmp_n
     let s_unsafe = self.unsafe_depth
     let s_gen = self.gen_elem
-    let s_async = self.in_async
     self.gen_elem = NULL                # a `yield` or `await` inside a closure would not belong to the function around it
-    self.in_async = false
     let cx = CaptureCtx.new(base: self.scopes.len as int)
     self.captures.push(cx)
     self.outp = []
@@ -5349,7 +5319,6 @@ class Checker
     self.tmp_n = s_tmp
     self.unsafe_depth = s_unsafe
     self.gen_elem = s_gen
-    self.in_async = s_async
     self.lam_n += 1
     if as_ptr
       if caps.len > 0
@@ -5610,13 +5579,10 @@ class Checker
           self.track(p.name, p.ty)          # the callee owns it and frees it at the end
       pi += 1
     var rt = sig.ret                                  # the type the body must produce
-    if sig.gen_elem != NULL || sig.task_unit
+    if sig.gen_elem != NULL
       rt = t_void()
-    else if sig.task_elem != NULL
-      rt = sig.task_elem as Ty
     self.ret_ty = rt
     self.gen_elem = sig.gen_elem
-    self.in_async = sig.task_elem != NULL
     self.tmp_n = 0
     self.loops = 0
     let is_repl = self.repl != NULL && item.key == "repl_input"
@@ -5640,8 +5606,8 @@ class Checker
             self.ensures.push(s)
         else
           rest.push(s)
-      if sig.gen_elem != NULL || sig.task_elem != NULL
-        return err(unsupported(body.kids[0], "`require` and `ensure` in a generator or async function"))
+      if sig.gen_elem != NULL
+        return err(unsupported(body.kids[0], "`require` and `ensure` in a generator"))
       body = new_node(NodeKind.Block, body.lo, body.hi, body.text, rest)
       self.check_requires(requires)?
     if is_repl
@@ -5691,11 +5657,8 @@ class Checker
           return err(mismatch(body, "the value of `#{n.text}`", rt, v.ty as Ty))
         self.return_checked(body.kids.len > 0 && body.kind == NodeKind.Block ? body.kids[body.kids.len as int - 1] : n, cv)?
     var stmts = self.finish(saved)
-    self.in_async = false
-    if sig.gen_elem != NULL || sig.task_elem != NULL
+    if sig.gen_elem != NULL
       self.gen_elem = NULL
-      if sig.task_unit
-        stmts.push(stmt(StmtKind.Return, self.loc_of(n)))      # falling off the end gives `Unit()`; the lowering fills it in
       return self.lower_gen(item, sig, n, stmts)
     return ok(IFunc.new(name: item.key, params: sig.params, ret: sig.ret, body: stmts, never: sig.ret.never, loc: self.loc_of(n)))
 
@@ -5704,16 +5667,12 @@ class Checker
   ## wraps `resume` in the closure a `Gen[T]` calls. Nothing after this point knows what a generator is.
   fn lower_gen(self, item: Item, sig: Sig, n: Node, stmts: array[IStmt]): Result[IFunc, TexelError]
     let l = self.loc_of(n)
-    let is_async = sig.task_elem != NULL
-    let elem = is_async ? sig.task_elem as Ty : sig.gen_elem as Ty
+    let elem = sig.gen_elem as Ty
     let opt = self.instantiate_type(n, "Option", [elem])?
     let none_ret = IExpr.new(kind: ExprKind.VariantNew, ty: opt, ival: variant_index(opt, "none") as i64, loc: l)
     let fname = item.key + "__Frame"
     let frame = Ty.new(kind: TyKind.Class, sname: fname)
-    var unit_ret: IExpr? = NULL
-    if sig.task_unit
-      unit_ret = struct_lit(elem, [bool_lit(true, l)], l)
-    let low = lower_coroutine(frame, sig.params, stmts, none_ret, l, is_async, opt, variant_index(opt, "some"), unit_ret)
+    let low = lower_coroutine(frame, sig.params, stmts, none_ret, l)
     frame.fields.push(Field(name: "tx_state", ty: int_ty(32, true)))
     for s in low.slots
       frame.fields.push(Field(name: s.name, ty: s.ty))

@@ -1,0 +1,52 @@
+# needs: tasks
+# channels between tasks: values arrive in order, `close` ends the receiver, and cancellation does too
+# expect: total 4950 last 99
+# expect: after close: true
+# expect: got failed, receiver saw 2
+import std/task
+
+class Out
+  total: int = 0
+  last: int = 0
+  seen: int = 0
+
+fn producer(ch: Chan[int], n: int)
+  for i in 0..n
+    ch.send(i)
+    await task.yield_now()
+  ch.close()
+
+fn consumer(ch: Chan[int], out: Out)
+  while true
+    match await ch.recv()
+      | some(x) =>
+        out.total += x
+        out.last = x
+        out.seen += 1
+      | none => break
+
+fn fail_soon(): Result[int, str]
+  await task.sleep(5)?
+  return err("failed")
+
+fn cancelled_receiver(out: Out): Result[int, str]
+  let ch = Chan[int].new()
+  ch.send(1)
+  ch.send(2)
+  tasks?
+    spawn consumer(ch, out)       # waits for a third value that never comes
+    spawn fail_soon()
+  return ok(0)
+
+fn main()
+  let ch = Chan[int].new()
+  let out = Out.new()
+  tasks
+    spawn consumer(ch, out)
+    spawn producer(ch, 100)
+  print("total #{out.total} last #{out.last}")
+  print("after close: #{(await ch.recv()).is_none()}")
+  let other = Out.new()
+  match await cancelled_receiver(other)
+    | err(e) => print("got #{e}, receiver saw #{other.seen}")
+    | ok(_) => print("no error")

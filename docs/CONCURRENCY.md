@@ -1,7 +1,7 @@
 # Tasks and threads: design
 
-**Status: steps 1 to 3 of the build order are built** (`spawn`, `wait`, `tasks`, cancellation, `@nowait`, compiled and interpreted; see `FEATURES.md`). The rest is design. `async` /
-`await` (`std/async`) still exists until step 4. The three points marked "Open" below were decided as proposed.
+**Status: steps 1 to 4 of the build order are built** (`spawn`, `wait`, `tasks`, cancellation, `await`, `fn await`, channels,
+`std/repl`; compiled and interpreted; see `FEATURES.md`). The rest is design. `async fn` and `std/async` are gone.
 
 ## Goals
 
@@ -188,7 +188,7 @@ Each step is tested on every target it claims before the next.
 2. The interpreter.
 3. `tasks`, cancellation, `@nowait`. **Built.** `@nowait` is for functions and methods only: the block form is not. `t.cancel()`
    and deadlines are not built.
-4. Move `std/async`, `std/repl` and channels over; remove `async` / `await` (7 files and 48 `await`s use them today).
+4. Move `std/repl` and channels over; remove `async fn` and `std/async`. **Built.**
 5. Event loop and sockets (`for chunk in conn`, chunks are `str`), then child processes, then streams.
 6. Threads: move, pool, parallel loop, `run_blocking`.
 
@@ -225,7 +225,7 @@ processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). V
 ## Known limits of what is built
 
 - In wasm, text that a C `printf` left without a newline is lost when tasks switch. Texel's `print` writes whole lines.
-- A program that imports `std/async` and also uses `spawn` must write `async.sleep` or `task.sleep`.
+- `spawn_thread` takes a plain `fn`: a thread that waits goes through `task.run`.
 - The REPL refuses `spawn`: a session has no end at which to wait for the tasks.
 - In the interpreter, overflowing the main stack of a program that imports C may still end in a bare crash (libclang replaces the
   crash handler; it is put back once a task exists).

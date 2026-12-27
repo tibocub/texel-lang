@@ -1,9 +1,9 @@
 # needs: tasks
 # expect-exit: 101
 # expect-stderr: deadlock
-fn me(h: array[SpawnedUnit])
+fn me(h: array[TaskUnit])
   await h[0].wait()
 
 fn main()
-  var h: array[SpawnedUnit] = []
+  var h: array[TaskUnit] = []
   h.push(spawn me(h))

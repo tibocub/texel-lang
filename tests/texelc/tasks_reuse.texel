@@ -22,7 +22,7 @@ fn job(i: int): f64
 fn main()
   var sum = 0.0
   for wave in 0..5
-    var hs: array[Spawned[f64]] = []
+    var hs: array[Task[f64]] = []
     for i in 0..200
       hs.push(spawn job(i))
     for h in hs

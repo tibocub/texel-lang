@@ -78,7 +78,7 @@ fn main()
   let y = spawn id("s" + "!")
   let z = spawn fails()
   print("#{await w.wait()} #{await x.wait()} #{await y.wait()} #{await z.wait().is_ok()}")
-  var handles: array[SpawnedUnit] = []
+  var handles: array[TaskUnit] = []
   handles.push(spawn line("a"))
   handles.push(spawn line("bb"))
   for h in handles

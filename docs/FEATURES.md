@@ -260,7 +260,7 @@ fn main()
   implementations may wait. So a function taking a `fn await` counts as waiting even if given one that does not.
   An `action()` of `cli` or `repl` may `await`: the library runs it as a task.
 - The arguments are worked out when `spawn` runs. A task cannot be lent a variable (`var` parameters): share a class object or an array.
-- `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
+- `spawn` gives a `Task[T]` (`TaskUnit` without a result); `wait()` gives the result.
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
 - A wait that nothing can end stops the program (`deadlock`), and so does overflowing a task's 256 KB stack.
 - Runs compiled, in the JIT and in the interpreter; on x86, ARM, RISC-V, Windows and other Unix systems, and compiled to wasm
@@ -275,7 +275,7 @@ fn fetch(url: str): Result[int, str]
   return ok(url.len as int)
 
 fn total(): Result[int, str]
-  var sizes: array[Spawned[Result[int, str]]] = []
+  var sizes: array[Task[Result[int, str]]] = []
   tasks?
     sizes.push(spawn fetch("a"))
     sizes.push(spawn fetch("bb"))
@@ -295,63 +295,25 @@ fn total(): Result[int, str]
 - `spawn background f()` leaves the task outside the block: it belongs to the program.
 - `@nowait` on a function or method is a compile error if anything it calls may let another task run.
 
-## Tasks (`async fn`, `await`)
-
-`async fn name(params): T` is called like any function but does not run: it gives a `Task[T]` that has not started (an
-`async fn` with no result type gives a `Task[Unit]`; `Unit` is a struct with one field). Inside another `async fn`, `await t`
-runs the task `t` until it has finished and is the value it produced; an `await` may stand anywhere an expression may
-(`let x = await f()`, `(await a()) + (await b())`, `"#{await c()}"`, `a && await b()`, which only runs `b` when `a` is true).
+### Channels, mailboxes, and waiting code from plain code
 
 ```
-async fn add_later(a: int, b: int): int
-  await yield_now()                     # waits once (a library function that returns a Task)
-  return a + b
+import std/task
 
-async fn main_task(): int
-  let x = await add_later(1, 2)
-  return x * 10
-```
-
-A task has `t.poll()` (run it until it finishes or has to wait; `true` once it has finished) and `t.value()` (its result, after it
-has finished). `await t` is: poll `t`, and if it has not finished, report "waiting" to whoever polled this function and try again
-the next time it is polled. Nothing here starts a thread or hides a scheduler: **a scheduler is a library** (`spawn`, `run`,
-`sleep`, channels: `import std/async`, below) that keeps a list of tasks and polls them; without it you can drive a task yourself with a loop over
-`poll()`, as `tests/texelc/async_basic.texel` does. A task that is dropped while
-it waits lets go of everything it holds (a `defer` does not run then). Like a generator it is built by turning the function into a
-state machine; the same limits apply (no `var`/`ref`/`own` parameters, not generic, not a method yet, `await` not inside a closure),
-and `async`/`await` are only in `texelc`.
-
-### The scheduler library (`import std/async`)
-
-```
-import std/async
-
-async fn producer(ch: Chan[int])
-  for i in 0..10
-    ch.send(i)
-    await yield_now()                  # let the others run
-  ch.close()
-
-async fn main_task(): int
-  let ch = Chan[int].new()
-  let p = spawn(producer(ch))          # starts it; `await p` later joins it
+fn worker(ch: Chan[int]): int
   var total = 0
   while true
-    let v = await ch.recv()            # waits while the channel is empty; `none` once it is closed and empty
-    match v ...
-  await sleep(50)                      # milliseconds
+    match await ch.recv()            # none once the channel is closed and empty, or on cancellation
+      | some(v) => total += v
+      | none => break
   return total
-
-fn main()
-  let n = run(main_task())             # runs it, and everything it spawns, on this thread
 ```
 
-`spawn(t)` hands a task to the scheduler (one per thread) and gives `t` back; `run(t)` runs the scheduler until `t` has finished
-and gives its result; `run_all()` runs until nothing is left; `yield_now()`, `sleep(ms)` and `ch.recv()` are tasks that report
-"waiting" and register who to wake (the task being polled is known to the scheduler). There is no preemption: a task runs until it
-awaits something that is not ready. `run` aborts with "deadlock" if every task waits for something that cannot happen.
-`std/time` has `now_ms()` and `sleep_ms(ms)`. Not there yet: `select`, a structured `scope`, bounded channels, waiting on files
-and sockets, a blocking (non-spinning) idle wait, and generic `async fn`s.
+- `Chan[T]` is an unbounded queue between the tasks of a thread: `send` never waits, `recv` waits, `close` ends the receivers.
+- `await task.receive(box)` waits for a thread's mailbox without stopping the other tasks of this thread.
+- `task.run(fn() await serve(job))` runs waiting code from a function that may not wait and gives its result: a thread's
+  function uses it, since `spawn_thread` takes a plain `fn`.
+- There is no `async fn` and no `std/async` any more.
 
 ## Threads (`import std/thread`)
 

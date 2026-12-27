@@ -1,4 +1,4 @@
-## Resumable functions (`gen fn`, later `async fn`): the pass that turns a function body, already checked and lowered to the core IR,
+## Resumable functions (`gen fn`): the pass that turns a function body, already checked and lowered to the core IR,
 ## into a frame class and a `resume` function. The IR has no new statement kinds: the body becomes a loop over a `state` field,
 ##
 ##     while true
@@ -40,10 +40,6 @@ class Coro
   cur: int = 0
   loops: array[LoopCtx] = []
   tmp_n: int = 0
-  is_async: bool = false       # an `async fn`: `return v` ends it with `some(v)`, and `none` means "not finished, poll me again"
-  opt_ty: Ty? = NULL           # async: the `Option[T]` the resume function returns
-  some_idx: int = 0
-  unit_ret: IExpr? = NULL      # async: the value of a `return` that has none (the function has no result type)
   cases: array[CancelCase] = []
   pending: array[IStmt] = []   # the release list of the `__cancel` block just before the next `yield`/`await`
 
@@ -164,7 +160,7 @@ class Coro
         else
           out.push(s)
       else if k == StmtKind.Return
-        for t in (self.is_async ? self.async_return(s) : self.finish_stmts(s.loc))
+        for t in self.finish_stmts(s.loc)
           out.push(t)
       else if k == StmtKind.Release
         for t in self.release(s)
@@ -173,18 +169,6 @@ class Coro
         self.rewrite(s.a)
         self.rewrite(s.b)
         out.push(s)
-    return out
-
-  ## An async function's `return v`: finish, and hand `some(v)` to whoever polled.
-  fn async_return(self, s: IStmt): array[IStmt]
-    var out: array[IStmt] = [stmt(StmtKind.Assign, s.loc, a: self.state_ref(), b: self.state_lit(-1))]
-    var v = s.a
-    if v == NULL
-      v = self.unit_ret
-    let ve = v as IExpr
-    self.rewrite(ve)
-    let wrapped = IExpr.new(kind: ExprKind.VariantNew, ty: self.opt_ty, ival: self.some_idx as i64, args: [ve], loc: s.loc, owned: needs_rc(self.opt_ty as Ty))
-    out.push(stmt(StmtKind.Return, s.loc, a: wrapped))
     return out
 
   ## A release of a frame slot also clears it, so the frame's own drop cannot release it again.
@@ -218,8 +202,6 @@ class Coro
       else if !has_yield(s)
         for t in self.native([s], 0)
           self.put(t)
-      else if k == StmtKind.Expr && is_await_marker(s)
-        self.flat_await(s)
       else if k == StmtKind.Expr
         # `yield v`: remember where to go on, and hand `v` (an `Option` already) to the caller
         let after = self.new_block()
@@ -240,22 +222,6 @@ class Coro
       else if k == StmtKind.ForRange
         self.flat_range(s)
 
-  ## `await t`: a state that polls the task. Finished: go on. Not finished: stay in this state and report "not done" to whoever polls us
-  ## (they poll again when something wakes them, and this runs the same check again).
-  fn flat_await(self, s: IStmt)
-    let l = s.loc
-    let marker = s.a as IExpr
-    self.rewrite(marker)
-    let poll = self.new_block()
-    let after = self.new_block()
-    self.cases.push(CancelCase(state: poll, body: self.pending))
-    self.pending = []
-    self.goto_stmts(poll, l)
-    self.cur = poll
-    let done = call(marker.vname, t_bool(), [marker.args[0]], l)
-    self.put(stmt(StmtKind.If, l, a: done, body: self.go(after, l),
-                  els: [stmt(StmtKind.Assign, l, a: self.state_ref(), b: self.state_lit(poll)), stmt(StmtKind.Return, l, a: self.none_ret)]))
-    self.cur = after
 
   fn goto_stmts(self, k: int, l: Loc)
     for t in self.go(k, l)
@@ -354,15 +320,9 @@ fn is_yield_marker(s: IStmt): bool
   let e = s.a as IExpr
   return e.kind == ExprKind.Call && e.sval == "__yield"
 
-fn is_await_marker(s: IStmt): bool
-  if s.kind != StmtKind.Expr || s.a == NULL
-    return false
-  let e = s.a as IExpr
-  return e.kind == ExprKind.Call && e.sval == "__await"
-
-## A statement that suspends the function: a `yield` or an `await`.
+## A statement that suspends the function: a `yield`.
 fn has_yield(s: IStmt): bool
-  if is_yield_marker(s) || is_await_marker(s)
+  if is_yield_marker(s)
     return true
   for t in s.body
     if has_yield(t)
@@ -380,10 +340,8 @@ struct Lowered
 
 ## `params` are the function's parameters (they become the first slots, under their own names); `body` is its checked body;
 ## `none_ret` is the value that ends it.
-fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_ret: IExpr, l: Loc,
-                   is_async: bool = false, opt_ty: Ty? = NULL, some_idx: int = 0, unit_ret: IExpr? = NULL): Lowered
-  let c = Coro.new(frame_ty: frame_ty, state_ty: int_ty(32, true), none_ret: none_ret, loc: l,
-                   is_async: is_async, opt_ty: opt_ty, some_idx: some_idx, unit_ret: unit_ret)
+fn lower_coroutine(frame_ty: Ty, params: array[Param], body: array[IStmt], none_ret: IExpr, l: Loc): Lowered
+  let c = Coro.new(frame_ty: frame_ty, state_ty: int_ty(32, true), none_ret: none_ret, loc: l)
   c.push_scope()
   for p in params
     c.used.set(p.name, true)

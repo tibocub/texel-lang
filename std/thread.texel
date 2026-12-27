@@ -92,33 +92,13 @@ fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
 # wait. The queue lives in the runtime, counted with an atomic; the handles are ordinary per-thread objects. A message is a copy made
 # by the sender and taken by the receiver, so no object is ever used by two threads at once.
 #
-# `await box.recv_async()` is `recv` for an async task: the task waits, the scheduler of its thread runs the other tasks meanwhile.
+# `await task.receive(box)` (std/task) is `recv` for a task: the task waits and the others of its thread run meanwhile.
 #
 # Without threads (the interpreter, the JIT) the worker has already run to the end when `spawn_thread` returns, so `recv` on an empty
 # open mailbox can never be answered: it stops with "deadlock". A conversation in which the worker must wait for the starter needs
-# real threads. (`recv_async` works there between the tasks of one scheduler; with nobody left to send it waits for ever.)
+# real threads. (`task.receive` works there between the tasks of one thread; with nobody left to send it waits for ever.)
 #
-# shortcuts: unbounded queue (a fast sender can use all memory); no `select` over several mailboxes; no timeout; `recv_async` looks
-# again every 2 ms instead of being woken by the sender (the scheduler of a thread has no way to be woken from another one yet), so
-# a message can wait up to 2 ms, and a waiting task costs a lock and an unlock at that rate.
-import std/async
-
-## The step of `recv_async`: the message, or "no more will come", or "not yet" (look again soon).
-fn mbox_step[T](box: Mailbox[T]): Option[Option[T]]
-  return match box.try_recv()
-    | some(v) => mbox_found(v)
-    | none => mbox_empty(box)
-
-fn mbox_found[T](v: T): Option[Option[T]]
-  let r: Option[T] = some(v)
-  return some(r)
-
-fn mbox_empty[T](box: Mailbox[T]): Option[Option[T]]
-  if box.finished()
-    let n: Option[T] = none
-    return some(n)
-  add_timer(now_ms() + 2, current_task())
-  return none
+# shortcuts: unbounded queue (a fast sender can use all memory); no `select` over several mailboxes; no timeout.
 
 ## What travels: the sender's copy of the value, in an object that the raw pointer owns while the message is queued.
 class Msg[T]
@@ -179,11 +159,6 @@ class Mailbox[T]
       d = rt_call(bool, "tx_mbox_done", self.state)
     return d
 
-  ## A task that gives the next message, or `none` once the mailbox is closed and empty; for `await` inside an `async fn`.
-  fn recv_async(self): Task[Option[T]]
-    let box = self
-    let f = fn() mbox_step(box)
-    return Task[Option[T]].new(step: f, res: [])
 
   fn try_recv(self): Option[T]
     var raw: c.void* = NULL
@@ -234,11 +209,6 @@ class Mailbox[T]
       panic("deadlock: this recv waits for a message that no running thread can send (without threads each worker has already run to the end)")
     return self.next()
 
-  ## A task that gives the next message, or `none` once the mailbox is closed and empty; for `await` inside an `async fn`.
-  fn recv_async(self): Task[Option[T]]
-    let box = self
-    let f = fn() mbox_step(box)
-    return Task[Option[T]].new(step: f, res: [])
 
   fn try_recv(self): Option[T]
     return self.next()

@@ -271,6 +271,7 @@ not depend on the order of messages from different senders.
 - **D3 (interpreter threads):** workers run as scheduled tasks in the interpreter, not one machine per thread.
 - **D5 (thread entry, 2026-12-21):** `spawn_thread(f, arg)` with a capture-free `fnptr` and one argument, not a capturing closure. Fibers
   and capturing closures stay possible later (fibers as a native-only layer on the scheduler interface).
+- *(Concurrency below this note was replaced: see `CONCURRENCY.md`. `async fn` and `std/async` no longer exist.)*
 - **D4 (names):** `gen fn`/`yield`, `async fn`/`await`, `spawn`, `scope`, `Chan`, and `spawn_thread` (a plain function, no namespace).
 
 ### Built so far

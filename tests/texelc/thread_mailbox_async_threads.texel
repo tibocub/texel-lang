@@ -1,11 +1,11 @@
-# needs: threads
+# needs: threads tasks
 # expect: got 1 2 3 then closed
 # expect: others ran 1
 # expect: both 30 3
 # A task awaits messages that a real thread sends later, and another task runs meanwhile. Then a worker runs a scheduler of its own (it has
-# its own `SCHED`, as every thread has its own top-level variables) and answers requests that the starter sends and receives with `recv`.
+# its own scheduler, as every thread has its own top-level variables) and answers requests that the starter sends and receives with `recv`.
 import std/thread
-import std/async
+import std/task
 
 class Log
   text: str = ""
@@ -25,25 +25,24 @@ fn sender(box: Mailbox[int]): int
   box.close()
   return 3
 
-async fn listen(box: Mailbox[int], log: Log)
+fn listen(box: Mailbox[int], log: Log)
   while log.state == "open"
-    match await box.recv_async()
+    match await task.receive(box)
       | some(v) => log.add(v)
       | none => log.end()
 
-async fn other(log: Log)
+fn other(log: Log)
   while log.state == "open"
     log.others += 1
-    await sleep(2)
+    let _ = await task.sleep(2)
 
-async fn first(): int
+fn first(): int
   let box = Mailbox[int].new()
   let log = Log.new()
   let t = spawn_thread(sender, box)
-  let l = spawn(listen(box, log))
-  let o = spawn(other(log))
-  await l
-  await o
+  tasks
+    spawn listen(box, log)
+    spawn other(log)
   print("got #{log.text} then #{log.state}")
   print("others ran #{log.others > 3 ? 1 : 0}")
   return t.join()
@@ -61,10 +60,10 @@ class Count
   fn answer(self, job: Job, v: int)
     let _ = job.outbox.send(v * 10)
 
-async fn serve(job: Job, c: Count)
+fn serve(job: Job, c: Count)
   var go = true
   while go
-    let m = await job.inbox.recv_async()
+    let m = await task.receive(job.inbox)
     go = (m ?? -1) >= 0
     match m
       | some(v) => c.answer(job, v)
@@ -72,14 +71,14 @@ async fn serve(job: Job, c: Count)
 
 fn worker(job: Job): int
   let c = Count.new()
-  run(serve_all(job, c))
+  return task.run(fn() await serve_and_count(job, c))
+
+fn serve_and_count(job: Job, c: Count): int
+  await serve(job, c)
   return c.n
 
-async fn serve_all(job: Job, c: Count)
-  await serve(job, c)
-
 fn main()
-  let calls = run(first())
+  let calls = await first()
   let job = Job(inbox: Mailbox[int].new(), outbox: Mailbox[int].new())
   let w = spawn_thread(worker, job)
   var sum = 0

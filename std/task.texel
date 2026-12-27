@@ -29,8 +29,7 @@ class TaskState
   waiting: array[int] = []           # tasks waiting for this one to finish
 
 ## What `let t = spawn f(x)` gives: `t.wait()` is the result of `f(x)`.
-## shortcut: to be renamed `Task[T]` once std/async, whose `Task` it would clash with, is gone.
-class Spawned[T]
+class Task[T]
   state: TaskState
   out: array[T] = []
 
@@ -99,25 +98,25 @@ fn task_new__(body: fn await(), background: bool): TaskState
   return t
 
 @discardable
-fn task_start__[T](f: fn(): T): Spawned[T]
+fn task_start__[T](f: fn(): T): Task[T]
   let out: array[T] = []
   let body = fn() out.push(f())
-  return Spawned[T].new(state: task_new__(body, false), out: out)
+  return Task[T].new(state: task_new__(body, false), out: out)
 
 ## `spawn background f()`: the task belongs to the program, not to the `tasks` block around it.
 @discardable
-fn task_background__[T](f: fn(): T): Spawned[T]
+fn task_background__[T](f: fn(): T): Task[T]
   let out: array[T] = []
   let body = fn() out.push(f())
-  return Spawned[T].new(state: task_new__(body, true), out: out)
+  return Task[T].new(state: task_new__(body, true), out: out)
 
 @discardable
-fn task_background_unit__(f: fn()): SpawnedUnit
-  return SpawnedUnit.new(state: task_new__(f, true))
+fn task_background_unit__(f: fn()): TaskUnit
+  return TaskUnit.new(state: task_new__(f, true))
 
 ## A `spawn` in a `tasks?` block, of a function that returns a Result: the first `err` is kept for the block, which cancels the rest.
 @discardable
-fn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Spawned[Result[T, E]]
+fn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Task[Result[T, E]]
   let out: array[Result[T, E]] = []
   let body = fn()
     let r = f()
@@ -129,14 +128,14 @@ fn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Spaw
           task_cancel__(g)
       | ok(_value) =>
         let _ = 0
-  return Spawned[Result[T, E]].new(state: task_new__(body, false), out: out)
+  return Task[Result[T, E]].new(state: task_new__(body, false), out: out)
 
 ## The same for a function without a result.
 @discardable
-fn task_unit__(f: fn()): SpawnedUnit
-  return SpawnedUnit.new(state: task_new__(f, false))
+fn task_unit__(f: fn()): TaskUnit
+  return TaskUnit.new(state: task_new__(f, false))
 
-class SpawnedUnit
+class TaskUnit
   state: TaskState
 
   fn wait(self)
@@ -311,7 +310,62 @@ fn yield_now()
     TASKS.ready.push(TASKS.current)
     task_suspend__(false)
 
+# --- channels ------------------------------------------------------------------------------------------------------
+
+## An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.
+class Chan[T]
+  items: array[T] = []
+  head: int = 0
+  waiting: array[int] = []       # the tasks waiting in `recv` (ids, so a channel never keeps a task alive)
+  closed: bool = false
+
+  fn len(self): int = (self.items.len as int) - self.head
+
+  fn send(self, v: T)
+    self.items.push(v)
+    if self.waiting.len > 0
+      TASKS.ready.push(remove_at(self.waiting, 0))
+
+  fn close(self)
+    self.closed = true
+    while self.waiting.len > 0
+      TASKS.ready.push(remove_at(self.waiting, 0))
+
+  ## The next value, waiting for one. `none` once the channel is closed and empty, or the task is cancelled.
+  fn recv(self): Option[T]
+    while self.len() == 0
+      if self.closed || cancelled()
+        return none
+      if TASKS.current != 0
+        self.waiting.push(TASKS.current)
+      task_turn__()
+    let v = self.items[self.head as usize]
+    self.head += 1
+    if self.head == (self.items.len as int)
+      self.items = []
+      self.head = 0
+    return some(v)
+
+## `await task.receive(box)`: a thread's mailbox, without stopping the other tasks. `none` when no more will come, or on
+## cancellation. shortcut: it looks again every 2 ms, as nothing can wake a thread's scheduler from outside yet.
+fn receive[T](box: Mailbox[T]): Option[T]
+  while true
+    let got = box.try_recv()
+    if got.is_some() || box.finished()
+      return got
+    match await sleep(2)
+      | err(_why) => return none
+      | ok(_) =>
+        let _ = 0
+  return none
+
 # --- for std/cli and std/repl, which run a command's `await`s without their callers having to wait ---
+
+## Runs waiting code from a function that may not wait, such as a thread's: `task.run(fn() await serve(job))`.
+fn run[T](f: fn await(): T): T
+  let out: array[T] = []
+  task_drive__(fn() out.push(await f()))
+  return out[0]
 
 ## A body that awaits, from a function that does not: in a task it just runs; on the thread's own stack it gets a task, waited for.
 fn task_drive__(f: fn await())
