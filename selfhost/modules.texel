@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -150,6 +150,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/lsp.texel"))
   if name == "terminal"
     return ok(embed("../std/terminal.texel"))
+  if name == "term"
+    return ok(embed("../std/term.texel"))
   if name == "doc/md_page"
     return ok(embed("../std/doc/md_page.texel"))
   if name == "doc/html_page"

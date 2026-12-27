@@ -1,0 +1,7 @@
+# `fn main(args)` receives the command line, the program's name first. The type may be left out.
+# expect: 1 true
+
+var seen: str = "true"
+
+fn main(args)
+  print("#{args.len} #{seen}")

@@ -818,6 +818,40 @@ TX_UNUSED static inline int32_t tx_win_replace(const void *from, const void *to)
 TX_UNUSED static inline int32_t tx_win_attrs(const void *path) { return (int32_t)GetFileAttributesW((const unsigned short *)path); }
 TX_UNUSED static inline int32_t tx_win_error(void) { return (int32_t)GetLastError(); }
 #endif
+#if defined(_WIN32) && defined(TX_WIN_CONSOLE)
+/* std/term: the console, in the mode where it sends and reads the same escape sequences as a Unix terminal (Windows 10 and later) */
+#include <windows.h>
+#include <io.h>
+static DWORD tx_con_in, tx_con_out;
+static int tx_con_raw;
+TX_UNUSED static inline int32_t tx_win_con_isatty(void) { return _isatty(0) && _isatty(1); }
+TX_UNUSED static inline int32_t tx_win_con_width(void) {
+  CONSOLE_SCREEN_BUFFER_INFO i;
+  return GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &i) ? i.srWindow.Right - i.srWindow.Left + 1 : 80;
+}
+static void tx_win_con_restore(void) {
+  if (tx_con_raw) { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), tx_con_in); SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), tx_con_out); tx_con_raw = 0; }
+}
+TX_UNUSED static int32_t tx_win_con_raw(int32_t on) {
+  static int hooked;
+  if (!on) { tx_win_con_restore(); return 1; }
+  if (tx_con_raw) return 1;
+  HANDLE in = GetStdHandle(STD_INPUT_HANDLE), out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (!GetConsoleMode(in, &tx_con_in) || !GetConsoleMode(out, &tx_con_out)) return 0;
+  /* 0x200: keys as escape sequences, no line buffering, echo or Ctrl-C handling; 0x1 | 0x4: output reads escape sequences */
+  if (!SetConsoleMode(in, 0x200) || !SetConsoleMode(out, tx_con_out | 0x1 | 0x4)) return 0;
+  tx_con_raw = 1;
+  if (!hooked) { hooked = 1; atexit(tx_win_con_restore); }
+  return 1;
+}
+/* up to n bytes, waiting at most ms (negative: for ever); 0 when none came */
+TX_UNUSED static inline int32_t tx_win_con_read(void *buf, int32_t n, int32_t ms) {
+  HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+  DWORD got = 0;
+  if (WaitForSingleObject(in, ms < 0 ? INFINITE : (DWORD)ms) != 0) return 0;
+  return ReadFile(in, buf, (DWORD)n, &got, NULL) ? (int32_t)got : 0;
+}
+#endif
 TX_UNUSED static inline int32_t tx_clear_errno(void) { errno = 0; return 0; }      /* before a call that returns the same value for "end" and "error" (readdir) */
 TX_UNUSED static inline int32_t tx_collect_now(void) {
   long before = (long)tx_live;

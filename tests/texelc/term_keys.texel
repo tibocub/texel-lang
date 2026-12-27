@@ -1,0 +1,18 @@
+# std/term: the bytes a terminal sends, as keys. Raw mode itself needs a terminal, so only the decoder is tested here.
+# expect: a Up Ctrl-c Ctrl-Right Alt-b Enter Backspace é Delete Escape
+# expect: none 2
+import std/str
+import std/term
+
+fn main()
+  var names: array[str] = []
+  for k in term.decode_keys("a\x1b[A\x03\x1b[1;5C\x1bb\r\x7fé\x1b[3~\x1b")
+    names.push(term.key_name(k))
+  print(names.join(" "))
+  var waiting = "none"
+  match term.decode_key("\x1b[1;")             # half a key: read more
+    | some(_d) =>
+      waiting = "some"
+    | none =>
+      waiting = "none"
+  print("#{waiting} #{term.decode_keys("é\x1b[99999999999999999999~").len}")

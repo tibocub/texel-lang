@@ -1,0 +1,310 @@
+## Keys and raw mode, for line editors and terminal programs. `import std/term`.
+##
+## `raw_on` switches the terminal to raw mode (no echo, no line buffering, Ctrl-C arrives as a key), `read_key` waits for the next key,
+## `raw_off` puts the terminal back; a compiled program also does that when it exits (the interpreter
+## cannot, so call `raw_off` yourself). Unix terminals and the Windows 10+ console send the
+## same escape sequences, so `decode_key` reads both. (The design follows the input layer of vaporUI.)
+##
+## # Examples
+## ```texel
+## import std/term
+## fn main()
+##   let keys = term.decode_keys("a\x1b[A\x03")
+##   for k in keys
+##     print(term.key_name(k))
+## # expect: a
+## # expect: Up
+## # expect: Ctrl-c
+## ```
+import c "stdio.h" as tio
+import c "stdlib.h" as tlib
+@posix
+import c "unistd.h" as tun
+@posix
+import c "termios.h" as tos
+@posix
+import c "poll.h" as tpl
+@posix
+import c "sys/ioctl.h" as tct
+import std/str
+
+enum KeyCode
+  Char
+  Enter
+  Tab
+  Backspace
+  Delete
+  Escape
+  Up
+  Down
+  Left
+  Right
+  Home
+  End
+  PageUp
+  PageDown
+  Insert
+  Unknown
+
+struct Key
+  code: KeyCode
+  text: str = ""          # for `Char`: the character, as UTF-8
+  ctrl: bool = false
+  alt: bool = false
+  shift: bool = false
+
+## `a`, `Ctrl-c`, `Alt-Left`, `Enter`...
+fn key_name(k: Key): str
+  let names = ["", "Enter", "Tab", "Backspace", "Delete", "Escape", "Up", "Down", "Left", "Right", "Home", "End", "PageUp", "PageDown", "Insert", "Unknown"]
+  var out = ""
+  if k.ctrl
+    out += "Ctrl-"
+  if k.alt
+    out += "Alt-"
+  if k.shift
+    out += "Shift-"
+  return out + (k.code == KeyCode.Char ? k.text : names[k.code as int])
+
+struct Decoded
+  key: Key
+  used: int               # bytes of the input it took
+
+fn _byte(s: str, i: int): int = i < s.length() ? s[i] as int : -1
+
+## The key at the start of `s` (which is not empty), and how many bytes it takes. `none` when `s` ends inside a key: read more, or, if
+## nothing more comes, a lone ESC byte is the Escape key.
+fn decode_key(s: str): Option[Decoded]
+  let c = _byte(s, 0)
+  if c == 27
+    let n = _byte(s, 1)
+    if n < 0
+      return none
+    if n == '[' || n == 'O'
+      return _sequence(s)
+    match decode_key(s.slice(1, s.length()))        # Alt is sent as an ESC in front
+      | some(d) =>
+        var k = d.key
+        k.alt = true
+        return some(Decoded(key: k, used: d.used + 1))
+      | none =>
+        return none
+  if c == 13 || c == 10
+    return some(Decoded(key: Key(code: KeyCode.Enter), used: 1))
+  if c == 9
+    return some(Decoded(key: Key(code: KeyCode.Tab), used: 1))
+  if c == 127 || c == 8
+    return some(Decoded(key: Key(code: KeyCode.Backspace), used: 1))
+  if c >= 1 && c <= 26
+    return some(Decoded(key: Key(code: KeyCode.Char, text: char_str((c + 96) as u8), ctrl: true), used: 1))
+  if c < 32
+    return some(Decoded(key: Key(code: KeyCode.Unknown), used: 1))
+  let len = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1
+  if len > s.length()
+    return none
+  return some(Decoded(key: Key(code: KeyCode.Char, text: s.slice(0, len)), used: len))
+
+# `ESC [ params final` and `ESC O final`
+fn _sequence(s: str): Option[Decoded]
+  var i = 2
+  var params: array[int] = [0]
+  while i < s.length() && (is_digit(s[i]) || s[i] == ';')
+    if s[i] == ';'
+      params.push(0)
+    else if params[params.len - 1] < 100000            # input is not trusted: no overflow
+      params[params.len - 1] = params[params.len - 1] * 10 + ((s[i] - '0') as int)
+    i += 1
+  let f = _byte(s, i)
+  if f < 0
+    return none
+  var code = KeyCode.Unknown
+  if f == 'A'
+    code = KeyCode.Up
+  else if f == 'B'
+    code = KeyCode.Down
+  else if f == 'C'
+    code = KeyCode.Right
+  else if f == 'D'
+    code = KeyCode.Left
+  else if f == 'H'
+    code = KeyCode.Home
+  else if f == 'F'
+    code = KeyCode.End
+  else if f == 'Z'
+    code = KeyCode.Tab
+  else if f == '~'
+    let p = params[0]
+    if p == 1 || p == 7
+      code = KeyCode.Home
+    else if p == 4 || p == 8
+      code = KeyCode.End
+    else if p == 2
+      code = KeyCode.Insert
+    else if p == 3
+      code = KeyCode.Delete
+    else if p == 5
+      code = KeyCode.PageUp
+    else if p == 6
+      code = KeyCode.PageDown
+  var k = Key(code: code, shift: f == 'Z')
+  if params.len > 1 && params[1] > 1                    # `ESC [ 1 ; mod X`: mod is 1 + shift(1) alt(2) ctrl(4)
+    let m = params[1] - 1
+    k.shift = (m & 1) != 0
+    k.alt = (m & 2) != 0
+    k.ctrl = (m & 4) != 0
+  return some(Decoded(key: k, used: i + 1))
+
+## Every key in `s`; an unfinished one at the end is dropped, except a lone ESC.
+fn decode_keys(s: str): array[Key]
+  var out: array[Key] = []
+  var at = 0
+  while at < s.length()
+    match decode_key(s.slice(at, s.length()))
+      | some(d) =>
+        out.push(d.key)
+        at += d.used
+      | none =>
+        if s.length() - at == 1 && s[at] == 27
+          out.push(Key(code: KeyCode.Escape))
+        break
+  return out
+
+## Is standard input a terminal, and standard output too?
+@posix
+fn is_tty(): bool
+  unsafe
+    return tun.isatty(0) != 0 && tun.isatty(1) != 0
+
+@windows
+fn is_tty(): bool
+  unsafe
+    return rt_call(i32, "tx_win_con_isatty") != 0
+
+## Writes `s` to standard output at once.
+fn write(s: str)
+  unsafe
+    for i in 0..s.len                    # not `fwrite(..., stdout)`: mingw's `stdout` is a function call, which cannot be named here
+      let _ = tio.putchar(s[i as int] as c.int)
+    let _ = tio.fflush(NULL)
+
+## Columns of the terminal; 80 when it cannot tell.
+@posix
+fn width(): int
+  unsafe
+    var ws: array[tct.winsize] = [zeroed(tct.winsize)]
+    if tct.ioctl(1, tct.TIOCGWINSZ, ws.ptr) == 0 && ws[0].ws_col > 0
+      return ws[0].ws_col as int
+  return 80
+
+@posix
+var _saved: tos.termios* = NULL
+
+## Raw mode. False when standard input is not a terminal.
+@posix
+fn raw_on(): bool
+  unsafe
+    if _saved != NULL
+      return true
+    let old = alloc(tos.termios, 1)
+    if tos.tcgetattr(0, old) != 0
+      free(old)
+      return false
+    var t: array[tos.termios] = [*old]
+    t[0].c_iflag = t[0].c_iflag & ~((tos.IXON | tos.ICRNL | tos.INLCR) as tos.tcflag_t)
+    t[0].c_lflag = t[0].c_lflag & ~((tos.ECHO | tos.ICANON | tos.IEXTEN | tos.ISIG) as tos.tcflag_t)
+    t[0].c_cc[tos.VMIN] = 1
+    t[0].c_cc[tos.VTIME] = 0
+    if tos.tcsetattr(0, tos.TCSADRAIN, t.ptr) != 0
+      free(old)
+      return false
+    _saved = old
+    _at_exit()
+    return true
+
+@posix
+fn raw_off()
+  unsafe
+    if _saved != NULL
+      let _ = tos.tcsetattr(0, tos.TCSADRAIN, _saved)
+      free(_saved)
+      _saved = NULL
+
+# waits up to `ms` (-1: for ever) and appends what arrived; false at the end of input or when the time passed
+@posix
+fn _read(var buf: str, ms: int): bool
+  unsafe
+    var p: array[tpl.pollfd] = [zeroed(tpl.pollfd)]
+    p[0].fd = 0
+    p[0].events = tpl.POLLIN as i16
+    if tpl.poll(p.ptr, 1, ms) <= 0
+      return false
+    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let n = tun.read(0, bytes.ptr as c.void*, 16)
+    if n <= 0
+      return false
+    buf += str_from(bytes.ptr, n as usize)
+    return true
+
+@windows
+fn width(): int
+  unsafe
+    return rt_call(i32, "tx_win_con_width")
+
+@windows
+fn raw_on(): bool
+  unsafe
+    return rt_call(i32, "tx_win_con_raw", 1 as i32) != 0
+
+@windows
+fn raw_off()
+  unsafe
+    let _ = rt_call(i32, "tx_win_con_raw", 0 as i32)
+
+@windows
+fn _read(var buf: str, ms: int): bool
+  unsafe
+    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let n = rt_call(i32, "tx_win_con_read", bytes.ptr as c.void*, 16 as i32, ms as i32)
+    if n <= 0
+      return false
+    buf += str_from(bytes.ptr, n as usize)
+    return true
+
+# The interpreter cannot call `atexit` (it has no symbol in the C library), so there a program that aborts leaves the terminal raw.
+@posix
+var _hooked: bool = false
+
+@posix
+fn _restore()
+  raw_off()
+
+@compiled
+@posix
+fn _at_exit()
+  if !_hooked
+    _hooked = true
+    unsafe
+      let _ = tlib.atexit(_restore)
+
+@interp
+@posix
+fn _at_exit()
+  return
+
+var _pending: str = ""          # bytes read and not yet decoded
+
+## The next key, waiting at most `ms` milliseconds (-1: for ever). `none` when the time passed or the input ended.
+fn read_key(ms: int = -1): Option[Key]
+  while true
+    if _pending.length() > 0
+      match decode_key(_pending)
+        | some(d) =>
+          _pending = _pending.slice(d.used, _pending.length())
+          return some(d.key)
+        | none =>
+          if !_read(_pending, 25)                   # nothing follows: a lone ESC is the Escape key
+            _pending = ""
+            return some(Key(code: KeyCode.Escape))
+          continue
+    if !_read(_pending, ms)
+      return none
+  return none

@@ -1,0 +1,3 @@
+# expect-error: `main` takes nothing, or the command line
+fn main(n: int)
+  print("#{n}")

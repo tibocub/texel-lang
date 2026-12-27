@@ -3571,11 +3571,11 @@ class Checker
       for tn, tv in self.tp
         where_ = where_ + (where_.length() > 0 ? ", " : "") + tn + " = " + ty_name(tv)
       return err(bad(n, n.kids[1].text, where_.length() > 0 ? "while checking the instance with " + where_ : ""))
-    if callee.text == "arg_count" && !self.funcs.has("arg_count")
+    if (callee.text == "arg_count" && !self.funcs.has("arg_count")) || callee.text == "tx_arg_count"
       if n.kids.len != 1
         return err(bad(n, "`arg_count` takes no arguments"))
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArgCount, ty: int_ty(32, true), loc: l))
-    if callee.text == "arg" && !self.funcs.has("arg")
+    if (callee.text == "arg" && !self.funcs.has("arg")) || callee.text == "tx_arg"
       if n.kids.len != 2
         return err(bad(n, "`arg` takes the number of the argument", "arg(1) is the first argument after the program name"))
       let i = self.expr(n.kids[1], int_ty(32, true))?
@@ -6423,7 +6423,35 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
 ## Checks a whole program, whose modules the loader has joined into `tree`, and lowers it to the IR; the first error stops it. `include_dirs`
 ## and `cflags` are where C headers are looked for and with which flags; `repl` carries what earlier REPL inputs defined. The warnings of an accepted
 ## program are added to `warnings`, in source order.
-fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL, warnings: array[TexelError] = []): Result[IProgram, TexelError]
+## `fn main(args)` or `fn main(args: array[str])`: the function is renamed, and a `main()` that collects the command line and calls it is added.
+fn main_with_args(tree: Node): Result[Node, TexelError]
+  var kids: array[Node] = []
+  var wrapper = ""
+  for n in tree.kids
+    if n.kind != NodeKind.Fn || n.text != "main" || n.kids[0].kids.len == 0
+      kids.push(n)
+      continue
+    let params = n.kids[0].kids
+    let given = params[0].kids[0]
+    if params.len != 1 || params[0].has(FL_VAR) || params[0].has(FL_REF) || (given.kind != NodeKind.Empty && print_node(given) != "array[str]")
+      return err(bad(n, "`main` takes nothing, or the command line: `fn main(args)`"))
+    let f = clone_node(n)
+    f.text = "args_main_"
+    if given.kind == NodeKind.Empty
+      let typed = parse_module("fn t(args: array[str])\n  return\n")?
+      f.kids[0].kids[0].kids[0] = typed.kids[0].kids[0].kids[0].kids[0]
+    kids.push(f)
+    let back = f.kids[1].kind == NodeKind.Empty ? "" : "return "
+    let ret = f.kids[1].kind == NodeKind.Empty ? "" : ": int"
+    wrapper = "fn main()#{ret}\n  var a: array[str] = []\n  for i in 0..tx_arg_count()\n    a.push(tx_arg(i))\n  #{back}args_main_(a)\n"
+  if wrapper.length() == 0
+    return ok(tree)
+  for n in parse_module(wrapper)?.kids
+    kids.push(n)
+  return ok(new_node(tree.kind, tree.lo, tree.hi, tree.text, kids))
+
+fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array[str] = [], cflags: array[str] = [], repl: ReplInfo? = NULL, warnings: array[TexelError] = []): Result[IProgram, TexelError]
+  let tree = main_with_args(source_tree)?
   let exported: array[Node] = []
   let nogc_fns = Map[str, bool].new()
   let nogc_generic: array[str] = []

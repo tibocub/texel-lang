@@ -60,6 +60,8 @@ fn main()
   print("#{a.n} #{c.n}")     # 1 2
 ```
 
+**The command line.** `fn main(args)` (or `fn main(args: array[str])`) receives it, the program's name first, as `argv` does in C.
+
 ## Silent mistakes texel stops
 
 | Mistake | What happens |
