@@ -197,7 +197,7 @@ fn parse_opts(first: int): Opts
     else
       o.rest.push(a)
     i += 1
-  if !(o.cc.contains("mingw") || o.cc.ends_with(".exe"))
+  if !(o.cc.contains("mingw") || o.cc.ends_with(".exe") || host_tags(false)[0] == "freebsd")     # FreeBSD hides what such a macro does not name
     o.defines.push("_POSIX_C_SOURCE=200809L")        # the platform's POSIX.1-2008 interfaces (lstat, openat, fsync, nanosecond times, ...) next to ISO C11
     o.defines.push("_DARWIN_C_SOURCE")               # macOS names `st_mtimespec` and friends only with this next to _POSIX_C_SOURCE (no effect elsewhere)
     o.defines.push("_XOPEN_SOURCE=700")              # sigaltstack, for the stack overflow message (rt.h)

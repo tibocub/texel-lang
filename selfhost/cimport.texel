@@ -699,7 +699,8 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   if !found
     return err("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")
   ## The same language mode as the final compile, or the header would declare other things.
-  var args: array[str] = ["-x", "c", "-std=c11"]
+  # -fno-builtin: or libclang 18 gives `fwrite`, `strlen`... the types of its own built-in declarations, which have lost `size_t`
+  var args: array[str] = ["-x", "c", "-std=c11", "-fno-builtin"]
   for f in cflags
     args.push(f)
   for d in include_dirs

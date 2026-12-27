@@ -22,7 +22,10 @@ static inline int tx_cl_loaded(void) {
     "libclang.so", "libclang.so.22.1", "libclang.so.22", "libclang.so.21.1", "libclang.so.21", "libclang.so.20.1", "libclang.so.20",
     "libclang.so.19.1", "libclang.so.19", "libclang.so.18.1", "libclang.so.18", "libclang.so.17", "libclang.so.16", "libclang.so.15",
     "libclang.so.14", "libclang.dylib", "/opt/homebrew/opt/llvm/lib/libclang.dylib", "/usr/local/opt/llvm/lib/libclang.dylib",
-    "/Library/Developer/CommandLineTools/usr/lib/libclang.dylib", "libclang.dll", NULL };
+    "/Library/Developer/CommandLineTools/usr/lib/libclang.dylib", "libclang.dll",
+    /* Debian and Ubuntu name it after the LLVM version */
+    "libclang-22.so.22", "libclang-21.so.21", "libclang-20.so.20", "libclang-19.so.19", "libclang-18.so.18", "libclang-18.so.1", "libclang-17.so.17",
+    "libclang-17.so.1", "libclang-16.so.1", "libclang-15.so.1", "libclang-14.so.1", "libclang-14.so.13", NULL };
   static int tried;
   if (!tried) {
     tried = 1;
@@ -32,7 +35,9 @@ static inline int tx_cl_loaded(void) {
 }
 
 static inline void tx_cl_bind(void *slot, size_t n, const char *name) {
-  void *p = tx_cl_loaded() ? dlsym(tx_cl_lib, name) : NULL;     /* ISO C has no cast from an object pointer to a function pointer: copy the bits */
+  void *p;
+  if (!tx_cl_loaded()) { fprintf(stderr, "texel: this program imports C, which needs libclang (install clang or libclang-dev): none was found\n"); exit(70); }
+  p = dlsym(tx_cl_lib, name);                                  /* ISO C has no cast from an object pointer to a function pointer: copy the bits */
   if (!p) { fprintf(stderr, "texel: libclang has no %s\n", name); exit(70); }
   memcpy(slot, &p, n);
 }
