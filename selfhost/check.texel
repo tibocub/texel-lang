@@ -4373,7 +4373,6 @@ class Checker
     let call = fn(f: str, args: array[Node]) new_node(NodeKind.Call, n.lo, n.hi, "", [name(f), ...args])
     self.spawn_count += 1
     let group = "tasks#{self.spawn_count}__"
-    let failed = "failed#{self.spawn_count}__"
     let saved = self.begin()
     let empty = new_node(NodeKind.Empty, n.lo, n.hi)
     self.stmt(new_node(NodeKind.Let, n.lo, n.hi, "", [name(group), empty, call("task_open__", [])]))?
