@@ -253,6 +253,7 @@ fn name_in(xs: array[str], s: str): bool
   return false
 
 class Checker
+  spawn_count: int = 0                           # to name what each `spawn` holds
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
   c_dropped: array[Node] = []                      # statements that drop what a C function returned, where that result reports failure
@@ -2687,7 +2688,8 @@ class Checker
       return err(bad(n, "`print` takes exactly one argument"))
     let a = n.kids[1]
     let l = self.loc_of(n)
-    if a.kind == NodeKind.Interp
+    # with tasks, a part may wait: the whole line is built first, or another task's output could land in the middle of it
+    if a.kind == NodeKind.Interp && !self.funcs.has("task_finish__")
       for part in a.kids
         if part.kind == NodeKind.Str
           if part.text.length() > 0
@@ -3837,6 +3839,8 @@ class Checker
       self.last_quiet = self.discardable.has(skey)
       sr.owned = needs_rc(ssig.ret)
       return ok(sr)
+    if callee.text == "spawn__"
+      return self.expr(self.spawn_call(n)?, NULL)
     if callee.text == "print"
       return self.print_call(n)
     if self.structs.has(callee.text)
@@ -4298,7 +4302,46 @@ class Checker
     self.loops -= 1
     return ok(body)
 
+  ## `spawn f(a, b)`: the arguments are worked out now, then a closure that makes the call is handed to the scheduler (std/task).
+  ## Gives the expression that starts the task.
+  fn spawn_call(self, n: Node): Result[Node, TexelError]
+    let call = n.kids[1]
+    let kids: array[Node] = [call.kids[0]]
+    let name = fn(s: str) new_node(NodeKind.Name, n.lo, n.hi, s)
+    let hold = fn(as_name: str, value: Node) new_node(NodeKind.Let, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, as_name), new_node(NodeKind.Empty, n.lo, n.hi), value])
+    self.spawn_count += 1
+    let id = self.spawn_count
+    for i in 1..(call.kids.len as int)
+      var a = call.kids[i]
+      if a.has(FL_VAR)
+        return err(bad(a, "a task cannot be lent a variable: it may still run after this function has returned"))
+      let named = a.kind == NodeKind.NamedArg
+      let value = named ? a.kids[0] : a
+      let k = value.kind
+      if k == NodeKind.Int || k == NodeKind.Float || k == NodeKind.Str || k == NodeKind.Bool
+        kids.push(a)
+        continue
+      let held = "spawn#{id}_#{i}__"
+      self.stmt(hold(held, value))?
+      kids.push(named ? new_node(NodeKind.NamedArg, a.lo, a.hi, a.text, [name(held)]) : name(held))
+    let body = new_node(NodeKind.Call, call.lo, call.hi, "", kids)
+    let lambda = new_node(NodeKind.Lambda, n.lo, n.hi, "", [new_node(NodeKind.Params, n.lo, n.hi), body])
+    let f = "spawn#{id}_f__"
+    match self.stmt(hold(f, lambda))
+      | err(e) =>
+        if e.msg.contains("cannot assign to `spawn")
+          return err(bad(n, "a task cannot be lent a variable: it may still run after this function has returned", "pass a class object or an array, which the task then shares"))
+        return err(e)
+      | ok(_done) =>
+        let _ = 0
+    let t = self.expr(name(f), NULL)?.ty as Ty
+    let start = (t.ret as Ty).kind == TyKind.Void ? "task_unit__" : "task_start__"
+    return ok(new_node(NodeKind.Call, n.lo, n.hi, "", [name(start), name(f)]))
+
   fn declare_local(self, n: Node, l: Loc): Result[bool, TexelError]
+    if n.kids[2].kind == NodeKind.Call && n.kids[2].kids[0].kind == NodeKind.Name && n.kids[2].kids[0].text == "spawn__"
+      let start = self.spawn_call(n.kids[2])?
+      return self.declare_local(new_node(n.kind, n.lo, n.hi, n.text, [n.kids[0], n.kids[1], start]), l)
     if n.kids[0].kind == NodeKind.Tuple
       # `let (a, b) = pair`: the pair is held in a hidden variable and each name takes a member of it
       if n.kind == NodeKind.Const
@@ -4449,6 +4492,8 @@ class Checker
   fn stmt0(self, n: Node): Result[bool, TexelError]
     let l = self.loc_of(n)
     let k = n.kind
+    if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "spawn__"
+      return self.stmt(self.spawn_call(n)?)
     if k == NodeKind.Let && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "_" && n.kids[2].kind != NodeKind.Empty
       # `let _ = e` throws the value away: it binds nothing, so it can be written as often as needed
       let want: Ty? = n.kids[1].kind == NodeKind.Empty ? NULL : self.type_of(n.kids[1])?

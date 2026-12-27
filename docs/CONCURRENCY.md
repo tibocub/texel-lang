@@ -1,7 +1,7 @@
 # Tasks and threads: design
 
-**Status: designed, not built.** What exists today (`async fn` / `await` in `std/async`, threads that share nothing) is described
-in `FEATURES.md` and `DESIGN.md`. This document says what replaces it and why. "Open" marks what is not decided yet.
+**Status: step 1 of the build order is built** (`spawn`, `wait`, `std/task`; see `FEATURES.md`). The rest is design. `async` /
+`await` (`std/async`) still exists until step 4. The three points marked "Open" below were decided as proposed.
 
 ## Goals
 
@@ -52,10 +52,10 @@ tasks
 - A task meant to outlive its block is asked for by name (`spawn background f()`).
 - A panic ends the program, as today. Restarting failed tasks (Erlang) is not planned.
 
-**Open 1:** a `spawn` outside any `tasks` block. Proposed: it belongs to the nearest enclosing block, or else the program, which
+**Decided 1:** a `spawn` outside any `tasks` block. Proposed: it belongs to the nearest enclosing block, or else the program, which
 waits for it at the end of `main`. Alternative: a compile error.
 
-**Open 2:** how a block reports a failure. Proposed: `tasks?`, returning the error from the enclosing function, visibly, as `?`
+**Decided 2:** how a block reports a failure. Proposed: `tasks?`, returning the error from the enclosing function, visibly, as `?`
 does. Alternative: a plain `tasks` that returns it silently, or a value to match on.
 
 ### Cancellation
@@ -64,7 +64,7 @@ Cooperative: nothing kills a task. A cancelled task's waiting call, and every la
 the function and `defer` runs. There is no hidden unwinding (Texel has no exceptions, and a jump out of C frames would leak).
 A task that never waits, or ignores errors, is not stopped, and its block waits for it.
 
-**Open 3:** `sleep`, which has nothing else to return. Proposed: it returns a `Result`, written `sleep(1)?`, so cancellation
+**Decided 3:** `sleep`, which has nothing else to return. Proposed: it returns a `Result`, written `sleep(1)?`, so cancellation
 cannot be missed. Alternative: plain `sleep(1)`, and loops ask `cancelled()` themselves.
 
 A deadline belongs to a `tasks` block (spelling later): past it, the block's tasks are cancelled.
@@ -175,7 +175,13 @@ Each step is tested on every target it claims before the next.
 5. Event loop and sockets (`for chunk in conn`, chunks are `str`), then child processes, then streams.
 6. Threads: move, pool, parallel loop, `run_blocking`.
 
+## Known limits of what is built
+
+- In wasm, text that a C `printf` left without a newline is lost when tasks switch. Texel's `print` writes whole lines.
+- A program that imports `std/async` and also uses `spawn` must write `async.sleep` or `task.sleep`.
+- `std/task` keeps a task's scheduling in Texel maps: switching costs more than the switch itself (not measured yet).
+
 ## Not checked
 
-The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, a task that panics, cycle collection with tasks, sanitizers
-with our switch, interpreter memory per task.
+The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, interpreter memory per task, threads
+sanitizer with tasks.

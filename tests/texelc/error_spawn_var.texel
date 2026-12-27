@@ -1,0 +1,8 @@
+# expect-error: a task cannot be lent a variable
+fn bump(var n: int)
+  n += 1
+
+fn main()
+  var x = 1
+  spawn bump(x)
+  print(x)

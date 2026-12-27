@@ -230,6 +230,31 @@ afterwards, so it behaves the same compiled, interpreted and jitted). A generato
 (they would point into a caller's frame that may be gone), cannot be generic or a method yet, and `yield` is not allowed in a
 closure. A `match` arm takes an expression, so a `yield` goes in an `if`/`else` chain, a loop or a block. `gen` and `yield` are only in the self-hosted compiler (`texelc`), not in the frozen Nim one.
 
+## Tasks on fibers (`spawn`)
+
+`spawn f(x)` starts `f(x)` as a task: it takes turns with the other tasks of the thread, on its own stack. `f` is an ordinary function, and a
+call that waits is written like any other (`docs/CONCURRENCY.md`). This is replacing `async` / `await` below.
+
+```
+import std/task
+
+fn square(n: int): int
+  let _ = task.sleep(10)        # other tasks run meanwhile
+  return n * n
+
+fn main()
+  let a = spawn square(3)       # nothing runs until this task waits
+  let b = spawn square(4)
+  print(a.wait() + b.wait())    # 25
+```
+
+- The arguments are worked out when `spawn` runs. A task cannot be lent a variable (`var` parameters): share a class object or an array.
+- `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
+- `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
+- A wait that nothing can end stops the program (`deadlock`), and so does overflowing a task's 256 KB stack.
+- Runs compiled and in the JIT on x86-64, on Windows, and in wasm (Asyncify). **Not yet:** the interpreter, other CPUs, `tasks` blocks,
+  cancellation, and waiting for tasks at the end of a thread's function (`wait()` for them there).
+
 ## Tasks (`async fn`, `await`)
 
 `async fn name(params): T` is called like any function but does not run: it gives a `Task[T]` that has not started (an

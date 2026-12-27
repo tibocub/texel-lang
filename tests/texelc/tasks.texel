@@ -1,0 +1,95 @@
+# needs: tasks
+# expect: spawned, nothing has run: 0
+# expect: square 49 deep 500
+# expect: [a0, b0, a1, b1, a2]
+# expect: 11 6 s! false
+# expect: a: a1 then a2 end
+# expect: bb: bb1 then bb2 end
+# expect: cycles done 3000
+# expect: end of main
+# expect: after main
+import std/task
+
+class Bag
+  items: array[str] = []
+
+class Link
+  other: Link? = NULL
+  name: str = "x" + "y"
+
+class Adder
+  k: int = 5
+  fn add(self, x: int): int = x + self.k
+
+fn worker(name: str, n: int, bag: Bag)
+  for i in 0..n
+    bag.items.push("#{name}#{i}")
+    task.yield_now()
+
+fn square(x: int): int
+  task.yield_now()
+  return x * x
+
+# a wait far down the call stack
+fn deep(n: int): int
+  if n == 0
+    let _ = task.sleep(1)
+    return 0
+  return 1 + deep(n - 1)
+
+fn both(a: int, b: int = 2): int = a + b
+fn id[T](x: T): T = x
+fn fails(): Result[int, str] = err("no")
+
+fn slow(tag: str): str
+  task.yield_now()
+  return tag
+
+# a line that waits half-way is not split by another task's output
+fn line(who: str)
+  print("#{who}: #{slow(who + "1")} then #{slow(who + "2")} end")
+
+# reference cycles made and dropped while tasks take turns
+fn cycles(done: array[int])
+  for i in 0..1000
+    let a = Link.new()
+    let b = Link.new(other: a)
+    a.other = b
+    if i % 100 == 0
+      task.yield_now()
+    done[0] += 1
+
+fn last()
+  let _ = task.sleep(5)
+  print("after main")
+
+fn main()
+  let bag = Bag.new()
+  spawn worker("a", 3, bag)
+  spawn worker("b" + "", 2, bag)
+  print("spawned, nothing has run: #{bag.items.len}")
+  let s = spawn square(7)
+  let d = spawn deep(500)
+  print("square #{s.wait()} deep #{d.wait()}")
+  print(bag.items[0..5])
+  let c = Adder.new()
+  let w = spawn both(1, b: 10)
+  let x = spawn c.add(1)
+  let y = spawn id("s" + "!")
+  let z = spawn fails()
+  print("#{w.wait()} #{x.wait()} #{y.wait()} #{z.wait().is_ok()}")
+  var handles: array[SpawnedUnit] = []
+  handles.push(spawn line("a"))
+  handles.push(spawn line("bb"))
+  for h in handles
+    h.wait()
+  let done = [0]
+  let c1 = spawn cycles(done)
+  let c2 = spawn cycles(done)
+  let c3 = spawn cycles(done)
+  c1.wait()
+  c2.wait()
+  c3.wait()
+  print("cycles done #{done[0]}")
+  spawn last()
+  print("end of main")

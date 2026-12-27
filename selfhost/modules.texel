@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "cli", "readline", "repl", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -112,6 +112,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/time.texel"))
   if name == "async"
     return ok(embed("../std/async.texel"))
+  if name == "task"
+    return ok(embed("../std/task.texel"))
   if name == "thread"
     return ok(embed("../std/thread.texel"))
   if name == "gc"
@@ -312,6 +314,7 @@ class Loader
   declared: Map[str, Map[str, bool]] = Map[str, Map[str, bool]].new()   # module key -> its top-level names
   srcs: Map[str, str] = Map[str, str].new()                  # module key -> its source text, for `doc.gen`
   docs_of: Map[str, doc.Item] = Map[str, doc.Item].new()     # module key -> its documentation, read when a `doc.gen` needs it
+  spawns: bool = false                                       # some module has a `spawn`: `main` then waits for the tasks
   cur_vars: Map[str, bool] = Map[str, bool].new()            # the variables the module being resolved declares: a variable named `doc` is not the `doc.gen` form
 
   # ---- tags
@@ -399,6 +402,14 @@ class Loader
         tree = t
     shift(tree, base)
     self.filter_tags(tree)?
+    # `spawn f(x)` brings in the scheduler by itself
+    let spawning = first_spawn(tree)
+    if spawning != NULL && key != "std:task"
+      if self.tags.has("interp")
+        let at = spawning as Node
+        return err(new_err("tasks (`spawn`) are not in the interpreter yet", at.lo, at.hi, "build the program, or use `texel run`"))
+      self.spawns = true
+      tree.kids.push(new_node(NodeKind.Import, 0, 0, "std/task", [new_node(NodeKind.Name, 0, 0, "tx_task")]))
     self.active.push(key)
     self.shown_as.set(key, name)
     let aliases = Map[str, str].new()
@@ -690,6 +701,25 @@ fn collect_private_fields(d: Node, out: Map[str, bool])
         out.set(k.text, true)
 
 ## The merged top-level declarations of `path` and everything it imports, prelude first.
+## The first `spawn` in `n`, or NULL.
+fn first_spawn(n: Node): Node?
+  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "spawn__"
+    return n
+  for k in n.kids
+    let found = first_spawn(k)
+    if found != NULL
+      return found
+  return NULL
+
+## `defer task_finish__()` first in `main`: every task has run to its end when the program ends.
+fn wait_for_tasks(f: Node)
+  for k in f.kids
+    if k.kind == NodeKind.Block
+      let call = new_node(NodeKind.Call, f.lo, f.lo, "", [new_node(NodeKind.Name, f.lo, f.lo, "task_finish__")])
+      let d = new_node(NodeKind.Defer, f.lo, f.lo, "", [call])
+      insert_at(k.kids, 0, d)
+      return
+
 fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = []): Result[Node, TexelError]
   let l = Loader.new(sm: sm, tags: Map[str, bool].new())
   for t in host_tags(host_interp)
@@ -712,4 +742,8 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
         src = s
   l.visit(normalize_path(path), base_name(path), path, src, parent_dir(path))?
   l.resolve_names()?
+  if l.spawns
+    for d in l.decls
+      if d.kind == NodeKind.Fn && decl_name(d) == "main"
+        wait_for_tasks(d)
   return ok(new_node(NodeKind.Block, 0, 0, "", l.decls))

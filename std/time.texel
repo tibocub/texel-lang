@@ -3,7 +3,7 @@
 import c "time.h" as ctime
 
 ## Milliseconds since an arbitrary starting point (the wall clock): only the difference of two readings means anything.
-@posix
+@!windows
 fn now_ms(): i64
   var ms: i64 = 0
   unsafe

@@ -722,6 +722,15 @@ class Parser
       let operand = self.parse_unary()?
       self.depth -= 1
       return ok(self.mk(NodeKind.Await, t.lo, "", [operand]))
+    # `spawn f(x)` starts a task. `spawn(t)` is still an ordinary call.
+    if self.at_spawn()
+      self.advance()
+      self.enter()?
+      let call = self.parse_unary()?
+      self.depth -= 1
+      if call.kind != NodeKind.Call
+        return err(fail_at(t, "`spawn` needs a call: `spawn f(x)`"))
+      return ok(self.mk(NodeKind.Call, t.lo, "", [new_node(NodeKind.Name, t.lo, t.hi, "spawn__"), call]))
     if t.kind == TokKind.Op
       if t.text == "!" || t.text == "~" || t.text == "-" || t.text == "+" || t.text == "*" || t.text == "&" || t.text == "..."
         self.advance()                 # `...xs` spreads inside an array or struct literal
@@ -1118,10 +1127,14 @@ class Parser
       return n.text == "$" && n.space_before
     return false
 
+  fn at_spawn(self): bool
+    let t = self.tk()
+    return t.kind == TokKind.Ident && t.text == "spawn" && self.peek().kind == TokKind.Ident && !self.peek().first_on_line
+
   fn parse_expr_stmt(self): Result[Node, TexelError]
     let start_tok = self.tk()
     var e = empty_node(0)
-    if self.is_command_start()
+    if self.is_command_start() && !self.at_spawn()
       let name = self.advance()
       var kids = [new_node(NodeKind.Name, name.lo, name.hi, name.text)]
       while true

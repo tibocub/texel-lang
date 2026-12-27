@@ -5,6 +5,7 @@
 #   # interp-only: yes      run on the interpreter only (it checks something the C build leaves to the sanitizers)
 #   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
 #   # needs: threads        real OS threads: not run by the interpreter, the JIT (no thread-local storage) or the mingw and emscripten configurations
+#   # needs: tasks          `spawn`: not run by the interpreter, which has no tasks yet
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
 #   # needs: lp64           the sizes of 64-bit pointers: not run on the 32-bit targets of TEXEL_CROSS=1
@@ -31,6 +32,7 @@ class Spec
   expect_out: array[str] = []
   expect_exit: int = 0
   interp_only: bool = false
+  needs_tasks: bool = false
   needs_threads: bool = false
   needs_posix: bool = false
   needs_lp64: bool = false      # sizes of 64-bit pointers: not run on a 32-bit target
@@ -70,6 +72,8 @@ fn spec_of(src: str): Spec
       sp.needs_threads = true
     else if t.starts_with("needs:") && t.contains("posix")
       sp.needs_posix = true
+    else if t.starts_with("needs:") && t.contains("tasks")
+      sp.needs_tasks = true
     else if t.starts_with("needs:") && t.contains("lp64")
       sp.needs_lp64 = true
     else if t.starts_with("needs:") && t.contains("little-endian")
@@ -210,6 +214,8 @@ fn main()
       if sp.needs_lp64 && cross && (cfg.name.contains("arm-") || cfg.name.contains("x86-linux"))
         continue
       if sp.needs_posix && host_c_less
+        continue
+      if sp.needs_tasks && cfg.mode == "interp"
         continue
       if sp.needs_threads && (cfg.mode != "cc" || host_c_less)
         continue

@@ -386,6 +386,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     # -fno-builtin-*: or the C compiler removes a malloc/free pair nobody reads, and a double free with it
     cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-free"
     lf += " -fsanitize=undefined,address"
+  if csrc.contains("#define TX_TASKS") && o.cc.contains("emcc")
+    lf += " -sASYNCIFY -sASYNCIFY_STACK_SIZE=32768"
   if csrc.contains("#define TX_THREADS")
     if o.cc.contains("mingw") || o.cc.ends_with(".exe")
       lf += " -static"                 # rt.h uses Windows threads, but mingw's thread-local storage (gcc's emutls) needs libwinpthread-1.dll next to the .exe: link it in

@@ -1,0 +1,176 @@
+## Tasks: functions that take turns on one thread, each on its own stack (docs/CONCURRENCY.md). `spawn f(x)` needs no import;
+## `import std/task` for `task.sleep` and `task.yield_now`. Not in the interpreter yet.
+##
+##   fn greet(name: str)
+##     let _ = task.sleep(10)          # other tasks run meanwhile
+##     print("hi #{name}")
+##
+##   fn main()
+##     spawn greet("Ana")              # main waits at its end for every task
+##
+## The thread's own stack is the hub: a task runs when the hub resumes it, and goes back to the hub when it waits.
+import std/time
+
+## A task as the scheduler sees it.
+class TaskState
+  id: int
+  body: fn()
+  fib: u64 = 0                       # the C fiber
+  done: bool = false
+  waiting: array[int] = []           # tasks waiting for this one to finish
+
+## What `let t = spawn f(x)` gives: `t.wait()` is the result of `f(x)`.
+## shortcut: to be renamed `Task[T]` once std/async, whose `Task` it would clash with, is gone.
+class Spawned[T]
+  state: TaskState
+  out: array[T] = []
+
+  fn wait(self): T
+    task_wait__(self.state)
+    return self.out[0]
+
+struct TaskTimer
+  at: i64                  # when to wake (now_ms)
+  id: int                  # the task; 0 is the hub itself
+
+class TaskSched
+  tasks: Map[int, TaskState] = Map[int, TaskState].new()
+  live: int = 0
+  ready: array[int] = []
+  head: int = 0
+  timers: array[TaskTimer] = []      # in order of `at`
+  next_id: int = 1
+  current: int = 0                   # the task running now; 0 in the hub
+  hub_woke: bool = false             # the hub's own `sleep` is over
+
+var TASKS: TaskSched = TaskSched.new()
+
+## The first function on a task's stack. It holds nothing itself: a finished task never returns from here.
+fn task_main__()
+  task_run_body__()
+  task_suspend__(true)
+
+fn task_run_body__()
+  let t = TASKS.tasks.at(TASKS.current)
+  let body = t.body
+  body()
+  t.done = true
+  for id in t.waiting
+    TASKS.ready.push(id)
+
+fn task_suspend__(dead: bool)
+  unsafe
+    rt_call(c.void, "tx_fib_suspend", (dead ? 1 : 0) as i32)
+
+fn task_new__(body: fn()): TaskState
+  let t = TaskState.new(id: TASKS.next_id, body: body)
+  TASKS.next_id += 1
+  unsafe
+    t.fib = rt_call(u64, "tx_fib_new", task_main__)
+  TASKS.tasks.set(t.id, t)
+  TASKS.live += 1
+  TASKS.ready.push(t.id)
+  return t
+
+@discardable
+fn task_start__[T](f: fn(): T): Spawned[T]
+  let out: array[T] = []
+  let body = fn() out.push(f())
+  return Spawned[T].new(state: task_new__(body), out: out)
+
+## The same for a function without a result.
+@discardable
+fn task_unit__(f: fn()): SpawnedUnit
+  return SpawnedUnit.new(state: task_new__(f))
+
+class SpawnedUnit
+  state: TaskState
+
+  fn wait(self)
+    task_wait__(self.state)
+
+## Wakes what is due; true if that includes the hub.
+@discardable
+fn task_fire__(): bool
+  var hub = false
+  let now = now_ms()
+  while TASKS.timers.len > 0 && TASKS.timers[0].at <= now
+    let t = remove_at(TASKS.timers, 0)
+    if t.id == 0
+      TASKS.hub_woke = true
+      hub = true
+    else
+      TASKS.ready.push(t.id)
+  return hub
+
+## The hub's loop body: run one ready task, or sleep until a timer is due. Only the hub calls it.
+fn task_step__()
+  if task_fire__()
+    return
+  if TASKS.head >= (TASKS.ready.len as int)
+    TASKS.ready = []
+    TASKS.head = 0
+    if TASKS.timers.len == 0
+      panic("deadlock: every task is waiting for something that cannot happen")
+    let until = TASKS.timers[0].at - now_ms()
+    if until > 0
+      unsafe
+        rt_call(c.void, "tx_fib_idle", until as i32)          # really sleeps: nothing to do until then
+    return
+  let id = TASKS.ready[TASKS.head as usize]
+  TASKS.head += 1
+  let t = TASKS.tasks.at(id)
+  TASKS.current = id
+  unsafe
+    rt_call(c.void, "tx_fib_resume", t.fib)
+  TASKS.current = 0
+  if t.done
+    unsafe
+      rt_call(c.void, "tx_fib_free", t.fib)
+    TASKS.tasks.remove(id)
+    TASKS.live -= 1
+
+fn task_wait__(t: TaskState)
+  if t.done
+    return
+  if TASKS.current == 0
+    while !t.done
+      task_step__()
+  else
+    t.waiting.push(TASKS.current)
+    task_suspend__(false)
+
+## Runs every task to its end: the compiler puts this at the end of `main` in a program that spawns.
+fn task_finish__()
+  while TASKS.live > 0
+    task_step__()
+
+## Waits `ms` milliseconds while other tasks run. The error is for cancellation, which is not built yet.
+fn sleep(ms: int): Result[Unit, str]
+  var i = TASKS.timers.len as int
+  let at = now_ms() + (ms as i64)
+  let me = TASKS.current
+  TASKS.timers.push(TaskTimer(at: at, id: me))
+  while i > 0 && TASKS.timers[(i - 1) as usize].at > at
+    TASKS.timers[i as usize] = TASKS.timers[(i - 1) as usize]
+    i -= 1
+  TASKS.timers[i as usize] = TaskTimer(at: at, id: me)
+  if me == 0
+    TASKS.hub_woke = false
+    while !TASKS.hub_woke
+      task_step__()
+  else
+    task_suspend__(false)
+  return ok(Unit())
+
+## Lets every other ready task run once.
+fn yield_now()
+  if TASKS.current == 0
+    task_fire__()
+    var n = (TASKS.ready.len as int) - TASKS.head
+    while n > 0
+      task_step__()
+      n -= 1
+  else
+    TASKS.ready.push(TASKS.current)
+    task_suspend__(false)
