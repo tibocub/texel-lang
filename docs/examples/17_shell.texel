@@ -1,0 +1,35 @@
+# A command shell with std/repl: commands run while others are still working, and the prompt stays.
+#   texelc run docs/examples/17_shell.texel          then: help, get one, get two, say hi
+import std/async
+import std/repl
+
+async fn download(name: str, steps: int)
+  for i in 1..=steps
+    await sleep(200)
+    print("#{name}: #{i}/#{steps}")
+  print("#{name}: done")
+
+fn main()
+  repl("p2p> ")
+    desc("A pretend peer: type help")
+
+    command("get <name>")
+      desc("Fetch something in the background")
+      opt(steps, int, "-n", "--steps", "How many parts", 3)
+      action()
+        print("fetching #{name}")
+        spawn(download(name, steps))
+
+    command("say [words...]")
+      desc("Print the words")
+      alias("s")
+      action()
+        print(words.join(" | "))
+
+    command("stop")
+      desc("Leave")
+      action()
+        repl.quit()
+
+    otherwise(line)
+      print("not a command: #{line}")

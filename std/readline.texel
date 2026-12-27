@@ -76,6 +76,8 @@ class Editor
   ## The words that could stand where `word` is: the text before the cursor back to a space, a bracket or an operator.
   ## `line` is everything before the cursor. Candidates start with `word`.
   complete: fn(str, str): array[str] = _no_completion
+  ## What ends the word Tab completes.
+  breaks: str = " ()[]{},;=+-*/<>!&|\"'"
 
   _buf: array[str] = []
   _pos: int = 0
@@ -164,7 +166,7 @@ class Editor
       self._insert("  ")
       return
     var start = self._pos
-    while start > 0 && !" ()[]{},;=+-*/<>!&|\"'".contains(self._buf[start - 1])
+    while start > 0 && !self.breaks.contains(self._buf[start - 1])
       start -= 1
     var word = ""
     for i in start..self._pos
@@ -233,7 +235,8 @@ class Editor
       self._complete()
     return none
 
-  fn _draw(self, prompt: str)
+  ## Shows `prompt` and the line on the current terminal row, with the cursor in place (`read` does it; for your own loop).
+  fn draw(self, prompt: str)
     var room = term.width() - terminal.width(prompt) - 1
     if room < 10
       room = 10
@@ -245,6 +248,12 @@ class Editor
     let col = terminal.width(prompt) + self._pos - from
     write("\r" + prompt + shown + "\x1b[K\r" + (col > 0 ? "\x1b[#{col}C" : ""))
 
+  ## Prints the completions Tab found, when there are several, below the line.
+  fn show_listing(self)
+    if self._listing.len > 0
+      write("\n" + self._listing + "\n")
+      self._listing = ""
+
   ## Prompts for one line.
   fn read(self, prompt: str): Input
     self.begin()
@@ -253,7 +262,7 @@ class Editor
         | some(l) => return Input.Line(l)
         | none => return Input.Eof
     var result = Input.Eof
-    self._draw(prompt)
+    self.draw(prompt)
     var reading = true
     while reading
       match read_key()
@@ -267,12 +276,10 @@ class Editor
               result = done
               reading = false
             | none =>
-              if self._listing.len > 0
-                write("\n" + self._listing + "\n")
-                self._listing = ""
-              self._draw(prompt)
+              self.show_listing()
+              self.draw(prompt)
     self._pos = self._buf.len as int
-    self._draw(prompt)
+    self.draw(prompt)
     match result
       | Interrupt => write("^C\n")
       | _ => write("\n")

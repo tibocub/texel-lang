@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "cli", "readline", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "async", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "cli", "readline", "repl", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -152,6 +152,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/terminal.texel"))
   if name == "readline"
     return ok(embed("../std/readline.texel"))
+  if name == "repl"
+    return ok(embed("../std/repl.texel"))
   if name == "cli"
     return ok(embed("../std/cli.texel"))
   if name == "term"
@@ -284,7 +286,10 @@ fn variable_names(n: Node, object_of_field: bool, into: Map[str, bool])
     into.set(n.text, true)
   if n.kind == NodeKind.Name && !object_of_field
     into.set(n.text, true)
-  for k in n.kids
+  for i in 0..n.kids.len
+    let k = n.kids[i]
+    if i == 0 && n.kind == NodeKind.Call && k.kind == NodeKind.Name
+      continue                       # calling a function or macro does not make its name a variable (a local is seen where declared)
     variable_names(k, n.kind == NodeKind.Field, into)
 
 class Mod

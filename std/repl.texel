@@ -1,0 +1,260 @@
+## A command shell: a prompt that stays while tasks run. `import std/repl`.
+##
+##     import std/async
+##     import std/repl
+##
+##     async fn download(url: str)
+##       await sleep(1000)
+##       print("got #{url}")
+##
+##     fn main()
+##       repl("p2p> ")
+##         desc("A tiny peer shell")
+##         command("get <url>")
+##           desc("Fetch something")
+##           action()
+##             spawn(download(url))        # returns at once; the prompt stays
+##         otherwise(line)
+##           print("you said #{line}")
+##
+## The block takes the words of `std/cli`'s `cli` (see there) and `otherwise(name)`, for a line that is not a command.
+## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at
+## spaces; "..." and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.
+##
+## Tasks spawned on `std/async` run while the prompt waits, and what they print goes above the line being typed. A task that
+## computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell drops the tasks
+## still waiting; with piped input they are run to the end.
+
+import std/cli
+import std/readline
+import std/term
+import std/async
+import std/str
+import std/time
+
+var _leaving: bool = false
+
+## Leaves the shell once the current line is done.
+fn quit()
+  _leaving = true
+
+## The words of a line: split at spaces, with "..." and '...' keeping spaces, and `\` taking the next character as it is
+## (outside '...').
+fn words(line: str): Result[array[str], str]
+  var out: array[str] = []
+  var word = ""
+  var started = false
+  var mark = ""                      # the quote being read, or ""
+  var i = 0
+  let n = line.len as int
+  while i < n
+    let ch = line.slice(i, i + 1)
+    i += 1
+    if ch == "\\" && mark != "'" && i < n
+      word += line.slice(i, i + 1)
+      started = true
+      i += 1
+    else if mark != ""
+      if ch == mark
+        mark = ""
+      else
+        word += ch
+    else if ch == "\"" || ch == "'"
+      mark = ch
+      started = true
+    else if ch == " " || ch == "\t"
+      if started
+        out.push(word)
+      word = ""
+      started = false
+    else
+      word += ch
+      started = true
+  if mark != ""
+    return err("a #{mark} is not closed")
+  if started
+    out.push(word)
+  return ok(out)
+
+fn _sub(c: CliCommand, name: str): CliCommand?
+  for s in c.subs
+    if s.name == name || s.aliases.has(name)
+      return s
+  return NULL
+
+fn _path(chain: array[CliCommand]): str
+  var names: array[str] = []
+  for i in 1..chain.len
+    names.push(chain[i].name)
+  return names.join(" ")
+
+fn _help(root: CliCommand, topic: array[str])
+  var chain: array[CliCommand] = [root]
+  for name in topic
+    let next = _sub(chain[chain.len - 1], name)
+    if next == NULL
+      print("no command '#{topic.join(" ")}'")
+      return
+    chain.push(next as CliCommand)
+  if chain.len > 1
+    print(cli_help(_path(chain), chain))
+    return
+  var left: array[str] = []
+  var right: array[str] = []
+  for s in root.subs
+    var names = s.name
+    for a in s.aliases
+      names += ", " + a
+    left.push(names)
+    right.push(s.about)
+  left.push("help [command]")
+  right.push("Show help")
+  left.push("quit")
+  right.push("Leave")
+  let table = cli_table("Commands", left, right)
+  print(table.slice(1, table.len as int - 1))
+
+## Runs one line of the shell.
+fn repl_line(root: CliCommand, line: str)
+  var argv: array[str] = []
+  match words(line)
+    | ok(w) => argv = w
+    | err(e) =>
+      print(e)
+      return
+  if argv.len == 0
+    return
+  cli_reset(root)
+  root.typed = line
+  let first = argv[0]
+  if _sub(root, first) == NULL
+    if first == "help"
+      _help(root, argv.sub(1, argv.len as int))
+    else if first == "quit" || first == "exit"
+      quit()
+    else if root.fallback.len > 0
+      for f in root.fallback
+        f()
+    else
+      print("unknown command '#{first}' (try help)")
+    return
+  insert_at(argv, 0, root.name)
+  var chain: array[CliCommand] = [root]
+  match cli_parse(argv, chain)
+    | err(message) =>
+      print("#{_path(chain)}: #{message}")
+      print(cli_usage(_path(chain), chain[chain.len - 1]))
+    | ok(wants_help) =>
+      if wants_help || chain[chain.len - 1].run.len == 0
+        print(cli_help(_path(chain), chain))
+        return
+      for cmd in chain
+        for hook in cmd.before
+          hook()
+      for f in chain[chain.len - 1].run
+        f()
+      for cmd in chain
+        for hook in cmd.after
+          hook()
+
+## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.
+fn completions(root: CliCommand, line: str, word: str): array[str]
+  var c = root
+  var chain: array[CliCommand] = [root]
+  let done = line.slice(0, line.len as int - word.len as int)
+  for w in done.split(" ")
+    let next = _sub(c, w)
+    if next != NULL
+      c = next as CliCommand
+      chain.push(c)
+  var names: array[str] = []
+  if word.starts_with("-")
+    for cmd in chain
+      for o in cmd.options
+        names.push(o.long)
+    names.push("--help")
+  else
+    for s in c.subs
+      names.push(s.name)
+    if done.trim().len == 0
+      names.push("help")
+      names.push("quit")
+  var out: array[str] = []
+  for name in names
+    if name.len > 0 && name.starts_with(word)
+      out.push(name + " ")
+  return out
+
+# piped input: every line in turn, tasks running between them and to the end
+fn _run_piped(root: CliCommand, editor: Editor)
+  while !_leaving
+    match editor.read("")
+      | Line(line) =>
+        repl_line(root, line)
+        let _ = run_ready()
+      | _ => break
+  while true
+    let wait = next_timer_ms()
+    if !run_ready() && wait < 0
+      break
+    if wait > 0
+      sleep_ms(wait as i64)
+
+## The loop behind the `repl` block.
+fn repl_run(root: CliCommand, prompt: str)
+  _leaving = false
+  let editor = Editor.new()
+  editor.breaks = " "
+  editor.complete = fn(line: str, word: str) completions(root, line, word)
+  if !is_tty() || !raw_on()
+    _run_piped(root, editor)
+    return
+  if root.about.len > 0
+    write(root.about + "\n")
+  editor.begin()
+  editor.draw(prompt)
+  while !_leaving
+    let wait = has_ready() ? 0 : next_timer_ms()
+    match read_key(wait)
+      | none =>
+        if wait < 0
+          break                       # waiting for ever and nothing came: the input is gone
+      | some(k) =>
+        if key_name(k) == "Ctrl-l"
+          write("\x1b[H\x1b[2J")
+        match editor.press(k)
+          | some(done) =>
+            editor.draw(prompt)
+            write("\n")
+            match done
+              | Line(line) =>
+                editor.remember(line)
+                raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it
+                repl_line(root, line)
+                let _ = raw_on()
+              | Interrupt => write("")
+              | Eof => _leaving = true
+            editor.begin()
+            if !_leaving
+              editor.draw(prompt)
+          | none =>
+            editor.show_listing()
+            editor.draw(prompt)
+    if has_ready()
+      write("\r\x1b[K")               # what tasks print goes where the prompt was, which is then drawn again below it
+      raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was
+      run_ready()
+      let _ = raw_on()
+      editor.draw(prompt)
+  raw_off()
+
+## See the module's documentation.
+macro repl(prompt, body)
+  var stmts: array[Ast] = [quote
+    interactive_shell()
+  ]
+  for s in as_block(body).kids
+    stmts.push(s)
+  let block = node("Block", body.lo, body.hi, 0, "", "", "", stmts)
+  return quote
+    cli($prompt, $block)

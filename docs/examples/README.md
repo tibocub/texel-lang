@@ -21,6 +21,7 @@ checked by `tests/run.sh` on both backends. Read them in order; each starts with
 | `14_operators_tags_modules` | operators for your own types, tags (`@linux`, `--tag`), modules and `import` |
 | `15_cli_packages` | a command line tool with `std/cli`: subcommands, aliases, options, generated help |
 | `16_cli_git` | `std/cli`: a default action, `preRun`, nested commands |
+| `17_shell` | a command shell with `std/repl`: background tasks print while the prompt stays |
 
 Debugging and the REPL are in `../DEBUGGING.md`; every non-C feature is listed in `../FEATURES.md`.
 

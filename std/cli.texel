@@ -71,6 +71,9 @@ class CliCommand
   before: array[fn()] = []
   run: array[fn()] = []
   after: array[fn()] = []
+  ## In a shell (std/repl): what runs for a line that is not a command, and that line.
+  fallback: array[fn()] = []
+  typed: str = ""
 
   fn command(self, spec: str): CliCommand
     let c = cli_command(spec)
@@ -116,6 +119,15 @@ class CliCommand
         for v in p.values
           out.push(v)
     return out
+
+## Puts options back to their defaults and forgets the arguments, before a shell reads its next line.
+fn cli_reset(c: CliCommand)
+  for o in c.options
+    o.value = o.preset
+  for p in c.params
+    p.values = []
+  for s in c.subs
+    cli_reset(s)
 
 ## A command from its spec: `"add <title> [notes...]"`.
 fn cli_command(spec: str): CliCommand
@@ -369,6 +381,7 @@ macro cli(name, body)
   var names: array[str] = []                     # every value declared: its name, command and type
   var owners: array[int] = []
   var kinds: array[str] = []
+  var shell = false                             # `repl` puts `interactive_shell()` first in the block
   let root = vars[0]
   out.push(quote
     let $root = cli_command($name)
@@ -443,6 +456,10 @@ macro cli(name, body)
         out.push(call)
       else if (word == "action" || word == "preRun" || word == "postRun") && n == 1
         hooks.push(k)
+      else if word == "interactive_shell" && n == 0 && i == 0
+        shell = true
+      else if word == "otherwise" && n == 2 && shell && i == 0 && k.kids[1].kind == "Name"
+        hooks.push(k)
       else
         wrong = "only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`"
       if wrong.len > 0
@@ -450,7 +467,8 @@ macro cli(name, body)
     for h in hooks
       var stmts: array[Ast] = []
       var used: array[str] = []
-      var todo: array[Ast] = [h.kids[1]]
+      let block = h.kids[h.kids.len as int - 1]
+      var todo: array[Ast] = [block]
       while todo.len > 0
         let t = todo.pop()
         if t.kind == "Name"
@@ -484,7 +502,12 @@ macro cli(name, body)
               let $v = $from.list_value($key)
           stmts.push(get)
         j -= 1
-      for s in as_block(h.kids[1]).kids
+      if h.kids[0].text == "otherwise"
+        let line = ident(h.kids[1].text)
+        stmts.push(quote
+          let $line = $root.typed
+        )
+      for s in as_block(block).kids
         stmts.push(s)
       let inner = node("Block", h.lo, h.hi, 0, "", "", "", stmts)
       let slot = ident(h.kids[0].text == "action" ? "run" : (h.kids[0].text == "preRun" ? "before" : "after"))
@@ -492,7 +515,12 @@ macro cli(name, body)
         $c.run.push(fn()
           $inner
         )
-      if slot.text == "before"
+      if h.kids[0].text == "otherwise"
+        add = quote
+          $c.fallback.push(fn()
+            $inner
+          )
+      else if slot.text == "before"
         add = quote
           $c.before.push(fn()
             $inner
@@ -504,7 +532,10 @@ macro cli(name, body)
           )
       out.push(add)
     i += 1
-  out.push(quote
+  var last = quote
     cli_run($root, args)
-  )
+  if shell
+    last = quote
+      repl_run($root, $name)
+  out.push(last)
   return node("Block", 0, 0, 0, "", "", "", out)

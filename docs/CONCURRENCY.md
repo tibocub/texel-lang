@@ -87,10 +87,14 @@ Write these as programs with today's Texel, and measure where time and memory go
 
 ## Order
 
-1. The programs above.
-2. Move for arrays of plain data.
-3. A reused pool of workers, then the parallel loop.
-4. Waking across threads, then the event layer, built for a blocking loop and a host loop alike.
+1. The programs above (the first two are written).
+2. The event layer over `poll` and `WSAPoll`, built for a blocking loop and a host loop alike: sockets first, child processes
+   soon after. It comes before threads because a shell (`std/repl`) or a peer needs it, and because it works in the interpreter,
+   where threads do not run at once. `std/repl` already runs tasks while it waits for keys, and should wait on this layer.
+3. Move for arrays of plain data.
+4. A reused pool of workers, then the parallel loop, and waking across threads.
+
+Later, if `spawn(f())` inside an `action()` grates: async closures, so a block can `await` directly.
 
 ## Syntax
 

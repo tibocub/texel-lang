@@ -113,6 +113,27 @@ fn run[T](t: Task[T]): T
         panic("deadlock: every task is waiting for something that cannot happen")
   return t.value()
 
+## For a loop that also waits for something else (std/repl waits for keys): runs every task that can run now.
+@discardable
+fn run_ready(): bool
+  fire_timers()
+  var any = false
+  while step()
+    any = true
+  return any
+
+## Is there a task `run_ready` would run now?
+fn has_ready(): bool
+  fire_timers()
+  return SCHED.head < (SCHED.ready.len as int)
+
+## Milliseconds until the next timer, or -1 when no task is waiting for one.
+fn next_timer_ms(): int
+  if SCHED.timers.len == 0
+    return -1
+  let left = SCHED.timers[0].at - now_ms()
+  return left < 0 ? 0 : (left > 1000 ? 1000 : left as int)
+
 ## Runs everything that was spawned to the end.
 fn run_all()
   while SCHED.runners.count > 0

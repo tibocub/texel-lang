@@ -82,5 +82,17 @@ if ./build/texelc jit-available; then
   if [ "$got" != "41
 42" ]; then echo "FAIL repl: live C file"; echo "  got: $got"; fail=1; fi
 fi
+# std/repl with piped input: commands, quoting, help, errors, a line that is no command, and tasks run to the end
+got=$(printf '%s\n' 'say a "b c" d' 'get one -n 1' 'what is this' 'get' 'help nothing' 's after' 'stop' 'say never' | ./build/texelc run --interp docs/examples/17_shell.texel 2>&1)
+want='a | b c | d
+fetching one
+not a command: what is this
+get: missing argument <name>
+Usage: get [options] <name>
+no command '"'"'nothing'"'"'
+after
+one: 1/1
+one: done'
+if [ "$got" != "$want" ]; then echo "FAIL repl: std/repl shell"; echo "  want: $want"; echo "  got:  $got"; fail=1; fi
 [ $fail = 0 ] && echo "repl ok"
 exit $fail
