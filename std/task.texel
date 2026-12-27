@@ -1,5 +1,5 @@
 ## Tasks: functions that take turns on one thread, each on its own stack (docs/CONCURRENCY.md). `spawn f(x)` needs no import;
-## `import std/task` for `task.sleep` and `task.yield_now`. Not in the interpreter yet.
+## `import std/task` for `task.sleep` and `task.yield_now`. Not in the REPL yet.
 ##
 ##   fn greet(name: str)
 ##     let _ = task.sleep(10)          # other tasks run meanwhile
@@ -32,13 +32,15 @@ class Spawned[T]
 struct TaskTimer
   at: i64                  # when to wake (now_ms)
   id: int                  # the task; 0 is the hub itself
+  seq: int                 # which was asked first, for two due at the same time
 
 class TaskSched
   tasks: Map[int, TaskState] = Map[int, TaskState].new()
   live: int = 0
   ready: array[int] = []
   head: int = 0
-  timers: array[TaskTimer] = []      # in order of `at`
+  timers: array[TaskTimer] = []      # a heap: the next one due is first
+  asked: int = 0
   next_id: int = 1
   current: int = 0                   # the task running now; 0 in the hub
   hub_woke: bool = false             # the hub's own `sleep` is over
@@ -66,7 +68,7 @@ fn task_new__(body: fn()): TaskState
   let t = TaskState.new(id: TASKS.next_id, body: body)
   TASKS.next_id += 1
   unsafe
-    t.fib = rt_call(u64, "tx_fib_new", task_main__)
+    t.fib = rt_call(u64, "tx_fib_new", task_main__, 0 as i32)
   TASKS.tasks.set(t.id, t)
   TASKS.live += 1
   TASKS.ready.push(t.id)
@@ -89,13 +91,42 @@ class SpawnedUnit
   fn wait(self)
     task_wait__(self.state)
 
+## Is `a` due before `b`?
+fn task_before__(a: TaskTimer, b: TaskTimer): bool = a.at < b.at || (a.at == b.at && a.seq < b.seq)
+
+fn task_timer_push__(t: TaskTimer)
+  var i = TASKS.timers.len as int
+  TASKS.timers.push(t)
+  while i > 0 && task_before__(t, TASKS.timers[((i - 1) / 2) as usize])
+    TASKS.timers[i as usize] = TASKS.timers[((i - 1) / 2) as usize]
+    i = (i - 1) / 2
+  TASKS.timers[i as usize] = t
+
+fn task_timer_pop__(): TaskTimer
+  let first = TASKS.timers[0]
+  let last = TASKS.timers[TASKS.timers.len - 1]
+  let _ = TASKS.timers.pop()
+  let n = TASKS.timers.len as int
+  var i = 0
+  while 2 * i + 1 < n
+    var c = 2 * i + 1
+    if c + 1 < n && task_before__(TASKS.timers[(c + 1) as usize], TASKS.timers[c as usize])
+      c += 1
+    if !task_before__(TASKS.timers[c as usize], last)
+      break
+    TASKS.timers[i as usize] = TASKS.timers[c as usize]
+    i = c
+  if n > 0
+    TASKS.timers[i as usize] = last
+  return first
+
 ## Wakes what is due; true if that includes the hub.
 @discardable
 fn task_fire__(): bool
   var hub = false
   let now = now_ms()
   while TASKS.timers.len > 0 && TASKS.timers[0].at <= now
-    let t = remove_at(TASKS.timers, 0)
+    let t = task_timer_pop__()
     if t.id == 0
       TASKS.hub_woke = true
       hub = true
@@ -147,14 +178,9 @@ fn task_finish__()
 
 ## Waits `ms` milliseconds while other tasks run. The error is for cancellation, which is not built yet.
 fn sleep(ms: int): Result[Unit, str]
-  var i = TASKS.timers.len as int
-  let at = now_ms() + (ms as i64)
   let me = TASKS.current
-  TASKS.timers.push(TaskTimer(at: at, id: me))
-  while i > 0 && TASKS.timers[(i - 1) as usize].at > at
-    TASKS.timers[i as usize] = TASKS.timers[(i - 1) as usize]
-    i -= 1
-  TASKS.timers[i as usize] = TaskTimer(at: at, id: me)
+  TASKS.asked += 1
+  task_timer_push__(TaskTimer(at: now_ms() + (ms as i64), id: me, seq: TASKS.asked))
   if me == 0
     TASKS.hub_woke = false
     while !TASKS.hub_woke

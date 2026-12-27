@@ -117,6 +117,8 @@ static inline int tx_catch(tx_body body, void *arg) {
   return 0;
 }
 static inline int tx_catching(void) { return tx_jb != NULL; }
+/* each task of an interpreted program has its own place to come back to after an abort (vm.texel swaps it at every switch) */
+static inline uint64_t tx_catch_swap(uint64_t next) { jmp_buf *old = tx_jb; tx_jb = (jmp_buf *)(uintptr_t)next; return (uint64_t)(uintptr_t)old; }
 static inline void tx_throw(void) { longjmp(*tx_jb, 1); }
 
 static inline void *tx_dlopen(const char *path) { return dlopen(path, RTLD_NOW | RTLD_GLOBAL); }

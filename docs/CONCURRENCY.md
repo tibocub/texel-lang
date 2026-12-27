@@ -1,6 +1,6 @@
 # Tasks and threads: design
 
-**Status: step 1 of the build order is built** (`spawn`, `wait`, `std/task`; see `FEATURES.md`). The rest is design. `async` /
+**Status: steps 1 and 2 of the build order are built** (`spawn`, `wait`, `std/task`, compiled and interpreted; see `FEATURES.md`). The rest is design. `async` /
 `await` (`std/async`) still exists until step 4. The three points marked "Open" below were decided as proposed.
 
 ## Goals
@@ -125,9 +125,11 @@ Threads in wasm need `SharedArrayBuffer`; without it `spawn_thread` runs its wor
 ## Per backend
 
 - **Compiled and JIT:** the runtime's switch and a scheduler. Sanitizers and Valgrind need to be told about stacks.
-- **Interpreter:** each task also needs its own variable stack and call list. A test without that **silently corrupted**
-  values. Its C stacks must be large, as the tree walker recurses deeply; memory per task is not measured. It already overflows
-  at a recursion depth of 5,000, to look at first.
+- **Interpreter:** each task runs on a fiber of the interpreter's own, and what the interpreter keeps per stack of calls
+  (variables, frames, depth, strings being built, where an abort returns to) is exchanged at every switch; a test without that
+  **silently corrupted** values. A runtime error in a task is caught on its stack and raised again on the main one, as a jump
+  cannot cross stacks. Each task reserves 8 MB of C stack and 1 MB of variables; about 20 KB of real memory per task, and 10,000
+  sleeping tasks ran in 7 s (compiled: under 2 s).
 
 ## Memory and speed (measured, x86-64 Linux)
 
@@ -179,9 +181,12 @@ Each step is tested on every target it claims before the next.
 
 - In wasm, text that a C `printf` left without a newline is lost when tasks switch. Texel's `print` writes whole lines.
 - A program that imports `std/async` and also uses `spawn` must write `async.sleep` or `task.sleep`.
+- The REPL refuses `spawn`: a session has no end at which to wait for the tasks.
+- In the interpreter, overflowing the main stack of a program that imports C may still end in a bare crash (libclang replaces the
+  crash handler; it is put back once a task exists).
 - `std/task` keeps a task's scheduling in Texel maps: switching costs more than the switch itself (not measured yet).
 
 ## Not checked
 
-The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, interpreter memory per task, threads
-sanitizer with tasks.
+The browser itself, WASI, aarch64, riscv64, macOS, microcontrollers, threads
+sanitizer with tasks, the interpreter's tasks on Windows.

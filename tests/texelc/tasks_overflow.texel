@@ -1,0 +1,14 @@
+# needs: tasks
+# interp-only: yes
+# expect-exit: 101
+# expect-stderr: stack overflow
+# A task has its own stack: running out of it is reported like anywhere else (compiled, the sanitizers have their own report).
+import std/time
+
+fn down(n: int): int = n == 0 ? 0 : 1 + down(n - 1)
+
+fn deep()
+  print(down(100000000))
+
+fn main()
+  spawn deep()

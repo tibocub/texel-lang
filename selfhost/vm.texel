@@ -2133,6 +2133,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
     unsafe
       en = ff.tx_ffi_last_errno() as int
     store_w(dst, ety(e), iw(en as i64))
+  else if b == Builtin.RtCall && e.sval.starts_with("tx_fib_")
+    vm_fiber(f, e, dst)
   else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 
@@ -2468,6 +2470,107 @@ fn exec_body(f: Frame, body: array[IStmt]): Flow
     if r != Flow.Next
       return r
   return Flow.Next
+
+# ---------------------------------------------------------------- tasks
+# std/task, interpreted. Each task runs on a fiber of the interpreter's own, so the tree walker's C calls are the task's stack. What
+# the interpreter keeps for one stack of calls (variables, frames, depth, strings being built, where an abort returns to) is kept per
+# task and exchanged at every switch.
+
+class VmStack
+  base: u64 = 0
+  limit: u64 = 0
+  top: u64 = 0
+  calls: array[Frame] = []
+  depth: int = 0
+  strings: array[str] = []
+  abort_to: u64 = 0
+
+var vm_tasks: Map[u64, VmStack] = Map[u64, VmStack].new()     # by fiber
+var vm_task_failed: bool = false
+var vm_task_guarded: bool = false
+const VM_TASK_VARS = 1048576             # bytes of variables a task may have alive
+const VM_TASK_STACK_KIB = 8192           # of C stack, reserved as the main one is
+
+fn vm_exchange(t: VmStack)
+  let base = stk_base
+  stk_base = t.base
+  t.base = base
+  let limit = stk_end
+  stk_end = t.limit
+  t.limit = limit
+  let top = sp
+  sp = t.top
+  t.top = top
+  let calls = s_stack
+  s_stack = t.calls
+  t.calls = calls
+  let depth = s_depth
+  s_depth = t.depth
+  t.depth = depth
+  let strings = sinks
+  sinks = t.strings
+  t.strings = strings
+  unsafe
+    t.abort_to = ff.tx_catch_swap(t.abort_to)
+
+fn vm_task_body(x: void*)
+  invoke(s_funcs.at("task_run_body__"), [], 0)
+
+## The first function on a task's fiber. An abort inside is caught here and raised again on the main stack: a jump cannot cross stacks.
+@any(x86_64, windows)
+fn vm_task_main()
+  if !catch_run(unsafe vm_task_body)
+    vm_task_failed = true
+  unsafe
+    rt_call(c.void, "tx_fib_suspend", 1 as i32)
+
+@any(x86_64, windows)
+fn vm_fiber(f: Frame, e: IExpr, dst: u64)
+  if e.sval == "tx_fib_new"
+    if !vm_task_guarded
+      vm_task_guarded = true
+      unsafe
+        rt_call(c.void, "tx_fib_crash_guard")      # so overflowing a task's stack is still reported
+    let t = VmStack.new()
+    t.base = c_calloc(1, VM_TASK_VARS)
+    if t.base == 0
+      internal("no memory for a task")
+    t.limit = t.base + (VM_TASK_VARS as u64)
+    t.top = t.base
+    var h: u64 = 0
+    unsafe
+      h = rt_call(u64, "tx_fib_new", vm_task_main, VM_TASK_STACK_KIB as i32)
+    vm_tasks.set(h, t)
+    store_w(dst, ety(e), h)
+  else if e.sval == "tx_fib_resume"
+    let h = eval_w(f, ea(e, 0))
+    let t = vm_tasks.at(h)
+    vm_exchange(t)                      # the task's state in, the hub's kept in `t`
+    unsafe
+      rt_call(c.void, "tx_fib_resume", h)
+    vm_exchange(t)
+    if vm_task_failed
+      vm_task_failed = false
+      raise_abort(abort_code)
+  else if e.sval == "tx_fib_suspend"
+    let dead = eval_w(f, ea(e, 0)) as i32
+    unsafe
+      rt_call(c.void, "tx_fib_suspend", dead)
+  else if e.sval == "tx_fib_free"
+    let h = eval_w(f, ea(e, 0))
+    c_free(vm_tasks.at(h).base)
+    vm_tasks.remove(h)
+    unsafe
+      rt_call(c.void, "tx_fib_free", h)
+  else if e.sval == "tx_fib_idle"
+    let ms = eval_w(f, ea(e, 0)) as i32
+    flush_out()
+    unsafe
+      rt_call(c.void, "tx_fib_idle", ms)
+
+@all(!x86_64, !windows)
+fn vm_fiber(f: Frame, e: IExpr, dst: u64)
+  vpanic("tasks are not available in the interpreter on this processor yet", e.loc)
 
 # ---------------------------------------------------------------- running a program
 

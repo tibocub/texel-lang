@@ -405,9 +405,9 @@ class Loader
     # `spawn f(x)` brings in the scheduler by itself
     let spawning = first_spawn(tree)
     if spawning != NULL && key != "std:task"
-      if self.tags.has("interp")
+      if shown == "<repl>"
         let at = spawning as Node
-        return err(new_err("tasks (`spawn`) are not in the interpreter yet", at.lo, at.hi, "build the program, or use `texel run`"))
+        return err(new_err("tasks (`spawn`) are not in the REPL yet", at.lo, at.hi, "put it in a file and run that"))
       self.spawns = true
       tree.kids.push(new_node(NodeKind.Import, 0, 0, "std/task", [new_node(NodeKind.Name, 0, 0, "tx_task")]))
     self.active.push(key)

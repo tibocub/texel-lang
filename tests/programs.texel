@@ -5,7 +5,7 @@
 #   # interp-only: yes      run on the interpreter only (it checks something the C build leaves to the sanitizers)
 #   # expect-error: TEXT    the COMPILER must fail (status 1) with TEXT in its message
 #   # needs: threads        real OS threads: not run by the interpreter, the JIT (no thread-local storage) or the mingw and emscripten configurations
-#   # needs: tasks          `spawn`: not run by the interpreter, which has no tasks yet
+#   # needs: tasks          `spawn`: not run on the cross targets whose processor has no task switch yet
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
 #   # needs: lp64           the sizes of 64-bit pointers: not run on the 32-bit targets of TEXEL_CROSS=1
@@ -215,7 +215,7 @@ fn main()
         continue
       if sp.needs_posix && host_c_less
         continue
-      if sp.needs_tasks && cfg.mode == "interp"
+      if sp.needs_tasks && cross && !cfg.name.contains("x86")
         continue
       if sp.needs_threads && (cfg.mode != "cc" || host_c_less)
         continue

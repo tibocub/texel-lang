@@ -1,0 +1,12 @@
+# needs: tasks
+# expect: before
+# expect-exit: 101
+# expect-stderr: index out of bounds
+fn job(n: int): int
+  var a = [n]
+  return a[n]
+
+fn main()
+  print("before")
+  let t = spawn job(5)
+  print(t.wait())
