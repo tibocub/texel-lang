@@ -15,10 +15,12 @@
 ##   match net.listen(0, "127.0.0.1")               # port 0: any free one
 ##     | err(why) => print(why)
 ##     | ok(server) =>
-##       spawn background server.serve(hello)
+##       let serving = spawn server.serve(hello)
 ##       match await net.connect("127.0.0.1", server.port())
 ##         | err(why) => print(why)
 ##         | ok(conn) => print((await conn.read()) ?? "?")
+##       server.close()                             # ends `serve`
+##       let _ = await serving.wait()
 ## # expect: hello
 ## ```
 import std/task
