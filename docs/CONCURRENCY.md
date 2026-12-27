@@ -177,6 +177,28 @@ Each step is tested on every target it claims before the next.
 5. Event loop and sockets (`for chunk in conn`, chunks are `str`), then child processes, then streams.
 6. Threads: move, pool, parallel loop, `run_blocking`.
 
+## Other libraries looked at (2026-12-27)
+
+Measurements in `bench/coro/README.md`.
+
+- **Our switch is as fast as the best** (11 ns, level with libaco at its fastest). **Creating a task is our weak point:** 13 µs, as
+  each one maps and unmaps its stack. Keeping finished stacks for reuse gave 30 ns. **To do.**
+- **minicoro** (public domain or MIT-0): switches for x86, ARM, RISC-V, Windows, wasm and a `ucontext` fallback. **Take its switch
+  routines for the processors we lack**, keeping our allocator and guard pages: its default uses 46 KB per task and has no guard
+  page. Its x86 and RISC-V lineage is LuaCoco (MIT, Mike Pall), whose notice has to come along. Under TinyCC it falls back to
+  `ucontext`, 40 times slower, so ours stays for the JIT.
+- **libaco** (Apache-2.0): x86 only, and TinyCC cannot assemble it. Its shared stack halves the memory of shallow tasks, but moves a
+  task's stack away while it waits, so a pointer into it (from a C library, a worker thread or a lent value) goes stale. **Not
+  used.** It also saves the floating-point control words at each switch, which we do not: only C code that changes the rounding
+  mode inside a task could tell.
+- **async.h, asyncc:** stackless macros that keep no local variables and cannot wait inside a nested call. Not our model.
+- **async** (eerimoq) is a callback event loop, and **async-fibers** a fiber runtime with `epoll`/`kqueue`, channels and a stack
+  pool: both worth reading for step 5.
+
+**A latent fault this turned up:** a C compiler run with `-fcf-protection=full` marks our program as fit for CET shadow stacks,
+while our switch does not exchange them. On hardware and a system with shadow stacks turned on it would crash. Not reproduced here;
+neither minicoro nor libaco handles it either.
+
 ## Known limits of what is built
 
 - In wasm, text that a C `printf` left without a newline is lost when tasks switch. Texel's `print` writes whole lines.
