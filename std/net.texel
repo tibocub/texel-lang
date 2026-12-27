@@ -1,0 +1,279 @@
+## TCP connections for tasks: while one task waits for a socket, the others run. `import std/net`.
+##
+## Every call that may wait returns a `Result`; a cancelled task gets `err("cancelled")`. Data is `str`, which holds any bytes;
+## `read_into` fills your own `array[u8]` without allocating. Not available in WebAssembly. No TLS.
+##
+## # Examples
+## ```texel
+## import std/net
+## import std/task
+## fn hello(conn: net.Conn): Result[Unit, str]
+##   await conn.write("hello")?
+##   return ok(Unit())
+##
+## fn main()
+##   match net.listen(0, "127.0.0.1")               # port 0: any free one
+##     | err(why) => print(why)
+##     | ok(server) =>
+##       spawn background server.serve(hello)
+##       match await net.connect("127.0.0.1", server.port())
+##         | err(why) => print(why)
+##         | ok(conn) => print((await conn.read()) ?? "?")
+## # expect: hello
+## ```
+import std/task
+import c "stdio.h" as netio
+@posix
+import c "unistd.h" as netun
+@windows
+import c "io.h" as netwin
+
+## A line on the error stream, after what was printed so far.
+fn _complain(line: str)
+  let text = line + "\n"
+  unsafe
+    let _ = netio.fflush(NULL)
+  _to_stderr(text)
+
+@posix
+fn _to_stderr(text: str)
+  unsafe
+    let _ = netun.write(2, text.ptr as c.void*, text.len)
+
+@windows
+fn _to_stderr(text: str)
+  unsafe
+    let _ = netwin._write(2, text.ptr as c.void*, text.len as c.uint)
+
+@wasm
+fn _to_stderr(text: str)
+  unsafe
+    let _ = netio.fputs(c_str(text), netio.stdout)     # there are no sockets here to complain about
+
+class Waiter
+  fd: i64
+  writing: bool
+  id: int                 # the task to wake; 0 outside any
+  seq: int
+  ready: bool = false
+
+var WAITING: array[Waiter] = []
+var WAITS: int = 0
+
+## What the scheduler calls when it has nothing to do (or now and then): wakes the tasks whose socket is ready.
+fn _poll(ms: int): bool
+  if WAITING.len == 0
+    return false
+  var fds: array[i64] = []
+  var writing: array[u8] = []
+  var ready: array[u8] = []
+  for w in WAITING
+    fds.push(w.fd)
+    writing.push(w.writing ? 1 : 0)
+    ready.push(0)
+  unsafe
+    let _ = rt_call(i32, "tx_net_poll", fds.ptr as c.void*, writing.ptr as c.void*, ready.ptr as c.void*, fds.len as i32, ms as i32)
+  for i, w in WAITING
+    if ready[i] != 0 && !w.ready
+      w.ready = true
+      task.task_wake__(w.id)
+  return true
+
+## Waits until the socket can be read (or written).
+fn _wait(fd: i64, writing: bool): Result[Unit, str]
+  if task.cancelled()
+    return err("cancelled")
+  task.task_io_hook__(fn(ms: int) _poll(ms))
+  WAITS += 1
+  let w = Waiter.new(fd: fd, writing: writing, id: task.task_current__(), seq: WAITS)
+  WAITING.push(w)
+  while !w.ready && !task.cancelled()
+    await task.park__()
+  for i in 0..WAITING.len
+    if WAITING[i].seq == w.seq
+      let _ = remove_at(WAITING, i as i32)
+      break
+  if task.cancelled()
+    return err("cancelled")
+  return ok(Unit())
+
+## Wakes whoever waits for a socket that is being closed, then closes it.
+fn _close(fd: i64)
+  for w in WAITING
+    if w.fd == fd && !w.ready
+      w.ready = true
+      task.task_wake__(w.id)
+  unsafe
+    rt_call(c.void, "tx_net_close", fd)
+
+fn _bytes(n: int): array[u8]
+  var out: array[u8] = []
+  for _i in 0..n
+    out.push(0)
+  return out
+
+fn _why(what: str): str
+  var buf = _bytes(256)
+  var said = what
+  unsafe
+    let n = rt_call(i32, "tx_net_why", buf.ptr as c.void*, 256 as i32)
+    said = "#{what}: #{str_from(buf.ptr, n as usize)}"
+  return said
+
+## One end of a connection. It is closed by `close`, or when the last reference to it goes.
+class Conn
+  fd: i64 = -1            # the system's socket, for C calls; -1 once closed
+
+  fn drop(self)
+    self.close()
+
+  fn close(self)
+    if self.fd >= 0
+      let fd = self.fd
+      self.fd = -1
+      _close(fd)
+
+  ## Fills the start of `buf` with what has arrived, waiting for something. 0: the other side has closed.
+  fn read_into(self, buf: array[u8]): Result[usize, str]
+    while true
+      if self.fd < 0
+        return err("the connection is closed")
+      var n: i64 = 0
+      unsafe
+        n = rt_call(i64, "tx_net_recv", self.fd, buf.ptr as c.void*, buf.len as i64)
+      if n >= 0
+        return ok(n as usize)
+      if n < -1
+        return err(_why("read"))
+      await _wait(self.fd, false)?
+    return err("unreachable")
+
+  ## The next piece of data, at most `max` bytes. "": the other side has closed.
+  fn read(self, max: int = 16384): Result[str, str]
+    var buf = _bytes(max)
+    let n = await self.read_into(buf)?
+    var out = ""
+    unsafe
+      out = str_from(buf.ptr, n)
+    return ok(out)
+
+  ## Sends all of `data`, waiting while the other side is not keeping up.
+  fn write(self, data: str): Result[Unit, str]
+    var sent: i64 = 0
+    while sent < (data.len as i64)
+      if self.fd < 0
+        return err("the connection is closed")
+      var n: i64 = 0
+      unsafe
+        n = rt_call(i64, "tx_net_send", self.fd, data.ptr as c.void*, sent, data.len as i64)
+      if n >= 0
+        sent += n
+      else if n < -1
+        return err(_why("write"))
+      else
+        await _wait(self.fd, true)?
+    return ok(Unit())
+
+## Connects to `host` (a name or an address), trying each of its addresses.
+fn connect(host: str, port: int): Result[Conn, str]
+  var nth = 0
+  var why = ""
+  while true
+    var fd: i64 = 0
+    unsafe
+      fd = rt_call(i64, "tx_net_dial", c_str(host), port as i32, nth as i32)
+    if fd == -1
+      break
+    if fd < 0
+      why = _why("connect")
+    else
+      match await _wait(fd, true)
+        | err(e) =>
+          _close(fd)
+          return err(e)
+        | ok(_) =>
+          var failed: i32 = 0
+          unsafe
+            failed = rt_call(i32, "tx_net_connected", fd)
+          if failed == 0
+            return ok(Conn.new(fd: fd))
+          why = _why("connect")
+          _close(fd)
+    nth += 1
+  if why.len == 0
+    why = _why("connect")
+  return err("#{host}:#{port}: #{why}")
+
+## A port waiting for connections.
+class Listener
+  fd: i64 = -1
+
+  fn drop(self)
+    self.close()
+
+  fn close(self)
+    if self.fd >= 0
+      let fd = self.fd
+      self.fd = -1
+      _close(fd)
+
+  ## The port listened on (the one chosen by the system after `listen(0)`).
+  fn port(self): int
+    var p: i32 = 0
+    unsafe
+      p = rt_call(i32, "tx_net_port", self.fd)
+    return p as int
+
+  ## The next connection.
+  fn accept(self): Result[Conn, str]
+    while true
+      if self.fd < 0
+        return err("the listener is closed")
+      var fd: i64 = 0
+      unsafe
+        fd = rt_call(i64, "tx_net_accept", self.fd)
+      if fd >= 0
+        return ok(Conn.new(fd: fd))
+      if fd < -1
+        return err(_why("accept"))
+      await _wait(self.fd, false)?
+    return err("unreachable")
+
+  ## Gives every connection to `handler`, each in a task of its own, until the listener is closed or the task is cancelled.
+  ## A handler that fails is reported on the error output and the others go on.
+  fn serve(self, handler: fn await(Conn): Result[Unit, str]): Result[Unit, str]
+    while true
+      match await self.accept()
+        | ok(conn) =>
+          _start(conn, handler)
+        | err(why) =>
+          if self.fd < 0 || task.cancelled()
+            return err(why)
+          _complain(why)                           # out of sockets, say: rest and try again
+          let _ = await task.sleep(100)?
+    return ok(Unit())
+
+fn _start(conn: Conn, handler: fn await(Conn): Result[Unit, str])
+  spawn _handle(conn, handler)
+
+fn _handle(conn: Conn, handler: fn await(Conn): Result[Unit, str])
+  defer conn.close()
+  match await handler(conn)
+    | err(why) => _complain("connection failed: #{why}")
+    | ok(_) =>
+      return
+
+## Listens on `port` (0: any free one). `host` "" means every interface, "127.0.0.1" this machine only.
+fn listen(port: int, host: str = ""): Result[Listener, str]
+  var fd: i64 = 0
+  unsafe
+    fd = rt_call(i64, "tx_net_listen", c_str(host), port as i32)
+  if fd < 0
+    return err(_why("listen on port #{port}"))
+  return ok(Listener.new(fd: fd))
+
+## `listen` and `serve` in one.
+fn serve(port: int, handler: fn await(Conn): Result[Unit, str], host: str = ""): Result[Unit, str]
+  let server = listen(port, host)?
+  await server.serve(handler)?
+  return ok(Unit())

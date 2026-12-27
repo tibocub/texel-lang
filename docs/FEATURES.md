@@ -318,6 +318,33 @@ fn worker(ch: Chan[int]): int
   function uses it, since `spawn_thread` takes a plain `fn`.
 - There is no `async fn` and no `std/async` any more.
 
+## TCP connections (`import std/net`)
+
+```
+import std/net
+
+fn echo(conn: net.Conn): Result[Unit, str]
+  while true
+    let chunk = await conn.read()?      # "" once the other side has closed
+    if chunk.len == 0
+      break
+    await conn.write(chunk)?
+  return ok(Unit())
+
+fn main()
+  match await net.serve(8080, echo)     # each connection is a task of its own
+    | err(why) => print(why)
+    | ok(_) => return
+```
+
+- `net.connect(host, port)`, `net.listen(port, host)` with `accept`, `serve` and `port()` (after `listen(0)`), and on a
+  connection `read`, `read_into(your_array)`, `write`, `close` and `fd`. A connection also closes when its last reference goes.
+- Every waiting call returns a `Result`. `t.cancel()` and a failing `tasks?` block make it `err("cancelled")`.
+- Writing waits while the other side is not keeping up, so memory does not pile up.
+- Works compiled, interpreted, with `--jit` and on Windows (`ws2_32` is linked for you); not in WebAssembly.
+- Limits: looking up a host name blocks every task while it lasts; no timeouts of its own (cancel the task); a listener on
+  every interface is IPv4 only; no TLS, no UDP.
+
 ## Threads (`import std/thread`)
 
 ```

@@ -2135,6 +2135,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
     store_w(dst, ety(e), iw(en as i64))
   else if b == Builtin.RtCall && e.sval.starts_with("tx_fib_")
     vm_fiber(f, e, dst)
+  else if b == Builtin.RtCall && e.sval.starts_with("tx_net_")
+    vm_net(f, e, dst)
   else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
     vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
 
@@ -2571,6 +2573,40 @@ fn vm_fiber(f: Frame, e: IExpr, dst: u64)
     flush_out()
     unsafe
       rt_call(c.void, "tx_fib_idle", ms)
+
+## std/net: the same runtime functions compiled code calls.
+fn vm_net(f: Frame, e: IExpr, dst: u64)
+  var a: array[u64] = []
+  for i in 0..(e.args.len as int)
+    a.push(eval_w(f, ea(e, i)))
+  if e.sval == "tx_net_poll"
+    flush_out()
+  var r: i64 = 0
+  unsafe
+    if e.sval == "tx_net_dial"
+      r = rt_call(i64, "tx_net_dial", a[0] as c.void*, a[1] as% i32, a[2] as% i32)
+    else if e.sval == "tx_net_listen"
+      r = rt_call(i64, "tx_net_listen", a[0] as c.void*, a[1] as% i32)
+    else if e.sval == "tx_net_accept"
+      r = rt_call(i64, "tx_net_accept", a[0] as% i64)
+    else if e.sval == "tx_net_recv"
+      r = rt_call(i64, "tx_net_recv", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
+    else if e.sval == "tx_net_send"
+      r = rt_call(i64, "tx_net_send", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
+    else if e.sval == "tx_net_connected"
+      r = rt_call(i32, "tx_net_connected", a[0] as% i64) as i64
+    else if e.sval == "tx_net_close"
+      rt_call(c.void, "tx_net_close", a[0] as% i64)
+    else if e.sval == "tx_net_port"
+      r = rt_call(i32, "tx_net_port", a[0] as% i64) as i64
+    else if e.sval == "tx_net_poll"
+      r = rt_call(i32, "tx_net_poll", a[0] as c.void*, a[1] as c.void*, a[2] as c.void*, a[3] as% i32, a[4] as% i32) as i64
+    else if e.sval == "tx_net_why"
+      r = rt_call(i32, "tx_net_why", a[0] as c.void*, a[1] as% i32) as i64
+    else
+      internal("unknown socket call #{e.sval}")
+  if e.sval != "tx_net_close"
+    store_w(dst, ety(e), r as% u64)
 
 # ---------------------------------------------------------------- running a program
 

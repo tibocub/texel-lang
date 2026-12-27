@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "net", "thread", "gc", "path", "fs", "utf8", "random", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -112,6 +112,8 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/time.texel"))
   if name == "task"
     return ok(embed("../std/task.texel"))
+  if name == "net"
+    return ok(embed("../std/net.texel"))
   if name == "thread"
     return ok(embed("../std/thread.texel"))
   if name == "gc"

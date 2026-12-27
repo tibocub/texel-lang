@@ -1,0 +1,82 @@
+# needs: tasks
+# std/net on this machine: many clients at once, a message far larger than the socket buffers, a refused connection, cancellation of a
+# waiting read, and a closed listener ending `serve`
+# expect: clients 0:ok 1:ok 2:ok 3:ok 4:ok
+# expect: big 4000000 true
+# expect: refused true
+# expect: cancelled read says cancelled
+# expect: serve ended: the listener is closed
+import std/net
+import std/task
+import std/str
+
+fn echo(conn: net.Conn): Result[Unit, str]
+  while true
+    let chunk = await conn.read()?
+    if chunk.len == 0
+      break
+    await conn.write(chunk)?
+  return ok(Unit())
+
+fn send(conn: net.Conn, data: str): Result[Unit, str]
+  await conn.write(data)?
+  return ok(Unit())
+
+fn exchange(port: int, data: str): Result[bool, str]
+  let conn = await net.connect("127.0.0.1", port)?
+  var back = StringBuilder.new()
+  var got: usize = 0
+  tasks?
+    spawn send(conn, data)
+    while got < data.len
+      let chunk = await conn.read()?
+      if chunk.len == 0
+        break
+      got += chunk.len
+      back.add(chunk)
+  return ok(back.to_str() == data)
+
+fn client(port: int, n: int, out: array[str])
+  let good = (await exchange(port, "hello #{n}")) ?? false
+  out[n] = "#{n}:#{good ? "ok" : "bad"}"
+
+fn silent_read(port: int): Result[str, str]
+  let conn = await net.connect("127.0.0.1", port)?
+  return await conn.read()
+
+fn run_all(server: net.Listener): Result[Unit, str]
+  let port = server.port()
+  let serving = spawn server.serve(echo)
+  var out = ["", "", "", "", ""]
+  tasks
+    for i in 0..5
+      spawn client(port, i, out)
+  print("clients #{out.join(" ")}")
+  let big = "0123456789abcdef".repeat(250000)
+  let same = await exchange(port, big)?
+  print("big #{big.len} #{same}")
+  let other = net.listen(0, "127.0.0.1")?
+  let dead = other.port()
+  other.close()
+  match await net.connect("127.0.0.1", dead)
+    | ok(_) => print("refused false")
+    | err(why) => print("refused #{why.contains("127.0.0.1")}")
+  let waiting = spawn silent_read(port)
+  await task.sleep(20)?
+  waiting.cancel()
+  match await waiting.wait()
+    | ok(_) => print("read something")
+    | err(why) => print("cancelled read says #{why}")
+  server.close()
+  match await serving.wait()
+    | ok(_) => print("serve ended")
+    | err(why) => print("serve ended: #{why}")
+  return ok(Unit())
+
+fn main()
+  match net.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      match await run_all(server)
+        | ok(_) => return
+        | err(why) => print("failed: #{why}")

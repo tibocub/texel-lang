@@ -58,6 +58,8 @@ class TaskSched
   current: int = 0                   # the task running now; 0 in the hub
   root: TaskGroup = TaskGroup.new()
   hub_inner: TaskGroup? = NULL       # the thread's own stack is in a `tasks` block
+  io: array[fn(int): bool] = []      # std/net: waits up to that long (-1: for ever) for sockets; false if nobody waits for one
+  turns: int = 0
 
 var TASKS: TaskSched = TaskSched.new()
 
@@ -194,12 +196,20 @@ fn task_fire__(): bool
 fn task_step__()
   if task_fire__() && TASKS.head >= (TASKS.ready.len as int)
     return
+  TASKS.turns += 1
+  if TASKS.turns % 64 == 0
+    let _ = task_io__(0)                                       # tasks that never rest must not starve the sockets
   if TASKS.head >= (TASKS.ready.len as int)
     TASKS.ready = []
     TASKS.head = 0
+    var until = -1
+    if TASKS.timers.len > 0
+      let left = TASKS.timers[0].at - now_ms()
+      until = left > 0 ? left as int : 0
+    if task_io__(until)
+      return
     if TASKS.timers.len == 0
       panic("deadlock: every task is waiting for something that cannot happen")
-    let until = TASKS.timers[0].at - now_ms()
     if until > 0
       unsafe
         rt_call(c.void, "tx_fib_idle", until as i32)          # really sleeps: nothing to do until then
@@ -332,6 +342,27 @@ fn yield_now()
     TASKS.ready.push(TASKS.current)
     task_suspend__(false)
 
+# --- for std/net, which waits for sockets --------------------------------------------------------------------------
+
+fn task_io__(ms: int): bool
+  if TASKS.io.len == 0
+    return false
+  let wait = TASKS.io[0]
+  return wait(ms)
+
+fn task_io_hook__(wait: fn(int): bool)
+  if TASKS.io.len == 0
+    TASKS.io.push(wait)
+
+fn task_current__(): int = TASKS.current
+
+fn task_wake__(id: int)
+  TASKS.ready.push(id)
+
+## Gives the turn away once; whoever parked a task wakes it.
+fn park__()
+  task_turn__()
+
 # --- channels ------------------------------------------------------------------------------------------------------
 
 ## An unbounded queue between tasks: `send` never waits, `recv` waits while it is empty and open.
@@ -410,11 +441,16 @@ fn task_pump__()
 
 ## How long until there is something to pump: 0 now, -1 never.
 fn task_next_ms__(): int
+  let sockets = task_io__(0)
   if TASKS.head < (TASKS.ready.len as int)
     return 0
-  if TASKS.live == 0 || TASKS.timers.len == 0
+  if TASKS.live == 0 || (TASKS.timers.len == 0 && !sockets)
     return -1
-  let left = TASKS.timers[0].at - now_ms()
+  var left: i64 = 20                # shortcut: std/repl waits for keys alone, so it looks at sockets this often
+  if TASKS.timers.len > 0
+    let due = TASKS.timers[0].at - now_ms()
+    if !sockets || due < left
+      left = due
   return left > 0 ? left as int : 0
 
 ## Runs what is left to its end; with `cancel`, every wait fails first, so that the tasks give up.

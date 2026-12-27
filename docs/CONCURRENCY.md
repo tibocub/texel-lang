@@ -1,6 +1,6 @@
 # Tasks and threads: design
 
-**Status: steps 1 to 4 of the build order are built** (`spawn`, `wait`, `tasks`, cancellation, `await`, `fn await`, channels,
+**Status: steps 1 to 4 of the build order are built, and the TCP half of step 5 (`std/net`)** (`spawn`, `wait`, `tasks`, cancellation, `await`, `fn await`, channels,
 `std/repl`; compiled and interpreted; see `FEATURES.md`). The rest is design. `async fn` and `std/async` are gone.
 
 ## Goals

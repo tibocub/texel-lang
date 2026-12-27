@@ -5,6 +5,15 @@
 #ifndef TEXEL_RT_H
 #define TEXEL_RT_H
 
+/* Sockets (std/net), built with -DTX_NET. winsock2.h has to come before anything that pulls in windows.h. */
+#if defined(TX_NET) && defined(_WIN32)
+#  include <winsock2.h>
+#  include <ws2tcpip.h>
+#endif
+#if defined(TX_NET) && !defined(_WIN32) && !defined(__FreeBSD__) && !defined(_DEFAULT_SOURCE)
+#  define _DEFAULT_SOURCE 1          /* getaddrinfo and friends next to -std=c11 */
+#endif
+
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -1328,6 +1337,184 @@ static void tx_leakcheck(void) {
     }
     _Exit(102);
   }
+}
+#endif
+
+/* ---- Sockets (std/net). Every socket is non-blocking: -1 from accept, recv and send means "not now, wait with tx_net_poll". An error
+ * is -2, and tx_net_why gives its text. A socket is an int64_t for texel. */
+#ifdef TX_NET
+#ifndef TX_TLS_NET
+#  define TX_TLS_NET TX_TLS
+#endif
+static TX_TLS_NET char tx_net_msg[256];
+#if defined(__EMSCRIPTEN__)
+static inline int64_t tx_net_none(void) { snprintf(tx_net_msg, sizeof tx_net_msg, "sockets are not available in WebAssembly"); return -2; }
+static inline int64_t tx_net_dial(const void *h, int32_t p, int32_t n) { (void)h; (void)p; if (n > 0) return -1; return tx_net_none(); }
+static inline int64_t tx_net_listen(const void *h, int32_t p) { (void)h; (void)p; return tx_net_none(); }
+static inline int64_t tx_net_accept(int64_t f) { (void)f; return tx_net_none(); }
+static inline int64_t tx_net_recv(int64_t f, void *p, int64_t n) { (void)f; (void)p; (void)n; return tx_net_none(); }
+static inline int64_t tx_net_send(int64_t f, const void *p, int64_t a, int64_t n) { (void)f; (void)p; (void)a; (void)n; return tx_net_none(); }
+static inline int32_t tx_net_connected(int64_t f) { (void)f; return (int32_t)tx_net_none(); }
+static inline void tx_net_close(int64_t f) { (void)f; }
+static inline int32_t tx_net_port(int64_t f) { (void)f; return 0; }
+static inline int32_t tx_net_poll(const void *f, const void *w, void *r, int32_t n, int32_t ms) { (void)f; (void)w; (void)r; (void)n; (void)ms; return 0; }
+#else
+#ifdef _WIN32
+typedef SOCKET tx_sock;
+#  define TX_NET_BAD(s) ((s) == INVALID_SOCKET)
+#  define tx_net_last() WSAGetLastError()
+#  define TX_NET_AGAIN(e) ((e) == WSAEWOULDBLOCK || (e) == WSAEINPROGRESS || (e) == WSAEINTR || (e) == WSAECONNRESET + 100000)
+#  define tx_net_shut(s) closesocket(s)
+static inline void tx_net_start(void) { static int up; WSADATA d; if (!up) up = WSAStartup(MAKEWORD(2, 2), &d) == 0; }
+static inline void tx_net_error(int e) {
+  if (!FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, (DWORD)e, 0, tx_net_msg, sizeof tx_net_msg, NULL))
+    snprintf(tx_net_msg, sizeof tx_net_msg, "winsock error %d", e);
+  tx_net_msg[strcspn(tx_net_msg, "\r\n")] = 0;
+}
+static inline void tx_net_nonblock(tx_sock s) { u_long on = 1; ioctlsocket(s, FIONBIO, &on); }
+#else
+#  include <fcntl.h>
+#  include <netdb.h>
+#  include <netinet/in.h>
+#  include <poll.h>
+#  include <sys/socket.h>
+#  include <unistd.h>
+typedef int tx_sock;
+#  define TX_NET_BAD(s) ((s) < 0)
+#  define tx_net_last() errno
+#  define TX_NET_AGAIN(e) ((e) == EAGAIN || (e) == EWOULDBLOCK || (e) == EINPROGRESS || (e) == EINTR || (e) == ECONNABORTED)
+#  define tx_net_shut(s) close(s)
+static inline void tx_net_start(void) {}
+static inline void tx_net_error(int e) { snprintf(tx_net_msg, sizeof tx_net_msg, "%s", strerror(e)); }
+static inline void tx_net_nonblock(tx_sock s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK); fcntl(s, F_SETFD, FD_CLOEXEC); }
+#endif
+static inline void tx_net_ready_socket(tx_sock s) {
+  tx_net_nonblock(s);
+#ifdef SO_NOSIGPIPE
+  int on = 1;
+  setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);       /* writing to a closed connection is an error, not a signal */
+#endif
+}
+static inline struct addrinfo *tx_net_resolve(const void *host, int32_t port, int passive) {
+  struct addrinfo hints, *res = NULL;
+  char service[16];
+  const char *h = (const char *)host;
+  tx_net_start();
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = passive && !*h ? AF_INET : AF_UNSPEC;         /* shortcut: listening on every interface is IPv4 only */
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = passive ? AI_PASSIVE : 0;
+  snprintf(service, sizeof service, "%d", (int)port);
+  int e = getaddrinfo(*h ? h : NULL, service, &hints, &res);      /* shortcut: looking a name up blocks every task */
+  if (e) { snprintf(tx_net_msg, sizeof tx_net_msg, "%s", gai_strerror(e)); return NULL; }
+  return res;
+}
+/* Starts connecting to the nth address of `host`: the socket, -1 if there is no nth address, -2 if that one failed at once. */
+static inline int64_t tx_net_dial(const void *host, int32_t port, int32_t nth) {
+  struct addrinfo *res = tx_net_resolve(host, port, 0), *a = res;
+  while (a && nth > 0) { a = a->ai_next; nth--; }
+  if (!a) { if (res) freeaddrinfo(res); return -1; }
+  int64_t r = -2;
+  tx_sock s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+  if (TX_NET_BAD(s)) tx_net_error(tx_net_last());
+  else {
+    tx_net_ready_socket(s);
+    if (connect(s, a->ai_addr, (int)a->ai_addrlen) == 0 || TX_NET_AGAIN(tx_net_last())) r = (int64_t)s;
+    else { tx_net_error(tx_net_last()); tx_net_shut(s); }
+  }
+  freeaddrinfo(res);
+  return r;
+}
+static inline int64_t tx_net_listen(const void *host, int32_t port) {
+  struct addrinfo *res = tx_net_resolve(host, port, 1);
+  if (!res) return -2;
+  int64_t r = -2;
+  for (struct addrinfo *a = res; a && r < 0; a = a->ai_next) {
+    tx_sock s = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+    if (TX_NET_BAD(s)) { tx_net_error(tx_net_last()); continue; }
+#ifndef _WIN32
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);      /* a restarted server gets its port back at once */
+#endif
+    if (bind(s, a->ai_addr, (int)a->ai_addrlen) == 0 && listen(s, 128) == 0) { tx_net_ready_socket(s); r = (int64_t)s; }
+    else { tx_net_error(tx_net_last()); tx_net_shut(s); }
+  }
+  freeaddrinfo(res);
+  return r;
+}
+static inline int64_t tx_net_accept(int64_t fd) {
+  tx_sock s = accept((tx_sock)fd, NULL, NULL);
+  if (!TX_NET_BAD(s)) { tx_net_ready_socket(s); return (int64_t)s; }
+  int e = tx_net_last();
+  if (TX_NET_AGAIN(e)) return -1;
+  tx_net_error(e);
+  return -2;
+}
+static inline int64_t tx_net_recv(int64_t fd, void *p, int64_t n) {
+  int64_t r = (int64_t)recv((tx_sock)fd, (char *)p, (int)(n > 1 << 30 ? 1 << 30 : n), 0);
+  if (r >= 0) return r;
+  int e = tx_net_last();
+  if (TX_NET_AGAIN(e)) return -1;
+  tx_net_error(e);
+  return -2;
+}
+static inline int64_t tx_net_send(int64_t fd, const void *p, int64_t from, int64_t n) {
+#ifdef MSG_NOSIGNAL
+  int flags = MSG_NOSIGNAL;
+#else
+  int flags = 0;
+#endif
+  int64_t left = n - from;
+  int64_t r = (int64_t)send((tx_sock)fd, (const char *)p + from, (int)(left > 1 << 30 ? 1 << 30 : left), flags);
+  if (r >= 0) return r;
+  int e = tx_net_last();
+  if (TX_NET_AGAIN(e)) return -1;
+  tx_net_error(e);
+  return -2;
+}
+static inline int32_t tx_net_connected(int64_t fd) {
+  int e = 0;
+  socklen_t len = sizeof e;
+  if (getsockopt((tx_sock)fd, SOL_SOCKET, SO_ERROR, (char *)&e, &len) != 0) e = tx_net_last();
+  if (e) tx_net_error(e);
+  return (int32_t)e;
+}
+static inline void tx_net_close(int64_t fd) { tx_net_shut((tx_sock)fd); }
+static inline int32_t tx_net_port(int64_t fd) {
+  struct sockaddr_storage a;
+  socklen_t len = sizeof a;
+  if (getsockname((tx_sock)fd, (struct sockaddr *)&a, &len) != 0) return 0;
+  return (int32_t)ntohs(a.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&a)->sin6_port : ((struct sockaddr_in *)&a)->sin_port);
+}
+/* Waits up to `ms` (-1: for ever) until one of the sockets can be read, or written where `writing` says so; marks those in `ready`. */
+static inline int32_t tx_net_poll(const void *fds, const void *writing, void *ready, int32_t n, int32_t ms) {
+#ifdef _WIN32
+  WSAPOLLFD *p = (WSAPOLLFD *)malloc((size_t)n * sizeof *p);
+#else
+  struct pollfd *p = (struct pollfd *)malloc((size_t)n * sizeof *p);
+#endif
+  if (!p) return 0;
+  for (int32_t i = 0; i < n; i++) {
+    p[i].fd = (tx_sock)((const int64_t *)fds)[i];
+    p[i].events = ((const uint8_t *)writing)[i] ? POLLOUT : POLLIN;
+    p[i].revents = 0;
+  }
+  if (ms != 0) fflush(stdout);
+#ifdef _WIN32
+  int r = WSAPoll(p, (ULONG)n, ms);
+#else
+  int r = poll(p, (nfds_t)n, ms);
+#endif
+  for (int32_t i = 0; i < n; i++) ((uint8_t *)ready)[i] = r > 0 && p[i].revents != 0;
+  free(p);
+  return r > 0 ? r : 0;
+}
+#endif
+static inline int32_t tx_net_why(void *buf, int32_t cap) {
+  int32_t n = (int32_t)strlen(tx_net_msg);
+  if (n > cap) n = cap;
+  memcpy(buf, tx_net_msg, (size_t)n);
+  return n;
 }
 #endif
 
