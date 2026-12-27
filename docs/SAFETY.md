@@ -88,6 +88,23 @@ full description, the rules for `drop` methods and the measured cost are in `CYC
 3. (done) The cycle collector: the compiler leaked 1,152 objects on its own source and leaks 0 now. See `CYCLES.md` for how it works and what it costs.
 4. The directory and file API, then apps (`tq`, a site generator, a tree editor) and the tools above written in texel, with a friction log in `docs/APPS.md`.
 
+## 6. Checking the compiler itself (`tools/safety.sh`)
+
+`--safe` checks one program's run. `tools/safety.sh` looks for bugs in the compiler and runtime, and is meant to be run now and then.
+
+| Step | What it does |
+|---|---|
+| `fuzz` | random programs that alias and mutate memory (`tests/fuzz_programs.py`); interpreter, `-O1`, `-O3` and `--safe` must agree |
+| `rc` | every wiring of three objects through the reference counting and cycle collector, under ASan and UBSan |
+| `cbmc` | proof, for all inputs, of the checked arithmetic in `rt.h` |
+| `tsan` | thread programs under ThreadSanitizer (also part of `tests/run.sh`) |
+| `valgrind` | reads of uninitialised memory, which ASan and UBSan do not see |
+| `coverage` | how much of each compiler file the test programs reach |
+| `afl` | AFL++ feeds mutated sources to `check` |
+
+`tools/safety.sh` alone runs `rc cbmc fuzz`; `tools/safety.sh all` runs everything. `FUZZ_N`, `FUZZ_SEED` and `AFL_SECONDS` set the effort.
+None of this proves the compiler correct.
+
 ## Sources
 
 - Zig allocators and DebugAllocator: <https://www.mintlify.com/ziglang/zig/stdlib/allocators>, <https://www.mintlify.com/ziglang/zig/api/heap> (third-party mirrors of the docs; check ziglang.org).
