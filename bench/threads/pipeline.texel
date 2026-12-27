@@ -1,0 +1,87 @@
+# producer -> worker -> main, through mailboxes. `bytes`: 500 messages of 1 MiB. `records`: 500 messages of 2000 small objects.
+import std/thread
+import std/time
+
+const N = 500
+
+class Record
+  id: int = 0
+  name: str = ""
+
+struct Stage
+  inbox: Mailbox[array[u8]]
+  outbox: Mailbox[array[u8]]
+
+struct RStage
+  inbox: Mailbox[array[Record]]
+  outbox: Mailbox[array[Record]]
+
+fn flip(s: Stage): bool
+  while true
+    match s.inbox.recv()
+      | some(m) =>
+        var d = m
+        for i in 0..d.len
+          d[i] = d[i] ^ 255
+        let _ = s.outbox.send(d)
+      | none => break
+  s.outbox.close()
+  return true
+
+fn number(s: RStage): bool
+  while true
+    match s.inbox.recv()
+      | some(m) =>
+        for r in m
+          r.id += 1
+        let _ = s.outbox.send(m)
+      | none => break
+  s.outbox.close()
+  return true
+
+fn make_bytes(box: Mailbox[array[u8]]): bool
+  var proto: array[u8] = []
+  for i in 0..1048576
+    proto.push(i as% u8)
+  for k in 0..N
+    proto[0] = k as% u8
+    let _ = box.send(proto)
+  box.close()
+  return true
+
+fn make_records(box: Mailbox[array[Record]]): bool
+  var proto: array[Record] = []
+  for i in 0..2000
+    proto.push(Record.new(id: i, name: "item #{i}"))
+  for k in 0..N
+    let _ = box.send(proto)
+  box.close()
+  return true
+
+fn main()
+  let mode = arg_count() > 1 ? arg(1) : "bytes"
+  let t0 = now_ms()
+  var sum = 0u64
+  if mode == "bytes"
+    let a = Mailbox[array[u8]].new()
+    let b = Mailbox[array[u8]].new()
+    let p = spawn_thread(make_bytes, a)
+    let w = spawn_thread(flip, Stage(inbox: a, outbox: b))
+    while true
+      match b.recv()
+        | some(m) => sum += m[0] as u64 + m[m.len - 1] as u64
+        | none => break
+    p.wait()
+    w.wait()
+  else
+    let a = Mailbox[array[Record]].new()
+    let b = Mailbox[array[Record]].new()
+    let p = spawn_thread(make_records, a)
+    let w = spawn_thread(number, RStage(inbox: a, outbox: b))
+    while true
+      match b.recv()
+        | some(m) => sum += m[m.len - 1].id as u64
+        | none => break
+    p.wait()
+    w.wait()
+  print("#{mode} #{now_ms() - t0} ms sum=#{sum}")

@@ -1,0 +1,122 @@
+# 3x3 box blur of a 3840x2160 grey image, 20 passes. Modes: one | raw | copy | inplace (see README.md)
+import std/thread
+import std/time
+
+const W = 3840
+const H = 2160
+const PASSES = 20
+const T = 4
+
+fn blur_rows(src: array[u8], var dst: array[u8], from: int, to: int)
+  for y in from..to
+    let row = y * W
+    for x in 1..W - 1
+      let i = row + x
+      var s = 0
+      s += src[i - W - 1] as int + src[i - W] as int + src[i - W + 1] as int
+      s += src[i - 1] as int + src[i] as int + src[i + 1] as int
+      s += src[i + W - 1] as int + src[i + W] as int + src[i + W + 1] as int
+      dst[i] = (s / 9) as u8
+
+fn image(): array[u8]
+  var a: array[u8] = []
+  for i in 0..W * H
+    a.push((((i as% u32 *% 2654435761u32) as% int) >> 8) as% u8)
+  return a
+
+# --- today's safe threads: the band (and a row around it) is copied to the worker, the result copied back ---
+
+struct Job
+  pixels: array[u8]
+  rows: int
+
+fn worker(j: Job): array[u8]
+  var out = copy_of(j.pixels)
+  blur_rows(j.pixels, out, 1, j.rows - 1)
+  return out
+
+fn copy_of(a: array[u8]): array[u8]
+  var out: array[u8] = []
+  extend(out, a)
+  return out
+
+fn pass_copy(src: array[u8], var dst: array[u8])
+  var ts: array[Thread[array[u8]]] = []
+  var starts: array[int] = []
+  for k in 0..T
+    let a = 1 + k * (H - 2) / T
+    let b = 1 + (k + 1) * (H - 2) / T
+    var band: array[u8] = []
+    for i in (a - 1) * W..(b + 1) * W
+      band.push(src[i])
+    ts.push(spawn_thread(worker, Job(pixels: band, rows: b - a + 2)))
+    starts.push(a)
+  for k in 0..T
+    let out = ts[k].join()
+    let a = starts[k]
+    let n = (out.len as int) - 2 * W
+    for i in 0..n
+      dst[a * W + i] = out[W + i]
+
+# --- what a parallel loop would do: the workers read and write the parent's buffers ---
+
+struct Band
+  src: u8*
+  dst: u8*
+  from: int
+  to: int
+
+fn band_raw(b: Band): bool
+  unsafe
+    for y in b.from..b.to
+      let row = y * W
+      for x in 1..W - 1
+        let i = row + x
+        var s = 0
+        s += b.src[i - W - 1] as int + b.src[i - W] as int + b.src[i - W + 1] as int
+        s += b.src[i - 1] as int + b.src[i] as int + b.src[i + 1] as int
+        s += b.src[i + W - 1] as int + b.src[i + W] as int + b.src[i + W + 1] as int
+        b.dst[i] = (s / 9) as u8
+  return true
+
+fn band_thread(p: c.void*)
+  thread_enter()
+  unsafe
+    let _ = band_raw(*(p as Band*))
+  thread_leave()
+
+fn pass_inplace(src: array[u8], var dst: array[u8])
+  var bands: array[Band] = []
+  unsafe
+    for k in 0..T
+      bands.push(Band(src: src.ptr, dst: dst.ptr, from: 1 + k * (H - 2) / T, to: 1 + (k + 1) * (H - 2) / T))
+  var hs: array[u64] = []
+  unsafe
+    for k in 0..T
+      hs.push(raw_thread_start(band_thread, &bands[k] as c.void*) as u64)
+    for h in hs
+      raw_thread_join(h as c.void*)
+
+fn main()
+  let mode = arg_count() > 1 ? arg(1) : "one"
+  var src = image()
+  var dst = image()
+  let t0 = now_ms()
+  for p in 0..PASSES
+    if mode == "copy"
+      pass_copy(src, dst)
+    else if mode == "inplace"
+      pass_inplace(src, dst)
+    else if mode == "raw"                     # one thread, raw pointers: the loop without bounds checks
+      unsafe
+        let _ = band_raw(Band(src: src.ptr, dst: dst.ptr, from: 1, to: H - 1))
+    else
+      blur_rows(src, dst, 1, H - 1)
+    let tmp = src
+    src = dst
+    dst = tmp
+  let ms = now_ms() - t0
+  var sum = 0u64
+  for v in src
+    sum += v as u64
+  print("#{mode} #{ms} ms sum=#{sum}")

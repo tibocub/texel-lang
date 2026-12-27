@@ -74,6 +74,9 @@ A known bug to fix on the way: where a worker runs at once, it shares the starte
 
 ## Study before building
 
+The first two are written and measured (`bench/threads/`): copying is real but `memcpy` comes first, and safety checks cost more than
+threads do (`GOOSE_IDEAS.md`).
+
 Write these as programs with today's Texel, and measure where time and memory go:
 
 1. an image filter over a large buffer (copy against in place),
