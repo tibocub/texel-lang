@@ -53,6 +53,15 @@ Three looks:
 Limits of working it out, for B and C: a call through a function value or an interface needs the type to say whether it may
 wait; a callback given to C cannot wait; a recursive function that waits allocates its frames.
 
+**Revised, leaning to B on stackful fibers** (not yet decided). Preferred look: B. A stack per task makes B simple: no
+analysis of which functions wait, and it works through function values, interfaces and C callbacks, the same way in compiled,
+JIT and interpreted programs (the interpreter's calls are C calls, so stackless would not give it the look for free). It
+replaces "keep stackless" above. Costs: a few instructions of assembly per CPU (or a vendored library such as minicoro),
+about 4 KB per parked task against 0.5 KB, fiber annotations for ASan and Valgrind, and wasm needs Asyncify or JSPI. A
+minimal x86-64 switch did 2,000,000 round trips in 39 ms (Texel's scheduler: 0.9 s; `ucontext`: 1.9 s) and 100,000 parked
+fibers took 392 MB. To verify before deciding: TinyCC with the switch, the interpreter's stack use per call, and wasm cost.
+Under B `spawn f(x)` has to be a form of its own, as `f(x)` no longer makes a task.
+
 With any of them:
 
 - **Structured by default.** A `tasks` block: every task started in it has finished (or is cancelled) when the block ends,
