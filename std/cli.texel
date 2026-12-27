@@ -467,12 +467,15 @@ macro cli(name, body)
     for h in hooks
       var stmts: array[Ast] = []
       var used: array[str] = []
+      var waits = false                          # the body says `await`, so std/task drives it
       let block = h.kids[h.kids.len as int - 1]
       var todo: array[Ast] = [block]
       while todo.len > 0
         let t = todo.pop()
         if t.kind == "Name"
           used.push(t.text)
+        if t.kind == "Await"
+          waits = true
         for x in t.kids
           todo.push(x)
       var seen: array[str] = []
@@ -509,7 +512,14 @@ macro cli(name, body)
         )
       for s in as_block(block).kids
         stmts.push(s)
-      let inner = node("Block", h.lo, h.hi, 0, "", "", "", stmts)
+      var inner = node("Block", h.lo, h.hi, 0, "", "", "", stmts)
+      if waits
+        let plain = inner
+        let driven = quote
+          task_drive__(fn()
+            $plain
+          )
+        inner = node("Block", h.lo, h.hi, 0, "", "", "", [driven])
       let slot = ident(h.kids[0].text == "action" ? "run" : (h.kids[0].text == "preRun" ? "before" : "after"))
       var add = quote
         $c.run.push(fn()

@@ -258,7 +258,7 @@ fn main()
   first takes `await`. A function that never waits fits where one that may is expected, not the other way round. Nothing is
   written on a function itself; a method of an interface, which has no body, is written `fn await name(...)` when its
   implementations may wait. So a function taking a `fn await` counts as waiting even if given one that does not.
-  **Not yet:** `std/cli` and `std/repl` actions are plain `fn()`: an action can `spawn` a task but cannot `await`.
+  An `action()` of `cli` or `repl` may `await`: the library runs it as a task.
 - The arguments are worked out when `spawn` runs. A task cannot be lent a variable (`var` parameters): share a class object or an array.
 - `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
@@ -566,7 +566,7 @@ a closure through it; there is no helper for that yet.
   (`bold`, `italic`, `underline`, `fg`, `rgb`, ...) plus `strip` and `width`, which look at text that already holds escapes. All three writers run clean under the sanitizers on every spec example.
 - `std/cli`: command line programs. `cli("name")` with an indented block of `desc`, `alias`, `command("add <title> [notes...]")`, `opt(name, type, "-s", "--long", "help", default)`, `action()`, `preRun()` and `postRun()`; options and arguments are variables inside the blocks, `-h`/`--help` is generated, a mistake prints the usage and exits with status 2. It reads `args`, so `main` is `fn main(args)`. The `cli` macro only makes calls on `CliCommand`, which can be used by hand. See `docs/examples/15_cli_packages.texel` and `16_cli_git.texel`.
 - `std/readline`: a line editor for prompts (movement, history, completion). `readline.Editor.new().read("> ")` gives `Input.Line(text)`, `Input.Interrupt` or `Input.Eof`; piped input is read line by line with no prompt.
-- `std/repl`: a command shell. `repl("p2p> ")` takes the same block as `cli` plus `otherwise(line)`; `help`, `quit` and Tab completion come with it, and tasks spawned on `std/async` run and print while the prompt waits. See `docs/examples/17_shell.texel`.
+- `std/repl`: a command shell. `repl("p2p> ")` takes the same block as `cli` plus `otherwise(line)`; `help`, `quit` and Tab completion come with it, and each command runs as a task, so one that `await`s leaves the prompt free, and what tasks print goes above the line being typed. Leaving cancels what still waits (with piped input it is run to the end). See `docs/examples/17_shell.texel`.
 - `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use

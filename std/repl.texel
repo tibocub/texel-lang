@@ -1,11 +1,7 @@
 ## A command shell: a prompt that stays while tasks run. `import std/repl`.
 ##
-##     import std/async
+##     import std/task
 ##     import std/repl
-##
-##     async fn download(url: str)
-##       await sleep(1000)
-##       print("got #{url}")
 ##
 ##     fn main()
 ##       repl("p2p> ")
@@ -13,7 +9,8 @@
 ##         command("get <url>")
 ##           desc("Fetch something")
 ##           action()
-##             spawn(download(url))        # returns at once; the prompt stays
+##             let _ = await task.sleep(1000)   # the prompt stays, and other commands run meanwhile
+##             print("got #{url}")
 ##         otherwise(line)
 ##           print("you said #{line}")
 ##
@@ -21,14 +18,14 @@
 ## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at
 ## spaces; "..." and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.
 ##
-## Tasks spawned on `std/async` run while the prompt waits, and what they print goes above the line being typed. A task that
-## computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell drops the tasks
-## still waiting; with piped input they are run to the end.
+## Each command runs as a task, so it may `await` while the prompt stays; what it prints goes above the line being typed. A
+## command that computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell
+## cancels the tasks still waiting; with piped input they are run to the end.
 
 import std/cli
 import std/readline
 import std/term
-import std/async
+import std/task
 import std/str
 import std/time
 
@@ -133,8 +130,10 @@ fn repl_line(root: CliCommand, line: str)
     else if first == "quit" || first == "exit"
       quit()
     else if root.fallback.len > 0
-      for f in root.fallback
-        f()
+      task_post__(fn()
+        for f in root.fallback
+          f()
+      )
     else
       print("unknown command '#{first}' (try help)")
     return
@@ -148,14 +147,17 @@ fn repl_line(root: CliCommand, line: str)
       if wants_help || chain[chain.len - 1].run.len == 0
         print(cli_help(_path(chain), chain))
         return
-      for cmd in chain
-        for hook in cmd.before
-          hook()
-      for f in chain[chain.len - 1].run
-        f()
-      for cmd in chain
-        for hook in cmd.after
-          hook()
+      task_post__(fn() _run_command(chain))
+
+fn _run_command(chain: array[CliCommand])
+  for cmd in chain
+    for hook in cmd.before
+      hook()
+  for f in chain[chain.len - 1].run
+    f()
+  for cmd in chain
+    for hook in cmd.after
+      hook()
 
 ## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.
 fn completions(root: CliCommand, line: str, word: str): array[str]
@@ -191,14 +193,9 @@ fn _run_piped(root: CliCommand, editor: Editor)
     match editor.read("")
       | Line(line) =>
         repl_line(root, line)
-        let _ = run_ready()
+        task_pump__()
       | _ => break
-  while true
-    let wait = next_timer_ms()
-    if !run_ready() && wait < 0
-      break
-    if wait > 0
-      sleep_ms(wait as i64)
+  task_leave__(false)
 
 ## The loop behind the `repl` block.
 fn repl_run(root: CliCommand, prompt: str)
@@ -214,7 +211,7 @@ fn repl_run(root: CliCommand, prompt: str)
   editor.begin()
   editor.draw(prompt)
   while !_leaving
-    let wait = has_ready() ? 0 : next_timer_ms()
+    let wait = task_next_ms__()
     match read_key(wait)
       | none =>
         if wait < 0
@@ -231,6 +228,7 @@ fn repl_run(root: CliCommand, prompt: str)
                 editor.remember(line)
                 raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it
                 repl_line(root, line)
+                task_pump__()         # it runs up to its first wait, or to its end, before the next prompt
                 let _ = raw_on()
               | Interrupt => write("")
               | Eof => _leaving = true
@@ -240,13 +238,15 @@ fn repl_run(root: CliCommand, prompt: str)
           | none =>
             editor.show_listing()
             editor.draw(prompt)
-    if has_ready()
+    if !_leaving && task_next_ms__() == 0
       write("\r\x1b[K")               # what tasks print goes where the prompt was, which is then drawn again below it
       raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was
-      run_ready()
+      task_pump__()
       let _ = raw_on()
-      editor.draw(prompt)
+      if !_leaving
+        editor.draw(prompt)
   raw_off()
+  task_leave__(true)
 
 ## See the module's documentation.
 macro repl(prompt, body)

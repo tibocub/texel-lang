@@ -21,7 +21,7 @@ class TaskGroup
 ## A task as the scheduler sees it.
 class TaskState
   id: int
-  body: fn()
+  body: fn await()
   group: TaskGroup                   # the group it was spawned in
   inner: TaskGroup                   # the group of the `tasks` block it is in now; `group` outside any
   fib: u64 = 0                       # the C fiber
@@ -65,7 +65,7 @@ fn task_main__()
 fn task_run_body__()
   let t = TASKS.tasks.at(TASKS.current)
   let body = t.body
-  body()
+  await body()
   t.done = true
   for id in t.waiting
     TASKS.ready.push(id)
@@ -86,7 +86,7 @@ fn task_enter__(g: TaskGroup)
   else
     TASKS.hub_inner = g
 
-fn task_new__(body: fn(), background: bool): TaskState
+fn task_new__(body: fn await(), background: bool): TaskState
   let g = background ? TASKS.root : task_group__()
   let t = TaskState.new(id: TASKS.next_id, body: body, group: g, inner: g)
   TASKS.next_id += 1
@@ -310,3 +310,41 @@ fn yield_now()
   else
     TASKS.ready.push(TASKS.current)
     task_suspend__(false)
+
+# --- for std/cli and std/repl, which run a command's `await`s without their callers having to wait ---
+
+## A body that awaits, from a function that does not: in a task it just runs; on the thread's own stack it gets a task, waited for.
+fn task_drive__(f: fn await())
+  if TASKS.current != 0
+    await f()
+  else
+    task_wait__(task_new__(f, false))
+
+## A task of the program's own, started by whoever pumps next.
+fn task_post__(f: fn await())
+  let _ = task_new__(f, true)
+
+## One round: what is ready or due runs, and it returns. A task that only yields cannot keep the caller from its own work.
+fn task_pump__()
+  let _ = task_fire__()
+  var n = (TASKS.ready.len as int) - TASKS.head
+  while n > 0
+    task_step__()
+    n -= 1
+
+## How long until there is something to pump: 0 now, -1 never.
+fn task_next_ms__(): int
+  if TASKS.head < (TASKS.ready.len as int)
+    return 0
+  if TASKS.live == 0 || TASKS.timers.len == 0
+    return -1
+  let left = TASKS.timers[0].at - now_ms()
+  return left > 0 ? left as int : 0
+
+## Runs what is left to its end; with `cancel`, every wait fails first, so that the tasks give up.
+fn task_leave__(cancel: bool)
+  if cancel
+    task_cancel__(TASKS.root)
+  while TASKS.live > 0
+    task_step__()
+  TASKS.root.dead = false

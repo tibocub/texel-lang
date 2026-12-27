@@ -143,16 +143,19 @@ fn survey(w: NoGcWalk): Found
       if out.why.has(f.name)
         continue
       for cs in out.calls.at(f.name)
-        if out.why.has(cs.callee)
+        if out.why.has(cs.callee) && !(w.waits && stops_wait(cs.callee))
           out.why.set(f.name, Why(loc: cs.loc, msg: "calls `#{cs.callee}`, which #{replace_here(out.why.at(cs.callee).msg)}"))
           changed = true
           break
   return out
 
+## These wait without making their caller a waiting function: std/cli and std/repl run tasks from plain code with them.
+fn stops_wait(callee: str): bool = callee == "task_drive__" || callee == "task_pump__" || callee == "task_leave__"
+
 ## std/task's own machinery, and what the compiler writes itself (`tasks` blocks, the end of `main`, the wrapper around `main`):
 ## nobody writes `await` there.
 fn hidden_wait(callee: str): bool
-  for own in ["tx_user_main", "task_main__", "task_turn__", "task_step__", "task_suspend__", "task_wait__", "task_run_body__", "task_join__", "task_close__", "task_result__", "task_finish__"]
+  for own in ["tx_user_main", "task_main__", "task_turn__", "task_step__", "task_suspend__", "task_wait__", "task_run_body__", "task_join__", "task_close__", "task_result__", "task_finish__", "task_drive__", "task_pump__", "task_leave__"]
     if callee.starts_with(own)                                    # a generic one carries its types after the name
       return true
   return false
@@ -174,10 +177,12 @@ fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool], 
   let needed = Map[str, bool].new()
   for f in prog.funcs
     for cs in found.calls.at(f.name)
-      if !found.why.has(cs.callee) || hidden_wait(cs.callee) || (hidden_wait(f.name) && f.name != "tx_user_main")
+      if !found.why.has(cs.callee)
         continue
       let key = loc_key(cs.loc)
       needed.set(key, true)
+      if hidden_wait(cs.callee) || (hidden_wait(f.name) && f.name != "tx_user_main")
+        continue
       if !awaited.has(key) && !spawned.has(key)
         var e = new_err("this call may let other tasks run: write `await` in front of it", cs.loc.lo, cs.loc.hi, why_waits(found.why.at(cs.callee).msg))
         e.code = "needs-await"

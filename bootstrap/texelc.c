@@ -11032,6 +11032,7 @@ void u_NoGcWalk__walk(s_NoGcWalk* self, s_IExpr* e);
 void u_NoGcWalk__stmts(s_NoGcWalk* self, s_arr_s_IStmtP* ss);
 tx_str u_replace_here(tx_str s);
 s_nogc__Found* u_survey(s_NoGcWalk* w);
+bool u_stops_wait(tx_str callee);
 bool u_hidden_wait(tx_str callee);
 tx_str u_why_waits(tx_str msg);
 tx_str u_loc_key(s_Loc l);
@@ -44369,7 +44370,7 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t14;
   }
   if (tx_str_eq(name, TX_STR("task"))) {
-    s_Result__str__str tx_t15 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Tasks: functions that take turns on one thread, each on its own stack (docs/CONCURRENCY.md). `spawn f(x)` needs no import;\n## `import std/task` for `task.sleep`, `task.yield_now` and `task.cancelled`. Not in the REPL yet.\n##\n##   fn greet(name: str)\n##     let _ = await task.sleep(10)    # other tasks run meanwhile\n##     print(\"hi #{name}\")\n##\n##   fn main()\n##     spawn greet(\"Ana\")              # main waits at its end for every task\n##\n## The thread's own stack is the hub: a task runs when the hub resumes it, and goes back to the hub when it waits.\nimport std/time\n\n## The tasks of one `tasks` block (the root group holds those outside any).\nclass TaskGroup\n  parent: TaskGroup\? = NULL\n  live: int = 0                      # its tasks still running\n  dead: bool = false                 # cancelled: one of its tasks failed, or the block was left early\n  waiting: array[int] = []           # tasks waiting for it to empty\n\n## A task as the scheduler sees it.\nclass TaskState\n  id: int\n  body: fn()\n  group: TaskGroup                   # the group it was spawned in\n  inner: TaskGroup                   # the group of the `tasks` block it is in now; `group` outside any\n  fib: u64 = 0                       # the C fiber\n  done: bool = false\n  waiting: array[int] = []           # tasks waiting for this one to finish\n\n## What `let t = spawn f(x)` gives: `t.wait()` is the result of `f(x)`.\n## shortcut: to be renamed `Task[T]` once std/async, whose `Task` it would clash with, is gone.\nclass Spawned[T]\n  state: TaskState\n  out: array[T] = []\n\n  fn wait(self): T\n    task_wait__(self.state)\n    return self.out[0]\n\nstruct TaskTimer\n  at: i64                  # when to wake (now_ms)\n  id: int                  # the task; 0 is the hub itself\n  seq: int                 # which was asked first, for two due at the same time\n\nclass TaskSched\n  tasks: Map[int, TaskState] = Map[int, TaskState].new()\n  live: int = 0\n  ready: array[int] = []\n  head: int = 0\n  timers: array[TaskTimer] = []      # a heap: the next one due is first\n  asked: int = 0\n  next_id: int = 1\n  current: int = 0                   # the task running now; 0 in the hub\n  root: TaskGroup = TaskGroup.new()\n  hub_inner: TaskGroup\? = NULL       # the thread's own stack is in a `tasks` block\n\nvar TASKS: TaskSched = TaskSched.new()\n\n## The first function on a task's stack. It holds nothing itself: a finished task never returns from here.\nfn task_main__()\n  task_run_body__()\n  task_suspend__(true)\n\nfn task_run_body__()\n  let t = TASKS.tasks.at(TASKS.current)\n  let body = t.body\n  body()\n  t.done = true\n  for id in t.waiting\n    TASKS.ready.push(id)\n\nfn task_suspend__(dead: bool)\n  unsafe\n    rt_call(c.void, \"tx_fib_suspend\", (dead \? 1 : 0) as i32)\n\n## The group of the innermost `tasks` block around the code running now.\nfn task_group__(): TaskGroup\n  if TASKS.current != 0\n    return TASKS.tasks.at(TASKS.current).inner\n  return TASKS.hub_inner \?\? TASKS.root\n\nfn task_enter__(g: TaskGroup)\n  if TASKS.current != 0\n    TASKS.tasks.at(TASKS.current).inner = g\n  else\n    TASKS.hub_inner = g\n\nfn task_new__(body: fn(), background: bool): TaskState\n  let g = background \? TASKS.root : task_group__()\n  let t = TaskState.new(id: TASKS.next_id, body: body, group: g, inner: g)\n  TASKS.next_id += 1\n  g.live += 1\n  unsafe\n    t.fib = rt_call(u64, \"tx_fib_new\", task_main__, 0 as i32)\n  TASKS.tasks.set(t.id, t)\n  TASKS.live += 1\n  TASKS.ready.push(t.id)\n  return t\n\n@discardable\nfn task_start__[T](f: fn(): T): Spawned[T]\n  let out: array[T] = []\n  let body = fn() out.push(f())\n  return Spawned[T].new(state: task_new__(body, false), out: out)\n\n## `spawn background f()`: the task belongs to the program, not to the `tasks` block around it.\n@discardable\nfn task_background__[T](f: fn(): T): Spawned[T]\n  let out: array[T] = []\n  let body = fn() out.push(f())\n  return Spawned[T].new(state: task_new__(body, true), out: out)\n\n@discardable\nfn task_background_unit__(f: fn()): SpawnedUnit\n  return SpawnedUnit.new(state: task_new__(f, true))\n\n## A `spawn` in a `tasks\?` block, of a function that returns a Result: the first `err` is kept for the block, which cancels the rest.\n@discardable\nfn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Spawned[Result[T, E]]\n  let out: array[Result[T, E]] = []\n  let body = fn()\n    let r = f()\n    out.push(r)\n    match r\n      | err(e) =>\n        if failed.len == 0\n          failed.push(e)\n          task_cancel__(g)\n      | ok(_value) =>\n        let _ = 0\n  return Spawned[Result[T, E]].new(state: task_new__(body, false), out: out)\n\n## The same for a function without a result.\n@discardable\nfn task_unit__(f: fn()): SpawnedUnit\n  return SpawnedUnit.new(state: task_new__(f, false))\n\nclass SpawnedUnit\n  state: TaskState\n\n  fn wait(self)\n    task_wait__(self.state)\n\n## Is `a` due before `b`\?\nfn task_before__(a: TaskTimer, b: TaskTimer): bool = a.at < b.at || (a.at == b.at && a.seq < b.seq)\n\nfn task_timer_push__(t: TaskTimer)\n  var i = TASKS.timers.len as int\n  TASKS.timers.push(t)\n  while i > 0 && task_before__(t, TASKS.timers[((i - 1) / 2) as usize])\n    TASKS.timers[i as usize] = TASKS.timers[((i - 1) / 2) as usize]\n    i = (i - 1) / 2\n  TASKS.timers[i as usize] = t\n\nfn task_timer_pop__(): TaskTimer\n  let first = TASKS.timers[0]\n  let last = TASKS.timers[TASKS.timers.len - 1]\n  let _ = TASKS.timers.pop()\n  let n = TASKS.timers.len as int\n  var i = 0\n  while 2 * i + 1 < n\n    var c = 2 * i + 1\n    if c + 1 < n && task_before__(TASKS.timers[(c + 1) as usize], TASKS.timers[c as usize])\n      c += 1\n    if !task_before__(TASKS.timers[c as usize], last)\n      break\n    TASKS.timers[i as usize] = TASKS.timers[c as usize]\n    i = c\n  if n > 0\n    TASKS.timers[i as usize] = last\n  return first\n\n## Wakes what is due.\nfn task_fire__(): bool\n  var any = false\n  let now = now_ms()\n  while TASKS.timers.len > 0 && TASKS.timers[0].at <= now\n    let t = task_timer_pop__()\n    if t.id != 0\n      TASKS.ready.push(t.id)\n    any = true\n  return any\n\n## The hub's loop body: run one ready task, or sleep until a timer is due. Only the hub calls it. Whoever waits checks what it\n## waits for again when resumed: a task can be woken for something it no longer waits for.\nfn task_step__()\n  if task_fire__() && TASKS.head >= (TASKS.ready.len as int)\n    return\n  if TASKS.head >= (TASKS.ready.len as int)\n    TASKS.ready = []\n    TASKS.head = 0\n    if TASKS.timers.len == 0\n      panic(\"deadlock: every task is waiting for something that cannot happen\")\n    let until = TASKS.timers[0].at - now_ms()\n    if until > 0\n      unsafe\n        rt_call(c.void, \"tx_fib_idle\", until as i32)          # really sleeps: nothing to do until then\n    return\n  let id = TASKS.ready[TASKS.head as usize]\n  TASKS.head += 1\n  if !TASKS.tasks.has(id)\n    return                                                    # woken twice, and it has ended since\n  let t = TASKS.tasks.at(id)\n  TASKS.current = id\n  unsafe\n    rt_call(c.void, \"tx_fib_resume\", t.fib)\n  TASKS.current = 0\n  if t.done\n    unsafe\n      rt_call(c.void, \"tx_fib_free\", t.fib)\n    TASKS.tasks.remove(id)\n    TASKS.live -= 1\n    let g = t.group\n    g.live -= 1\n    if g.live == 0\n      for w in g.waiting\n        TASKS.ready.push(w)\n      g.waiting = []\n\n## One turn of waiting: the hub runs a task, a task goes back to the hub.\nfn task_turn__()\n  if TASKS.current == 0\n    task_step__()\n  else\n    task_suspend__(false)\n\nfn task_wait__(t: TaskState)\n  while !t.done\n    if TASKS.current != 0\n      t.waiting.push(TASKS.current)\n    task_turn__()\n\n## Every way of returning out of a `tasks\?` block: a task that failed wins over what was about to be returned (its failure is\n## why the block's own waiting calls say \"cancelled\"). Returning success waits for the tasks first, so none can fail unseen.\nfn task_result__[T, E](g: TaskGroup, failed: array[E], r: Result[T, E]): Result[T, E]\n  match r\n    | ok(_value) => task_join__(g)\n    | err(_why) =>\n      let _ = 0\n  if failed.len > 0\n    return err(failed[0])\n  return r\n\n## `tasks`: a new group for what is spawned from here until `task_close__`.\nfn task_open__(): TaskGroup\n  let g = TaskGroup.new(parent: task_group__())\n  task_enter__(g)\n  return g\n\n## Waits for every task of the block.\nfn task_join__(g: TaskGroup)\n  while g.live > 0\n    if TASKS.current != 0\n      g.waiting.push(TASKS.current)\n    task_turn__()\n\n## The end of the block, on every way out of it.\nfn task_close__(g: TaskGroup)\n  task_join__(g)\n  task_enter__(g.parent \?\? TASKS.root)\n\nfn task_dead__(g: TaskGroup): bool\n  var x: TaskGroup\? = g\n  while x != NULL\n    let y = x as TaskGroup\n    if y.dead\n      return true\n    x = y.parent\n  return false\n\n## Every waiting call of the block's tasks, and of the block itself, now fails: wake them so they notice.\nfn task_cancel__(g: TaskGroup)\n  g.dead = true\n  for i, id in TASKS.tasks.keys\n    if TASKS.tasks.alive[i] && task_dead__(TASKS.tasks.at(id).group)\n      TASKS.ready.push(id)\n\n## Has the `tasks` block around this code been cancelled\? For a loop that never waits.\nfn cancelled(): bool = task_dead__(task_group__())\n\n## Runs every task to its end: the compiler puts this at the end of `main` in a program that spawns.\nfn task_finish__()\n  while TASKS.live > 0\n    task_step__()\n\n## Waits `ms` milliseconds while other tasks run. An error once the `tasks` block around it is cancelled.\nfn sleep(ms: int): Result[Unit, str]\n  if cancelled()\n    return err(\"cancelled\")\n  let at = now_ms() + (ms as i64)\n  TASKS.asked += 1\n  task_timer_push__(TaskTimer(at: at, id: TASKS.current, seq: TASKS.asked))\n  var waiting = true\n  while waiting\n    task_turn__()\n    waiting = now_ms() < at && !cancelled()\n  if cancelled()\n    return err(\"cancelled\")\n  return ok(Unit())\n\n## Lets every other ready task run once.\nfn yield_now()\n  if TASKS.current == 0\n    let _ = task_fire__()\n    var n = (TASKS.ready.len as int) - TASKS.head\n    while n > 0\n      task_step__()\n      n -= 1\n  else\n    TASKS.ready.push(TASKS.current)\n    task_suspend__(false)\n")) } });
+    s_Result__str__str tx_t15 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Tasks: functions that take turns on one thread, each on its own stack (docs/CONCURRENCY.md). `spawn f(x)` needs no import;\n## `import std/task` for `task.sleep`, `task.yield_now` and `task.cancelled`. Not in the REPL yet.\n##\n##   fn greet(name: str)\n##     let _ = await task.sleep(10)    # other tasks run meanwhile\n##     print(\"hi #{name}\")\n##\n##   fn main()\n##     spawn greet(\"Ana\")              # main waits at its end for every task\n##\n## The thread's own stack is the hub: a task runs when the hub resumes it, and goes back to the hub when it waits.\nimport std/time\n\n## The tasks of one `tasks` block (the root group holds those outside any).\nclass TaskGroup\n  parent: TaskGroup\? = NULL\n  live: int = 0                      # its tasks still running\n  dead: bool = false                 # cancelled: one of its tasks failed, or the block was left early\n  waiting: array[int] = []           # tasks waiting for it to empty\n\n## A task as the scheduler sees it.\nclass TaskState\n  id: int\n  body: fn await()\n  group: TaskGroup                   # the group it was spawned in\n  inner: TaskGroup                   # the group of the `tasks` block it is in now; `group` outside any\n  fib: u64 = 0                       # the C fiber\n  done: bool = false\n  waiting: array[int] = []           # tasks waiting for this one to finish\n\n## What `let t = spawn f(x)` gives: `t.wait()` is the result of `f(x)`.\n## shortcut: to be renamed `Task[T]` once std/async, whose `Task` it would clash with, is gone.\nclass Spawned[T]\n  state: TaskState\n  out: array[T] = []\n\n  fn wait(self): T\n    task_wait__(self.state)\n    return self.out[0]\n\nstruct TaskTimer\n  at: i64                  # when to wake (now_ms)\n  id: int                  # the task; 0 is the hub itself\n  seq: int                 # which was asked first, for two due at the same time\n\nclass TaskSched\n  tasks: Map[int, TaskState] = Map[int, TaskState].new()\n  live: int = 0\n  ready: array[int] = []\n  head: int = 0\n  timers: array[TaskTimer] = []      # a heap: the next one due is first\n  asked: int = 0\n  next_id: int = 1\n  current: int = 0                   # the task running now; 0 in the hub\n  root: TaskGroup = TaskGroup.new()\n  hub_inner: TaskGroup\? = NULL       # the thread's own stack is in a `tasks` block\n\nvar TASKS: TaskSched = TaskSched.new()\n\n## The first function on a task's stack. It holds nothing itself: a finished task never returns from here.\nfn task_main__()\n  task_run_body__()\n  task_suspend__(true)\n\nfn task_run_body__()\n  let t = TASKS.tasks.at(TASKS.current)\n  let body = t.body\n  await body()\n  t.done = true\n  for id in t.waiting\n    TASKS.ready.push(id)\n\nfn task_suspend__(dead: bool)\n  unsafe\n    rt_call(c.void, \"tx_fib_suspend\", (dead \? 1 : 0) as i32)\n\n## The group of the innermost `tasks` block around the code running now.\nfn task_group__(): TaskGroup\n  if TASKS.current != 0\n    return TASKS.tasks.at(TASKS.current).inner\n  return TASKS.hub_inner \?\? TASKS.root\n\nfn task_enter__(g: TaskGroup)\n  if TASKS.current != 0\n    TASKS.tasks.at(TASKS.current).inner = g\n  else\n    TASKS.hub_inner = g\n\nfn task_new__(body: fn await(), background: bool): TaskState\n  let g = background \? TASKS.root : task_group__()\n  let t = TaskState.new(id: TASKS.next_id, body: body, group: g, inner: g)\n  TASKS.next_id += 1\n  g.live += 1\n  unsafe\n    t.fib = rt_call(u64, \"tx_fib_new\", task_main__, 0 as i32)\n  TASKS.tasks.set(t.id, t)\n  TASKS.live += 1\n  TASKS.ready.push(t.id)\n  return t\n\n@discardable\nfn task_start__[T](f: fn(): T): Spawned[T]\n  let out: array[T] = []\n  let body = fn() out.push(f())\n  return Spawned[T].new(state: task_new__(body, false), out: out)\n\n## `spawn background f()`: the task belongs to the program, not to the `tasks` block around it.\n@discardable\nfn task_background__[T](f: fn(): T): Spawned[T]\n  let out: array[T] = []\n  let body = fn() out.push(f())\n  return Spawned[T].new(state: task_new__(body, true), out: out)\n\n@discardable\nfn task_background_unit__(f: fn()): SpawnedUnit\n  return SpawnedUnit.new(state: task_new__(f, true))\n\n## A `spawn` in a `tasks\?` block, of a function that returns a Result: the first `err` is kept for the block, which cancels the rest.\n@discardable\nfn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Spawned[Result[T, E]]\n  let out: array[Result[T, E]] = []\n  let body = fn()\n    let r = f()\n    out.push(r)\n    match r\n      | err(e) =>\n        if failed.len == 0\n          failed.push(e)\n          task_cancel__(g)\n      | ok(_value) =>\n        let _ = 0\n  return Spawned[Result[T, E]].new(state: task_new__(body, false), out: out)\n\n## The same for a function without a result.\n@discardable\nfn task_unit__(f: fn()): SpawnedUnit\n  return SpawnedUnit.new(state: task_new__(f, false))\n\nclass SpawnedUnit\n  state: TaskState\n\n  fn wait(self)\n    task_wait__(self.state)\n\n## Is `a` due before `b`\?\nfn task_before__(a: TaskTimer, b: TaskTimer): bool = a.at < b.at || (a.at == b.at && a.seq < b.seq)\n\nfn task_timer_push__(t: TaskTimer)\n  var i = TASKS.timers.len as int\n  TASKS.timers.push(t)\n  while i > 0 && task_before__(t, TASKS.timers[((i - 1) / 2) as usize])\n    TASKS.timers[i as usize] = TASKS.timers[((i - 1) / 2) as usize]\n    i = (i - 1) / 2\n  TASKS.timers[i as usize] = t\n\nfn task_timer_pop__(): TaskTimer\n  let first = TASKS.timers[0]\n  let last = TASKS.timers[TASKS.timers.len - 1]\n  let _ = TASKS.timers.pop()\n  let n = TASKS.timers.len as int\n  var i = 0\n  while 2 * i + 1 < n\n    var c = 2 * i + 1\n    if c + 1 < n && task_before__(TASKS.timers[(c + 1) as usize], TASKS.timers[c as usize])\n      c += 1\n    if !task_before__(TASKS.timers[c as usize], last)\n      break\n    TASKS.timers[i as usize] = TASKS.timers[c as usize]\n    i = c\n  if n > 0\n    TASKS.timers[i as usize] = last\n  return first\n\n## Wakes what is due.\nfn task_fire__(): bool\n  var any = false\n  let now = now_ms()\n  while TASKS.timers.len > 0 && TASKS.timers[0].at <= now\n    let t = task_timer_pop__()\n    if t.id != 0\n      TASKS.ready.push(t.id)\n    any = true\n  return any\n\n## The hub's loop body: run one ready task, or sleep until a timer is due. Only the hub calls it. Whoever waits checks what it\n## waits for again when resumed: a task can be woken for something it no longer waits for.\nfn task_step__()\n  if task_fire__() && TASKS.head >= (TASKS.ready.len as int)\n    return\n  if TASKS.head >= (TASKS.ready.len as int)\n    TASKS.ready = []\n    TASKS.head = 0\n    if TASKS.timers.len == 0\n      panic(\"deadlock: every task is waiting for something that cannot happen\")\n    let until = TASKS.timers[0].at - now_ms()\n    if until > 0\n      unsafe\n        rt_call(c.void, \"tx_fib_idle\", until as i32)          # really sleeps: nothing to do until then\n    return\n  let id = TASKS.ready[TASKS.head as usize]\n  TASKS.head += 1\n  if !TASKS.tasks.has(id)\n    return                                                    # woken twice, and it has ended since\n  let t = TASKS.tasks.at(id)\n  TASKS.current = id\n  unsafe\n    rt_call(c.void, \"tx_fib_resume\", t.fib)\n  TASKS.current = 0\n  if t.done\n    unsafe\n      rt_call(c.void, \"tx_fib_free\", t.fib)\n    TASKS.tasks.remove(id)\n    TASKS.live -= 1\n    let g = t.group\n    g.live -= 1\n    if g.live == 0\n      for w in g.waiting\n        TASKS.ready.push(w)\n      g.waiting = []\n\n## One turn of waiting: the hub runs a task, a task goes back to the hub.\nfn task_turn__()\n  if TASKS.current == 0\n    task_step__()\n  else\n    task_suspend__(false)\n\nfn task_wait__(t: TaskState)\n  while !t.done\n    if TASKS.current != 0\n      t.waiting.push(TASKS.current)\n    task_turn__()\n\n## Every way of returning out of a `tasks\?` block: a task that failed wins over what was about to be returned (its failure is\n## why the block's own waiting calls say \"cancelled\"). Returning success waits for the tasks first, so none can fail unseen.\nfn task_result__[T, E](g: TaskGroup, failed: array[E], r: Result[T, E]): Result[T, E]\n  match r\n    | ok(_value) => task_join__(g)\n    | err(_why) =>\n      let _ = 0\n  if failed.len > 0\n    return err(failed[0])\n  return r\n\n## `tasks`: a new group for what is spawned from here until `task_close__`.\nfn task_open__(): TaskGroup\n  let g = TaskGroup.new(parent: task_group__())\n  task_enter__(g)\n  return g\n\n## Waits for every task of the block.\nfn task_join__(g: TaskGroup)\n  while g.live > 0\n    if TASKS.current != 0\n      g.waiting.push(TASKS.current)\n    task_turn__()\n\n## The end of the block, on every way out of it.\nfn task_close__(g: TaskGroup)\n  task_join__(g)\n  task_enter__(g.parent \?\? TASKS.root)\n\nfn task_dead__(g: TaskGroup): bool\n  var x: TaskGroup\? = g\n  while x != NULL\n    let y = x as TaskGroup\n    if y.dead\n      return true\n    x = y.parent\n  return false\n\n## Every waiting call of the block's tasks, and of the block itself, now fails: wake them so they notice.\nfn task_cancel__(g: TaskGroup)\n  g.dead = true\n  for i, id in TASKS.tasks.keys\n    if TASKS.tasks.alive[i] && task_dead__(TASKS.tasks.at(id).group)\n      TASKS.ready.push(id)\n\n## Has the `tasks` block around this code been cancelled\? For a loop that never waits.\nfn cancelled(): bool = task_dead__(task_group__())\n\n## Runs every task to its end: the compiler puts this at the end of `main` in a program that spawns.\nfn task_finish__()\n  while TASKS.live > 0\n    task_step__()\n\n## Waits `ms` milliseconds while other tasks run. An error once the `tasks` block around it is cancelled.\nfn sleep(ms: int): Result[Unit, str]\n  if cancelled()\n    return err(\"cancelled\")\n  let at = now_ms() + (ms as i64)\n  TASKS.asked += 1\n  task_timer_push__(TaskTimer(at: at, id: TASKS.current, seq: TASKS.asked))\n  var waiting = true\n  while waiting\n    task_turn__()\n    waiting = now_ms() < at && !cancelled()\n  if cancelled()\n    return err(\"cancelled\")\n  return ok(Unit())\n\n## Lets every other ready task run once.\nfn yield_now()\n  if TASKS.current == 0\n    let _ = task_fire__()\n    var n = (TASKS.ready.len as int) - TASKS.head\n    while n > 0\n      task_step__()\n      n -= 1\n  else\n    TASKS.ready.push(TASKS.current)\n    task_suspend__(false)\n\n# --- for std/cli and std/repl, which run a command's `await`s without their callers having to wait ---\n\n## A body that awaits, from a function that does not: in a task it just runs; on the thread's own stack it gets a task, waited for.\nfn task_drive__(f: fn await())\n  if TASKS.current != 0\n    await f()\n  else\n    task_wait__(task_new__(f, false))\n\n## A task of the program's own, started by whoever pumps next.\nfn task_post__(f: fn await())\n  let _ = task_new__(f, true)\n\n## One round: what is ready or due runs, and it returns. A task that only yields cannot keep the caller from its own work.\nfn task_pump__()\n  let _ = task_fire__()\n  var n = (TASKS.ready.len as int) - TASKS.head\n  while n > 0\n    task_step__()\n    n -= 1\n\n## How long until there is something to pump: 0 now, -1 never.\nfn task_next_ms__(): int\n  if TASKS.head < (TASKS.ready.len as int)\n    return 0\n  if TASKS.live == 0 || TASKS.timers.len == 0\n    return -1\n  let left = TASKS.timers[0].at - now_ms()\n  return left > 0 \? left as int : 0\n\n## Runs what is left to its end; with `cancel`, every wait fails first, so that the tasks give up.\nfn task_leave__(cancel: bool)\n  if cancel\n    task_cancel__(TASKS.root)\n  while TASKS.live > 0\n    task_step__()\n  TASKS.root.dead = false\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -44516,14 +44517,14 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t35;
   }
   if (tx_str_eq(name, TX_STR("repl"))) {
-    s_Result__str__str tx_t36 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## A command shell: a prompt that stays while tasks run. `import std/repl`.\n##\n##     import std/async\n##     import std/repl\n##\n##     async fn download(url: str)\n##       await sleep(1000)\n##       print(\"got #{url}\")\n##\n##     fn main()\n##       repl(\"p2p> \")\n##         desc(\"A tiny peer shell\")\n##         command(\"get <url>\")\n##           desc(\"Fetch something\")\n##           action()\n##             spawn(download(url))        # returns at once; the prompt stays\n##         otherwise(line)\n##           print(\"you said #{line}\")\n##\n## The block takes the words of `std/cli`'s `cli` (see there) and `otherwise(name)`, for a line that is not a command.\n## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at\n## spaces; \"...\" and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.\n##\n## Tasks spawned on `std/async` run while the prompt waits, and what they print goes above the line being typed. A task that\n## computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell drops the tasks\n## still waiting; with piped input they are run to the end.\n\nimport std/cli\nimport std/readline\nimport std/term\nimport std/async\nimport std/str\nimport std/time\n\nvar _leaving: bool = false\n\n## Leaves the shell once the current line is done.\nfn quit()\n  _leaving = true\n\n## The words of a line: split at spaces, with \"...\" and '...' keeping spaces, and `\\` taking the next character as it is\n## (outside '...').\nfn words(line: str): Result[array[str], str]\n  var out: array[str] = []\n  var word = \"\"\n  var started = false\n  var mark = \"\"                      # the quote being read, or \"\"\n  var i = 0\n  let n = line.len as int\n  while i < n\n    let ch = line.slice(i, i + 1)\n    i += 1\n    if ch == \"\\\\\" && mark != \"'\" && i < n\n      word += line.slice(i, i + 1)\n      started = true\n      i += 1\n    else if mark != \"\"\n      if ch == mark\n        mark = \"\"\n      else\n        word += ch\n    else if ch == \"\\\"\" || ch == \"'\"\n      mark = ch\n      started = true\n    else if ch == \" \" || ch == \"\\t\"\n      if started\n        out.push(word)\n      word = \"\"\n      started = false\n    else\n      word += ch\n      started = true\n  if mark != \"\"\n    return err(\"a #{mark} is not closed\")\n  if started\n    out.push(word)\n  return ok(out)\n\nfn _sub(c: CliCommand, name: str): CliCommand\?\n  for s in c.subs\n    if s.name == name || s.aliases.has(name)\n      return s\n  return NULL\n\nfn _path(chain: array[CliCommand]): str\n  var names: array[str] = []\n  for i in 1..chain.len\n    names.push(chain[i].name)\n  return names.join(\" \")\n\nfn _help(root: CliCommand, topic: array[str])\n  var chain: array[CliCommand] = [root]\n  for name in topic\n    let next = _sub(chain[chain.len - 1], name)\n    if next == NULL\n      print(\"no command '#{topic.join(\" \")}'\")\n      return\n    chain.push(next as CliCommand)\n  if chain.len > 1\n    print(cli_help(_path(chain), chain))\n    return\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in root.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  left.push(\"help [command]\")\n  right.push(\"Show help\")\n  left.push(\"quit\")\n  right.push(\"Leave\")\n  let table = cli_table(\"Commands\", left, right)\n  print(table.slice(1, table.len as int - 1))\n\n## Runs one line of the shell.\nfn repl_line(root: CliCommand, line: str)\n  var argv: array[str] = []\n  match words(line)\n    | ok(w) => argv = w\n    | err(e) =>\n      print(e)\n      return\n  if argv.len == 0\n    return\n  cli_reset(root)\n  root.typed = line\n  let first = argv[0]\n  if _sub(root, first) == NULL\n    if first == \"help\"\n      _help(root, argv.sub(1, argv.len as int))\n    else if first == \"quit\" || first == \"exit\"\n      quit()\n    else if root.fallback.len > 0\n      for f in root.fallback\n        f()\n    else\n      print(\"unknown command '#{first}' (try help)\")\n    return\n  insert_at(argv, 0, root.name)\n  var chain: array[CliCommand] = [root]\n  match cli_parse(argv, chain)\n    | err(message) =>\n      print(\"#{_path(chain)}: #{message}\")\n      print(cli_usage(_path(chain), chain[chain.len - 1]))\n    | ok(wants_help) =>\n      if wants_help || chain[chain.len - 1].run.len == 0\n        print(cli_help(_path(chain), chain))\n        return\n      for cmd in chain\n        for hook in cmd.before\n          hook()\n      for f in chain[chain.len - 1].run\n        f()\n      for cmd in chain\n        for hook in cmd.after\n          hook()\n\n## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.\nfn completions(root: CliCommand, line: str, word: str): array[str]\n  var c = root\n  var chain: array[CliCommand] = [root]\n  let done = line.slice(0, line.len as int - word.len as int)\n  for w in done.split(\" \")\n    let next = _sub(c, w)\n    if next != NULL\n      c = next as CliCommand\n      chain.push(c)\n  var names: array[str] = []\n  if word.starts_with(\"-\")\n    for cmd in chain\n      for o in cmd.options\n        names.push(o.long)\n    names.push(\"--help\")\n  else\n    for s in c.subs\n      names.push(s.name)\n    if done.trim().len == 0\n      names.push(\"help\")\n      names.push(\"quit\")\n  var out: array[str] = []\n  for name in names\n    if name.len > 0 && name.starts_with(word)\n      out.push(name + \" \")\n  return out\n\n# piped input: every line in turn, tasks running between them and to the end\nfn _run_piped(root: CliCommand, editor: Editor)\n  while !_leaving\n    match editor.read(\"\")\n      | Line(line) =>\n        repl_line(root, line)\n        let _ = run_ready()\n      | _ => break\n  while true\n    let wait = next_timer_ms()\n    if !run_ready() && wait < 0\n      break\n    if wait > 0\n      sleep_ms(wait as i64)\n\n## The loop behind the `repl` block.\nfn repl_run(root: CliCommand, prompt: str)\n  _leaving = false\n  let editor = Editor.new()\n  editor.breaks = \" \"\n  editor.complete = fn(line: str, word: str) completions(root, line, word)\n  if !is_tty() || !raw_on()\n    _run_piped(root, editor)\n    return\n  if root.about.len > 0\n    write(root.about + \"\\n\")\n  editor.begin()\n  editor.draw(prompt)\n  while !_leaving\n    let wait = has_ready() \? 0 : next_timer_ms()\n    match read_key(wait)\n      | none =>\n        if wait < 0\n          break                       # waiting for ever and nothing came: the input is gone\n      | some(k) =>\n        if key_name(k) == \"Ctrl-l\"\n          write(\"\\x1b[H\\x1b[2J\")\n        match editor.press(k)\n          | some(done) =>\n            editor.draw(prompt)\n            write(\"\\n\")\n            match done\n              | Line(line) =>\n                editor.remember(line)\n                raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it\n                repl_line(root, line)\n                let _ = raw_on()\n              | Interrupt => write(\"\")\n              | Eof => _leaving = true\n            editor.begin()\n            if !_leaving\n              editor.draw(prompt)\n          | none =>\n            editor.show_listing()\n            editor.draw(prompt)\n    if has_ready()\n      write(\"\\r\\x1b[K\")               # what tasks print goes where the prompt was, which is then drawn again below it\n      raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was\n      run_ready()\n      let _ = raw_on()\n      editor.draw(prompt)\n  raw_off()\n\n## See the module's documentation.\nmacro repl(prompt, body)\n  var stmts: array[Ast] = [quote\n    interactive_shell()\n  ]\n  for s in as_block(body).kids\n    stmts.push(s)\n  let block = node(\"Block\", body.lo, body.hi, 0, \"\", \"\", \"\", stmts)\n  return quote\n    cli($prompt, $block)\n")) } });
+    s_Result__str__str tx_t36 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## A command shell: a prompt that stays while tasks run. `import std/repl`.\n##\n##     import std/task\n##     import std/repl\n##\n##     fn main()\n##       repl(\"p2p> \")\n##         desc(\"A tiny peer shell\")\n##         command(\"get <url>\")\n##           desc(\"Fetch something\")\n##           action()\n##             let _ = await task.sleep(1000)   # the prompt stays, and other commands run meanwhile\n##             print(\"got #{url}\")\n##         otherwise(line)\n##           print(\"you said #{line}\")\n##\n## The block takes the words of `std/cli`'s `cli` (see there) and `otherwise(name)`, for a line that is not a command.\n## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at\n## spaces; \"...\" and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.\n##\n## Each command runs as a task, so it may `await` while the prompt stays; what it prints goes above the line being typed. A\n## command that computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell\n## cancels the tasks still waiting; with piped input they are run to the end.\n\nimport std/cli\nimport std/readline\nimport std/term\nimport std/task\nimport std/str\nimport std/time\n\nvar _leaving: bool = false\n\n## Leaves the shell once the current line is done.\nfn quit()\n  _leaving = true\n\n## The words of a line: split at spaces, with \"...\" and '...' keeping spaces, and `\\` taking the next character as it is\n## (outside '...').\nfn words(line: str): Result[array[str], str]\n  var out: array[str] = []\n  var word = \"\"\n  var started = false\n  var mark = \"\"                      # the quote being read, or \"\"\n  var i = 0\n  let n = line.len as int\n  while i < n\n    let ch = line.slice(i, i + 1)\n    i += 1\n    if ch == \"\\\\\" && mark != \"'\" && i < n\n      word += line.slice(i, i + 1)\n      started = true\n      i += 1\n    else if mark != \"\"\n      if ch == mark\n        mark = \"\"\n      else\n        word += ch\n    else if ch == \"\\\"\" || ch == \"'\"\n      mark = ch\n      started = true\n    else if ch == \" \" || ch == \"\\t\"\n      if started\n        out.push(word)\n      word = \"\"\n      started = false\n    else\n      word += ch\n      started = true\n  if mark != \"\"\n    return err(\"a #{mark} is not closed\")\n  if started\n    out.push(word)\n  return ok(out)\n\nfn _sub(c: CliCommand, name: str): CliCommand\?\n  for s in c.subs\n    if s.name == name || s.aliases.has(name)\n      return s\n  return NULL\n\nfn _path(chain: array[CliCommand]): str\n  var names: array[str] = []\n  for i in 1..chain.len\n    names.push(chain[i].name)\n  return names.join(\" \")\n\nfn _help(root: CliCommand, topic: array[str])\n  var chain: array[CliCommand] = [root]\n  for name in topic\n    let next = _sub(chain[chain.len - 1], name)\n    if next == NULL\n      print(\"no command '#{topic.join(\" \")}'\")\n      return\n    chain.push(next as CliCommand)\n  if chain.len > 1\n    print(cli_help(_path(chain), chain))\n    return\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in root.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  left.push(\"help [command]\")\n  right.push(\"Show help\")\n  left.push(\"quit\")\n  right.push(\"Leave\")\n  let table = cli_table(\"Commands\", left, right)\n  print(table.slice(1, table.len as int - 1))\n\n## Runs one line of the shell.\nfn repl_line(root: CliCommand, line: str)\n  var argv: array[str] = []\n  match words(line)\n    | ok(w) => argv = w\n    | err(e) =>\n      print(e)\n      return\n  if argv.len == 0\n    return\n  cli_reset(root)\n  root.typed = line\n  let first = argv[0]\n  if _sub(root, first) == NULL\n    if first == \"help\"\n      _help(root, argv.sub(1, argv.len as int))\n    else if first == \"quit\" || first == \"exit\"\n      quit()\n    else if root.fallback.len > 0\n      task_post__(fn()\n        for f in root.fallback\n          f()\n      )\n    else\n      print(\"unknown command '#{first}' (try help)\")\n    return\n  insert_at(argv, 0, root.name)\n  var chain: array[CliCommand] = [root]\n  match cli_parse(argv, chain)\n    | err(message) =>\n      print(\"#{_path(chain)}: #{message}\")\n      print(cli_usage(_path(chain), chain[chain.len - 1]))\n    | ok(wants_help) =>\n      if wants_help || chain[chain.len - 1].run.len == 0\n        print(cli_help(_path(chain), chain))\n        return\n      task_post__(fn() _run_command(chain))\n\nfn _run_command(chain: array[CliCommand])\n  for cmd in chain\n    for hook in cmd.before\n      hook()\n  for f in chain[chain.len - 1].run\n    f()\n  for cmd in chain\n    for hook in cmd.after\n      hook()\n\n## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.\nfn completions(root: CliCommand, line: str, word: str): array[str]\n  var c = root\n  var chain: array[CliCommand] = [root]\n  let done = line.slice(0, line.len as int - word.len as int)\n  for w in done.split(\" \")\n    let next = _sub(c, w)\n    if next != NULL\n      c = next as CliCommand\n      chain.push(c)\n  var names: array[str] = []\n  if word.starts_with(\"-\")\n    for cmd in chain\n      for o in cmd.options\n        names.push(o.long)\n    names.push(\"--help\")\n  else\n    for s in c.subs\n      names.push(s.name)\n    if done.trim().len == 0\n      names.push(\"help\")\n      names.push(\"quit\")\n  var out: array[str] = []\n  for name in names\n    if name.len > 0 && name.starts_with(word)\n      out.push(name + \" \")\n  return out\n\n# piped input: every line in turn, tasks running between them and to the end\nfn _run_piped(root: CliCommand, editor: Editor)\n  while !_leaving\n    match editor.read(\"\")\n      | Line(line) =>\n        repl_line(root, line)\n        task_pump__()\n      | _ => break\n  task_leave__(false)\n\n## The loop behind the `repl` block.\nfn repl_run(root: CliCommand, prompt: str)\n  _leaving = false\n  let editor = Editor.new()\n  editor.breaks = \" \"\n  editor.complete = fn(line: str, word: str) completions(root, line, word)\n  if !is_tty() || !raw_on()\n    _run_piped(root, editor)\n    return\n  if root.about.len > 0\n    write(root.about + \"\\n\")\n  editor.begin()\n  editor.draw(prompt)\n  while !_leaving\n    let wait = task_next_ms__()\n    match read_key(wait)\n      | none =>\n        if wait < 0\n          break                       # waiting for ever and nothing came: the input is gone\n      | some(k) =>\n        if key_name(k) == \"Ctrl-l\"\n          write(\"\\x1b[H\\x1b[2J\")\n        match editor.press(k)\n          | some(done) =>\n            editor.draw(prompt)\n            write(\"\\n\")\n            match done\n              | Line(line) =>\n                editor.remember(line)\n                raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it\n                repl_line(root, line)\n                task_pump__()         # it runs up to its first wait, or to its end, before the next prompt\n                let _ = raw_on()\n              | Interrupt => write(\"\")\n              | Eof => _leaving = true\n            editor.begin()\n            if !_leaving\n              editor.draw(prompt)\n          | none =>\n            editor.show_listing()\n            editor.draw(prompt)\n    if !_leaving && task_next_ms__() == 0\n      write(\"\\r\\x1b[K\")               # what tasks print goes where the prompt was, which is then drawn again below it\n      raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was\n      task_pump__()\n      let _ = raw_on()\n      if !_leaving\n        editor.draw(prompt)\n  raw_off()\n  task_leave__(true)\n\n## See the module's documentation.\nmacro repl(prompt, body)\n  var stmts: array[Ast] = [quote\n    interactive_shell()\n  ]\n  for s in as_block(body).kids\n    stmts.push(s)\n  let block = node(\"Block\", body.lo, body.hi, 0, \"\", \"\", \"\", stmts)\n  return quote\n    cli($prompt, $block)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t36;
   }
   if (tx_str_eq(name, TX_STR("cli"))) {
-    s_Result__str__str tx_t37 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Command line programs with subcommands, options and generated help.\n##\n##     import std/cli\n##\n##     fn main(args)\n##       cli(\"todo\")\n##         desc(\"A tiny todo manager\")\n##         command(\"add <title> [notes...]\")\n##           desc(\"Add a task\")\n##           alias(\"a\")\n##           opt(priority, int, \"-p\", \"--priority\", \"How urgent\", 1)\n##           opt(done, bool, \"-d\", \"--done\", \"Already done\")\n##           action()\n##             print(\"#{title} #{notes.len} #{priority} #{done}\")\n##\n## Inside `cli`: `desc(text)`, `alias(name)`, `command(spec)`, `opt(name, type, short, long, help, default)` (type `str`, `int`,\n## `float` or `bool`; `\"\"` for no short flag), `action()`, `preRun()` and `postRun()`. A spec is the name, then `<required>`,\n## `[optional]` and `[rest...]` arguments. Options and arguments are variables inside the blocks, a command's own and those of the\n## commands above it. `action()` directly under `cli` is what runs without a subcommand. `-h` and `--help` print the help.\n##\n## The `cli` macro only turns the block into calls on `CliCommand`, which can also be used by hand.\n\nimport std/str\nimport std/os\nimport std/fmt\nimport c \"stdio.h\" as clio\n@posix\nimport c \"unistd.h\" as cliun\n@windows\nimport c \"io.h\" as cliwin\n\n## A line on the error stream, after what was printed so far. By file descriptor: mingw's `stderr` cannot be named here.\nfn cli_error(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = clio.fflush(NULL)\n  _cli_write(text)\n\n@posix\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\nclass CliOption\n  key: str = \"\"\n  kind: str = \"\"\n  short: str = \"\"\n  long: str = \"\"\n  help: str = \"\"\n  preset: str = \"\"\n  value: str = \"\"\n\nclass CliArg\n  key: str = \"\"\n  required: bool = false\n  variadic: bool = false\n  values: array[str] = []\n\nclass CliCommand\n  name: str = \"\"\n  about: str = \"\"\n  aliases: array[str] = []\n  params: array[CliArg] = []\n  options: array[CliOption] = []\n  subs: array[CliCommand] = []\n  before: array[fn()] = []\n  run: array[fn()] = []\n  after: array[fn()] = []\n  ## In a shell (std/repl): what runs for a line that is not a command, and that line.\n  fallback: array[fn()] = []\n  typed: str = \"\"\n\n  fn command(self, spec: str): CliCommand\n    let c = cli_command(spec)\n    self.subs.push(c)\n    return c\n\n  fn add_option(self, key: str, kind: str, short: str, long: str, help: str, preset: str)\n    self.options.push(CliOption.new(key: key, kind: kind, short: short, long: long, help: help, preset: preset, value: preset))\n\n  fn opt_str(self, key: str, short: str, long: str, help: str, preset: str = \"\")\n    self.add_option(key, \"str\", short, long, help, preset)\n\n  fn opt_int(self, key: str, short: str, long: str, help: str, preset: int = 0)\n    self.add_option(key, \"int\", short, long, help, \"#{preset}\")\n\n  fn opt_float(self, key: str, short: str, long: str, help: str, preset: f64 = 0.0)\n    self.add_option(key, \"float\", short, long, help, \"#{preset}\")\n\n  fn opt_bool(self, key: str, short: str, long: str, help: str, preset: bool = false)\n    self.add_option(key, \"bool\", short, long, help, preset \? \"true\" : \"false\")\n\n  ## The text of an option or of a single argument (\"\" when it was not given).\n  fn str_value(self, key: str): str\n    for o in self.options\n      if o.key == key\n        return o.value\n    for p in self.params\n      if p.key == key && p.values.len > 0\n        return p.values[0]\n    return \"\"\n\n  fn int_value(self, key: str): int = (self.str_value(key).parse_int() \?\? 0) as int\n\n  fn float_value(self, key: str): f64 = parse_float(self.str_value(key))\n\n  fn bool_value(self, key: str): bool = self.str_value(key) == \"true\"\n\n  ## Every value of a `...` argument.\n  fn list_value(self, key: str): array[str]\n    var out: array[str] = []\n    for p in self.params\n      if p.key == key\n        for v in p.values\n          out.push(v)\n    return out\n\n## Puts options back to their defaults and forgets the arguments, before a shell reads its next line.\nfn cli_reset(c: CliCommand)\n  for o in c.options\n    o.value = o.preset\n  for p in c.params\n    p.values = []\n  for s in c.subs\n    cli_reset(s)\n\n## A command from its spec: `\"add <title> [notes...]\"`.\nfn cli_command(spec: str): CliCommand\n  let c = CliCommand.new()\n  for word in spec.split(\" \")\n    if word.len == 0\n      continue\n    if word[0] != '<' && word[0] != '['\n      c.name = word\n      continue\n    var key = word.slice(1, word.len as int - 1)\n    let variadic = key.ends_with(\"...\")\n    if variadic\n      key = key.slice(0, key.len as int - 3)\n    c.params.push(CliArg.new(key: key.replace(\"-\", \"_\"), required: word[0] == '<', variadic: variadic))\n  return c\n\nfn cli_usage(path: str, c: CliCommand): str\n  var out = \"Usage: #{path}\"\n  if c.subs.len > 0\n    out += \" [command]\"\n  out += \" [options]\"\n  for p in c.params\n    let dots = p.variadic \? \"...\" : \"\"\n    let name = p.key.replace(\"_\", \"-\")\n    out += p.required \? \" <#{name}#{dots}>\" : \" [#{name}#{dots}]\"\n  return out\n\nfn cli_table(title: str, left: array[str], right: array[str]): str\n  if left.len == 0\n    return \"\"\n  var width = 0\n  for l in left\n    if l.len as int > width\n      width = l.len as int\n  var out = \"\\n#{title}:\\n\"\n  for i in 0..left.len\n    let gap = right[i].len > 0 \? \" \".repeat(width - (left[i].len as int) + 2) : \"\"\n    out += \"  \" + left[i] + gap + right[i] + \"\\n\"\n  return out\n\nfn cli_help(path: str, chain: array[CliCommand]): str\n  let c = chain[chain.len - 1]\n  var out = cli_usage(path, c) + \"\\n\"\n  if c.about.len > 0\n    out += \"\\n\" + c.about + \"\\n\"\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in c.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  out += cli_table(\"Commands\", left, right)\n  var opts: array[str] = []\n  var help: array[str] = []\n  for cmd in chain\n    for o in cmd.options\n      var flag = o.short\n      if o.long.len > 0\n        flag = (o.short.len > 0 \? o.short + \", \" : \"    \") + o.long\n      if o.kind != \"bool\"\n        flag += o.long.len > 2 \? \" <#{o.long.tail(2)}>\" : \" <value>\"\n      opts.push(flag)\n      let shown = (o.kind == \"bool\" && o.preset == \"false\") || o.preset.len == 0 \? \"\" : \" (default: #{o.preset})\"\n      help.push(o.help + shown)\n  opts.push(\"-h, --help\")\n  help.push(\"Show this help\")\n  out += cli_table(\"Options\", opts, help)\n  return out.slice(0, out.len as int - 1)          # without the last newline: `print` adds one\n\n## `12`, `-1.5`, `.5`, `2e-3`.\nfn cli_is_number(s: str): bool\n  var digits = 0\n  var dot = false\n  var exp = false\n  for i in 0..s.len\n    let ch = s[i as int]\n    if ch >= '0' && ch <= '9'\n      digits += 1\n    else if ch == '.' && !dot && !exp\n      dot = true\n    else if (ch == 'e' || ch == 'E') && !exp && digits > 0\n      exp = true\n      digits = 0\n    else if !((ch == '-' || ch == '+') && (i == 0 || s[i as int - 1] == 'e' || s[i as int - 1] == 'E'))\n      return false\n  return digits > 0\n\n## The option a flag names, in the command and then in the ones above it.\nfn cli_find(chain: array[CliCommand], flag: str): CliOption\?\n  var i = chain.len as int - 1\n  while i >= 0\n    for o in chain[i].options\n      if o.long == flag || (o.short.len > 0 && o.short == flag)\n        return o\n    i -= 1\n  return NULL\n\nfn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]\n  if o.kind == \"int\"\n    match value.parse_int()\n      | some(n) =>\n        if n < -2147483648 || n > 2147483647\n          return err(\"#{flag}: #{value} is out of range\")\n      | none =>\n        return err(\"#{flag} takes a whole number, not '#{value}'\")\n  if o.kind == \"float\" && !cli_is_number(value)\n    return err(\"#{flag} takes a number, not '#{value}'\")\n  if o.kind == \"bool\" && value != \"true\" && value != \"false\"\n    return err(\"#{flag} takes true or false, not '#{value}'\")\n  o.value = value\n  return ok(true)\n\n## Reads `argv` (the program name first) into the commands. `chain` gets the commands named, outermost first;\n## the result says whether help was asked for.\nfn cli_parse(argv: array[str], chain: array[CliCommand]): Result[bool, str]\n  var c = chain[0]\n  var words: array[str] = []\n  var ended = false\n  var i = 1\n  while i < argv.len as int\n    let a = argv[i]\n    i += 1\n    if ended || a.len < 2 || a[0] != '-'\n      var sub: CliCommand\? = NULL\n      if !ended && words.len == 0\n        for s in c.subs\n          if s.name == a || s.aliases.has(a)\n            sub = s\n      if sub != NULL\n        c = sub as CliCommand\n        chain.push(c)\n      else\n        words.push(a)\n      continue\n    if a == \"--\"\n      ended = true\n      continue\n    if a.starts_with(\"--\")\n      let eq = a.find(\"=\")\n      let flag = eq < 0 \? a : a.slice(0, eq)\n      var found = cli_find(chain, flag)\n      if found == NULL && flag == \"--help\"\n        return ok(true)\n      if found == NULL && flag.starts_with(\"--no-\")\n        let off = cli_find(chain, \"--\" + flag.tail(5))\n        if off != NULL && (off as CliOption).kind == \"bool\" && eq < 0\n          (off as CliOption).value = \"false\"\n          continue\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      var value = \"true\"\n      if eq >= 0\n        value = a.tail(eq + 1)\n      else if o.kind != \"bool\"\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      continue\n    # short flags: `-d`, `-dv`, `-p 2`, `-p2`\n    if cli_find(chain, a.slice(0, 2)) == NULL && a[1] >= '0' && a[1] <= '9'\n      words.push(a)                     # a negative number\n      continue\n    var k = 1\n    while k < a.len as int\n      let flag = \"-\" + a.slice(k, k + 1)\n      k += 1\n      let found = cli_find(chain, flag)\n      if found == NULL && flag == \"-h\"\n        return ok(true)\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      if o.kind == \"bool\"\n        o.value = \"true\"\n        continue\n      var value = a.tail(k)\n      if value.len == 0\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      break\n  if c.run.len == 0 && c.subs.len > 0\n    if words.len > 0\n      return err(\"unknown command '#{words[0]}'\")\n    return ok(true)\n  var w = 0\n  for n in 0..c.params.len\n    let p = c.params[n]\n    var needed = 0                      # words the required arguments after this one must still get\n    for m in (n + 1)..c.params.len\n      if c.params[m].required\n        needed += 1\n    if p.variadic\n      while w < words.len as int - needed\n        p.values.push(words[w])\n        w += 1\n    else if w < words.len as int && (p.required || words.len as int - w > needed)\n      p.values.push(words[w])\n      w += 1\n    if p.required && p.values.len == 0\n      return err(\"missing argument <#{p.key.replace(\"_\", \"-\")}>\")\n  if w < words.len as int\n    return err(\"unexpected argument '#{words[w]}'\")\n  return ok(false)\n\n## Parses the command line and runs the command it names. A mistake prints the usage and ends the program with status 2.\nfn cli_run(root: CliCommand, argv: array[str])\n  var chain: array[CliCommand] = [root]\n  let parsed = cli_parse(argv, chain)\n  var path = root.name\n  for i in 1..chain.len\n    path += \" \" + chain[i].name\n  let c = chain[chain.len - 1]\n  match parsed\n    | err(message) =>\n      cli_error(\"#{path}: #{message}\")\n      cli_error(cli_usage(path, c))\n      cli_error(\"Try '#{path} --help'.\")\n      exit(2)\n    | ok(wants_help) =>\n      if wants_help\n        print(cli_help(path, chain))\n        return\n      if c.run.len == 0\n        print(cli_help(path, chain))\n        return\n      for cmd in chain\n        for hook in cmd.before\n          hook()\n      for f in c.run\n        f()\n      for cmd in chain\n        for hook in cmd.after\n          hook()\n\n## See the module's documentation. The block is read here, when compiling.\nmacro cli(name, body)\n  var out: array[Ast] = []\n  var vars: array[Ast] = [ident(\"cli_c0\")]       # the commands, the root first; the lists below go with them\n  var specs: array[Ast] = [name]\n  var blocks: array[Ast] = [as_block(body)]\n  var parents: array[int] = [-1]\n  var names: array[str] = []                     # every value declared: its name, command and type\n  var owners: array[int] = []\n  var kinds: array[str] = []\n  var shell = false                             # `repl` puts `interactive_shell()` first in the block\n  let root = vars[0]\n  out.push(quote\n    let $root = cli_command($name)\n  )\n  var i = 0\n  while i < vars.len as int\n    let c = vars[i]\n    let spec = specs[i]\n    if spec.kind == \"Str\"\n      for word in spec.text.split(\" \")\n        if word.len > 2 && (word[0] == '<' || word[0] == '[')\n          var key = word.slice(1, word.len as int - 1)\n          var kind = \"str\"\n          if key.ends_with(\"...\")\n            key = key.slice(0, key.len as int - 3)\n            kind = \"list\"\n          names.push(key.replace(\"-\", \"_\"))\n          owners.push(i)\n          kinds.push(kind)\n    var hooks: array[Ast] = []                   # action, preRun and postRun calls, emitted once every value is known\n    for k in blocks[i].kids\n      var word = \"\"\n      if k.kind == \"Call\" && k.kids[0].kind == \"Name\"\n        word = k.kids[0].text\n      let n = k.kids.len as int - 1\n      var wrong = \"\"\n      if word == \"desc\" && n == 1\n        let text = k.kids[1]\n        out.push(quote\n          $c.about = $text\n        )\n      else if word == \"alias\" && n == 1\n        let other = k.kids[1]\n        out.push(quote\n          $c.aliases.push($other)\n        )\n      else if word == \"command\" && n == 2 && k.kids[1].kind == \"Str\"\n        let next = ident(\"cli_c#{vars.len}\")\n        let sub_spec = k.kids[1]\n        out.push(quote\n          let $next = $c.command($sub_spec)\n        )\n        vars.push(next)\n        specs.push(sub_spec)\n        blocks.push(as_block(k.kids[2]))\n        parents.push(i)\n      else if word == \"opt\" && (n == 5 || n == 6) && k.kids[1].kind == \"Name\" && k.kids[2].kind == \"Name\"\n        let id = k.kids[1].text\n        var kind = k.kids[2].text\n        let key = ast_str(id)\n        let short = k.kids[3]\n        let long = k.kids[4]\n        let help = k.kids[5]\n        names.push(id)\n        owners.push(i)\n        kinds.push(kind)\n        var call = quote\n          $c.opt_str($key, $short, $long, $help)\n        if kind == \"int\"\n          call = quote\n            $c.opt_int($key, $short, $long, $help)\n        else if kind == \"float\"\n          call = quote\n            $c.opt_float($key, $short, $long, $help)\n        else if kind == \"bool\"\n          call = quote\n            $c.opt_bool($key, $short, $long, $help)\n        else if kind != \"str\"\n          wrong = \"an option is a `str`, `int`, `float` or `bool`, not `#{kind}`\"\n        if n == 6\n          call.kids.push(k.kids[6])\n        out.push(call)\n      else if (word == \"action\" || word == \"preRun\" || word == \"postRun\") && n == 1\n        hooks.push(k)\n      else if word == \"interactive_shell\" && n == 0 && i == 0\n        shell = true\n      else if word == \"otherwise\" && n == 2 && shell && i == 0 && k.kids[1].kind == \"Name\"\n        hooks.push(k)\n      else\n        wrong = \"only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`\"\n      if wrong.len > 0\n        out.push(node(\"Call\", k.lo, k.hi, 0, \"\", \"\", \"\", [ident(\"compile_error\"), ast_str(wrong)]))\n    for h in hooks\n      var stmts: array[Ast] = []\n      var used: array[str] = []\n      let block = h.kids[h.kids.len as int - 1]\n      var todo: array[Ast] = [block]\n      while todo.len > 0\n        let t = todo.pop()\n        if t.kind == \"Name\"\n          used.push(t.text)\n        for x in t.kids\n          todo.push(x)\n      var seen: array[str] = []\n      var j = names.len as int - 1               # the nearest declaration of a name wins\n      while j >= 0\n        var above = i\n        while above >= 0 && above != owners[j]\n          above = parents[above]\n        if above >= 0 && used.has(names[j]) && !seen.has(names[j])\n          seen.push(names[j])\n          let v = ident(names[j])\n          let key = ast_str(names[j])\n          let from = vars[owners[j]]\n          var get = quote\n            let $v = $from.str_value($key)\n          if kinds[j] == \"int\"\n            get = quote\n              let $v = $from.int_value($key)\n          else if kinds[j] == \"float\"\n            get = quote\n              let $v = $from.float_value($key)\n          else if kinds[j] == \"bool\"\n            get = quote\n              let $v = $from.bool_value($key)\n          else if kinds[j] == \"list\"\n            get = quote\n              let $v = $from.list_value($key)\n          stmts.push(get)\n        j -= 1\n      if h.kids[0].text == \"otherwise\"\n        let line = ident(h.kids[1].text)\n        stmts.push(quote\n          let $line = $root.typed\n        )\n      for s in as_block(block).kids\n        stmts.push(s)\n      let inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", stmts)\n      let slot = ident(h.kids[0].text == \"action\" \? \"run\" : (h.kids[0].text == \"preRun\" \? \"before\" : \"after\"))\n      var add = quote\n        $c.run.push(fn()\n          $inner\n        )\n      if h.kids[0].text == \"otherwise\"\n        add = quote\n          $c.fallback.push(fn()\n            $inner\n          )\n      else if slot.text == \"before\"\n        add = quote\n          $c.before.push(fn()\n            $inner\n          )\n      else if slot.text == \"after\"\n        add = quote\n          $c.after.push(fn()\n            $inner\n          )\n      out.push(add)\n    i += 1\n  var last = quote\n    cli_run($root, args)\n  if shell\n    last = quote\n      repl_run($root, $name)\n  out.push(last)\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", out)\n")) } });
+    s_Result__str__str tx_t37 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Command line programs with subcommands, options and generated help.\n##\n##     import std/cli\n##\n##     fn main(args)\n##       cli(\"todo\")\n##         desc(\"A tiny todo manager\")\n##         command(\"add <title> [notes...]\")\n##           desc(\"Add a task\")\n##           alias(\"a\")\n##           opt(priority, int, \"-p\", \"--priority\", \"How urgent\", 1)\n##           opt(done, bool, \"-d\", \"--done\", \"Already done\")\n##           action()\n##             print(\"#{title} #{notes.len} #{priority} #{done}\")\n##\n## Inside `cli`: `desc(text)`, `alias(name)`, `command(spec)`, `opt(name, type, short, long, help, default)` (type `str`, `int`,\n## `float` or `bool`; `\"\"` for no short flag), `action()`, `preRun()` and `postRun()`. A spec is the name, then `<required>`,\n## `[optional]` and `[rest...]` arguments. Options and arguments are variables inside the blocks, a command's own and those of the\n## commands above it. `action()` directly under `cli` is what runs without a subcommand. `-h` and `--help` print the help.\n##\n## The `cli` macro only turns the block into calls on `CliCommand`, which can also be used by hand.\n\nimport std/str\nimport std/os\nimport std/fmt\nimport c \"stdio.h\" as clio\n@posix\nimport c \"unistd.h\" as cliun\n@windows\nimport c \"io.h\" as cliwin\n\n## A line on the error stream, after what was printed so far. By file descriptor: mingw's `stderr` cannot be named here.\nfn cli_error(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = clio.fflush(NULL)\n  _cli_write(text)\n\n@posix\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\nclass CliOption\n  key: str = \"\"\n  kind: str = \"\"\n  short: str = \"\"\n  long: str = \"\"\n  help: str = \"\"\n  preset: str = \"\"\n  value: str = \"\"\n\nclass CliArg\n  key: str = \"\"\n  required: bool = false\n  variadic: bool = false\n  values: array[str] = []\n\nclass CliCommand\n  name: str = \"\"\n  about: str = \"\"\n  aliases: array[str] = []\n  params: array[CliArg] = []\n  options: array[CliOption] = []\n  subs: array[CliCommand] = []\n  before: array[fn()] = []\n  run: array[fn()] = []\n  after: array[fn()] = []\n  ## In a shell (std/repl): what runs for a line that is not a command, and that line.\n  fallback: array[fn()] = []\n  typed: str = \"\"\n\n  fn command(self, spec: str): CliCommand\n    let c = cli_command(spec)\n    self.subs.push(c)\n    return c\n\n  fn add_option(self, key: str, kind: str, short: str, long: str, help: str, preset: str)\n    self.options.push(CliOption.new(key: key, kind: kind, short: short, long: long, help: help, preset: preset, value: preset))\n\n  fn opt_str(self, key: str, short: str, long: str, help: str, preset: str = \"\")\n    self.add_option(key, \"str\", short, long, help, preset)\n\n  fn opt_int(self, key: str, short: str, long: str, help: str, preset: int = 0)\n    self.add_option(key, \"int\", short, long, help, \"#{preset}\")\n\n  fn opt_float(self, key: str, short: str, long: str, help: str, preset: f64 = 0.0)\n    self.add_option(key, \"float\", short, long, help, \"#{preset}\")\n\n  fn opt_bool(self, key: str, short: str, long: str, help: str, preset: bool = false)\n    self.add_option(key, \"bool\", short, long, help, preset \? \"true\" : \"false\")\n\n  ## The text of an option or of a single argument (\"\" when it was not given).\n  fn str_value(self, key: str): str\n    for o in self.options\n      if o.key == key\n        return o.value\n    for p in self.params\n      if p.key == key && p.values.len > 0\n        return p.values[0]\n    return \"\"\n\n  fn int_value(self, key: str): int = (self.str_value(key).parse_int() \?\? 0) as int\n\n  fn float_value(self, key: str): f64 = parse_float(self.str_value(key))\n\n  fn bool_value(self, key: str): bool = self.str_value(key) == \"true\"\n\n  ## Every value of a `...` argument.\n  fn list_value(self, key: str): array[str]\n    var out: array[str] = []\n    for p in self.params\n      if p.key == key\n        for v in p.values\n          out.push(v)\n    return out\n\n## Puts options back to their defaults and forgets the arguments, before a shell reads its next line.\nfn cli_reset(c: CliCommand)\n  for o in c.options\n    o.value = o.preset\n  for p in c.params\n    p.values = []\n  for s in c.subs\n    cli_reset(s)\n\n## A command from its spec: `\"add <title> [notes...]\"`.\nfn cli_command(spec: str): CliCommand\n  let c = CliCommand.new()\n  for word in spec.split(\" \")\n    if word.len == 0\n      continue\n    if word[0] != '<' && word[0] != '['\n      c.name = word\n      continue\n    var key = word.slice(1, word.len as int - 1)\n    let variadic = key.ends_with(\"...\")\n    if variadic\n      key = key.slice(0, key.len as int - 3)\n    c.params.push(CliArg.new(key: key.replace(\"-\", \"_\"), required: word[0] == '<', variadic: variadic))\n  return c\n\nfn cli_usage(path: str, c: CliCommand): str\n  var out = \"Usage: #{path}\"\n  if c.subs.len > 0\n    out += \" [command]\"\n  out += \" [options]\"\n  for p in c.params\n    let dots = p.variadic \? \"...\" : \"\"\n    let name = p.key.replace(\"_\", \"-\")\n    out += p.required \? \" <#{name}#{dots}>\" : \" [#{name}#{dots}]\"\n  return out\n\nfn cli_table(title: str, left: array[str], right: array[str]): str\n  if left.len == 0\n    return \"\"\n  var width = 0\n  for l in left\n    if l.len as int > width\n      width = l.len as int\n  var out = \"\\n#{title}:\\n\"\n  for i in 0..left.len\n    let gap = right[i].len > 0 \? \" \".repeat(width - (left[i].len as int) + 2) : \"\"\n    out += \"  \" + left[i] + gap + right[i] + \"\\n\"\n  return out\n\nfn cli_help(path: str, chain: array[CliCommand]): str\n  let c = chain[chain.len - 1]\n  var out = cli_usage(path, c) + \"\\n\"\n  if c.about.len > 0\n    out += \"\\n\" + c.about + \"\\n\"\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in c.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  out += cli_table(\"Commands\", left, right)\n  var opts: array[str] = []\n  var help: array[str] = []\n  for cmd in chain\n    for o in cmd.options\n      var flag = o.short\n      if o.long.len > 0\n        flag = (o.short.len > 0 \? o.short + \", \" : \"    \") + o.long\n      if o.kind != \"bool\"\n        flag += o.long.len > 2 \? \" <#{o.long.tail(2)}>\" : \" <value>\"\n      opts.push(flag)\n      let shown = (o.kind == \"bool\" && o.preset == \"false\") || o.preset.len == 0 \? \"\" : \" (default: #{o.preset})\"\n      help.push(o.help + shown)\n  opts.push(\"-h, --help\")\n  help.push(\"Show this help\")\n  out += cli_table(\"Options\", opts, help)\n  return out.slice(0, out.len as int - 1)          # without the last newline: `print` adds one\n\n## `12`, `-1.5`, `.5`, `2e-3`.\nfn cli_is_number(s: str): bool\n  var digits = 0\n  var dot = false\n  var exp = false\n  for i in 0..s.len\n    let ch = s[i as int]\n    if ch >= '0' && ch <= '9'\n      digits += 1\n    else if ch == '.' && !dot && !exp\n      dot = true\n    else if (ch == 'e' || ch == 'E') && !exp && digits > 0\n      exp = true\n      digits = 0\n    else if !((ch == '-' || ch == '+') && (i == 0 || s[i as int - 1] == 'e' || s[i as int - 1] == 'E'))\n      return false\n  return digits > 0\n\n## The option a flag names, in the command and then in the ones above it.\nfn cli_find(chain: array[CliCommand], flag: str): CliOption\?\n  var i = chain.len as int - 1\n  while i >= 0\n    for o in chain[i].options\n      if o.long == flag || (o.short.len > 0 && o.short == flag)\n        return o\n    i -= 1\n  return NULL\n\nfn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]\n  if o.kind == \"int\"\n    match value.parse_int()\n      | some(n) =>\n        if n < -2147483648 || n > 2147483647\n          return err(\"#{flag}: #{value} is out of range\")\n      | none =>\n        return err(\"#{flag} takes a whole number, not '#{value}'\")\n  if o.kind == \"float\" && !cli_is_number(value)\n    return err(\"#{flag} takes a number, not '#{value}'\")\n  if o.kind == \"bool\" && value != \"true\" && value != \"false\"\n    return err(\"#{flag} takes true or false, not '#{value}'\")\n  o.value = value\n  return ok(true)\n\n## Reads `argv` (the program name first) into the commands. `chain` gets the commands named, outermost first;\n## the result says whether help was asked for.\nfn cli_parse(argv: array[str], chain: array[CliCommand]): Result[bool, str]\n  var c = chain[0]\n  var words: array[str] = []\n  var ended = false\n  var i = 1\n  while i < argv.len as int\n    let a = argv[i]\n    i += 1\n    if ended || a.len < 2 || a[0] != '-'\n      var sub: CliCommand\? = NULL\n      if !ended && words.len == 0\n        for s in c.subs\n          if s.name == a || s.aliases.has(a)\n            sub = s\n      if sub != NULL\n        c = sub as CliCommand\n        chain.push(c)\n      else\n        words.push(a)\n      continue\n    if a == \"--\"\n      ended = true\n      continue\n    if a.starts_with(\"--\")\n      let eq = a.find(\"=\")\n      let flag = eq < 0 \? a : a.slice(0, eq)\n      var found = cli_find(chain, flag)\n      if found == NULL && flag == \"--help\"\n        return ok(true)\n      if found == NULL && flag.starts_with(\"--no-\")\n        let off = cli_find(chain, \"--\" + flag.tail(5))\n        if off != NULL && (off as CliOption).kind == \"bool\" && eq < 0\n          (off as CliOption).value = \"false\"\n          continue\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      var value = \"true\"\n      if eq >= 0\n        value = a.tail(eq + 1)\n      else if o.kind != \"bool\"\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      continue\n    # short flags: `-d`, `-dv`, `-p 2`, `-p2`\n    if cli_find(chain, a.slice(0, 2)) == NULL && a[1] >= '0' && a[1] <= '9'\n      words.push(a)                     # a negative number\n      continue\n    var k = 1\n    while k < a.len as int\n      let flag = \"-\" + a.slice(k, k + 1)\n      k += 1\n      let found = cli_find(chain, flag)\n      if found == NULL && flag == \"-h\"\n        return ok(true)\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      if o.kind == \"bool\"\n        o.value = \"true\"\n        continue\n      var value = a.tail(k)\n      if value.len == 0\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      break\n  if c.run.len == 0 && c.subs.len > 0\n    if words.len > 0\n      return err(\"unknown command '#{words[0]}'\")\n    return ok(true)\n  var w = 0\n  for n in 0..c.params.len\n    let p = c.params[n]\n    var needed = 0                      # words the required arguments after this one must still get\n    for m in (n + 1)..c.params.len\n      if c.params[m].required\n        needed += 1\n    if p.variadic\n      while w < words.len as int - needed\n        p.values.push(words[w])\n        w += 1\n    else if w < words.len as int && (p.required || words.len as int - w > needed)\n      p.values.push(words[w])\n      w += 1\n    if p.required && p.values.len == 0\n      return err(\"missing argument <#{p.key.replace(\"_\", \"-\")}>\")\n  if w < words.len as int\n    return err(\"unexpected argument '#{words[w]}'\")\n  return ok(false)\n\n## Parses the command line and runs the command it names. A mistake prints the usage and ends the program with status 2.\nfn cli_run(root: CliCommand, argv: array[str])\n  var chain: array[CliCommand] = [root]\n  let parsed = cli_parse(argv, chain)\n  var path = root.name\n  for i in 1..chain.len\n    path += \" \" + chain[i].name\n  let c = chain[chain.len - 1]\n  match parsed\n    | err(message) =>\n      cli_error(\"#{path}: #{message}\")\n      cli_error(cli_usage(path, c))\n      cli_error(\"Try '#{path} --help'.\")\n      exit(2)\n    | ok(wants_help) =>\n      if wants_help\n        print(cli_help(path, chain))\n        return\n      if c.run.len == 0\n        print(cli_help(path, chain))\n        return\n      for cmd in chain\n        for hook in cmd.before\n          hook()\n      for f in c.run\n        f()\n      for cmd in chain\n        for hook in cmd.after\n          hook()\n\n## See the module's documentation. The block is read here, when compiling.\nmacro cli(name, body)\n  var out: array[Ast] = []\n  var vars: array[Ast] = [ident(\"cli_c0\")]       # the commands, the root first; the lists below go with them\n  var specs: array[Ast] = [name]\n  var blocks: array[Ast] = [as_block(body)]\n  var parents: array[int] = [-1]\n  var names: array[str] = []                     # every value declared: its name, command and type\n  var owners: array[int] = []\n  var kinds: array[str] = []\n  var shell = false                             # `repl` puts `interactive_shell()` first in the block\n  let root = vars[0]\n  out.push(quote\n    let $root = cli_command($name)\n  )\n  var i = 0\n  while i < vars.len as int\n    let c = vars[i]\n    let spec = specs[i]\n    if spec.kind == \"Str\"\n      for word in spec.text.split(\" \")\n        if word.len > 2 && (word[0] == '<' || word[0] == '[')\n          var key = word.slice(1, word.len as int - 1)\n          var kind = \"str\"\n          if key.ends_with(\"...\")\n            key = key.slice(0, key.len as int - 3)\n            kind = \"list\"\n          names.push(key.replace(\"-\", \"_\"))\n          owners.push(i)\n          kinds.push(kind)\n    var hooks: array[Ast] = []                   # action, preRun and postRun calls, emitted once every value is known\n    for k in blocks[i].kids\n      var word = \"\"\n      if k.kind == \"Call\" && k.kids[0].kind == \"Name\"\n        word = k.kids[0].text\n      let n = k.kids.len as int - 1\n      var wrong = \"\"\n      if word == \"desc\" && n == 1\n        let text = k.kids[1]\n        out.push(quote\n          $c.about = $text\n        )\n      else if word == \"alias\" && n == 1\n        let other = k.kids[1]\n        out.push(quote\n          $c.aliases.push($other)\n        )\n      else if word == \"command\" && n == 2 && k.kids[1].kind == \"Str\"\n        let next = ident(\"cli_c#{vars.len}\")\n        let sub_spec = k.kids[1]\n        out.push(quote\n          let $next = $c.command($sub_spec)\n        )\n        vars.push(next)\n        specs.push(sub_spec)\n        blocks.push(as_block(k.kids[2]))\n        parents.push(i)\n      else if word == \"opt\" && (n == 5 || n == 6) && k.kids[1].kind == \"Name\" && k.kids[2].kind == \"Name\"\n        let id = k.kids[1].text\n        var kind = k.kids[2].text\n        let key = ast_str(id)\n        let short = k.kids[3]\n        let long = k.kids[4]\n        let help = k.kids[5]\n        names.push(id)\n        owners.push(i)\n        kinds.push(kind)\n        var call = quote\n          $c.opt_str($key, $short, $long, $help)\n        if kind == \"int\"\n          call = quote\n            $c.opt_int($key, $short, $long, $help)\n        else if kind == \"float\"\n          call = quote\n            $c.opt_float($key, $short, $long, $help)\n        else if kind == \"bool\"\n          call = quote\n            $c.opt_bool($key, $short, $long, $help)\n        else if kind != \"str\"\n          wrong = \"an option is a `str`, `int`, `float` or `bool`, not `#{kind}`\"\n        if n == 6\n          call.kids.push(k.kids[6])\n        out.push(call)\n      else if (word == \"action\" || word == \"preRun\" || word == \"postRun\") && n == 1\n        hooks.push(k)\n      else if word == \"interactive_shell\" && n == 0 && i == 0\n        shell = true\n      else if word == \"otherwise\" && n == 2 && shell && i == 0 && k.kids[1].kind == \"Name\"\n        hooks.push(k)\n      else\n        wrong = \"only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`\"\n      if wrong.len > 0\n        out.push(node(\"Call\", k.lo, k.hi, 0, \"\", \"\", \"\", [ident(\"compile_error\"), ast_str(wrong)]))\n    for h in hooks\n      var stmts: array[Ast] = []\n      var used: array[str] = []\n      var waits = false                          # the body says `await`, so std/task drives it\n      let block = h.kids[h.kids.len as int - 1]\n      var todo: array[Ast] = [block]\n      while todo.len > 0\n        let t = todo.pop()\n        if t.kind == \"Name\"\n          used.push(t.text)\n        if t.kind == \"Await\"\n          waits = true\n        for x in t.kids\n          todo.push(x)\n      var seen: array[str] = []\n      var j = names.len as int - 1               # the nearest declaration of a name wins\n      while j >= 0\n        var above = i\n        while above >= 0 && above != owners[j]\n          above = parents[above]\n        if above >= 0 && used.has(names[j]) && !seen.has(names[j])\n          seen.push(names[j])\n          let v = ident(names[j])\n          let key = ast_str(names[j])\n          let from = vars[owners[j]]\n          var get = quote\n            let $v = $from.str_value($key)\n          if kinds[j] == \"int\"\n            get = quote\n              let $v = $from.int_value($key)\n          else if kinds[j] == \"float\"\n            get = quote\n              let $v = $from.float_value($key)\n          else if kinds[j] == \"bool\"\n            get = quote\n              let $v = $from.bool_value($key)\n          else if kinds[j] == \"list\"\n            get = quote\n              let $v = $from.list_value($key)\n          stmts.push(get)\n        j -= 1\n      if h.kids[0].text == \"otherwise\"\n        let line = ident(h.kids[1].text)\n        stmts.push(quote\n          let $line = $root.typed\n        )\n      for s in as_block(block).kids\n        stmts.push(s)\n      var inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", stmts)\n      if waits\n        let plain = inner\n        let driven = quote\n          task_drive__(fn()\n            $plain\n          )\n        inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", [driven])\n      let slot = ident(h.kids[0].text == \"action\" \? \"run\" : (h.kids[0].text == \"preRun\" \? \"before\" : \"after\"))\n      var add = quote\n        $c.run.push(fn()\n          $inner\n        )\n      if h.kids[0].text == \"otherwise\"\n        add = quote\n          $c.fallback.push(fn()\n            $inner\n          )\n      else if slot.text == \"before\"\n        add = quote\n          $c.before.push(fn()\n            $inner\n          )\n      else if slot.text == \"after\"\n        add = quote\n          $c.after.push(fn()\n            $inner\n          )\n      out.push(add)\n    i += 1\n  var last = quote\n    cli_run($root, args)\n  if shell\n    last = quote\n      repl_run($root, $name)\n  out.push(last)\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", out)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -51716,28 +51717,40 @@ s_nogc__Found* u_survey(s_NoGcWalk* w) {
         s_Map__str__Why* tx_t52 = ((s_Map__str__Why*)tx_retain_(out->why));
         tx_str tx_t53 = tx_retain_str(cs.callee);
         bool tx_t54 = u_Map__str__Why__has(((s_Map__str__Why *)tx_t52), tx_t53);
-        if (tx_t54) {
-          s_Map__str__Why* tx_t55 = ((s_Map__str__Why*)tx_retain_(out->why));
-          tx_str tx_t56 = tx_retain_str(f->name);
-          s_Loc tx_t63 = tx_retain_s_Loc(cs.loc);
-          tx_str tx_t62 = tx_retain_str(cs.callee);
-          s_Map__str__Why* tx_t57 = ((s_Map__str__Why*)tx_retain_(out->why));
-          tx_str tx_t58 = tx_retain_str(cs.callee);
-          s_Why tx_t59 = u_Map__str__Why__at(((s_Map__str__Why *)tx_t57), tx_t58);
-          tx_str tx_t60 = tx_retain_str(tx_t59.msg);
-          tx_str tx_t61 = u_replace_here(tx_t60);
-          s_Why tx_t64 = ((s_Why){ .loc = tx_t63, .msg = (tx_sink_push(), tx_write_str(TX_STR("calls `")), tx_write_str(tx_t62), tx_write_str(TX_STR("`, which ")), tx_write_str(tx_t61), tx_sink_pop("nogc.texel:147")) });
-          u_Map__str__Why__set(((s_Map__str__Why *)tx_t55), tx_t56, tx_t64);
+        bool tx_t58 = tx_t54;
+        if (tx_t58) {
+          bool tx_t57 = w->waits;
+          if (tx_t57) {
+            tx_str tx_t55 = tx_retain_str(cs.callee);
+            bool tx_t56 = u_stops_wait(tx_t55);
+            tx_t57 = tx_t56;
+            tx_release_str(tx_t55);
+          }
+          tx_t58 = (!tx_t57);
+        }
+        bool tx_t59 = tx_t58;
+        if (tx_t59) {
+          s_Map__str__Why* tx_t60 = ((s_Map__str__Why*)tx_retain_(out->why));
+          tx_str tx_t61 = tx_retain_str(f->name);
+          s_Loc tx_t68 = tx_retain_s_Loc(cs.loc);
+          tx_str tx_t67 = tx_retain_str(cs.callee);
+          s_Map__str__Why* tx_t62 = ((s_Map__str__Why*)tx_retain_(out->why));
+          tx_str tx_t63 = tx_retain_str(cs.callee);
+          s_Why tx_t64 = u_Map__str__Why__at(((s_Map__str__Why *)tx_t62), tx_t63);
+          tx_str tx_t65 = tx_retain_str(tx_t64.msg);
+          tx_str tx_t66 = u_replace_here(tx_t65);
+          s_Why tx_t69 = ((s_Why){ .loc = tx_t68, .msg = (tx_sink_push(), tx_write_str(TX_STR("calls `")), tx_write_str(tx_t67), tx_write_str(TX_STR("`, which ")), tx_write_str(tx_t66), tx_sink_pop("nogc.texel:147")) });
+          u_Map__str__Why__set(((s_Map__str__Why *)tx_t60), tx_t61, tx_t69);
           changed = true;
+          tx_release_s_Why(tx_t69);
+          tx_release_str(tx_t67);
+          tx_release_str(tx_t66);
+          tx_release_str(tx_t65);
           tx_release_s_Why(tx_t64);
-          tx_release_str(tx_t62);
+          tx_release_str(tx_t63);
+          tx_release_(tx_t62);
           tx_release_str(tx_t61);
-          tx_release_str(tx_t60);
-          tx_release_s_Why(tx_t59);
-          tx_release_str(tx_t58);
-          tx_release_(tx_t57);
-          tx_release_str(tx_t56);
-          tx_release_(tx_t55);
+          tx_release_(tx_t60);
           tx_release_str(tx_t53);
           tx_release_(tx_t52);
           tx_release_s_CallSite(cs);
@@ -51757,23 +51770,27 @@ s_nogc__Found* u_survey(s_NoGcWalk* w) {
     }
     tx_release_(tx_t38);
   }
-  s_nogc__Found* tx_t65 = out;
+  s_nogc__Found* tx_t70 = out;
   tx_release_(prog);
-  return tx_t65;
+  return tx_t70;
+}
+
+bool u_stops_wait(tx_str callee) {
+  return ((tx_str_eq(callee, TX_STR("task_drive__")) || tx_str_eq(callee, TX_STR("task_pump__"))) || tx_str_eq(callee, TX_STR("task_leave__")));
 }
 
 bool u_hidden_wait(tx_str callee) {
-  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(11, (tx_str[]){ tx_retain_str(TX_STR("tx_user_main")), tx_retain_str(TX_STR("task_main__")), tx_retain_str(TX_STR("task_turn__")), tx_retain_str(TX_STR("task_step__")), tx_retain_str(TX_STR("task_suspend__")), tx_retain_str(TX_STR("task_wait__")), tx_retain_str(TX_STR("task_run_body__")), tx_retain_str(TX_STR("task_join__")), tx_retain_str(TX_STR("task_close__")), tx_retain_str(TX_STR("task_result__")), tx_retain_str(TX_STR("task_finish__")) }, "nogc.texel:155");
+  s_arr_tx_str* tx_t1 = tx_arr_lit_tx_str(14, (tx_str[]){ tx_retain_str(TX_STR("tx_user_main")), tx_retain_str(TX_STR("task_main__")), tx_retain_str(TX_STR("task_turn__")), tx_retain_str(TX_STR("task_step__")), tx_retain_str(TX_STR("task_suspend__")), tx_retain_str(TX_STR("task_wait__")), tx_retain_str(TX_STR("task_run_body__")), tx_retain_str(TX_STR("task_join__")), tx_retain_str(TX_STR("task_close__")), tx_retain_str(TX_STR("task_result__")), tx_retain_str(TX_STR("task_finish__")), tx_retain_str(TX_STR("task_drive__")), tx_retain_str(TX_STR("task_pump__")), tx_retain_str(TX_STR("task_leave__")) }, "nogc.texel:158");
   s_arr_tx_str* tx_t2 = ((s_arr_tx_str*)tx_retain_(tx_t1));
   size_t tx_t3 = ((size_t)UINT64_C(0));
   size_t tx_t4 = (tx_t2)->len;
   while (((tx_t2)->len != tx_t4) || (tx_t3 < (tx_t2)->len)) {
     if ((tx_t2)->len != tx_t4) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:155");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:158");
     }
     size_t tx_t5 = tx_t3;
     tx_t3 = ((size_t)(tx_t3 + ((size_t)UINT64_C(1))));
-    tx_str own = tx_retain_str((*tx_arr_at_tx_str(tx_t2, ((int64_t)tx_t5), "nogc.texel:155")));
+    tx_str own = tx_retain_str((*tx_arr_at_tx_str(tx_t2, ((int64_t)tx_t5), "nogc.texel:158")));
     if (u_starts_with(callee, own)) {
       tx_release_str(own);
       tx_release_(tx_t2);
@@ -51795,7 +51812,7 @@ tx_str u_why_waits(tx_str msg) {
     tx_t4 = tx_retain_str(TX_STR("it waits for a task or a timer"));
   } else {
     tx_str tx_t3 = u_replace_here(msg);
-    tx_t4 = (tx_sink_push(), tx_write_str(TX_STR("it ")), tx_write_str(tx_t3), tx_sink_pop("nogc.texel:161"));
+    tx_t4 = (tx_sink_push(), tx_write_str(TX_STR("it ")), tx_write_str(tx_t3), tx_sink_pop("nogc.texel:164"));
     tx_release_str(tx_t3);
   }
   tx_str tx_t5 = tx_t4;
@@ -51804,7 +51821,7 @@ tx_str u_why_waits(tx_str msg) {
 }
 
 tx_str u_loc_key(s_Loc l) {
-  return (tx_sink_push(), tx_write_i64(((int64_t)l.lo)), tx_write_str(TX_STR(":")), tx_write_i64(((int64_t)l.hi)), tx_sink_pop("nogc.texel:163"));
+  return (tx_sink_push(), tx_write_i64(((int64_t)l.lo)), tx_write_str(TX_STR(":")), tx_write_i64(((int64_t)l.hi)), tx_sink_pop("nogc.texel:166"));
 }
 
 s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awaited, s_Map__str__bool* spawned, s_Map__str__bool* declared) {
@@ -51814,27 +51831,27 @@ s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awai
   s_arr_s_CallSite* tx_t3 = tx_arr_new_s_CallSite(0, "nogc.texel:22");
   s_Why tx_t2 = ((s_Why){ .loc = ((s_Loc){ .file = tx_retain_str(TX_STR("")), .line = INT32_C(0), .lo = INT32_C(0), .hi = INT32_C(0) }), .msg = tx_retain_str(TX_STR("")) });
   s_arr_s_CallSite* tx_t1 = tx_arr_new_s_CallSite(0, "nogc.texel:25");
-  s_NoGcWalk* w = tx_new_s_NoGcWalk(tx_t6, tx_t5, true, tx_t4, tx_t3, false, tx_t2, tx_t1, "nogc.texel:170");
+  s_NoGcWalk* w = tx_new_s_NoGcWalk(tx_t6, tx_t5, true, tx_t4, tx_t3, false, tx_t2, tx_t1, "nogc.texel:173");
   int32_t ver__map7 = declared->changes;
   s_arr_tx_str* tx_t8 = ((s_arr_tx_str*)tx_retain_(declared->keys));
   size_t tx_t9 = ((size_t)UINT64_C(0));
   size_t tx_t10 = (tx_t8)->len;
   while (((tx_t8)->len != tx_t10) || (tx_t9 < (tx_t8)->len)) {
     if ((tx_t8)->len != tx_t10) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:171");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:174");
     }
     size_t tx_t11 = tx_t9;
     tx_t9 = ((size_t)(tx_t9 + ((size_t)UINT64_C(1))));
     size_t i__map = tx_t11;
-    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t8, ((int64_t)tx_t11), "nogc.texel:171")));
+    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t8, ((int64_t)tx_t11), "nogc.texel:174")));
     if (declared->changes != ver__map7) {
-      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:171");
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:174");
     }
     s_arr_bool* tx_t12 = ((s_arr_bool*)tx_retain_(declared->alive));
-    bool tx_t13 = (*tx_arr_at_bool(tx_t12, ((int64_t)i__map), "nogc.texel:171"));
+    bool tx_t13 = (*tx_arr_at_bool(tx_t12, ((int64_t)i__map), "nogc.texel:174"));
     if (tx_t13) {
       s_arr_bool* tx_t14 = ((s_arr_bool*)tx_retain_(declared->vals));
-      bool _on = (*tx_arr_at_bool(tx_t14, ((int64_t)i__map), "nogc.texel:171"));
+      bool _on = (*tx_arr_at_bool(tx_t14, ((int64_t)i__map), "nogc.texel:174"));
       s_Map__str__bool* tx_t15 = ((s_Map__str__bool*)tx_retain_(w->declared));
       u_Map__str__bool__set(((s_Map__str__bool *)tx_t15), key, true);
       tx_release_(tx_t15);
@@ -51845,17 +51862,17 @@ s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awai
   }
   tx_release_(tx_t8);
   s_nogc__Found* found = u_survey(w);
-  s_Map__str__bool* needed = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "nogc.texel:174");
+  s_Map__str__bool* needed = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "nogc.texel:177");
   s_arr_s_IFuncP* tx_t16 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
   size_t tx_t17 = ((size_t)UINT64_C(0));
   size_t tx_t18 = (tx_t16)->len;
   while (((tx_t16)->len != tx_t18) || (tx_t17 < (tx_t16)->len)) {
     if ((tx_t16)->len != tx_t18) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:175");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:178");
     }
     size_t tx_t19 = tx_t17;
     tx_t17 = ((size_t)(tx_t17 + ((size_t)UINT64_C(1))));
-    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t16, ((int64_t)tx_t19), "nogc.texel:175"))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t16, ((int64_t)tx_t19), "nogc.texel:178"))));
     s_Map__str__array_of_CallSite_* tx_t20 = ((s_Map__str__array_of_CallSite_*)tx_retain_(found->calls));
     tx_str tx_t21 = tx_retain_str(f->name);
     s_arr_s_CallSite* tx_t22 = u_Map__str__array_of_CallSite___at(((s_Map__str__array_of_CallSite_ *)tx_t20), tx_t21);
@@ -51864,69 +51881,73 @@ s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awai
     size_t tx_t25 = (tx_t23)->len;
     while (((tx_t23)->len != tx_t25) || (tx_t24 < (tx_t23)->len)) {
       if ((tx_t23)->len != tx_t25) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:176");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:179");
       }
       size_t tx_t26 = tx_t24;
       tx_t24 = ((size_t)(tx_t24 + ((size_t)UINT64_C(1))));
-      s_CallSite cs = tx_retain_s_CallSite((*tx_arr_at_s_CallSite(tx_t23, ((int64_t)tx_t26), "nogc.texel:176")));
+      s_CallSite cs = tx_retain_s_CallSite((*tx_arr_at_s_CallSite(tx_t23, ((int64_t)tx_t26), "nogc.texel:179")));
       s_Map__str__Why* tx_t27 = ((s_Map__str__Why*)tx_retain_(found->why));
       tx_str tx_t28 = tx_retain_str(cs.callee);
       bool tx_t29 = u_Map__str__Why__has(((s_Map__str__Why *)tx_t27), tx_t28);
       bool tx_t30 = (!tx_t29);
-      bool tx_t33 = tx_t30;
-      if (!tx_t33) {
-        tx_str tx_t31 = tx_retain_str(cs.callee);
-        bool tx_t32 = u_hidden_wait(tx_t31);
-        tx_t33 = tx_t32;
-        tx_release_str(tx_t31);
-      }
-      bool tx_t34 = tx_t33;
-      bool tx_t38 = tx_t34;
-      if (!tx_t38) {
-        tx_str tx_t35 = tx_retain_str(f->name);
-        bool tx_t36 = u_hidden_wait(tx_t35);
-        bool tx_t37 = (tx_t36 && (!tx_str_eq(f->name, TX_STR("tx_user_main"))));
-        tx_t38 = tx_t37;
-        tx_release_str(tx_t35);
-      }
-      bool tx_t39 = tx_t38;
-      if (tx_t39) {
+      if (tx_t30) {
         tx_release_str(tx_t28);
         tx_release_(tx_t27);
         tx_release_s_CallSite(cs);
         continue;
       }
-      s_Loc tx_t40 = tx_retain_s_Loc(cs.loc);
-      tx_str key = u_loc_key(tx_t40);
+      s_Loc tx_t31 = tx_retain_s_Loc(cs.loc);
+      tx_str key = u_loc_key(tx_t31);
       u_Map__str__bool__set(((s_Map__str__bool *)needed), key, true);
-      if ((!u_Map__str__Loc__has(((s_Map__str__Loc *)awaited), key)) && (!u_Map__str__bool__has(((s_Map__str__bool *)spawned), key))) {
-        tx_str tx_t41 = tx_retain_str(TX_STR("this call may let other tasks run: write `await` in front of it"));
-        int32_t tx_t48 = cs.loc.lo;
-        int32_t tx_t47 = cs.loc.hi;
-        s_Map__str__Why* tx_t42 = ((s_Map__str__Why*)tx_retain_(found->why));
-        tx_str tx_t43 = tx_retain_str(cs.callee);
-        s_Why tx_t44 = u_Map__str__Why__at(((s_Map__str__Why *)tx_t42), tx_t43);
-        tx_str tx_t45 = tx_retain_str(tx_t44.msg);
-        tx_str tx_t46 = u_why_waits(tx_t45);
-        s_TexelError e = u_new_err(tx_t41, tx_t48, tx_t47, tx_t46);
-        tx_str tx_t49 = tx_retain_str(TX_STR("needs-await"));
-        tx_str tx_t50 = e.code;
-        e.code = tx_t49;
-        tx_release_str(tx_t50);
-        s_Fix tx_t52 = ((s_Fix){ .label = tx_retain_str(TX_STR("add `await`")), .lo = cs.loc.lo, .hi = cs.loc.lo, .text = tx_retain_str(TX_STR("await ")) });
-        s_arr_s_Fix* tx_t51 = ((s_arr_s_Fix*)tx_retain_(e.fixes));
-        tx_arr_push_s_Fix(tx_t51, tx_t52, "nogc.texel:184");
-        s_Result__bool__TexelError tx_t53 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError(e) } });
-        tx_release_(tx_t51);
-        tx_release_s_TexelError(e);
-        tx_release_str(tx_t46);
-        tx_release_str(tx_t45);
-        tx_release_s_Why(tx_t44);
-        tx_release_str(tx_t43);
-        tx_release_(tx_t42);
-        tx_release_str(tx_t41);
+      tx_str tx_t32 = tx_retain_str(cs.callee);
+      bool tx_t33 = u_hidden_wait(tx_t32);
+      bool tx_t37 = tx_t33;
+      if (!tx_t37) {
+        tx_str tx_t34 = tx_retain_str(f->name);
+        bool tx_t35 = u_hidden_wait(tx_t34);
+        bool tx_t36 = (tx_t35 && (!tx_str_eq(f->name, TX_STR("tx_user_main"))));
+        tx_t37 = tx_t36;
+        tx_release_str(tx_t34);
+      }
+      bool tx_t38 = tx_t37;
+      if (tx_t38) {
+        tx_release_str(tx_t32);
         tx_release_str(key);
-        tx_release_s_Loc(tx_t40);
+        tx_release_s_Loc(tx_t31);
+        tx_release_str(tx_t28);
+        tx_release_(tx_t27);
+        tx_release_s_CallSite(cs);
+        continue;
+      }
+      if ((!u_Map__str__Loc__has(((s_Map__str__Loc *)awaited), key)) && (!u_Map__str__bool__has(((s_Map__str__bool *)spawned), key))) {
+        tx_str tx_t39 = tx_retain_str(TX_STR("this call may let other tasks run: write `await` in front of it"));
+        int32_t tx_t46 = cs.loc.lo;
+        int32_t tx_t45 = cs.loc.hi;
+        s_Map__str__Why* tx_t40 = ((s_Map__str__Why*)tx_retain_(found->why));
+        tx_str tx_t41 = tx_retain_str(cs.callee);
+        s_Why tx_t42 = u_Map__str__Why__at(((s_Map__str__Why *)tx_t40), tx_t41);
+        tx_str tx_t43 = tx_retain_str(tx_t42.msg);
+        tx_str tx_t44 = u_why_waits(tx_t43);
+        s_TexelError e = u_new_err(tx_t39, tx_t46, tx_t45, tx_t44);
+        tx_str tx_t47 = tx_retain_str(TX_STR("needs-await"));
+        tx_str tx_t48 = e.code;
+        e.code = tx_t47;
+        tx_release_str(tx_t48);
+        s_Fix tx_t50 = ((s_Fix){ .label = tx_retain_str(TX_STR("add `await`")), .lo = cs.loc.lo, .hi = cs.loc.lo, .text = tx_retain_str(TX_STR("await ")) });
+        s_arr_s_Fix* tx_t49 = ((s_arr_s_Fix*)tx_retain_(e.fixes));
+        tx_arr_push_s_Fix(tx_t49, tx_t50, "nogc.texel:189");
+        s_Result__bool__TexelError tx_t51 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError(e) } });
+        tx_release_(tx_t49);
+        tx_release_s_TexelError(e);
+        tx_release_str(tx_t44);
+        tx_release_str(tx_t43);
+        tx_release_s_Why(tx_t42);
+        tx_release_str(tx_t41);
+        tx_release_(tx_t40);
+        tx_release_str(tx_t39);
+        tx_release_str(tx_t32);
+        tx_release_str(key);
+        tx_release_s_Loc(tx_t31);
         tx_release_str(tx_t28);
         tx_release_(tx_t27);
         tx_release_s_CallSite(cs);
@@ -51939,10 +51960,11 @@ s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awai
         tx_release_(needed);
         tx_release_(found);
         tx_release_(w);
-        return tx_t53;
+        return tx_t51;
       }
+      tx_release_str(tx_t32);
       tx_release_str(key);
-      tx_release_s_Loc(tx_t40);
+      tx_release_s_Loc(tx_t31);
       tx_release_str(tx_t28);
       tx_release_(tx_t27);
       tx_release_s_CallSite(cs);
@@ -51954,141 +51976,141 @@ s_Result__bool__TexelError u_check_await(s_IProgram* prog, s_Map__str__Loc* awai
     tx_release_(f);
   }
   tx_release_(tx_t16);
-  s_Map__str__bool* used = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "nogc.texel:186");
-  int32_t ver__map54 = awaited->changes;
-  s_arr_tx_str* tx_t55 = ((s_arr_tx_str*)tx_retain_(awaited->keys));
-  size_t tx_t56 = ((size_t)UINT64_C(0));
-  size_t tx_t57 = (tx_t55)->len;
-  while (((tx_t55)->len != tx_t57) || (tx_t56 < (tx_t55)->len)) {
-    if ((tx_t55)->len != tx_t57) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:187");
+  s_Map__str__bool* used = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "nogc.texel:191");
+  int32_t ver__map52 = awaited->changes;
+  s_arr_tx_str* tx_t53 = ((s_arr_tx_str*)tx_retain_(awaited->keys));
+  size_t tx_t54 = ((size_t)UINT64_C(0));
+  size_t tx_t55 = (tx_t53)->len;
+  while (((tx_t53)->len != tx_t55) || (tx_t54 < (tx_t53)->len)) {
+    if ((tx_t53)->len != tx_t55) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:192");
     }
-    size_t tx_t58 = tx_t56;
-    tx_t56 = ((size_t)(tx_t56 + ((size_t)UINT64_C(1))));
-    size_t i__map = tx_t58;
-    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t55, ((int64_t)tx_t58), "nogc.texel:187")));
-    if (awaited->changes != ver__map54) {
-      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:187");
+    size_t tx_t56 = tx_t54;
+    tx_t54 = ((size_t)(tx_t54 + ((size_t)UINT64_C(1))));
+    size_t i__map = tx_t56;
+    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t53, ((int64_t)tx_t56), "nogc.texel:192")));
+    if (awaited->changes != ver__map52) {
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:192");
     }
-    s_arr_bool* tx_t59 = ((s_arr_bool*)tx_retain_(awaited->alive));
-    bool tx_t60 = (*tx_arr_at_bool(tx_t59, ((int64_t)i__map), "nogc.texel:187"));
-    if (tx_t60) {
-      s_arr_s_Loc* tx_t61 = ((s_arr_s_Loc*)tx_retain_(awaited->vals));
-      s_Loc l = tx_retain_s_Loc((*tx_arr_at_s_Loc(tx_t61, ((int64_t)i__map), "nogc.texel:187")));
+    s_arr_bool* tx_t57 = ((s_arr_bool*)tx_retain_(awaited->alive));
+    bool tx_t58 = (*tx_arr_at_bool(tx_t57, ((int64_t)i__map), "nogc.texel:192"));
+    if (tx_t58) {
+      s_arr_s_Loc* tx_t59 = ((s_arr_s_Loc*)tx_retain_(awaited->vals));
+      s_Loc l = tx_retain_s_Loc((*tx_arr_at_s_Loc(tx_t59, ((int64_t)i__map), "nogc.texel:192")));
       if (u_Map__str__bool__has(((s_Map__str__bool *)needed), key)) {
-        tx_str tx_t62 = u_loc_key(l);
-        u_Map__str__bool__set(((s_Map__str__bool *)used), tx_t62, true);
-        tx_release_str(tx_t62);
+        tx_str tx_t60 = u_loc_key(l);
+        u_Map__str__bool__set(((s_Map__str__bool *)used), tx_t60, true);
+        tx_release_str(tx_t60);
       }
       tx_release_s_Loc(l);
-      tx_release_(tx_t61);
+      tx_release_(tx_t59);
     }
-    tx_release_(tx_t59);
+    tx_release_(tx_t57);
     tx_release_str(key);
   }
-  tx_release_(tx_t55);
-  int32_t ver__map63 = awaited->changes;
-  s_arr_tx_str* tx_t64 = ((s_arr_tx_str*)tx_retain_(awaited->keys));
-  size_t tx_t65 = ((size_t)UINT64_C(0));
-  size_t tx_t66 = (tx_t64)->len;
-  while (((tx_t64)->len != tx_t66) || (tx_t65 < (tx_t64)->len)) {
-    if ((tx_t64)->len != tx_t66) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:190");
+  tx_release_(tx_t53);
+  int32_t ver__map61 = awaited->changes;
+  s_arr_tx_str* tx_t62 = ((s_arr_tx_str*)tx_retain_(awaited->keys));
+  size_t tx_t63 = ((size_t)UINT64_C(0));
+  size_t tx_t64 = (tx_t62)->len;
+  while (((tx_t62)->len != tx_t64) || (tx_t63 < (tx_t62)->len)) {
+    if ((tx_t62)->len != tx_t64) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:195");
     }
-    size_t tx_t67 = tx_t65;
-    tx_t65 = ((size_t)(tx_t65 + ((size_t)UINT64_C(1))));
-    size_t i__map = tx_t67;
-    tx_str _key = tx_retain_str((*tx_arr_at_tx_str(tx_t64, ((int64_t)tx_t67), "nogc.texel:190")));
-    if (awaited->changes != ver__map63) {
-      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:190");
+    size_t tx_t65 = tx_t63;
+    tx_t63 = ((size_t)(tx_t63 + ((size_t)UINT64_C(1))));
+    size_t i__map = tx_t65;
+    tx_str _key = tx_retain_str((*tx_arr_at_tx_str(tx_t62, ((int64_t)tx_t65), "nogc.texel:195")));
+    if (awaited->changes != ver__map61) {
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "nogc.texel:195");
     }
-    s_arr_bool* tx_t68 = ((s_arr_bool*)tx_retain_(awaited->alive));
-    bool tx_t69 = (*tx_arr_at_bool(tx_t68, ((int64_t)i__map), "nogc.texel:190"));
-    if (tx_t69) {
-      s_arr_s_Loc* tx_t70 = ((s_arr_s_Loc*)tx_retain_(awaited->vals));
-      s_Loc l = tx_retain_s_Loc((*tx_arr_at_s_Loc(tx_t70, ((int64_t)i__map), "nogc.texel:190")));
-      tx_str tx_t71 = u_loc_key(l);
-      bool tx_t72 = u_Map__str__bool__has(((s_Map__str__bool *)used), tx_t71);
-      bool tx_t73 = (!tx_t72);
-      if (tx_t73) {
-        tx_str tx_t74 = tx_retain_str(TX_STR("nothing here waits: `await` is for a call that may let other tasks run"));
-        int32_t tx_t77 = l.lo;
-        int32_t tx_t76 = l.hi;
-        tx_str tx_t75 = tx_retain_str(TX_STR("remove `await`"));
-        s_Result__bool__TexelError tx_t78 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t74, tx_t77, tx_t76, tx_t75) } });
-        tx_release_str(tx_t75);
-        tx_release_str(tx_t74);
-        tx_release_str(tx_t71);
+    s_arr_bool* tx_t66 = ((s_arr_bool*)tx_retain_(awaited->alive));
+    bool tx_t67 = (*tx_arr_at_bool(tx_t66, ((int64_t)i__map), "nogc.texel:195"));
+    if (tx_t67) {
+      s_arr_s_Loc* tx_t68 = ((s_arr_s_Loc*)tx_retain_(awaited->vals));
+      s_Loc l = tx_retain_s_Loc((*tx_arr_at_s_Loc(tx_t68, ((int64_t)i__map), "nogc.texel:195")));
+      tx_str tx_t69 = u_loc_key(l);
+      bool tx_t70 = u_Map__str__bool__has(((s_Map__str__bool *)used), tx_t69);
+      bool tx_t71 = (!tx_t70);
+      if (tx_t71) {
+        tx_str tx_t72 = tx_retain_str(TX_STR("nothing here waits: `await` is for a call that may let other tasks run"));
+        int32_t tx_t75 = l.lo;
+        int32_t tx_t74 = l.hi;
+        tx_str tx_t73 = tx_retain_str(TX_STR("remove `await`"));
+        s_Result__bool__TexelError tx_t76 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t72, tx_t75, tx_t74, tx_t73) } });
+        tx_release_str(tx_t73);
+        tx_release_str(tx_t72);
+        tx_release_str(tx_t69);
         tx_release_s_Loc(l);
-        tx_release_(tx_t70);
         tx_release_(tx_t68);
+        tx_release_(tx_t66);
         tx_release_str(_key);
-        tx_release_(tx_t64);
+        tx_release_(tx_t62);
         tx_release_(used);
         tx_release_(needed);
         tx_release_(found);
         tx_release_(w);
-        return tx_t78;
+        return tx_t76;
       }
-      tx_release_str(tx_t71);
+      tx_release_str(tx_t69);
       tx_release_s_Loc(l);
-      tx_release_(tx_t70);
+      tx_release_(tx_t68);
     }
-    tx_release_(tx_t68);
+    tx_release_(tx_t66);
     tx_release_str(_key);
   }
-  tx_release_(tx_t64);
-  s_arr_s_CallSite* tx_t79 = ((s_arr_s_CallSite*)tx_retain_(w->refs));
-  size_t tx_t80 = ((size_t)UINT64_C(0));
-  size_t tx_t81 = (tx_t79)->len;
-  while (((tx_t79)->len != tx_t81) || (tx_t80 < (tx_t79)->len)) {
-    if ((tx_t79)->len != tx_t81) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:193");
+  tx_release_(tx_t62);
+  s_arr_s_CallSite* tx_t77 = ((s_arr_s_CallSite*)tx_retain_(w->refs));
+  size_t tx_t78 = ((size_t)UINT64_C(0));
+  size_t tx_t79 = (tx_t77)->len;
+  while (((tx_t77)->len != tx_t79) || (tx_t78 < (tx_t77)->len)) {
+    if ((tx_t77)->len != tx_t79) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:198");
     }
-    size_t tx_t82 = tx_t80;
-    tx_t80 = ((size_t)(tx_t80 + ((size_t)UINT64_C(1))));
-    s_CallSite r = tx_retain_s_CallSite((*tx_arr_at_s_CallSite(tx_t79, ((int64_t)tx_t82), "nogc.texel:193")));
-    s_Map__str__Why* tx_t83 = ((s_Map__str__Why*)tx_retain_(found->why));
-    tx_str tx_t84 = tx_retain_str(r.callee);
-    bool tx_t85 = u_Map__str__Why__has(((s_Map__str__Why *)tx_t83), tx_t84);
-    bool tx_t89 = tx_t85;
-    if (tx_t89) {
-      tx_str tx_t86 = tx_retain_str(r.callee);
-      bool tx_t87 = u_hidden_wait(tx_t86);
-      bool tx_t88 = (!tx_t87);
-      tx_t89 = tx_t88;
-      tx_release_str(tx_t86);
-    }
-    bool tx_t90 = tx_t89;
-    if (tx_t90) {
-      tx_str tx_t91 = tx_retain_str(TX_STR("C cannot be given a function that may wait"));
-      int32_t tx_t94 = r.loc.lo;
-      int32_t tx_t93 = r.loc.hi;
-      tx_str tx_t92 = tx_retain_str(TX_STR("do the waiting outside the callback"));
-      s_Result__bool__TexelError tx_t95 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t91, tx_t94, tx_t93, tx_t92) } });
-      tx_release_str(tx_t92);
-      tx_release_str(tx_t91);
+    size_t tx_t80 = tx_t78;
+    tx_t78 = ((size_t)(tx_t78 + ((size_t)UINT64_C(1))));
+    s_CallSite r = tx_retain_s_CallSite((*tx_arr_at_s_CallSite(tx_t77, ((int64_t)tx_t80), "nogc.texel:198")));
+    s_Map__str__Why* tx_t81 = ((s_Map__str__Why*)tx_retain_(found->why));
+    tx_str tx_t82 = tx_retain_str(r.callee);
+    bool tx_t83 = u_Map__str__Why__has(((s_Map__str__Why *)tx_t81), tx_t82);
+    bool tx_t87 = tx_t83;
+    if (tx_t87) {
+      tx_str tx_t84 = tx_retain_str(r.callee);
+      bool tx_t85 = u_hidden_wait(tx_t84);
+      bool tx_t86 = (!tx_t85);
+      tx_t87 = tx_t86;
       tx_release_str(tx_t84);
-      tx_release_(tx_t83);
+    }
+    bool tx_t88 = tx_t87;
+    if (tx_t88) {
+      tx_str tx_t89 = tx_retain_str(TX_STR("C cannot be given a function that may wait"));
+      int32_t tx_t92 = r.loc.lo;
+      int32_t tx_t91 = r.loc.hi;
+      tx_str tx_t90 = tx_retain_str(TX_STR("do the waiting outside the callback"));
+      s_Result__bool__TexelError tx_t93 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t89, tx_t92, tx_t91, tx_t90) } });
+      tx_release_str(tx_t90);
+      tx_release_str(tx_t89);
+      tx_release_str(tx_t82);
+      tx_release_(tx_t81);
       tx_release_s_CallSite(r);
-      tx_release_(tx_t79);
+      tx_release_(tx_t77);
       tx_release_(used);
       tx_release_(needed);
       tx_release_(found);
       tx_release_(w);
-      return tx_t95;
+      return tx_t93;
     }
-    tx_release_str(tx_t84);
-    tx_release_(tx_t83);
+    tx_release_str(tx_t82);
+    tx_release_(tx_t81);
     tx_release_s_CallSite(r);
   }
-  tx_release_(tx_t79);
-  s_Result__bool__TexelError tx_t96 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
+  tx_release_(tx_t77);
+  s_Result__bool__TexelError tx_t94 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
   tx_release_(used);
   tx_release_(needed);
   tx_release_(found);
   tx_release_(w);
-  return tx_t96;
+  return tx_t94;
 }
 
 s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* marked, s_arr_tx_str* marked_generic, bool waits) {
@@ -52099,7 +52121,7 @@ s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* mark
   s_arr_s_CallSite* tx_t3 = tx_arr_new_s_CallSite(0, "nogc.texel:22");
   s_Why tx_t2 = ((s_Why){ .loc = ((s_Loc){ .file = tx_retain_str(TX_STR("")), .line = INT32_C(0), .lo = INT32_C(0), .hi = INT32_C(0) }), .msg = tx_retain_str(TX_STR("")) });
   s_arr_s_CallSite* tx_t1 = tx_arr_new_s_CallSite(0, "nogc.texel:25");
-  s_NoGcWalk* tx_t8 = tx_new_s_NoGcWalk(tx_t7, tx_t5, tx_t6, tx_t4, tx_t3, false, tx_t2, tx_t1, "nogc.texel:201");
+  s_NoGcWalk* tx_t8 = tx_new_s_NoGcWalk(tx_t7, tx_t5, tx_t6, tx_t4, tx_t3, false, tx_t2, tx_t1, "nogc.texel:206");
   s_nogc__Found* found = u_survey(tx_t8);
   s_Map__str__Why* why = ((s_Map__str__Why*)tx_retain_(found->why));
   s_arr_s_IFuncP* tx_t9 = ((s_arr_s_IFuncP*)tx_retain_(prog->funcs));
@@ -52107,11 +52129,11 @@ s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* mark
   size_t tx_t11 = (tx_t9)->len;
   while (((tx_t9)->len != tx_t11) || (tx_t10 < (tx_t9)->len)) {
     if ((tx_t9)->len != tx_t11) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:203");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:208");
     }
     size_t tx_t12 = tx_t10;
     tx_t10 = ((size_t)(tx_t10 + ((size_t)UINT64_C(1))));
-    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t9, ((int64_t)tx_t12), "nogc.texel:203"))));
+    s_IFunc* f = ((s_IFunc*)tx_retain_((*tx_arr_at_s_IFuncP(tx_t9, ((int64_t)tx_t12), "nogc.texel:208"))));
     tx_str tx_t13 = tx_retain_str(f->name);
     bool is_marked = u_Map__str__bool__has(((s_Map__str__bool *)marked), tx_t13);
     s_arr_tx_str* tx_t14 = ((s_arr_tx_str*)tx_retain_(marked_generic));
@@ -52119,13 +52141,13 @@ s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* mark
     size_t tx_t16 = (tx_t14)->len;
     while (((tx_t14)->len != tx_t16) || (tx_t15 < (tx_t14)->len)) {
       if ((tx_t14)->len != tx_t16) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:205");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "nogc.texel:210");
       }
       size_t tx_t17 = tx_t15;
       tx_t15 = ((size_t)(tx_t15 + ((size_t)UINT64_C(1))));
-      tx_str g = tx_retain_str((*tx_arr_at_tx_str(tx_t14, ((int64_t)tx_t17), "nogc.texel:205")));
+      tx_str g = tx_retain_str((*tx_arr_at_tx_str(tx_t14, ((int64_t)tx_t17), "nogc.texel:210")));
       tx_str tx_t18 = tx_retain_str(f->name);
-      tx_str tx_t19 = tx_str_cat(g, TX_STR("__"), "nogc.texel:206");
+      tx_str tx_t19 = tx_str_cat(g, TX_STR("__"), "nogc.texel:211");
       bool tx_t20 = u_starts_with(tx_t18, tx_t19);
       if (tx_t20) {
         is_marked = true;
@@ -52152,7 +52174,7 @@ s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* mark
         hi = f->loc.hi;
       }
       if (waits) {
-        tx_str tx_t25 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(f->name), tx_write_str(TX_STR("` is @nowait but ")), tx_write_str(ww.msg), tx_sink_pop("nogc.texel:216"));
+        tx_str tx_t25 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(f->name), tx_write_str(TX_STR("` is @nowait but ")), tx_write_str(ww.msg), tx_sink_pop("nogc.texel:221"));
         tx_str tx_t26 = tx_retain_str(TX_STR("a @nowait function runs without any other task running in between"));
         s_Result__bool__TexelError tx_t27 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t25, lo, hi, tx_t26) } });
         tx_release_str(tx_t26);
@@ -52167,7 +52189,7 @@ s_Result__bool__TexelError u_check_nogc(s_IProgram* prog, s_Map__str__bool* mark
         tx_release_(tx_t8);
         return tx_t27;
       }
-      tx_str tx_t28 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(f->name), tx_write_str(TX_STR("` is @nogc but ")), tx_write_str(ww.msg), tx_sink_pop("nogc.texel:217"));
+      tx_str tx_t28 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(f->name), tx_write_str(TX_STR("` is @nogc but ")), tx_write_str(ww.msg), tx_sink_pop("nogc.texel:222"));
       tx_str tx_t29 = tx_retain_str(TX_STR("a @nogc function may read the counted objects it is given, but not copy, create or drop them; use raw pointers or `own` values for what it keeps"));
       s_Result__bool__TexelError tx_t30 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t28, lo, hi, tx_t29) } });
       tx_release_str(tx_t29);

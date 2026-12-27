@@ -1,13 +1,14 @@
 # A command shell with std/repl: commands run while others are still working, and the prompt stays.
 #   texelc run docs/examples/17_shell.texel          then: help, get one, get two, say hi
-import std/async
+import std/task
 import std/repl
 
-async fn download(name: str, steps: int)
+fn download(name: str, steps: int): Result[Unit, str]
   for i in 1..=steps
-    await sleep(200)
+    await task.sleep(200)?            # an error once the shell is left
     print("#{name}: #{i}/#{steps}")
   print("#{name}: done")
+  return ok(Unit())
 
 fn main()
   repl("p2p> ")
@@ -18,7 +19,7 @@ fn main()
       opt(steps, int, "-n", "--steps", "How many parts", 3)
       action()
         print("fetching #{name}")
-        spawn(download(name, steps))
+        let _ = await download(name, steps)
 
     command("say [words...]")
       desc("Print the words")

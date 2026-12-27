@@ -1,0 +1,20 @@
+# needs: tasks
+# a `cli` action may `await`, and `preRun` and `postRun` still run around it, in order
+# expect: before
+# expect: step 0
+# expect: step 1
+# expect: after
+import std/cli
+import std/task
+
+fn main(args)
+  cli("t")
+    preRun()
+      let _ = await task.sleep(5)
+      print("before")
+    action()
+      for i in 0..2
+        let _ = await task.sleep(1)
+        print("step #{i}")
+    postRun()
+      print("after")
