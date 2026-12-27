@@ -80,7 +80,7 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 | `BORROWING.md` | holes found at the C boundary and in recursion, and features to take from other languages |
 | `MEMORY_MODEL.md` | how Goose manages memory, what of it is portable, and a proposal without a borrow checker |
 | `GOOSE_IDEAS.md` | array kinds and operations worth taking from Goose, and what slows Texel's C down |
-| `CONCURRENCY.md` | plan: threads without forced copies, what async still needs |
+| `CONCURRENCY.md` | design (not built): tasks on fibers, threads, targets, and why |
 | `FROM_C.md` | what stays C, what differs, what happens without you writing it |
 | `APPS.md` | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it |
 | `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
