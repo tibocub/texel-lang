@@ -97,7 +97,7 @@ heavy computation freezes its thread (use threads), and a blocking C call stalls
 
 | Target                                 | Switch                                  | Tasks | Tested (compiled)            |
 |----------------------------------------|-----------------------------------------|-------|------------------------------|
-| x86-64, x86, aarch64, ARM, riscv64 on Unix (Linux, macOS, BSD) | a few lines of assembly each | yes | Linux (QEMU for ARM, RISC-V); macOS built only |
+| x86-64, x86, aarch64, ARM, riscv64 on Unix (Linux, macOS, BSD) | a few lines of assembly each | yes | Linux (QEMU for 32-bit ARM, RISC-V); 64-bit ARM Linux and Apple Silicon in CI |
 | Windows                                | the system's fiber functions            | yes   | Wine, x86-64 and x86         |
 | other Unix processors                  | `ucontext` (slower)                     | yes   | on x86-64 only               |
 | wasm, emscripten (page or node)        | emscripten fibers (Asyncify)            | yes   | node                         |
@@ -192,7 +192,8 @@ our switch does not exchange them. `texelc` now builds programs with tasks with 
 stops with a message if shadow stacks are on. Not tested on hardware that has them.
 
 **Where tasks run** (`tools/check-arch.sh`): run and correct on 32- and 64-bit x86 Linux and Windows, 32-bit ARM (ARM and Thumb),
-64-bit ARM and RISC-V Linux (QEMU), and WebAssembly (node). Built but never run: macOS (both), 64-bit ARM Windows. Other Unix
+64-bit ARM and RISC-V Linux (QEMU), and WebAssembly (node). GitHub CI runs them on real 64-bit ARM Linux and Apple Silicon Macs.
+Built but never run: Intel Macs, 64-bit ARM Windows. Other Unix
 processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). Valgrind without its headers installed needs
 `--max-stackframe=100000` for programs with tasks in threads. WASI and microcontrollers have no tasks yet.
 
@@ -207,5 +208,5 @@ processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). V
 
 ## Not checked
 
-The browser itself, a run on real ARM or Apple hardware, shadow stack hardware, ThreadSanitizer with gcc, the interpreter on other
+The browser itself, shadow stack hardware, ThreadSanitizer with gcc, the interpreter on other
 processors or on Windows.
