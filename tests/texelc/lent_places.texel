@@ -1,0 +1,82 @@
+# A `ref` or `var` argument stays valid when the callee grows the array it lives in, or drops the object that holds it.
+# expect: 7 101
+# expect: 1
+# expect: 7 101
+# expect: 7
+# expect: 7
+# expect: 5 101
+# expect: 1! 101
+# expect: 7 101
+# expect: 9 9
+
+struct P
+  n: int
+
+  fn bump(var self, a: array[P])
+    for i in 0..100
+      a.push(P(n: i))
+    self.n = 7
+
+class C
+  n: int = 0
+
+var G: C = C.new()
+
+fn grow(a: array[int]): int
+  for i in 0..100
+    a.push(i)
+  return 5
+
+fn set(var x: int, a: array[int])
+  let _ = grow(a)
+  x = 7
+
+fn see(ref x: int, a: array[int])
+  let _ = grow(a)
+  print("#{x}")
+
+fn drop_global(var x: int)
+  G = C.new()
+  x = 7
+
+fn set_to(var x: int, y: int)
+  x = y
+
+fn replace(): int
+  G = C.new()
+  return 9
+
+fn set_field(var x: int, y: int)
+  x = y
+  print("#{y} #{G.n}")
+
+fn suffix(var s: str, a: array[str])
+  for i in 0..100
+    a.push("x")
+  s += "!"
+
+fn main()
+  var a: array[int] = [1]
+  set(a[0], a)
+  print("#{a[0]} #{a.len}")
+  var b: array[int] = [1]
+  see(b[0], b)
+  var ps: array[P] = [P(n: 1)]
+  ps[0].bump(ps)
+  print("#{ps[0].n} #{ps.len}")
+  drop_global(G.n)
+  print("7")
+  var i = 0
+  var c: array[int] = [1]
+  set(c[i], c)
+  print("#{c[0]}")
+  var d: array[int] = [1]
+  d[0] = grow(d)
+  print("#{d[0]} #{d.len}")
+  var e: array[str] = ["#{1}"]
+  suffix(e[0], e)
+  print("#{e[0]} #{e.len}")
+  var f: array[int] = [1]
+  set_to(f[0], grow(f) + 2)
+  print("#{f[0]} #{f.len}")
+  set_field(G.n, replace())

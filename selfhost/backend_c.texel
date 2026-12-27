@@ -343,8 +343,98 @@ fn ex_list(args: array[IExpr?]): array[str]
     parts.push(ex(a as IExpr))
   return parts
 
-## The pointer `e` reads through, checked for NULL.
-fn checked_ptr(e: IExpr): str = "((" + c_type(ty_of(arg_of(e, 0))) + ")tx_nn(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + "))"
+## The pointer `e` reads through, checked for NULL (unless the loop around it already has).
+fn checked_ptr(e: IExpr): str
+  let p = arg_of(e, 0)
+  if p.kind == ExprKind.Var && nn_known.has(p.sval)
+    return ex(p)
+  return "((" + c_type(ty_of(p)) + ")tx_nn(" + ex(p) + ", " + loc_str(e.loc) + "))"
+
+## A NULL check inside a loop is an exit the C compiler cannot vectorize past. So a loop that reads through pointers it never
+## changes is written twice: without the checks when those pointers are all set, as before when one is NULL.
+var nn_locals: Map[str, bool] = Map[str, bool].new()   # parameters and variables of the function being written
+var nn_pinned: Map[str, bool] = Map[str, bool].new()   # ... whose address is taken somewhere, so anything may change them
+var nn_done: Map[str, bool] = Map[str, bool].new()     # pointers an enclosing loop was already split on
+var nn_known: Map[str, bool] = Map[str, bool].new()    # ... and, in its unchecked copy, known not to be NULL
+
+class NnScan
+  read: array[str] = []                            # variables read through, in order
+  seen: Map[str, bool] = Map[str, bool].new()
+  changed: Map[str, bool] = Map[str, bool].new()   # assigned or declared here
+  addressed: Map[str, bool] = Map[str, bool].new()
+
+  fn expr(self, e: IExpr?)
+    if e == NULL
+      return
+    let x = e as IExpr
+    if (x.kind == ExprKind.Deref || x.kind == ExprKind.Index) && (x.args[0] as IExpr).kind == ExprKind.Var
+      let name = (x.args[0] as IExpr).sval
+      if !self.seen.has(name)
+        self.seen.set(name, true)
+        self.read.push(name)
+    if x.kind == ExprKind.Addr
+      var r = x.args[0] as IExpr
+      while (r.kind == ExprKind.Field || r.kind == ExprKind.VarField) && r.args.len > 0
+        r = r.args[0] as IExpr
+      if r.kind == ExprKind.Var
+        self.addressed.set(r.sval, true)
+    for a in x.args
+      self.expr(a)
+
+  fn stmt(self, s: IStmt)
+    if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
+      self.changed.set(s.name, true)
+      nn_locals.set(s.name, true)
+    if s.kind == StmtKind.Assign && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var
+      self.changed.set((s.a as IExpr).sval, true)
+    self.expr(s.a)
+    self.expr(s.b)
+    for c in s.body
+      self.stmt(c)
+    for c in s.els
+      self.stmt(c)
+
+fn nn_function(f: IFunc)
+  nn_locals = Map[str, bool].new()
+  nn_done = Map[str, bool].new()
+  nn_known = Map[str, bool].new()
+  for p in f.params
+    nn_locals.set(p.name, true)
+  let w = NnScan.new()
+  for s in f.body
+    w.stmt(s)
+  nn_pinned = w.addressed
+
+## Write loop `s` in its two copies; false if it reads through nothing that can be tested once.
+fn split_loop(em: Em, s: IStmt): bool
+  let w = NnScan.new()
+  w.stmt(s)
+  var names: array[str] = []
+  for n in w.read
+    if nn_locals.has(n) && !nn_pinned.has(n) && !w.changed.has(n) && !nn_done.has(n)
+      names.push(n)
+  if names.len == 0
+    return false
+  var tests: array[str] = []
+  for n in names
+    nn_done.set(n, true)
+    nn_known.set(n, true)
+    tests.push(c_name(n))
+  put(em, "if (" + tests.join(" && ") + ") {")
+  em.ind += 1
+  stmt1(em, s)
+  em.ind -= 1
+  put(em, "} else {")
+  em.ind += 1
+  for n in names
+    let _ = nn_known.remove(n)
+  em.last_line = 0
+  stmt1(em, s)
+  em.ind -= 1
+  put(em, "}")
+  for n in names
+    let _ = nn_done.remove(n)
+  return true
 
 fn ex(e: IExpr): str
   let k = e.kind
@@ -716,6 +806,8 @@ fn stmt1(em: Em, s: IStmt)
       em.ind -= 1
     put(em, "}")
     return
+  if (k == StmtKind.While || k == StmtKind.ForRange) && split_loop(em, s)
+    return
   if k == StmtKind.While
     put(em, "while (" + cond_text(s.a as IExpr) + ") {")
     em.ind += 1
@@ -1011,6 +1103,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     em.last_line = 0
     em.o = StringBuilder.new()
     em.ind = 1
+    nn_function(f)
     stmts(em, f.body)
     bodies.add(fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n")
   let fn_defs = StringBuilder.new()

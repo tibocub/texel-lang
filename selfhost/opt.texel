@@ -39,6 +39,8 @@ class Eff
         grew = true
     return grew
 
+fn resize_key(elem: Ty): str = "+" + ty_name(elem)
+
 class Impls
   names: array[str] = []
 
@@ -99,6 +101,8 @@ class Opt
       w.top = true
     else if k == ExprKind.Builtin
       let b = x.builtin
+      if (b == Builtin.ArrPush || b == Builtin.ArrPop) && x.args[0] != NULL
+        w.add(resize_key(((x.args[0] as IExpr).ty as Ty).elem as Ty))
       if b == Builtin.ArrPop
         w.add("[]")
       else if b == Builtin.RtCall || b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin
@@ -292,6 +296,157 @@ class Opt
       s.els = self.strip(s.els)
       out.push(s)
     return out
+
+## A `ref` or `var` argument is an address. When it points into an array or a class object, the callee could free or move
+## that memory (grow the array, overwrite the last reference). Such a call goes through a small function that holds the
+## array or object, and, if the callee may resize an array of that type, passes a copy of the element and writes it back.
+## Its temporaries do not start with `tx_t`, so `optimize` never removes their retains.
+class Lent
+  o: Opt
+  made: array[IFunc] = []
+
+  ## The array element or class field the place lives in: the innermost one, NULL if it is in neither.
+  fn home(self, place: IExpr): IExpr?
+    var x = place
+    while x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.VarField
+      if x.args.len == 0 || x.args[0] == NULL
+        return NULL
+      let base = x.args[0] as IExpr
+      let bt = base.ty as Ty
+      if x.kind == ExprKind.ArrAt
+        return x
+      if x.kind == ExprKind.Field && bt.kind == TyKind.Class
+        return x
+      x = base
+    return NULL
+
+  ## `place` again, reading its container (and index) from the wrapper's parameters.
+  fn rebuild(self, place: IExpr, home: IExpr, cont: IExpr, at: IExpr?): IExpr
+    let out = IExpr.new(kind: place.kind, ty: place.ty, loc: place.loc, sval: place.sval, ival: place.ival, builtin: place.builtin)
+    for a in place.args
+      out.args.push(a)
+    if place == home
+      out.args[0] = cont
+      if at != NULL
+        out.args[1] = at
+    else
+      out.args[0] = self.rebuild(place.args[0] as IExpr, home, cont, at)
+    return out
+
+  fn wrap(self, x: IExpr)
+    var any = false
+    for a in x.args
+      if a != NULL && (a as IExpr).kind == ExprKind.Addr && (a as IExpr).sval.starts_with("lent")
+        let h = self.home((a as IExpr).args[0] as IExpr)
+        if h != NULL && !moves_only(((h as IExpr).args[0] as IExpr).ty as Ty)
+          any = true
+    if !any
+      return
+    let w = Eff.new()
+    self.o.expr(IExpr.new(kind: x.kind, ty: x.ty, sval: x.sval, builtin: x.builtin, vcls: x.vcls, vname: x.vname), w)
+    self.o.close(w)
+    if !w.top && w.keys.count == 0
+      return
+    let l = x.loc
+    let name = "tx_lent#{self.made.len}_#{l.lo}"
+    var params: array[Param] = []
+    var actual: array[IExpr?] = []
+    var inner: array[IExpr?] = []
+    var head: array[IStmt] = []
+    var tail: array[IStmt] = []
+    for i in 0..(x.args.len as int)
+      let a = x.args[i]
+      var h: IExpr? = NULL
+      if a != NULL && (a as IExpr).kind == ExprKind.Addr && (a as IExpr).sval.starts_with("lent")
+        h = self.home((a as IExpr).args[0] as IExpr)
+      if h == NULL || moves_only(((h as IExpr).args[0] as IExpr).ty as Ty)
+        if a == NULL
+          inner.push(NULL)
+          continue
+        let ae = a as IExpr
+        params.push(Param(name: "tx_a#{i}", ty: ae.ty as Ty))
+        actual.push(a)
+        inner.push(var_ref("tx_a#{i}", ae.ty as Ty, l))
+        continue
+      let ae = a as IExpr
+      let home = h as IExpr
+      let place = ae.args[0] as IExpr
+      let cont = home.args[0] as IExpr
+      let ct = cont.ty as Ty
+      params.push(Param(name: "tx_c#{i}", ty: ct))
+      actual.push(cont)
+      var at: IExpr? = NULL
+      if home.kind == ExprKind.ArrAt
+        let ix = home.args[1] as IExpr
+        params.push(Param(name: "tx_i#{i}", ty: ix.ty as Ty))
+        actual.push(ix)
+        at = var_ref("tx_i#{i}", ix.ty as Ty, l)
+      let cv = var_ref("tx_c#{i}", ct, l)
+      head.push(stmt(StmtKind.Var, l, name: "tx_lhold#{i}", ty: ct, a: IExpr.new(kind: ExprKind.Retain, ty: ct, args: [cv], loc: l, owned: true)))
+      let p = self.rebuild(place, home, var_ref("tx_lhold#{i}", ct, l), at)
+      let pt = place.ty as Ty
+      if home.kind == ExprKind.ArrAt && (w.top || w.hits(resize_key(home.ty as Ty)))
+        var val = p
+        if needs_rc(pt) && !moves_only(pt)
+          val = IExpr.new(kind: ExprKind.Retain, ty: pt, args: [p], loc: l, owned: true)
+        head.push(stmt(StmtKind.Var, l, name: "tx_lcopy#{i}", ty: pt, a: val))
+        let tv = var_ref("tx_lcopy#{i}", pt, l)
+        inner.push(addr_of(tv, l))
+        if ae.sval == "lent-var"
+          if needs_rc(pt) && !moves_only(pt)
+            tail.push(stmt(StmtKind.Var, l, name: "tx_lold#{i}", ty: pt, a: p))
+            tail.push(stmt(StmtKind.Assign, l, a: p, b: tv))
+            tail.push(stmt(StmtKind.Release, l, a: var_ref("tx_lold#{i}", pt, l)))
+          else
+            tail.push(stmt(StmtKind.Assign, l, a: p, b: tv))
+        else if needs_rc(pt) && !moves_only(pt)
+          tail.push(stmt(StmtKind.Release, l, a: tv))
+      else
+        inner.push(addr_of(p, l))
+      tail.push(stmt(StmtKind.Release, l, a: var_ref("tx_lhold#{i}", ct, l)))
+    let ret = x.ty as Ty
+    let the_call = IExpr.new(kind: x.kind, ty: x.ty, loc: l, sval: x.sval, builtin: x.builtin, vcls: x.vcls, vname: x.vname, args: inner, owned: x.owned)
+    var body = head
+    if ret.kind == TyKind.Void
+      body.push(stmt(StmtKind.Expr, l, a: the_call))
+      for s in tail
+        body.push(s)
+    else
+      body.push(stmt(StmtKind.Var, l, name: "tx_lres", ty: ret, a: the_call))
+      for s in tail
+        body.push(s)
+      body.push(stmt(StmtKind.Return, l, a: var_ref("tx_lres", ret, l)))
+    self.made.push(IFunc.new(name: name, params: params, ret: ret, body: body, loc: l))
+    x.kind = ExprKind.Call
+    x.sval = name
+    x.vcls = ""
+    x.vname = ""
+    x.args = actual
+
+  fn expr(self, e: IExpr?)
+    if e == NULL
+      return
+    let x = e as IExpr
+    for a in x.args
+      self.expr(a)
+    if x.kind == ExprKind.Call || x.kind == ExprKind.CallClosure || x.kind == ExprKind.CallPtr
+      self.wrap(x)
+
+  fn stmts(self, ss: array[IStmt])
+    for s in ss
+      self.expr(s.a)
+      self.expr(s.b)
+      self.stmts(s.body)
+      self.stmts(s.els)
+
+fn guard_lent(prog: IProgram)
+  let o = Opt.new(prog: prog)
+  o.summarize()
+  let g = Lent.new(o: o)
+  for f in prog.funcs
+    g.stmts(f.body)
+  for f in g.made
+    prog.funcs.push(f)
 
 ## Returns how many retain/release pairs it removed.
 fn optimize(prog: IProgram): int

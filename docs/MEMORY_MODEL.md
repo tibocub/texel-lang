@@ -2,21 +2,13 @@
 
 Study of 2026-12-27, from Goose's sources and docs (`~/Code/goose`, commit 6a4acbf2). Nothing here is built.
 
-## Bug found while writing this (fix first)
+## Bug found while writing this (fixed)
 
-A `var` or `ref` argument that is an array element dangles if the call grows the array. No `unsafe`; a normal build prints garbage, and
-`--safe` reports heap-use-after-free.
-
-```
-fn grow(var x: int, a: array[int])
-  for i in 0..100000
-    a.push(i)
-  x = 7                  # writes to the old, freed block
-
-grow(a[0], a)
-```
-
-A fix has to cover elements, fields of elements and map values, reached through a parameter or a global.
+A `ref` or `var` argument inside an array or class object dangled if the call grew the array or dropped the object; `a[0] = grow(a)`
+did too. No `unsafe` was involved. Now such a call holds the array or object and, if it may resize an array of that element type,
+passes a copy of the element and writes it back afterwards. Two consequences, only visible when the callee also reaches the same
+element another way: it sees the old value there until it returns, and the copy then overwrites its change. If the callee removed
+the element, the program stops with "index out of bounds". Test: `tests/texelc/lent_places.texel`.
 
 ## How Goose manages memory
 

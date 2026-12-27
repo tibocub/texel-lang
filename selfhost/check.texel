@@ -11,6 +11,7 @@ import ast
 import ir
 import coro
 import nogc
+import opt
 import cimport
 import parser
 
@@ -235,6 +236,14 @@ fn root_var_name(e: IExpr): str
   if x.kind == ExprKind.Var
     return x.sval
   return ""
+
+## The address of a place lent to a `ref` or `var` parameter; `guard_lent` keeps it valid for the call.
+fn lend(place: IExpr, kind: str): IExpr
+  let a = addr_of(place, place.loc)
+  a.sval = kind
+  return a
+
+fn is_lent(e: IExpr): bool = e.kind == ExprKind.Addr && e.sval.starts_with("lent")
 
 fn name_in(xs: array[str], s: str): bool
   for x in xs
@@ -495,6 +504,11 @@ class Checker
 
   ## A counted argument that is not a plain local variable (a field or a global, say) could be released by the very call it is passed to:
   ## hold a reference of our own. A local is safe: only this function assigns it.
+  fn in_temp(self, v: IExpr, l: Loc): IExpr
+    let t = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: t, ty: v.ty, a: v))
+    return var_ref(t, v.ty as Ty, l)
+
   fn stable_arg(self, e: IExpr): IExpr
     let t0 = e.ty as Ty
     if !needs_rc(t0) || e.kind == ExprKind.Null || (e.kind == ExprKind.Var && !self.is_global_var(e.sval)) || moves_only(t0)
@@ -1535,6 +1549,21 @@ class Checker
 
   ## C leaves the order of evaluation of operands unspecified; texel defines it as left to right. See check.nim `sequenced`.
   fn sequenced(self, es: array[IExpr], ordered: bool = false)
+    var lent_elem = false
+    for e in es
+      if is_lent(e)
+        var x = e.args[0] as IExpr
+        while x.kind == ExprKind.Field && x.args.len > 0 && ((x.args[0] as IExpr).ty as Ty).kind != TyKind.Class
+          x = x.args[0] as IExpr
+        if x.kind == ExprKind.Field && x.args.len > 0
+          lent_elem = true                 # the object is read after the other arguments, which may replace it
+        if x.kind == ExprKind.ArrAt && x.args[1] != NULL
+          let at = x.args[1] as IExpr
+          if at.kind != ExprKind.Int
+            let t = self.new_tmp()
+            self.emit(stmt(StmtKind.Var, at.loc, name: t, ty: at.ty, a: at))
+            x.args[1] = var_ref(t, at.ty as Ty, at.loc)
+          lent_elem = true
     var calls = 0
     var max_at = 0
     var all_known = true
@@ -1549,7 +1578,7 @@ class Checker
     for i in 0..(es.len as int)
       let e = es[i]
       let is_const = e.kind == ExprKind.Int || e.kind == ExprKind.Float || e.kind == ExprKind.Bool || e.kind == ExprKind.Str || e.kind == ExprKind.Null
-      var nd = !is_const && ((calls >= 2 && !ordered) || (all_known && e.at < max_at && e.kind != ExprKind.Var))
+      var nd = !is_const && ((calls >= 2 && !ordered) || (all_known && e.at < max_at && e.kind != ExprKind.Var) || (lent_elem && self.has_call(e)))
       if !nd && !ordered && !is_const && i < (es.len as int) - 1
         var later_call = false
         var vars: array[str] = []
@@ -1561,6 +1590,7 @@ class Checker
             if self.address_taken(es[j], vars)
               via_var = true
         nd = later_call && (self.reads_memory(e) || via_var)
+      nd = nd && !is_lent(e)
       need.push(nd)
       any = any || nd
     if !any
@@ -2738,7 +2768,7 @@ class Checker
           self.track(t, v.ty as Ty)
           self.scopes[(self.scopes.len as int) - 1].set(t, VarInfo.new(ty: v.ty as Ty, mut: false, loop_depth: 0))
           v = var_ref(t, v.ty as Ty, v.loc)
-        out.push(addr_of(v, v.loc))
+        out.push(lend(v, "lent-ref"))
         continue
       if first + i < (sig.refs.len as int) && sig.refs[first + i]
         # `var` parameter: the argument must be a place the callee may change; it is passed by address
@@ -2753,7 +2783,7 @@ class Checker
           return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, place.ty as Ty))
         self.check_mutable(place, an)?
         lent.push(root_var_name(place))
-        out.push(addr_of(place, place.loc))
+        out.push(lend(place, "lent-var"))
         continue
       let e0 = self.expr(an, pt)?
       var e = self.coerce(e0, pt)
@@ -3017,7 +3047,7 @@ class Checker
       if !self.is_lvalue(obj)
         return err(bad(obj_node, "`#{callee.text}` changes its receiver, which must be a variable or a field"))
       self.check_mutable(obj, obj_node)?
-      args.push(addr_of(obj, l))
+      args.push(lend(obj, "lent-var"))
     else
       args.push(obj)
     for a in self.check_args(n, callee.text, sig, 1, 1, args[0])?
@@ -4345,30 +4375,36 @@ class Checker
       if cv == NULL
         return err(mismatch(n.kids[1], what, lt, v0.ty as Ty))
       v = cv as IExpr
+      if t.kind != NodeKind.Name && !needs_rc(lt) && self.has_call(v)
+        v = self.in_temp(v, l)
       if t.kind == NodeKind.Name && moves_only(lt)         # a moved-from variable holds a value again
         let mi = self.lookup(t.text)
         if mi != NULL
           (mi as VarInfo).moved = false
       if needs_rc(lt)
         # take the new value first, store it, then release what the place held before
-        if !self.is_pure(lhs)           # evaluate the target's address once
-          let pt = self.new_tmp()
-          self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
-          lhs = deref(var_ref(pt, ptr_to(lt), l), l)
         let tn = self.new_tmp()
         let to = self.new_tmp()
         self.emit(stmt(StmtKind.Var, l, name: tn, ty: lt, a: v))
+        if !self.is_pure(lhs)           # evaluate the target's address once, after the new value
+          let pt = self.new_tmp()
+          self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
+          lhs = deref(var_ref(pt, ptr_to(lt), l), l)
         self.emit(stmt(StmtKind.Var, l, name: to, ty: lt, a: lhs))
         self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, lt, l)))
         self.emit(stmt(StmtKind.Release, l, a: var_ref(to, lt, l)))
         return ok(true)
     else
       var target = lhs
+      var rhs = self.expr(n.kids[1], lt)?
+      if self.has_call(rhs)
+        rhs = self.in_temp(needs_rc(rhs.ty as Ty) ? self.own(rhs) : rhs, l)
+        if needs_rc(rhs.ty as Ty)
+          self.track(rhs.sval, rhs.ty as Ty)
       if !self.is_pure(lhs)             # evaluate the target's address once
         let pt = self.new_tmp()
         self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
         target = deref(var_ref(pt, ptr_to(lt), l), l)
-      let rhs = self.expr(n.kids[1], lt)?
       v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), target, rhs)?
       lhs = target
       if !ty_eq(v.ty as Ty, lt)
@@ -6602,6 +6638,7 @@ fn check_module(sm: SourceMap, file: str, tree: Node, include_dirs: array[str] =
   for f in c.lambdas
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
+  guard_lent(prog)
   c.build_exports(prog, exported)?
   if repl == NULL
     for w in collect_warnings(sm, tree, c.locals, allowed, c.c_dropped, c.float_eq, c.distinct_math)
