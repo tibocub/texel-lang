@@ -26,6 +26,7 @@ class TaskState
   inner: TaskGroup                   # the group of the `tasks` block it is in now; `group` outside any
   fib: u64 = 0                       # the C fiber
   done: bool = false
+  stopped: bool = false              # `cancel()` was called on this one
   waiting: array[int] = []           # tasks waiting for this one to finish
 
 ## What `let t = spawn f(x)` gives: `t.wait()` is the result of `f(x)`.
@@ -36,6 +37,10 @@ class Task[T]
   fn wait(self): T
     task_wait__(self.state)
     return self.out[0]
+
+  ## From now on the task's waiting calls fail, so that it gives up. It still runs to its end, `defer`s included.
+  fn cancel(self)
+    task_stop__(self.state)
 
 struct TaskTimer
   at: i64                  # when to wake (now_ms)
@@ -123,7 +128,7 @@ fn task_try__[T, E](g: TaskGroup, failed: array[E], f: fn(): Result[T, E]): Task
     out.push(r)
     match r
       | err(e) =>
-        if failed.len == 0
+        if failed.len == 0 && !task_stopped__()     # giving up because someone cancelled it is not the block's failure
           failed.push(e)
           task_cancel__(g)
       | ok(_value) =>
@@ -140,6 +145,9 @@ class TaskUnit
 
   fn wait(self)
     task_wait__(self.state)
+
+  fn cancel(self)
+    task_stop__(self.state)
 
 ## Is `a` due before `b`?
 fn task_before__(a: TaskTimer, b: TaskTimer): bool = a.at < b.at || (a.at == b.at && a.seq < b.seq)
@@ -243,7 +251,7 @@ fn task_result__[T, E](g: TaskGroup, failed: array[E], r: Result[T, E]): Result[
 
 ## `tasks`: a new group for what is spawned from here until `task_close__`.
 fn task_open__(): TaskGroup
-  let g = TaskGroup.new(parent: task_group__())
+  let g = TaskGroup.new(parent: task_group__(), dead: task_stopped__())
   task_enter__(g)
   return g
 
@@ -275,8 +283,22 @@ fn task_cancel__(g: TaskGroup)
     if TASKS.tasks.alive[i] && task_dead__(TASKS.tasks.at(id).group)
       TASKS.ready.push(id)
 
-## Has the `tasks` block around this code been cancelled? For a loop that never waits.
-fn cancelled(): bool = task_dead__(task_group__())
+## Was the task running now cancelled by hand?
+fn task_stopped__(): bool = TASKS.current != 0 && TASKS.tasks.at(TASKS.current).stopped
+
+## `t.cancel()`: the task, and the tasks of the `tasks` blocks it is in. Those it spawned outside a block are not its own.
+fn task_stop__(t: TaskState)
+  if t.done
+    return
+  t.stopped = true
+  var g = t.inner
+  while g != t.group
+    task_cancel__(g)
+    g = g.parent ?? t.group
+  TASKS.ready.push(t.id)
+
+## Has this task, or the `tasks` block around this code, been cancelled? For a loop that never waits.
+fn cancelled(): bool = task_stopped__() || task_dead__(task_group__())
 
 ## Runs every task to its end: the compiler puts this at the end of `main` in a program that spawns.
 fn task_finish__()

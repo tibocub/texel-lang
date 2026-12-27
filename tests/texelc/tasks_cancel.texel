@@ -1,0 +1,57 @@
+# needs: tasks
+# `t.cancel()`: the task gives up at its next wait, `defer` runs, its own `tasks` blocks go too, and a `tasks?` block does not fail
+# expect: slow cleaned up
+# expect: slow said cancelled
+# expect: inner cleaned up
+# expect: outer cleaned up
+# expect: receiver got none
+# expect: block result 7
+# expect: already done 1
+import std/task
+
+fn slow(who: str): Result[int, str]
+  defer print("#{who} cleaned up")
+  await task.sleep(5000)?
+  return ok(1)
+
+fn outer(): Result[int, str]
+  defer print("outer cleaned up")
+  tasks?
+    spawn slow("inner")
+  return ok(2)
+
+fn receiver(ch: Chan[int])
+  if (await ch.recv()).is_none()
+    print("receiver got none")
+
+fn block(): Result[int, str]
+  tasks?
+    let t = spawn slow("dropped")
+    await task.sleep(5)?
+    t.cancel()
+  return ok(7)
+
+fn quick(): int = 1
+
+fn main()
+  let a = spawn slow("slow")
+  let _ = await task.sleep(5)
+  a.cancel()
+  match await a.wait()
+    | err(e) => print("slow said #{e}")
+    | ok(_) => print("not cancelled")
+  let b = spawn outer()
+  let _ = await task.sleep(5)
+  b.cancel()
+  let _ = await b.wait()
+  let ch = Chan[int].new()
+  let c = spawn receiver(ch)
+  let _ = await task.sleep(5)
+  c.cancel()
+  await c.wait()
+  let r = await block()
+  print("block result #{r ?? -1}")
+  let d = spawn quick()
+  let n = await d.wait()
+  d.cancel()
+  print("already done #{n}")

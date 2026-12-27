@@ -264,7 +264,7 @@ fn main()
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
 - A wait that nothing can end stops the program (`deadlock`), and so does overflowing a task's 256 KB stack.
 - Runs compiled, in the JIT and in the interpreter; on x86, ARM, RISC-V, Windows and other Unix systems, and compiled to wasm
-  (Asyncify). **Not yet:** the REPL, deadlines, cancelling one task by hand, and waiting for tasks at the end of a thread's
+  (Asyncify). **Not yet:** the REPL, deadlines, and waiting for tasks at the end of a thread's
   function (`wait()` for them there, or spawn them in a `tasks` block).
 
 ### `tasks` blocks, errors and cancellation
@@ -288,6 +288,9 @@ fn total(): Result[int, str]
 - `tasks?` also watches the tasks it spawns that return a `Result`: the first `err` cancels the others and is returned from the
   enclosing function, whatever that function was about to return. Their error type must be the function's. It applies to the
   `spawn`s written in the block, not to those inside functions it calls. `break` and `continue` cannot leave one.
+- `t.cancel()` cancels one task, and the tasks of the `tasks` blocks it is in. Nothing is killed: its `sleep` and `recv` calls
+  fail from then on, and it runs to its end, so `defer` still cleans up and `wait()` still gives what it returns. A task busy in
+  `wait()` for another one keeps waiting, and one that never looks is not stopped. It does not count as a failure in `tasks?`.
 - Cancellation is cooperative: from then on `task.sleep` returns an `err` in that block and its tasks, so `?` leaves and `defer`
   runs. A loop that never sleeps can ask `task.cancelled()`.
 - Leaving a block with an `err` of its own (in a function returning a `Result`) cancels its tasks.

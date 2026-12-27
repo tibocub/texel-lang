@@ -186,8 +186,8 @@ Each step is tested on every target it claims before the next.
 
 1. Switch, scheduler, `spawn`, `wait` and the safety analysis: compiled, JIT, Windows, wasm.
 2. The interpreter.
-3. `tasks`, cancellation, `@nowait`. **Built.** `@nowait` is for functions and methods only: the block form is not. `t.cancel()`
-   and deadlines are not built.
+3. `tasks`, cancellation, `@nowait`. **Built.** `@nowait` is for functions and methods only: the block form is not. Deadlines are
+   not built (`t.cancel()` is).
 4. Move `std/repl` and channels over; remove `async fn` and `std/async`. **Built.**
 5. Event loop and sockets (`for chunk in conn`, chunks are `str`), then child processes, then streams.
 6. Threads: move, pool, parallel loop, `run_blocking`.
