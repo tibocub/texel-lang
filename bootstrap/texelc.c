@@ -107,6 +107,7 @@ typedef struct s_Map__str__Ty s_Map__str__Ty;
 typedef struct s_Header s_Header;
 typedef struct s_ConstVal s_ConstVal;
 typedef struct s_ConstParser s_ConstParser;
+typedef struct s_Parsed s_Parsed;
 typedef struct s_CShape s_CShape;
 typedef struct s_VarInfo s_VarInfo;
 typedef struct s_Sig s_Sig;
@@ -1112,6 +1113,11 @@ struct s_ConstParser {
   s_Header* h;
   s_arr_tx_str* toks;
   int32_t pos;
+};
+struct s_Parsed {
+  tx_obj tx_hdr;
+  struct CXTranslationUnitImpl* tu;
+  tx_str failure;
 };
 struct s_CShape {
   tx_obj tx_hdr;
@@ -5235,6 +5241,17 @@ TX_UNUSED static inline void tx_drop_s_ConstParser(void *p) {
   s_ConstParser *o = (s_ConstParser *)p;
   tx_release_(o->h);
   tx_release_(o->toks);
+}
+TX_UNUSED static inline void tx_drop_s_Parsed(void *p);
+TX_UNUSED static inline s_Parsed *tx_new_s_Parsed(struct CXTranslationUnitImpl* tu, tx_str failure, const char *tx_loc) {
+  s_Parsed *tx_o = (s_Parsed *)tx_new_obj(sizeof(s_Parsed), tx_drop_s_Parsed, tx_loc);
+  tx_o->tu = tu;
+  tx_o->failure = failure;
+  return tx_o;
+}
+TX_UNUSED static inline void tx_drop_s_Parsed(void *p) {
+  s_Parsed *o = (s_Parsed *)p;
+  tx_release_str(o->failure);
 }
 TX_UNUSED static inline void tx_drop_s_CShape(void *p);
 TX_UNUSED static inline s_CShape *tx_new_s_CShape(s_ast__Node* node, s_arr_tx_str* params, s_Map__str__bool* buffers, const char *tx_loc) {
@@ -9465,6 +9482,7 @@ TX_UNUSED static TX_TLS bool fa_pending;
 TX_UNUSED static TX_TLS CXType fa_parent_ty;
 TX_UNUSED static TX_TLS CXCursor fa_pend_cur;
 TX_UNUSED static TX_TLS s_Header* ix_h;
+TX_UNUSED static TX_TLS s_Map__str__Header* opened;
 TX_UNUSED static TX_TLS s_Map__str__bool* never_fns;
 TX_UNUSED static TX_TLS bool target_llp64;
 TX_UNUSED static TX_TLS s_Map__str__Layout* cache;
@@ -10371,7 +10389,8 @@ void u_Lent__stmts(s_Lent* self, s_arr_s_IStmtP* ss);
 void u_guard_lent(s_IProgram* prog);
 int32_t u_optimize(s_IProgram* prog);
 tx_str u_spell(CXString s);
-void u_ensure_libclang(void);
+tx_str u_installed_resource_dir(void);
+tx_str u_ask_resource_dir(void);
 tx_str u_c_int_name(int32_t kind);
 bool u_c_int_signed(int32_t kind);
 s_Ty* u_int_type(int32_t bits, bool signed_);
@@ -10397,6 +10416,7 @@ s_Result__ConstVal__str u_eval_tokens(s_Header* h, s_arr_tx_str* toks);
 s_Result__ConstVal__str u_const_of(s_Header* h, tx_str name);
 uint32_t u_enum_consts(CXCursor cur, CXCursor parent, void* data);
 uint32_t u_index_visitor(CXCursor cur, CXCursor parent, void* data);
+s_Parsed* u_parse_header(tx_str name, tx_str src, s_arr_tx_str* args);
 s_Result__Header__str u_open_header(tx_str name, bool quoted, s_arr_tx_str* include_dirs, s_Target target, s_arr_tx_str* cflags);
 s_Result__CMember__str u_member(s_Header* h, tx_str name);
 s_Result__Ty___str u_type_named(s_Header* h, tx_str name);
@@ -17682,7 +17702,7 @@ void u___init_globals(void) {
   fa_h = tx_t21;
   tx_release_(tx_t22);
   fa_ok = true;
-  s_arr_s_Field* tx_t23 = tx_arr_new_s_Field(0, "cimport.texel:168");
+  s_arr_s_Field* tx_t23 = tx_arr_new_s_Field(0, "cimport.texel:184");
   s_arr_s_Field* tx_t24 = fa_fields;
   fa_fields = tx_t23;
   tx_release_c_(tx_t24);
@@ -17697,288 +17717,292 @@ void u___init_globals(void) {
   s_Header* tx_t28 = ix_h;
   ix_h = tx_t27;
   tx_release_(tx_t28);
-  s_Map__str__bool* tx_t29 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "check.texel:5651");
-  s_Map__str__bool* tx_t30 = never_fns;
-  never_fns = tx_t29;
+  s_Map__str__Header* tx_t29 = tx_new_s_Map__str__Header(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_HeaderP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:689");
+  s_Map__str__Header* tx_t30 = opened;
+  opened = tx_t29;
   tx_release_(tx_t30);
-  target_llp64 = false;
-  s_Map__str__Layout* tx_t31 = tx_new_s_Map__str__Layout(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_LayoutP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "layout.texel:17");
-  s_Map__str__Layout* tx_t32 = cache;
-  cache = tx_t31;
+  s_Map__str__bool* tx_t31 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "check.texel:5651");
+  s_Map__str__bool* tx_t32 = never_fns;
+  never_fns = tx_t31;
   tx_release_(tx_t32);
-  s_Map__str__bool* tx_t35 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:12");
-  s_Map__str__bool* tx_t34 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:13");
-  s_Map__str__bool* tx_t33 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:14");
-  s_CycleInfo* tx_t36 = tx_new_s_CycleInfo(false, tx_t35, tx_t34, tx_t33, "cycles.texel:16");
-  s_CycleInfo* tx_t37 = g_cycles;
-  g_cycles = tx_t36;
-  tx_release_(tx_t37);
-  s_arr_s_TyP* tx_t38 = tx_arr_new_s_TyP(0, "backend_c.texel:33");
-  s_arr_s_TyP* tx_t39 = classes;
-  classes = tx_t38;
-  tx_release_c_(tx_t39);
-  s_Map__str__bool* tx_t40 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:34");
-  s_Map__str__bool* tx_t41 = func_names;
-  func_names = tx_t40;
-  tx_release_(tx_t41);
-  s_arr_s_TyP* tx_t42 = tx_arr_new_s_TyP(0, "backend_c.texel:35");
-  s_arr_s_TyP* tx_t43 = iface_tys;
-  iface_tys = tx_t42;
-  tx_release_c_(tx_t43);
-  s_arr_s_TyP* tx_t44 = tx_arr_new_s_TyP(0, "backend_c.texel:36");
-  s_arr_s_TyP* tx_t45 = is_tys;
-  is_tys = tx_t44;
+  target_llp64 = false;
+  s_Map__str__Layout* tx_t33 = tx_new_s_Map__str__Layout(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_LayoutP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "layout.texel:17");
+  s_Map__str__Layout* tx_t34 = cache;
+  cache = tx_t33;
+  tx_release_(tx_t34);
+  s_Map__str__bool* tx_t37 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:12");
+  s_Map__str__bool* tx_t36 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:13");
+  s_Map__str__bool* tx_t35 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cycles.texel:14");
+  s_CycleInfo* tx_t38 = tx_new_s_CycleInfo(false, tx_t37, tx_t36, tx_t35, "cycles.texel:16");
+  s_CycleInfo* tx_t39 = g_cycles;
+  g_cycles = tx_t38;
+  tx_release_(tx_t39);
+  s_arr_s_TyP* tx_t40 = tx_arr_new_s_TyP(0, "backend_c.texel:33");
+  s_arr_s_TyP* tx_t41 = classes;
+  classes = tx_t40;
+  tx_release_c_(tx_t41);
+  s_Map__str__bool* tx_t42 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:34");
+  s_Map__str__bool* tx_t43 = func_names;
+  func_names = tx_t42;
+  tx_release_(tx_t43);
+  s_arr_s_TyP* tx_t44 = tx_arr_new_s_TyP(0, "backend_c.texel:35");
+  s_arr_s_TyP* tx_t45 = iface_tys;
+  iface_tys = tx_t44;
   tx_release_c_(tx_t45);
-  s_arr_s_TyP* tx_t46 = tx_arr_new_s_TyP(0, "backend_c.texel:37");
-  s_arr_s_TyP* tx_t47 = move_tys;
-  move_tys = tx_t46;
+  s_arr_s_TyP* tx_t46 = tx_arr_new_s_TyP(0, "backend_c.texel:36");
+  s_arr_s_TyP* tx_t47 = is_tys;
+  is_tys = tx_t46;
   tx_release_c_(tx_t47);
-  s_arr_s_TyP* tx_t48 = tx_arr_new_s_TyP(0, "backend_c.texel:38");
-  s_arr_s_TyP* tx_t49 = own_elems;
-  own_elems = tx_t48;
+  s_arr_s_TyP* tx_t48 = tx_arr_new_s_TyP(0, "backend_c.texel:37");
+  s_arr_s_TyP* tx_t49 = move_tys;
+  move_tys = tx_t48;
   tx_release_c_(tx_t49);
-  s_Map__str__bool* tx_t50 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:39");
-  s_Map__str__bool* tx_t51 = arr_tags_seen;
-  arr_tags_seen = tx_t50;
-  tx_release_(tx_t51);
-  s_arr_s_TyP* tx_t52 = tx_arr_new_s_TyP(0, "backend_c.texel:40");
-  s_arr_s_TyP* tx_t53 = arr_types;
-  arr_types = tx_t52;
-  tx_release_c_(tx_t53);
-  s_arr_s_TyP* tx_t54 = tx_arr_new_s_TyP(0, "backend_c.texel:41");
-  s_arr_s_TyP* tx_t55 = fn_types;
-  fn_types = tx_t54;
+  s_arr_s_TyP* tx_t50 = tx_arr_new_s_TyP(0, "backend_c.texel:38");
+  s_arr_s_TyP* tx_t51 = own_elems;
+  own_elems = tx_t50;
+  tx_release_c_(tx_t51);
+  s_Map__str__bool* tx_t52 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:39");
+  s_Map__str__bool* tx_t53 = arr_tags_seen;
+  arr_tags_seen = tx_t52;
+  tx_release_(tx_t53);
+  s_arr_s_TyP* tx_t54 = tx_arr_new_s_TyP(0, "backend_c.texel:40");
+  s_arr_s_TyP* tx_t55 = arr_types;
+  arr_types = tx_t54;
   tx_release_c_(tx_t55);
-  s_Map__str__bool* tx_t56 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:356");
-  s_Map__str__bool* tx_t57 = nn_locals;
-  nn_locals = tx_t56;
-  tx_release_(tx_t57);
-  s_Map__str__bool* tx_t58 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:357");
-  s_Map__str__bool* tx_t59 = nn_pinned;
-  nn_pinned = tx_t58;
+  s_arr_s_TyP* tx_t56 = tx_arr_new_s_TyP(0, "backend_c.texel:41");
+  s_arr_s_TyP* tx_t57 = fn_types;
+  fn_types = tx_t56;
+  tx_release_c_(tx_t57);
+  s_Map__str__bool* tx_t58 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:356");
+  s_Map__str__bool* tx_t59 = nn_locals;
+  nn_locals = tx_t58;
   tx_release_(tx_t59);
-  s_Map__str__bool* tx_t60 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:358");
-  s_Map__str__bool* tx_t61 = nn_globals;
-  nn_globals = tx_t60;
+  s_Map__str__bool* tx_t60 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:357");
+  s_Map__str__bool* tx_t61 = nn_pinned;
+  nn_pinned = tx_t60;
   tx_release_(tx_t61);
-  s_Map__str__bool* tx_t62 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:359");
-  s_Map__str__bool* tx_t63 = nn_done;
-  nn_done = tx_t62;
+  s_Map__str__bool* tx_t62 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:358");
+  s_Map__str__bool* tx_t63 = nn_globals;
+  nn_globals = tx_t62;
   tx_release_(tx_t63);
-  s_Map__str__bool* tx_t64 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:360");
-  s_Map__str__bool* tx_t65 = nn_known;
-  nn_known = tx_t64;
+  s_Map__str__bool* tx_t64 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:359");
+  s_Map__str__bool* tx_t65 = nn_done;
+  nn_done = tx_t64;
   tx_release_(tx_t65);
+  s_Map__str__bool* tx_t66 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "backend_c.texel:360");
+  s_Map__str__bool* tx_t67 = nn_known;
+  nn_known = tx_t66;
+  tx_release_(tx_t67);
   uses_console = false;
   uses_threads = false;
-  s_arr_int32_t* tx_t66 = tx_arr_lit_int32_t(67, (int32_t[]){ s_NodeKind_Empty, s_NodeKind_Name, s_NodeKind_Int, s_NodeKind_Float, s_NodeKind_Str, s_NodeKind_CStr, s_NodeKind_Char, s_NodeKind_Bool, s_NodeKind_Null, s_NodeKind_Interp, s_NodeKind_Fmt, s_NodeKind_Binary, s_NodeKind_Unary, s_NodeKind_Assign, s_NodeKind_Ternary, s_NodeKind_Cast, s_NodeKind_Is, s_NodeKind_Range, s_NodeKind_Propagate, s_NodeKind_Call, s_NodeKind_NamedArg, s_NodeKind_Index, s_NodeKind_Field, s_NodeKind_Arrow, s_NodeKind_Array, s_NodeKind_Map, s_NodeKind_Pair, s_NodeKind_Tuple, s_NodeKind_Lambda, s_NodeKind_Quote, s_NodeKind_Unquote, s_NodeKind_TyPtr, s_NodeKind_TyNullable, s_NodeKind_TyFn, s_NodeKind_TyGeneric, s_NodeKind_Block, s_NodeKind_Let, s_NodeKind_Var, s_NodeKind_Const, s_NodeKind_If, s_NodeKind_While, s_NodeKind_For, s_NodeKind_Match, s_NodeKind_Arm, s_NodeKind_Return, s_NodeKind_Break, s_NodeKind_Continue, s_NodeKind_Defer, s_NodeKind_Unsafe, s_NodeKind_Comp, s_NodeKind_Fn, s_NodeKind_Params, s_NodeKind_Param, s_NodeKind_Struct, s_NodeKind_Class, s_NodeKind_Interface, s_NodeKind_Enum, s_NodeKind_Variant, s_NodeKind_FieldDecl, s_NodeKind_Macro, s_NodeKind_Annotated, s_NodeKind_Attr, s_NodeKind_Import, s_NodeKind_ImportC, s_NodeKind_Yield, s_NodeKind_Await, s_NodeKind_Alias }, "macros.texel:20");
-  s_arr_int32_t* tx_t67 = kind_values;
-  kind_values = tx_t66;
-  tx_release_(tx_t67);
+  s_arr_int32_t* tx_t68 = tx_arr_lit_int32_t(67, (int32_t[]){ s_NodeKind_Empty, s_NodeKind_Name, s_NodeKind_Int, s_NodeKind_Float, s_NodeKind_Str, s_NodeKind_CStr, s_NodeKind_Char, s_NodeKind_Bool, s_NodeKind_Null, s_NodeKind_Interp, s_NodeKind_Fmt, s_NodeKind_Binary, s_NodeKind_Unary, s_NodeKind_Assign, s_NodeKind_Ternary, s_NodeKind_Cast, s_NodeKind_Is, s_NodeKind_Range, s_NodeKind_Propagate, s_NodeKind_Call, s_NodeKind_NamedArg, s_NodeKind_Index, s_NodeKind_Field, s_NodeKind_Arrow, s_NodeKind_Array, s_NodeKind_Map, s_NodeKind_Pair, s_NodeKind_Tuple, s_NodeKind_Lambda, s_NodeKind_Quote, s_NodeKind_Unquote, s_NodeKind_TyPtr, s_NodeKind_TyNullable, s_NodeKind_TyFn, s_NodeKind_TyGeneric, s_NodeKind_Block, s_NodeKind_Let, s_NodeKind_Var, s_NodeKind_Const, s_NodeKind_If, s_NodeKind_While, s_NodeKind_For, s_NodeKind_Match, s_NodeKind_Arm, s_NodeKind_Return, s_NodeKind_Break, s_NodeKind_Continue, s_NodeKind_Defer, s_NodeKind_Unsafe, s_NodeKind_Comp, s_NodeKind_Fn, s_NodeKind_Params, s_NodeKind_Param, s_NodeKind_Struct, s_NodeKind_Class, s_NodeKind_Interface, s_NodeKind_Enum, s_NodeKind_Variant, s_NodeKind_FieldDecl, s_NodeKind_Macro, s_NodeKind_Annotated, s_NodeKind_Attr, s_NodeKind_Import, s_NodeKind_ImportC, s_NodeKind_Yield, s_NodeKind_Await, s_NodeKind_Alias }, "macros.texel:20");
+  s_arr_int32_t* tx_t69 = kind_values;
+  kind_values = tx_t68;
+  tx_release_(tx_t69);
   _binary_done = false;
   tried = false;
   loaded = false;
   api = UINT64_C(0);
-  tx_str tx_t68 = tx_retain_str(TX_STR(""));
-  tx_str tx_t69 = tcc_dir;
-  tcc_dir = tx_t68;
-  tx_release_str(tx_t69);
   tx_str tx_t70 = tx_retain_str(TX_STR(""));
-  tx_str tx_t71 = compile_log;
-  compile_log = tx_t70;
+  tx_str tx_t71 = tcc_dir;
+  tcc_dir = tx_t70;
   tx_release_str(tx_t71);
-  s_arr_uint64_t* tx_t72 = tx_arr_new_uint64_t(0, "tcc.texel:141");
-  s_arr_uint64_t* tx_t73 = units;
-  units = tx_t72;
-  tx_release_(tx_t73);
-  s_Map__str__int64_t* tx_t74 = tx_new_s_Map__str__int64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_int64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "tcc.texel:142");
-  s_Map__str__int64_t* tx_t75 = done_files;
-  done_files = tx_t74;
+  tx_str tx_t72 = tx_retain_str(TX_STR(""));
+  tx_str tx_t73 = compile_log;
+  compile_log = tx_t72;
+  tx_release_str(tx_t73);
+  s_arr_uint64_t* tx_t74 = tx_arr_new_uint64_t(0, "tcc.texel:141");
+  s_arr_uint64_t* tx_t75 = units;
+  units = tx_t74;
   tx_release_(tx_t75);
-  s_arr_tx_str* tx_t76 = tx_arr_new_tx_str(0, "vm.texel:131");
-  s_arr_tx_str* tx_t77 = sinks;
-  sinks = tx_t76;
+  s_Map__str__int64_t* tx_t76 = tx_new_s_Map__str__int64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_int64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "tcc.texel:142");
+  s_Map__str__int64_t* tx_t77 = done_files;
+  done_files = tx_t76;
   tx_release_(tx_t77);
-  live = INT32_C(0);
-  s_Map__uint64_t__str* tx_t78 = tx_new_s_Map__uint64_t__str(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_tx_str(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:133");
-  s_Map__uint64_t__str* tx_t79 = live_sites;
-  live_sites = tx_t78;
+  s_arr_tx_str* tx_t78 = tx_arr_new_tx_str(0, "vm.texel:131");
+  s_arr_tx_str* tx_t79 = sinks;
+  sinks = tx_t78;
   tx_release_(tx_t79);
+  live = INT32_C(0);
+  s_Map__uint64_t__str* tx_t80 = tx_new_s_Map__uint64_t__str(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_tx_str(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:133");
+  s_Map__uint64_t__str* tx_t81 = live_sites;
+  live_sites = tx_t80;
+  tx_release_(tx_t81);
   capturing = false;
-  tx_str tx_t80 = tx_retain_str(TX_STR(""));
-  tx_str tx_t81 = captured;
-  captured = tx_t80;
-  tx_release_str(tx_t81);
+  tx_str tx_t82 = tx_retain_str(TX_STR(""));
+  tx_str tx_t83 = captured;
+  captured = tx_t82;
+  tx_release_str(tx_t83);
   abort_code = INT32_C(0);
-  s_Debugger* tx_t82 = ((s_Debugger*)tx_retain_(((s_Debugger*)NULL)));
-  s_Debugger* tx_t83 = s_dbg;
-  s_dbg = tx_t82;
-  tx_release_c_(tx_t83);
-  s_arr_s_FrameP* tx_t84 = tx_arr_new_s_FrameP(0, "vm.texel:493");
-  s_arr_s_FrameP* tx_t85 = s_stack;
-  s_stack = tx_t84;
-  tx_release_(tx_t85);
-  s_IProgram* tx_t86 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:284"), tx_arr_new_s_TyP(0, "ir.texel:285"), tx_arr_new_s_TyP(0, "ir.texel:286"), tx_arr_new_s_Include(0, "ir.texel:287"), tx_arr_new_s_IFuncP(0, "ir.texel:288"), tx_arr_new_s_IClosureP(0, "ir.texel:289"), tx_arr_new_s_Global(0, "ir.texel:290"), "vm.texel:495");
-  s_IProgram* tx_t87 = s_prog;
-  s_prog = tx_t86;
+  s_Debugger* tx_t84 = ((s_Debugger*)tx_retain_(((s_Debugger*)NULL)));
+  s_Debugger* tx_t85 = s_dbg;
+  s_dbg = tx_t84;
+  tx_release_c_(tx_t85);
+  s_arr_s_FrameP* tx_t86 = tx_arr_new_s_FrameP(0, "vm.texel:493");
+  s_arr_s_FrameP* tx_t87 = s_stack;
+  s_stack = tx_t86;
   tx_release_(tx_t87);
-  s_Map__str__IFunc* tx_t88 = tx_new_s_Map__str__IFunc(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_IFuncP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:496");
-  s_Map__str__IFunc* tx_t89 = s_funcs;
-  s_funcs = tx_t88;
+  s_IProgram* tx_t88 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:284"), tx_arr_new_s_TyP(0, "ir.texel:285"), tx_arr_new_s_TyP(0, "ir.texel:286"), tx_arr_new_s_Include(0, "ir.texel:287"), tx_arr_new_s_IFuncP(0, "ir.texel:288"), tx_arr_new_s_IClosureP(0, "ir.texel:289"), tx_arr_new_s_Global(0, "ir.texel:290"), "vm.texel:495");
+  s_IProgram* tx_t89 = s_prog;
+  s_prog = tx_t88;
   tx_release_(tx_t89);
-  s_arr_tx_str* tx_t90 = tx_arr_new_tx_str(0, "vm.texel:497");
-  s_arr_tx_str* tx_t91 = s_args;
-  s_args = tx_t90;
+  s_Map__str__IFunc* tx_t90 = tx_new_s_Map__str__IFunc(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_IFuncP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:496");
+  s_Map__str__IFunc* tx_t91 = s_funcs;
+  s_funcs = tx_t90;
   tx_release_(tx_t91);
+  s_arr_tx_str* tx_t92 = tx_arr_new_tx_str(0, "vm.texel:497");
+  s_arr_tx_str* tx_t93 = s_args;
+  s_args = tx_t92;
+  tx_release_(tx_t93);
   s_depth = INT32_C(0);
   s_in_drop = false;
-  s_arr_uint64_t* tx_t92 = tx_arr_new_uint64_t(0, "vm.texel:500");
-  s_arr_uint64_t* tx_t93 = s_pending;
-  s_pending = tx_t92;
-  tx_release_(tx_t93);
-  s_arr_s_LayoutP* tx_t94 = tx_arr_new_s_LayoutP(0, "vm.texel:501");
-  s_arr_s_LayoutP* tx_t95 = s_clo_lay;
-  s_clo_lay = tx_t94;
+  s_arr_uint64_t* tx_t94 = tx_arr_new_uint64_t(0, "vm.texel:500");
+  s_arr_uint64_t* tx_t95 = s_pending;
+  s_pending = tx_t94;
   tx_release_(tx_t95);
-  s_Map__str__uint64_t* tx_t96 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:502");
-  s_Map__str__uint64_t* tx_t97 = s_globals;
-  s_globals = tx_t96;
+  s_arr_s_LayoutP* tx_t96 = tx_arr_new_s_LayoutP(0, "vm.texel:501");
+  s_arr_s_LayoutP* tx_t97 = s_clo_lay;
+  s_clo_lay = tx_t96;
   tx_release_(tx_t97);
+  s_Map__str__uint64_t* tx_t98 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:502");
+  s_Map__str__uint64_t* tx_t99 = s_globals;
+  s_globals = tx_t98;
+  tx_release_(tx_t99);
   stk_base = UINT64_C(0);
   stk_end = UINT64_C(0);
   sp = UINT64_C(0);
-  s_arr_s_BlockP* tx_t98 = tx_arr_new_s_BlockP(0, "vm.texel:654");
-  s_arr_s_BlockP* tx_t99 = blocks;
-  blocks = tx_t98;
-  tx_release_(tx_t99);
-  live_blocks = INT32_C(0);
-  s_arr_uint64_t* tx_t100 = tx_arr_new_uint64_t(0, "vm.texel:662");
-  s_arr_uint64_t* tx_t101 = quarantine;
-  quarantine = tx_t100;
+  s_arr_s_BlockP* tx_t100 = tx_arr_new_s_BlockP(0, "vm.texel:654");
+  s_arr_s_BlockP* tx_t101 = blocks;
+  blocks = tx_t100;
   tx_release_(tx_t101);
+  live_blocks = INT32_C(0);
+  s_arr_uint64_t* tx_t102 = tx_arr_new_uint64_t(0, "vm.texel:662");
+  s_arr_uint64_t* tx_t103 = quarantine;
+  quarantine = tx_t102;
+  tx_release_(tx_t103);
   q_head = INT32_C(0);
   q_bytes = INT32_C(0);
-  s_Map__str__uint64_t* tx_t102 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:738");
-  s_Map__str__uint64_t* tx_t103 = cstr_cache;
-  cstr_cache = tx_t102;
-  tx_release_(tx_t103);
-  s_arr_s_DropInfoP* tx_t104 = tx_arr_new_s_DropInfoP(0, "vm.texel:762");
-  s_arr_s_DropInfoP* tx_t105 = drop_infos;
-  drop_infos = tx_t104;
+  s_Map__str__uint64_t* tx_t104 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:738");
+  s_Map__str__uint64_t* tx_t105 = cstr_cache;
+  cstr_cache = tx_t104;
   tx_release_(tx_t105);
-  s_Map__str__int32_t* tx_t106 = tx_new_s_Map__str__int32_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_int32_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:763");
-  s_Map__str__int32_t* tx_t107 = drop_by_key;
-  drop_by_key = tx_t106;
+  s_arr_s_DropInfoP* tx_t106 = tx_arr_new_s_DropInfoP(0, "vm.texel:762");
+  s_arr_s_DropInfoP* tx_t107 = drop_infos;
+  drop_infos = tx_t106;
   tx_release_(tx_t107);
-  s_Map__uint64_t__int32_t* tx_t108 = tx_new_s_Map__uint64_t__int32_t(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_int32_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:764");
-  s_Map__uint64_t__int32_t* tx_t109 = drop_by_code;
-  drop_by_code = tx_t108;
+  s_Map__str__int32_t* tx_t108 = tx_new_s_Map__str__int32_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_int32_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:763");
+  s_Map__str__int32_t* tx_t109 = drop_by_key;
+  drop_by_key = tx_t108;
   tx_release_(tx_t109);
-  prof_on = false;
-  s_IFunc* tx_t110 = ((s_IFunc*)tx_retain_(((s_IFunc*)NULL)));
-  s_IFunc* tx_t111 = prof_fn;
-  prof_fn = tx_t110;
+  s_Map__uint64_t__int32_t* tx_t110 = tx_new_s_Map__uint64_t__int32_t(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_int32_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:764");
+  s_Map__uint64_t__int32_t* tx_t111 = drop_by_code;
+  drop_by_code = tx_t110;
   tx_release_(tx_t111);
-  s_arr_int64_t* tx_t112 = tx_arr_new_int64_t(0, "vm.texel:817");
-  s_arr_int64_t* tx_t113 = prof_child;
-  prof_child = tx_t112;
+  prof_on = false;
+  s_IFunc* tx_t112 = ((s_IFunc*)tx_retain_(((s_IFunc*)NULL)));
+  s_IFunc* tx_t113 = prof_fn;
+  prof_fn = tx_t112;
   tx_release_(tx_t113);
+  s_arr_int64_t* tx_t114 = tx_arr_new_int64_t(0, "vm.texel:817");
+  s_arr_int64_t* tx_t115 = prof_child;
+  prof_child = tx_t114;
+  tx_release_(tx_t115);
   prof_nodes = INT64_C(0);
   prof_obj = INT64_C(0);
   prof_retain = INT64_C(0);
   prof_release = INT64_C(0);
   prof_free = INT64_C(0);
   prof_grow = INT64_C(0);
-  s_arr_uint64_t* tx_t114 = tx_arr_new_uint64_t(0, "vm.texel:1037");
-  s_arr_uint64_t* tx_t115 = gc_cand;
-  gc_cand = tx_t114;
-  tx_release_(tx_t115);
+  s_arr_uint64_t* tx_t116 = tx_arr_new_uint64_t(0, "vm.texel:1037");
+  s_arr_uint64_t* tx_t117 = gc_cand;
+  gc_cand = tx_t116;
+  tx_release_(tx_t117);
   gc_limit = INT32_C(1024);
   gc_busy = false;
   gc_seen = INT32_C(0);
   gc_mode = INT32_C(0);
-  s_arr_uint64_t* tx_t116 = tx_arr_new_uint64_t(0, "vm.texel:1042");
-  s_arr_uint64_t* tx_t117 = gc_s;
-  gc_s = tx_t116;
-  tx_release_(tx_t117);
-  s_arr_uint64_t* tx_t118 = tx_arr_new_uint64_t(0, "vm.texel:1043");
-  s_arr_uint64_t* tx_t119 = gc_b;
-  gc_b = tx_t118;
+  s_arr_uint64_t* tx_t118 = tx_arr_new_uint64_t(0, "vm.texel:1042");
+  s_arr_uint64_t* tx_t119 = gc_s;
+  gc_s = tx_t118;
   tx_release_(tx_t119);
-  s_arr_uint64_t* tx_t120 = tx_arr_new_uint64_t(0, "vm.texel:1044");
-  s_arr_uint64_t* tx_t121 = gc_w;
-  gc_w = tx_t120;
+  s_arr_uint64_t* tx_t120 = tx_arr_new_uint64_t(0, "vm.texel:1043");
+  s_arr_uint64_t* tx_t121 = gc_b;
+  gc_b = tx_t120;
   tx_release_(tx_t121);
-  s_Map__str__uint64_t* tx_t122 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1374");
-  s_Map__str__uint64_t* tx_t123 = ffi_structs;
-  ffi_structs = tx_t122;
+  s_arr_uint64_t* tx_t122 = tx_arr_new_uint64_t(0, "vm.texel:1044");
+  s_arr_uint64_t* tx_t123 = gc_w;
+  gc_w = tx_t122;
   tx_release_(tx_t123);
-  s_arr_s_CbRecP* tx_t124 = tx_arr_new_s_CbRecP(0, "vm.texel:1484");
-  s_arr_s_CbRecP* tx_t125 = cbs;
-  cbs = tx_t124;
+  s_Map__str__uint64_t* tx_t124 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1374");
+  s_Map__str__uint64_t* tx_t125 = ffi_structs;
+  ffi_structs = tx_t124;
   tx_release_(tx_t125);
-  s_Map__str__uint64_t* tx_t126 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1485");
-  s_Map__str__uint64_t* tx_t127 = cb_cache;
-  cb_cache = tx_t126;
+  s_arr_s_CbRecP* tx_t126 = tx_arr_new_s_CbRecP(0, "vm.texel:1484");
+  s_arr_s_CbRecP* tx_t127 = cbs;
+  cbs = tx_t126;
   tx_release_(tx_t127);
-  s_Map__uint64_t__str* tx_t128 = tx_new_s_Map__uint64_t__str(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_tx_str(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1486");
-  s_Map__uint64_t__str* tx_t129 = cb_by_code;
-  cb_by_code = tx_t128;
+  s_Map__str__uint64_t* tx_t128 = tx_new_s_Map__str__uint64_t(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_uint64_t(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1485");
+  s_Map__str__uint64_t* tx_t129 = cb_cache;
+  cb_cache = tx_t128;
   tx_release_(tx_t129);
-  s_arr_uint64_t* tx_t130 = tx_arr_new_uint64_t(0, "vm.texel:1527");
-  s_arr_uint64_t* tx_t131 = lib_handles;
-  lib_handles = tx_t130;
+  s_Map__uint64_t__str* tx_t130 = tx_new_s_Map__uint64_t__str(tx_arr_new_uint64_t(0, "std/prelude.texel:284"), tx_arr_new_tx_str(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "vm.texel:1486");
+  s_Map__uint64_t__str* tx_t131 = cb_by_code;
+  cb_by_code = tx_t130;
   tx_release_(tx_t131);
-  s_IProgram* tx_t132 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:284"), tx_arr_new_s_TyP(0, "ir.texel:285"), tx_arr_new_s_TyP(0, "ir.texel:286"), tx_arr_new_s_Include(0, "ir.texel:287"), tx_arr_new_s_IFuncP(0, "ir.texel:288"), tx_arr_new_s_IClosureP(0, "ir.texel:289"), tx_arr_new_s_Global(0, "ir.texel:290"), "vm.texel:2715");
-  s_IProgram* tx_t133 = run_prog;
-  run_prog = tx_t132;
+  s_arr_uint64_t* tx_t132 = tx_arr_new_uint64_t(0, "vm.texel:1527");
+  s_arr_uint64_t* tx_t133 = lib_handles;
+  lib_handles = tx_t132;
   tx_release_(tx_t133);
-  s_arr_tx_str* tx_t134 = tx_arr_new_tx_str(0, "vm.texel:2716");
-  s_arr_tx_str* tx_t135 = run_args;
-  run_args = tx_t134;
+  s_IProgram* tx_t134 = tx_new_s_IProgram(tx_retain_str(TX_STR("")), ((s_Target){ .ptr_bits = INT32_C(64), .llp64 = false }), tx_arr_new_s_TyP(0, "ir.texel:284"), tx_arr_new_s_TyP(0, "ir.texel:285"), tx_arr_new_s_TyP(0, "ir.texel:286"), tx_arr_new_s_Include(0, "ir.texel:287"), tx_arr_new_s_IFuncP(0, "ir.texel:288"), tx_arr_new_s_IClosureP(0, "ir.texel:289"), tx_arr_new_s_Global(0, "ir.texel:290"), "vm.texel:2715");
+  s_IProgram* tx_t135 = run_prog;
+  run_prog = tx_t134;
   tx_release_(tx_t135);
+  s_arr_tx_str* tx_t136 = tx_arr_new_tx_str(0, "vm.texel:2716");
+  s_arr_tx_str* tx_t137 = run_args;
+  run_args = tx_t136;
+  tx_release_(tx_t137);
   run_leak = false;
   vm_cycles = true;
   run_code = INT32_C(0);
-  s_Debugger* tx_t136 = ((s_Debugger*)tx_retain_(((s_Debugger*)NULL)));
-  s_Debugger* tx_t137 = run_dbg;
-  run_dbg = tx_t136;
-  tx_release_c_(tx_t137);
-  s_ReplFrame* tx_t138 = tx_new_s_ReplFrame(tx_new_s_Frame(tx_arr_new_s_Slot(0, "vm.texel:444"), UINT64_C(0), INT32_C(0), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "vm.texel:2810"), UINT64_C(0), "vm.texel:2813");
-  s_ReplFrame* tx_t139 = repl_run_frame;
-  repl_run_frame = tx_t138;
-  tx_release_(tx_t139);
-  s_Frame* tx_t140 = tx_new_s_Frame(tx_arr_new_s_Slot(0, "vm.texel:444"), UINT64_C(0), INT32_C(0), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "vm.texel:2854");
-  s_Frame* tx_t141 = rin_frame;
-  rin_frame = tx_t140;
+  s_Debugger* tx_t138 = ((s_Debugger*)tx_retain_(((s_Debugger*)NULL)));
+  s_Debugger* tx_t139 = run_dbg;
+  run_dbg = tx_t138;
+  tx_release_c_(tx_t139);
+  s_ReplFrame* tx_t140 = tx_new_s_ReplFrame(tx_new_s_Frame(tx_arr_new_s_Slot(0, "vm.texel:444"), UINT64_C(0), INT32_C(0), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "vm.texel:2810"), UINT64_C(0), "vm.texel:2813");
+  s_ReplFrame* tx_t141 = repl_run_frame;
+  repl_run_frame = tx_t140;
   tx_release_(tx_t141);
-  tx_str tx_t142 = tx_retain_str(TX_STR(""));
-  tx_str tx_t143 = macro_failed;
-  macro_failed = tx_t142;
-  tx_release_str(tx_t143);
-  s_texelc__Opts* tx_t144 = tx_new_s_texelc__Opts(INT32_C(0), tx_retain_str(TX_STR("cc")), false, false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("json")), false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), false, tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:63"), tx_arr_new_tx_str(0, "texelc.texel:64"), tx_arr_new_tx_str(0, "texelc.texel:65"), tx_arr_new_tx_str(0, "texelc.texel:66"), tx_arr_new_tx_str(0, "texelc.texel:67"), tx_arr_new_tx_str(0, "texelc.texel:68"), "texelc.texel:77");
-  s_texelc__Opts* tx_t145 = g_opts;
-  g_opts = tx_t144;
-  tx_release_(tx_t145);
-  tx_str tx_t146 = tx_retain_str(TX_STR(""));
-  tx_str tx_t147 = driver_what;
-  driver_what = tx_t146;
-  tx_release_str(tx_t147);
-  g_short_errors = false;
-  int32_t tx_t150 = s_NodeKind_Block;
+  s_Frame* tx_t142 = tx_new_s_Frame(tx_arr_new_s_Slot(0, "vm.texel:444"), UINT64_C(0), INT32_C(0), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "vm.texel:2854");
+  s_Frame* tx_t143 = rin_frame;
+  rin_frame = tx_t142;
+  tx_release_(tx_t143);
+  tx_str tx_t144 = tx_retain_str(TX_STR(""));
+  tx_str tx_t145 = macro_failed;
+  macro_failed = tx_t144;
+  tx_release_str(tx_t145);
+  s_texelc__Opts* tx_t146 = tx_new_s_texelc__Opts(INT32_C(0), tx_retain_str(TX_STR("cc")), false, false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("json")), false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, false, false, false, false, false, false, tx_retain_str(TX_STR("")), false, tx_retain_str(TX_STR("1")), false, tx_retain_str(TX_STR("")), tx_arr_new_tx_str(0, "texelc.texel:63"), tx_arr_new_tx_str(0, "texelc.texel:64"), tx_arr_new_tx_str(0, "texelc.texel:65"), tx_arr_new_tx_str(0, "texelc.texel:66"), tx_arr_new_tx_str(0, "texelc.texel:67"), tx_arr_new_tx_str(0, "texelc.texel:68"), "texelc.texel:77");
+  s_texelc__Opts* tx_t147 = g_opts;
+  g_opts = tx_t146;
+  tx_release_(tx_t147);
   tx_str tx_t148 = tx_retain_str(TX_STR(""));
-  s_arr_s_ast__NodeP* tx_t149 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-  s_ast__Node* tx_t151 = u_new_node(tx_t150, INT32_C(0), INT32_C(0), tx_t148, tx_t149);
-  s_ast__Node* tx_t152 = fe_tree;
-  fe_tree = tx_t151;
-  tx_release_c_(tx_t152);
-  s_SourceMap* tx_t153 = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:75"), "texelc.texel:262");
-  s_SourceMap* tx_t154 = fe_sm;
-  fe_sm = tx_t153;
-  tx_release_(tx_t154);
+  tx_str tx_t149 = driver_what;
+  driver_what = tx_t148;
+  tx_release_str(tx_t149);
+  g_short_errors = false;
+  int32_t tx_t152 = s_NodeKind_Block;
+  tx_str tx_t150 = tx_retain_str(TX_STR(""));
+  s_arr_s_ast__NodeP* tx_t151 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
+  s_ast__Node* tx_t153 = u_new_node(tx_t152, INT32_C(0), INT32_C(0), tx_t150, tx_t151);
+  s_ast__Node* tx_t154 = fe_tree;
+  fe_tree = tx_t153;
+  tx_release_c_(tx_t154);
+  s_SourceMap* tx_t155 = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:75"), "texelc.texel:262");
+  s_SourceMap* tx_t156 = fe_sm;
+  fe_sm = tx_t155;
+  tx_release_(tx_t156);
   phase_mark = INT64_C(0);
-  tx_release_c_(tx_t149);
-  tx_release_str(tx_t148);
+  tx_release_c_(tx_t151);
+  tx_release_str(tx_t150);
 }
 
 tx_str u_join(s_arr_tx_str* parts, tx_str sep) {
@@ -50892,32 +50916,94 @@ tx_str u_spell(CXString s) {
   return r;
 }
 
-void u_ensure_libclang(void) {
-  if (resource_done) {
-    return;
-  }
-  resource_done = true;
-  tx_str tx_t1 = tx_retain_str(TX_STR("clang -print-resource-dir 2>/dev/null"));
-  s_Result__str__str tx_t2 = u_capture(tx_t1);
-  if ((tx_t2).tag == INT32_C(0)) {
-    tx_str s = tx_retain_str((tx_t2).u.v_ok.value);
-    tx_str tx_t3 = u_trim(s);
-    tx_str tx_t4 = tx_retain_str(tx_t3);
-    tx_str tx_t5 = resource_dir;
-    resource_dir = tx_t4;
-    tx_release_str(tx_t5);
+tx_str u_installed_resource_dir(void) {
+  tx_str version = tx_retain_str(TX_STR(""));
+  tx_str tx_t1 = u_spell(tx_clang_getClangVersion());
+  tx_str tx_t2 = version;
+  version = tx_t1;
+  tx_release_str(tx_t2);
+  tx_str tx_t3 = tx_retain_str(TX_STR("version "));
+  int32_t at = u_find(version, tx_t3, INT32_C(0));
+  if (at < INT32_C(0)) {
+    tx_str tx_t4 = tx_retain_str(TX_STR(""));
     tx_release_str(tx_t3);
-    tx_release_str(s);
-  } else {
-    tx_str e = tx_retain_str((tx_t2).u.v_err.error);
-    tx_str tx_t6 = tx_retain_str(TX_STR(""));
-    tx_str tx_t7 = resource_dir;
-    resource_dir = tx_t6;
-    tx_release_str(tx_t7);
-    tx_release_str(e);
+    tx_release_str(version);
+    return tx_t4;
   }
-  tx_release_s_Result__str__str(tx_t2);
-  tx_release_str(tx_t1);
+  tx_str tx_t5 = u_tail(version, tx_add_i32(at, INT32_C(8), "cimport.texel:73"));
+  tx_str tx_t6 = tx_retain_str(tx_t5);
+  tx_str tx_t7 = tx_retain_str(TX_STR("."));
+  s_arr_tx_str* tx_t8 = u_split(tx_t6, tx_t7);
+  tx_str major = tx_retain_str((*tx_arr_at_tx_str(tx_t8, ((int64_t)INT32_C(0)), "cimport.texel:73")));
+  tx_str tx_t10 = (tx_sink_push(), tx_write_str(TX_STR("/usr/lib/clang/")), tx_write_str(major), tx_sink_pop("cimport.texel:74"));
+  tx_str tx_t9 = (tx_sink_push(), tx_write_str(TX_STR("/usr/lib64/clang/")), tx_write_str(major), tx_sink_pop("cimport.texel:74"));
+  s_arr_tx_str* tx_t11 = tx_arr_lit_tx_str(2, (tx_str[]){ tx_t10, tx_t9 }, "cimport.texel:74");
+  s_arr_tx_str* tx_t12 = ((s_arr_tx_str*)tx_retain_(tx_t11));
+  size_t tx_t13 = ((size_t)UINT64_C(0));
+  size_t tx_t14 = (tx_t12)->len;
+  while (((tx_t12)->len != tx_t14) || (tx_t13 < (tx_t12)->len)) {
+    if ((tx_t12)->len != tx_t14) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "cimport.texel:74");
+    }
+    size_t tx_t15 = tx_t13;
+    tx_t13 = ((size_t)(tx_t13 + ((size_t)UINT64_C(1))));
+    tx_str dir = tx_retain_str((*tx_arr_at_tx_str(tx_t12, ((int64_t)tx_t15), "cimport.texel:74")));
+    tx_str tx_t16 = tx_str_cat(dir, TX_STR("/include/stddef.h"), "cimport.texel:75");
+    bool tx_t17 = u_file_exists(tx_t16);
+    if (tx_t17) {
+      tx_str tx_t18 = dir;
+      tx_release_str(tx_t16);
+      tx_release_(tx_t12);
+      tx_release_(tx_t11);
+      tx_release_str(major);
+      tx_release_(tx_t8);
+      tx_release_str(tx_t7);
+      tx_release_str(tx_t6);
+      tx_release_str(tx_t5);
+      tx_release_str(tx_t3);
+      tx_release_str(version);
+      return tx_t18;
+    }
+    tx_release_str(tx_t16);
+    tx_release_str(dir);
+  }
+  tx_release_(tx_t12);
+  tx_str tx_t19 = tx_retain_str(TX_STR(""));
+  tx_release_(tx_t11);
+  tx_release_str(major);
+  tx_release_(tx_t8);
+  tx_release_str(tx_t7);
+  tx_release_str(tx_t6);
+  tx_release_str(tx_t5);
+  tx_release_str(tx_t3);
+  tx_release_str(version);
+  return tx_t19;
+}
+
+tx_str u_ask_resource_dir(void) {
+  if (!resource_done) {
+    resource_done = true;
+    tx_str tx_t1 = tx_retain_str(TX_STR("clang -print-resource-dir 2>/dev/null"));
+    s_Result__str__str tx_t2 = u_capture(tx_t1);
+    if ((tx_t2).tag == INT32_C(0)) {
+      tx_str out = tx_retain_str((tx_t2).u.v_ok.value);
+      tx_str tx_t3 = u_trim(out);
+      tx_str tx_t4 = tx_retain_str(tx_t3);
+      tx_str tx_t5 = resource_dir;
+      resource_dir = tx_t4;
+      tx_release_str(tx_t5);
+      tx_release_str(tx_t3);
+      tx_release_str(out);
+    } else {
+      tx_str tx_t6 = tx_retain_str(TX_STR(""));
+      tx_str tx_t7 = resource_dir;
+      resource_dir = tx_t6;
+      tx_release_str(tx_t7);
+    }
+    tx_release_s_Result__str__str(tx_t2);
+    tx_release_str(tx_t1);
+  }
+  return tx_retain_str(resource_dir);
 }
 
 tx_str u_c_int_name(int32_t kind) {
@@ -50959,7 +51045,7 @@ bool u_c_int_signed(int32_t kind) {
 }
 
 s_Ty* u_int_type(int32_t bits, bool signed_) {
-  return tx_new_s_Ty(s_TyKind_Int, bits, signed_, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:104");
+  return tx_new_s_Ty(s_TyKind_Int, bits, signed_, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:120");
 }
 
 s_Ty* u_stdint_type(s_Header* h, tx_str name) {
@@ -51034,14 +51120,14 @@ s_Result__Ty__str u_fn_ty(s_Header* h, CXType ft) {
   tx_release_c_(tx_t5);
   tx_release_s_Result__Ty__str(tx_t3);
   tx_release_str(tx_t1);
-  s_Ty* r = tx_new_s_Ty(s_TyKind_Fn, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(ret)), variadic, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:151");
+  s_Ty* r = tx_new_s_Ty(s_TyKind_Fn, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(ret)), variadic, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:167");
   {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = n;
     for (int32_t i = tx_lo; i < tx_hi; i++) {
       CXType at = ft;
       tx_str sp = tx_retain_str(TX_STR(""));
-      at = tx_clang_getArgType(ft, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:156")));
+      at = tx_clang_getArgType(ft, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:172")));
       tx_str tx_t8 = u_spell(tx_clang_getTypeSpelling(at));
       tx_str tx_t9 = sp;
       sp = tx_t8;
@@ -51061,7 +51147,7 @@ s_Result__Ty__str u_fn_ty(s_Header* h, CXType ft) {
       s_Ty* pt = ((s_Ty*)tx_retain_(tx_t13));
       s_Ty* tx_t15 = ((s_Ty*)tx_retain_(pt));
       s_arr_s_TyP* tx_t14 = ((s_arr_s_TyP*)tx_retain_(r->params));
-      tx_arr_push_s_TyP(tx_t14, tx_t15, "cimport.texel:159");
+      tx_arr_push_s_TyP(tx_t14, tx_t15, "cimport.texel:175");
       bool tx_t18 = (pt->kind == s_TyKind_Ptr);
       if (tx_t18) {
         tx_str tx_t16 = tx_retain_str(TX_STR("const"));
@@ -51071,7 +51157,7 @@ s_Result__Ty__str u_fn_ty(s_Header* h, CXType ft) {
       }
       tx_str tx_t20 = tx_retain_str((tx_t18 ? sp : TX_STR("")));
       s_arr_tx_str* tx_t19 = ((s_arr_tx_str*)tx_retain_(r->pspell));
-      tx_arr_push_tx_str(tx_t19, tx_t20, "cimport.texel:162");
+      tx_arr_push_tx_str(tx_t19, tx_t20, "cimport.texel:178");
       tx_release_(tx_t19);
       tx_release_c_(tx_t14);
       tx_release_c_(pt);
@@ -51113,7 +51199,7 @@ void u_flush_pending(void) {
   if (!fa_ok) {
     return;
   }
-  s_Header* tx_t1 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:201"))));
+  s_Header* tx_t1 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:217"))));
   CXType tx_t3 = tx_clang_getCursorType(fa_pend_cur);
   tx_str tx_t2 = tx_retain_str(TX_STR(""));
   s_Result__Ty__str tx_t4 = u_record_ty(tx_t1, tx_t3, tx_t2, true);
@@ -51132,8 +51218,8 @@ void u_flush_pending(void) {
       return;
     }
     s_arr_s_Field* tx_t7 = ((s_arr_s_Field*)tx_retain_(t->fields));
-    s_Field leaf = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t7, ((int64_t)INT32_C(0)), "cimport.texel:209")));
-    int32_t rel = tx_add_i32(tx_mul_i32(leaf.coff, INT32_C(8), "cimport.texel:210"), leaf.bshift, "cimport.texel:210");
+    s_Field leaf = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t7, ((int64_t)INT32_C(0)), "cimport.texel:225")));
+    int32_t rel = tx_add_i32(tx_mul_i32(leaf.coff, INT32_C(8), "cimport.texel:226"), leaf.bshift, "cimport.texel:226");
     while (true) {
       tx_str tx_t8 = tx_retain_str(leaf.name);
       bool tx_t9 = u_is_anon_name(tx_t8);
@@ -51143,18 +51229,18 @@ void u_flush_pending(void) {
         break;
       }
       s_arr_s_Field* tx_t11 = ((s_arr_s_Field*)tx_retain_(leaf.ty->fields));
-      s_Field tx_t12 = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)INT32_C(0)), "cimport.texel:212")));
+      s_Field tx_t12 = tx_retain_s_Field((*tx_arr_at_s_Field(tx_t11, ((int64_t)INT32_C(0)), "cimport.texel:228")));
       s_Field tx_t13 = leaf;
       leaf = tx_t12;
       tx_release_s_Field(tx_t13);
-      rel = tx_add_i32(rel, tx_add_i32(tx_mul_i32(leaf.coff, INT32_C(8), "cimport.texel:213"), leaf.bshift, "cimport.texel:213"), "cimport.texel:213");
+      rel = tx_add_i32(rel, tx_add_i32(tx_mul_i32(leaf.coff, INT32_C(8), "cimport.texel:229"), leaf.bshift, "cimport.texel:229"), "cimport.texel:229");
       tx_release_c_(tx_t11);
     }
-    int32_t at = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getOffsetOf(fa_parent_ty, ((const char *)tx_c_str(leaf.name, "cimport.texel:214")))), INT32_MIN, INT32_MAX, "cimport.texel:214"));
+    int32_t at = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getOffsetOf(fa_parent_ty, ((const char *)tx_c_str(leaf.name, "cimport.texel:230")))), INT32_MIN, INT32_MAX, "cimport.texel:230"));
     if (at < INT32_C(0)) {
       fa_ok = false;
-      tx_str tx_t14 = tx_str_cat(TX_STR("the offset of the nameless member's `"), leaf.name, "cimport.texel:217");
-      tx_str tx_t15 = tx_str_cat(tx_t14, TX_STR("` is not known"), "cimport.texel:217");
+      tx_str tx_t14 = tx_str_cat(TX_STR("the offset of the nameless member's `"), leaf.name, "cimport.texel:233");
+      tx_str tx_t15 = tx_str_cat(tx_t14, TX_STR("` is not known"), "cimport.texel:233");
       tx_str tx_t16 = fa_why;
       fa_why = tx_t15;
       tx_release_str(tx_t16);
@@ -51167,9 +51253,9 @@ void u_flush_pending(void) {
       tx_release_(tx_t1);
       return;
     }
-    s_Field tx_t18 = ((s_Field){ .name = u_anon_name(((int32_t)tx_cvt_u((uint64_t)((fa_fields)->len), INT32_MAX, "cimport.texel:219"))), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(tx_sub_i32(at, rel, "cimport.texel:219"), INT32_C(8), "cimport.texel:219"), .bits = INT32_C(0), .bshift = INT32_C(0) });
+    s_Field tx_t18 = ((s_Field){ .name = u_anon_name(((int32_t)tx_cvt_u((uint64_t)((fa_fields)->len), INT32_MAX, "cimport.texel:235"))), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(tx_sub_i32(at, rel, "cimport.texel:235"), INT32_C(8), "cimport.texel:235"), .bits = INT32_C(0), .bshift = INT32_C(0) });
     s_arr_s_Field* tx_t17 = ((s_arr_s_Field*)tx_retain_(fa_fields));
-    tx_arr_push_s_Field(tx_t17, tx_t18, "cimport.texel:219");
+    tx_arr_push_s_Field(tx_t17, tx_t18, "cimport.texel:235");
     tx_release_c_(tx_t17);
     tx_release_s_Field(leaf);
     tx_release_c_(tx_t7);
@@ -51177,7 +51263,7 @@ void u_flush_pending(void) {
   } else {
     tx_str e = tx_retain_str((tx_t4).u.v_err.error);
     fa_ok = false;
-    tx_str tx_t19 = tx_str_cat(TX_STR("a nameless member: "), e, "cimport.texel:222");
+    tx_str tx_t19 = tx_str_cat(TX_STR("a nameless member: "), e, "cimport.texel:238");
     tx_str tx_t20 = fa_why;
     fa_why = tx_t19;
     tx_release_str(tx_t20);
@@ -51190,14 +51276,14 @@ void u_flush_pending(void) {
 
 s_Result__Ty__str u_member_ty(CXType ft, bool nameless) {
   if (nameless) {
-    s_Header* tx_t1 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:227"))));
+    s_Header* tx_t1 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:243"))));
     tx_str tx_t2 = tx_retain_str(TX_STR(""));
     s_Result__Ty__str tx_t3 = u_record_ty(tx_t1, ft, tx_t2, true);
     tx_release_str(tx_t2);
     tx_release_(tx_t1);
     return tx_t3;
   }
-  s_Header* tx_t4 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:228"))));
+  s_Header* tx_t4 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:244"))));
   tx_str tx_t5 = tx_retain_str(TX_STR(""));
   s_Result__Ty__str tx_t6 = u_cvt(tx_t4, ft, tx_t5);
   tx_release_str(tx_t5);
@@ -51206,7 +51292,7 @@ s_Result__Ty__str u_member_ty(CXType ft, bool nameless) {
 }
 
 uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
-  int32_t k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:232"));
+  int32_t k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:248"));
   if (fa_pending && (!((k == INT32_C(6)) && u_declared_with(cur, fa_pend_cur)))) {
     u_flush_pending();
   } else if (fa_pending) {
@@ -51222,11 +51308,11 @@ uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
   }
   tx_str name = u_spell(tx_clang_getCursorSpelling(cur));
   CXType ft = tx_clang_getCursorType(cur);
-  int32_t bitoff = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Cursor_getOffsetOfField(cur)), INT32_MIN, INT32_MAX, "cimport.texel:245"));
+  int32_t bitoff = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Cursor_getOffsetOfField(cur)), INT32_MIN, INT32_MAX, "cimport.texel:261"));
   if (bitoff < INT32_C(0)) {
     fa_ok = false;
-    tx_str tx_t1 = tx_str_cat(TX_STR("the layout of `"), name, "cimport.texel:248");
-    tx_str tx_t2 = tx_str_cat(tx_t1, TX_STR("` is not known"), "cimport.texel:248");
+    tx_str tx_t1 = tx_str_cat(TX_STR("the layout of `"), name, "cimport.texel:264");
+    tx_str tx_t2 = tx_str_cat(tx_t1, TX_STR("` is not known"), "cimport.texel:264");
     tx_str tx_t3 = fa_why;
     fa_why = tx_t2;
     tx_release_str(tx_t3);
@@ -51237,31 +51323,31 @@ uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
       tx_release_str(name);
       return UINT32_C(1);
     }
-    if ((w <= INT32_C(0)) || (tx_add_i32(tx_mod_i32(bitoff, INT32_C(8), "cimport.texel:253"), w, "cimport.texel:253") > INT32_C(64))) {
+    if ((w <= INT32_C(0)) || (tx_add_i32(tx_mod_i32(bitoff, INT32_C(8), "cimport.texel:269"), w, "cimport.texel:269") > INT32_C(64))) {
       fa_ok = false;
-      tx_str tx_t4 = tx_str_cat(TX_STR("the bit-field `"), name, "cimport.texel:255");
-      tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("` does not fit in 8 bytes"), "cimport.texel:255");
+      tx_str tx_t4 = tx_str_cat(TX_STR("the bit-field `"), name, "cimport.texel:271");
+      tx_str tx_t5 = tx_str_cat(tx_t4, TX_STR("` does not fit in 8 bytes"), "cimport.texel:271");
       tx_str tx_t6 = fa_why;
       fa_why = tx_t5;
       tx_release_str(tx_t6);
       tx_release_str(tx_t4);
     } else {
-      s_Header* tx_t7 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:257"))));
+      s_Header* tx_t7 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:273"))));
       tx_str tx_t8 = tx_retain_str(TX_STR(""));
       s_Result__Ty__str tx_t9 = u_cvt(tx_t7, ft, tx_t8);
       if ((tx_t9).tag == INT32_C(0)) {
         s_Ty* t = ((s_Ty*)tx_retain_((tx_t9).u.v_ok.value));
-        s_Field tx_t11 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:259"), .bits = w, .bshift = tx_mod_i32(bitoff, INT32_C(8), "cimport.texel:259") });
+        s_Field tx_t11 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:275"), .bits = w, .bshift = tx_mod_i32(bitoff, INT32_C(8), "cimport.texel:275") });
         s_arr_s_Field* tx_t10 = ((s_arr_s_Field*)tx_retain_(fa_fields));
-        tx_arr_push_s_Field(tx_t10, tx_t11, "cimport.texel:259");
+        tx_arr_push_s_Field(tx_t10, tx_t11, "cimport.texel:275");
         tx_release_c_(tx_t10);
         tx_release_c_(t);
       } else {
         tx_str e = tx_retain_str((tx_t9).u.v_err.error);
         fa_ok = false;
-        tx_str tx_t12 = tx_str_cat(TX_STR("the bit-field `"), name, "cimport.texel:262");
-        tx_str tx_t13 = tx_str_cat(tx_t12, TX_STR("`: "), "cimport.texel:262");
-        tx_str tx_t14 = tx_str_cat(tx_t13, e, "cimport.texel:262");
+        tx_str tx_t12 = tx_str_cat(TX_STR("the bit-field `"), name, "cimport.texel:278");
+        tx_str tx_t13 = tx_str_cat(tx_t12, TX_STR("`: "), "cimport.texel:278");
+        tx_str tx_t14 = tx_str_cat(tx_t13, e, "cimport.texel:278");
         tx_str tx_t15 = fa_why;
         fa_why = tx_t14;
         tx_release_str(tx_t15);
@@ -51274,22 +51360,22 @@ uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
       tx_release_(tx_t7);
     }
   } else if (u_type_kind(ft) == INT32_C(112)) {
-    int32_t n = ((int32_t)tx_cvt_s((int64_t)(tx_clang_getArraySize(ft)), INT32_MIN, INT32_MAX, "cimport.texel:264"));
-    s_Header* tx_t16 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:265"))));
+    int32_t n = ((int32_t)tx_cvt_s((int64_t)(tx_clang_getArraySize(ft)), INT32_MIN, INT32_MAX, "cimport.texel:280"));
+    s_Header* tx_t16 = ((s_Header*)tx_retain_(((s_Header*)tx_nn(fa_h, "cimport.texel:281"))));
     CXType tx_t18 = tx_clang_getArrayElementType(ft);
     tx_str tx_t17 = tx_retain_str(TX_STR(""));
     s_Result__Ty__str tx_t19 = u_cvt(tx_t16, tx_t18, tx_t17);
     if ((tx_t19).tag == INT32_C(0)) {
       s_Ty* t = ((s_Ty*)tx_retain_((tx_t19).u.v_ok.value));
       if (n > INT32_C(0)) {
-        s_Field tx_t21 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = n, .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:268"), .bits = INT32_C(0), .bshift = INT32_C(0) });
+        s_Field tx_t21 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = n, .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:284"), .bits = INT32_C(0), .bshift = INT32_C(0) });
         s_arr_s_Field* tx_t20 = ((s_arr_s_Field*)tx_retain_(fa_fields));
-        tx_arr_push_s_Field(tx_t20, tx_t21, "cimport.texel:268");
+        tx_arr_push_s_Field(tx_t20, tx_t21, "cimport.texel:284");
         tx_release_c_(tx_t20);
       } else {
         fa_ok = false;
-        tx_str tx_t22 = tx_str_cat(TX_STR("the array `"), name, "cimport.texel:271");
-        tx_str tx_t23 = tx_str_cat(tx_t22, TX_STR("` has no size"), "cimport.texel:271");
+        tx_str tx_t22 = tx_str_cat(TX_STR("the array `"), name, "cimport.texel:287");
+        tx_str tx_t23 = tx_str_cat(tx_t22, TX_STR("` has no size"), "cimport.texel:287");
         tx_str tx_t24 = fa_why;
         fa_why = tx_t23;
         tx_release_str(tx_t24);
@@ -51299,9 +51385,9 @@ uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
     } else {
       tx_str e = tx_retain_str((tx_t19).u.v_err.error);
       fa_ok = false;
-      tx_str tx_t25 = tx_str_cat(TX_STR("the array `"), name, "cimport.texel:274");
-      tx_str tx_t26 = tx_str_cat(tx_t25, TX_STR("`: "), "cimport.texel:274");
-      tx_str tx_t27 = tx_str_cat(tx_t26, e, "cimport.texel:274");
+      tx_str tx_t25 = tx_str_cat(TX_STR("the array `"), name, "cimport.texel:290");
+      tx_str tx_t26 = tx_str_cat(tx_t25, TX_STR("`: "), "cimport.texel:290");
+      tx_str tx_t27 = tx_str_cat(tx_t26, e, "cimport.texel:290");
       tx_str tx_t28 = fa_why;
       fa_why = tx_t27;
       tx_release_str(tx_t28);
@@ -51331,17 +51417,17 @@ uint32_t u_field_visitor(CXCursor cur, CXCursor parent, void* data) {
     s_Result__Ty__str tx_t35 = u_member_ty(ft, nameless);
     if ((tx_t35).tag == INT32_C(0)) {
       s_Ty* t = ((s_Ty*)tx_retain_((tx_t35).u.v_ok.value));
-      s_Field tx_t37 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:283"), .bits = INT32_C(0), .bshift = INT32_C(0) });
+      s_Field tx_t37 = ((s_Field){ .name = tx_retain_str(name), .ty = ((s_Ty*)tx_retain_(t)), .count = INT32_C(0), .coff = tx_div_i32(bitoff, INT32_C(8), "cimport.texel:299"), .bits = INT32_C(0), .bshift = INT32_C(0) });
       s_arr_s_Field* tx_t36 = ((s_arr_s_Field*)tx_retain_(fa_fields));
-      tx_arr_push_s_Field(tx_t36, tx_t37, "cimport.texel:283");
+      tx_arr_push_s_Field(tx_t36, tx_t37, "cimport.texel:299");
       tx_release_c_(tx_t36);
       tx_release_c_(t);
     } else {
       tx_str e = tx_retain_str((tx_t35).u.v_err.error);
       fa_ok = false;
-      tx_str tx_t38 = tx_str_cat(TX_STR("the member `"), name, "cimport.texel:286");
-      tx_str tx_t39 = tx_str_cat(tx_t38, TX_STR("`: "), "cimport.texel:286");
-      tx_str tx_t40 = tx_str_cat(tx_t39, e, "cimport.texel:286");
+      tx_str tx_t38 = tx_str_cat(TX_STR("the member `"), name, "cimport.texel:302");
+      tx_str tx_t39 = tx_str_cat(tx_t38, TX_STR("`: "), "cimport.texel:302");
+      tx_str tx_t40 = tx_str_cat(tx_t39, e, "cimport.texel:302");
       tx_str tx_t41 = fa_why;
       fa_why = tx_t40;
       tx_release_str(tx_t41);
@@ -51374,13 +51460,13 @@ s_Result__Ty__str u_record_ty(s_Header* h, CXType t, tx_str hint, bool unnamed) 
   tx_str tx_t4 = tag;
   tag = tx_t3;
   tx_release_str(tx_t4);
-  is_union = (((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(decl)), INT32_MAX, "cimport.texel:305")) == INT32_C(3));
+  is_union = (((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(decl)), INT32_MAX, "cimport.texel:321")) == INT32_C(3));
   tx_str tx_t5 = u_spell(tx_clang_getTypeSpelling(t));
   tx_str tx_t6 = sp;
   sp = tx_t5;
   tx_release_str(tx_t6);
-  size = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getSizeOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:307"));
-  align = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getAlignOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:308"));
+  size = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getSizeOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:323"));
+  align = ((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getAlignOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:324"));
   while (true) {
     tx_str tx_t7 = tx_retain_str(TX_STR("const "));
     bool tx_t8 = u_starts_with(sp, tx_t7);
@@ -51408,7 +51494,7 @@ s_Result__Ty__str u_record_ty(s_Header* h, CXType t, tx_str hint, bool unnamed) 
   }
   tx_str tx_t18; memset(&tx_t18, 0, sizeof tx_t18);
   if (anon) {
-    tx_t18 = (tx_sink_push(), tx_write_str(TX_STR("anon:")), tx_write_str(hint), tx_write_str(TX_STR(":")), tx_write_str(canon), tx_sink_pop("cimport.texel:312"));
+    tx_t18 = (tx_sink_push(), tx_write_str(TX_STR("anon:")), tx_write_str(hint), tx_write_str(TX_STR(":")), tx_write_str(canon), tx_sink_pop("cimport.texel:328"));
   } else {
     tx_t18 = tx_retain_str(canon);
   }
@@ -51474,7 +51560,7 @@ s_Result__Ty__str u_record_ty(s_Header* h, CXType t, tx_str hint, bool unnamed) 
     tx_release_str(canon);
     return tx_t40;
   }
-  s_Ty* r = tx_new_s_Ty(s_TyKind_Struct, INT32_C(0), false, false, false, false, tx_retain_str((unnamed ? canon : ((u_length(hint) > INT32_C(0)) ? hint : tag))), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(cname), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:322");
+  s_Ty* r = tx_new_s_Ty(s_TyKind_Struct, INT32_C(0), false, false, false, false, tx_retain_str((unnamed ? canon : ((u_length(hint) > INT32_C(0)) ? hint : tag))), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(cname), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:338");
   s_Map__str__Ty* tx_t41 = ((s_Map__str__Ty*)tx_retain_(h->records));
   u_Map__str__Ty__set(((s_Map__str__Ty *)tx_t41), key, r);
   if (size < INT32_C(0)) {
@@ -51503,7 +51589,7 @@ s_Result__Ty__str u_record_ty(s_Header* h, CXType t, tx_str hint, bool unnamed) 
   fa_h = tx_t45;
   tx_release_(tx_t46);
   fa_ok = true;
-  s_arr_s_Field* tx_t47 = tx_arr_new_s_Field(0, "cimport.texel:334");
+  s_arr_s_Field* tx_t47 = tx_arr_new_s_Field(0, "cimport.texel:350");
   s_arr_s_Field* tx_t48 = fa_fields;
   fa_fields = tx_t47;
   tx_release_c_(tx_t48);
@@ -51579,7 +51665,7 @@ s_Result__Ty__str u_cvt(s_Header* h, CXType t, tx_str hint) {
   }
   if ((((((((((((k == INT32_C(4)) || (k == INT32_C(5))) || (k == INT32_C(8))) || (k == INT32_C(9))) || (k == INT32_C(10))) || (k == INT32_C(11))) || (k == INT32_C(13))) || (k == INT32_C(14))) || (k == INT32_C(16))) || (k == INT32_C(17))) || (k == INT32_C(18))) || (k == INT32_C(19))) {
     int32_t bits = INT32_C(0);
-    bits = tx_mul_i32(((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getSizeOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:373")), INT32_C(8), "cimport.texel:373");
+    bits = tx_mul_i32(((int32_t)tx_cvt_s((int64_t)(tx_clang_Type_getSizeOf(t)), INT32_MIN, INT32_MAX, "cimport.texel:389")), INT32_C(8), "cimport.texel:389");
     bool same = ((((k == INT32_C(16)) || (k == INT32_C(8))) || (k == INT32_C(17))) || (k == INT32_C(9)));
     int32_t tx_t3 = s_TyKind_Int;
     bool tx_t2 = u_c_int_signed(k);
@@ -51589,7 +51675,7 @@ s_Result__Ty__str u_cvt(s_Header* h, CXType t, tx_str hint) {
     } else {
       tx_t1 = u_c_int_name(k);
     }
-    return ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { tx_new_s_Ty(tx_t3, bits, tx_t2, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_t1, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:377") } });
+    return ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { tx_new_s_Ty(tx_t3, bits, tx_t2, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_t1, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:393") } });
   }
   if (k == INT32_C(21)) {
     return ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { u_t_f32() } });
@@ -51664,7 +51750,7 @@ s_Result__Ty__str u_cvt(s_Header* h, CXType t, tx_str hint) {
     under = tx_clang_getTypedefDeclUnderlyingType(decl);
     s_Ty* known = u_stdint_type(h, name);
     if (known != ((s_Ty*)NULL)) {
-      s_Result__Ty__str tx_t19 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(known, "cimport.texel:411")))) } });
+      s_Result__Ty__str tx_t19 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(known, "cimport.texel:427")))) } });
       tx_release_c_(known);
       tx_release_str(name);
       return tx_t19;
@@ -51730,7 +51816,7 @@ s_Result__Ty__str u_cvt(s_Header* h, CXType t, tx_str hint) {
   canon = tx_clang_getCanonicalType(t);
   s_Ty* named = u_stdint_type(h, spelled);
   if (named != ((s_Ty*)NULL)) {
-    s_Result__Ty__str tx_t33 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(named, "cimport.texel:437")))) } });
+    s_Result__Ty__str tx_t33 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_ok, .u.v_ok = { ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(named, "cimport.texel:453")))) } });
     tx_release_c_(named);
     tx_release_str(spelled);
     return tx_t33;
@@ -51741,25 +51827,25 @@ s_Result__Ty__str u_cvt(s_Header* h, CXType t, tx_str hint) {
     tx_release_str(spelled);
     return tx_t34;
   }
-  s_Result__Ty__str tx_t35 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("the C type `")), tx_write_str(spelled), tx_write_str(TX_STR("` is not supported yet")), tx_sink_pop("cimport.texel:440")) } });
+  s_Result__Ty__str tx_t35 = ((s_Result__Ty__str){ .tag = s_Result__Ty__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("the C type `")), tx_write_str(spelled), tx_write_str(TX_STR("` is not supported yet")), tx_sink_pop("cimport.texel:456")) } });
   tx_release_c_(named);
   tx_release_str(spelled);
   return tx_t35;
 }
 
 s_arr_tx_str* u_macro_tokens(s_Header* h, CXCursor cur) {
-  s_arr_tx_str* out = tx_arr_new_tx_str(0, "cimport.texel:445");
+  s_arr_tx_str* out = tx_arr_new_tx_str(0, "cimport.texel:461");
   CXToken* toks = ((CXToken*)NULL);
   uint32_t n = UINT32_C(0);
   struct CXTranslationUnitImpl* tx_t1 = h->tu;
   tx_clang_tokenize(tx_t1, tx_clang_getCursorExtent(cur), (&toks), (&n));
-  int32_t count = ((int32_t)tx_cvt_u((uint64_t)(n), INT32_MAX, "cimport.texel:450"));
+  int32_t count = ((int32_t)tx_cvt_u((uint64_t)(n), INT32_MAX, "cimport.texel:466"));
   {
     const int32_t tx_lo = INT32_C(1);
     const int32_t tx_hi = count;
     for (int32_t i = tx_lo; i < tx_hi; i++) {
       struct CXTranslationUnitImpl* tx_t2 = h->tu;
-      tx_arr_push_tx_str(out, u_spell(tx_clang_getTokenSpelling(tx_t2, tx_token_at(toks, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:452"))))), "cimport.texel:452");
+      tx_arr_push_tx_str(out, u_spell(tx_clang_getTokenSpelling(tx_t2, tx_token_at(toks, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:468"))))), "cimport.texel:468");
     }
   }
   if (count > INT32_C(0)) {
@@ -51770,20 +51856,20 @@ s_arr_tx_str* u_macro_tokens(s_Header* h, CXCursor cur) {
 
 int32_t u_digit_value(uint8_t ch) {
   if ((ch >= UINT8_C(48)) && (ch <= UINT8_C(57))) {
-    return tx_sub_i32(((int32_t)ch), INT32_C(48), "cimport.texel:464");
+    return tx_sub_i32(((int32_t)ch), INT32_C(48), "cimport.texel:480");
   }
   if ((ch >= UINT8_C(97)) && (ch <= UINT8_C(102))) {
-    return tx_sub_i32(((int32_t)ch), INT32_C(87), "cimport.texel:466");
+    return tx_sub_i32(((int32_t)ch), INT32_C(87), "cimport.texel:482");
   }
   if ((ch >= UINT8_C(65)) && (ch <= UINT8_C(70))) {
-    return tx_sub_i32(((int32_t)ch), INT32_C(55), "cimport.texel:468");
+    return tx_sub_i32(((int32_t)ch), INT32_C(55), "cimport.texel:484");
   }
   return INT32_C(-1);
 }
 
 int64_t u_parse_digits(tx_str s, int32_t from0, int32_t base, s_Map__str__bool* bad) {
   uint64_t v = UINT64_C(0);
-  uint64_t b = ((uint64_t)tx_cvt_s((int64_t)(base), 0, UINT64_MAX, "cimport.texel:474"));
+  uint64_t b = ((uint64_t)tx_cvt_s((int64_t)(base), 0, UINT64_MAX, "cimport.texel:490"));
   if (from0 >= u_length(s)) {
     tx_str tx_t1 = tx_retain_str(TX_STR("x"));
     u_Map__str__bool__set(((s_Map__str__bool *)bad), tx_t1, true);
@@ -51793,14 +51879,14 @@ int64_t u_parse_digits(tx_str s, int32_t from0, int32_t base, s_Map__str__bool* 
     const int32_t tx_lo = from0;
     const int32_t tx_hi = u_length(s);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      int32_t d = u_digit_value(tx_str_at(s, ((int64_t)i), "cimport.texel:478"));
+      int32_t d = u_digit_value(tx_str_at(s, ((int64_t)i), "cimport.texel:494"));
       if ((d < INT32_C(0)) || (d >= base)) {
         tx_str tx_t2 = tx_retain_str(TX_STR("x"));
         u_Map__str__bool__set(((s_Map__str__bool *)bad), tx_t2, true);
         tx_release_str(tx_t2);
         return INT64_C(0);
       }
-      v = ((uint64_t)(((uint64_t)(v * b)) + ((uint64_t)tx_cvt_s((int64_t)(d), 0, UINT64_MAX, "cimport.texel:482"))));
+      v = ((uint64_t)(((uint64_t)(v * b)) + ((uint64_t)tx_cvt_s((int64_t)(d), 0, UINT64_MAX, "cimport.texel:498"))));
     }
   }
   return ((int64_t)v);
@@ -51809,9 +51895,9 @@ int64_t u_parse_digits(tx_str s, int32_t from0, int32_t base, s_Map__str__bool* 
 tx_str u_ConstParser__peek(s_ConstParser* self) {
   int32_t tx_t1 = self->pos;
   tx_str tx_t3; memset(&tx_t3, 0, sizeof tx_t3);
-  if (tx_t1 < ((int32_t)tx_cvt_u((uint64_t)((self->toks)->len), INT32_MAX, "cimport.texel:491"))) {
+  if (tx_t1 < ((int32_t)tx_cvt_u((uint64_t)((self->toks)->len), INT32_MAX, "cimport.texel:507"))) {
     s_arr_tx_str* tx_t2 = ((s_arr_tx_str*)tx_retain_(self->toks));
-    tx_t3 = tx_retain_str((*tx_arr_at_tx_str(tx_t2, ((int64_t)self->pos), "cimport.texel:491")));
+    tx_t3 = tx_retain_str((*tx_arr_at_tx_str(tx_t2, ((int64_t)self->pos), "cimport.texel:507")));
     tx_release_(tx_t2);
   } else {
     tx_t3 = tx_retain_str(TX_STR(""));
@@ -51826,7 +51912,7 @@ s_Result__ConstVal__str u_ConstParser__primary(s_ConstParser* self) {
     tx_release_str(t);
     return tx_t1;
   }
-  self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:497");
+  self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:513");
   if (tx_str_eq(t, TX_STR("("))) {
     s_Result__ConstVal__str tx_t2 = u_ConstParser__binary(((s_ConstParser *)self), INT32_C(0));
     if ((tx_t2).tag == INT32_C(1)) {
@@ -51848,7 +51934,7 @@ s_Result__ConstVal__str u_ConstParser__primary(s_ConstParser* self) {
       tx_release_str(t);
       return tx_t7;
     }
-    self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:502");
+    self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:518");
     s_Result__ConstVal__str tx_t8 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { ((s_ConstVal*)tx_retain_(r)) } });
     tx_release_str(tx_t5);
     tx_release_(r);
@@ -51899,11 +51985,11 @@ s_Result__ConstVal__str u_ConstParser__primary(s_ConstParser* self) {
     tx_release_str(t);
     return tx_t17;
   }
-  if (u_is_digit(tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:515"))) {
+  if (u_is_digit(tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:531"))) {
     tx_str s = tx_retain_str(t);
-    bool hex = ((u_length(s) > INT32_C(1)) && ((tx_str_at(s, ((int64_t)INT32_C(1)), "cimport.texel:517") == UINT8_C(120)) || (tx_str_at(s, ((int64_t)INT32_C(1)), "cimport.texel:517") == UINT8_C(88))));
-    while ((u_length(s) > INT32_C(1)) && ((((tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:518")), "cimport.texel:518") == UINT8_C(117)) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:518")), "cimport.texel:518") == UINT8_C(85))) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:518")), "cimport.texel:518") == UINT8_C(108))) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:518")), "cimport.texel:518") == UINT8_C(76)))) {
-      tx_str tx_t18 = u_slice(s, INT32_C(0), tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:519"));
+    bool hex = ((u_length(s) > INT32_C(1)) && ((tx_str_at(s, ((int64_t)INT32_C(1)), "cimport.texel:533") == UINT8_C(120)) || (tx_str_at(s, ((int64_t)INT32_C(1)), "cimport.texel:533") == UINT8_C(88))));
+    while ((u_length(s) > INT32_C(1)) && ((((tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:534")), "cimport.texel:534") == UINT8_C(117)) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:534")), "cimport.texel:534") == UINT8_C(85))) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:534")), "cimport.texel:534") == UINT8_C(108))) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:534")), "cimport.texel:534") == UINT8_C(76)))) {
+      tx_str tx_t18 = u_slice(s, INT32_C(0), tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:535"));
       tx_str tx_t19 = tx_retain_str(tx_t18);
       tx_str tx_t20 = s;
       s = tx_t19;
@@ -51934,24 +52020,24 @@ s_Result__ConstVal__str u_ConstParser__primary(s_ConstParser* self) {
       tx_release_str(tx_t21);
     }
     if (tx_t31) {
-      if ((tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:521")), "cimport.texel:521") == UINT8_C(102)) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:521")), "cimport.texel:521") == UINT8_C(70))) {
-        tx_str tx_t32 = u_slice(s, INT32_C(0), tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:522"));
+      if ((tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:537")), "cimport.texel:537") == UINT8_C(102)) || (tx_str_at(s, ((int64_t)tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:537")), "cimport.texel:537") == UINT8_C(70))) {
+        tx_str tx_t32 = u_slice(s, INT32_C(0), tx_sub_i32(u_length(s), INT32_C(1), "cimport.texel:538"));
         tx_str tx_t33 = tx_retain_str(tx_t32);
         tx_str tx_t34 = s;
         s = tx_t33;
         tx_release_str(tx_t34);
         tx_release_str(tx_t32);
       }
-      s_Result__ConstVal__str tx_t35 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(true, INT64_C(0), u_parse_float(s), "cimport.texel:523") } });
+      s_Result__ConstVal__str tx_t35 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(true, INT64_C(0), u_parse_float(s), "cimport.texel:539") } });
       tx_release_str(s);
       tx_release_str(t);
       return tx_t35;
     }
-    s_Map__str__bool* bad = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:524");
+    s_Map__str__bool* bad = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_bool(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:540");
     int64_t v = INT64_C(0);
     if (hex) {
       v = u_parse_digits(s, INT32_C(2), INT32_C(16), bad);
-    } else if ((u_length(s) > INT32_C(1)) && (tx_str_at(s, ((int64_t)INT32_C(0)), "cimport.texel:528") == UINT8_C(48))) {
+    } else if ((u_length(s) > INT32_C(1)) && (tx_str_at(s, ((int64_t)INT32_C(0)), "cimport.texel:544") == UINT8_C(48))) {
       v = u_parse_digits(s, INT32_C(1), INT32_C(8), bad);
     } else {
       v = u_parse_digits(s, INT32_C(0), INT32_C(10), bad);
@@ -51959,28 +52045,28 @@ s_Result__ConstVal__str u_ConstParser__primary(s_ConstParser* self) {
     tx_str tx_t36 = tx_retain_str(TX_STR("x"));
     bool tx_t37 = u_Map__str__bool__has(((s_Map__str__bool *)bad), tx_t36);
     if (tx_t37) {
-      s_Result__ConstVal__str tx_t38 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(t), tx_write_str(TX_STR("` is not a number")), tx_sink_pop("cimport.texel:533")) } });
+      s_Result__ConstVal__str tx_t38 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(t), tx_write_str(TX_STR("` is not a number")), tx_sink_pop("cimport.texel:549")) } });
       tx_release_str(tx_t36);
       tx_release_(bad);
       tx_release_str(s);
       tx_release_str(t);
       return tx_t38;
     }
-    s_Result__ConstVal__str tx_t39 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(false, v, 0.0, "cimport.texel:534") } });
+    s_Result__ConstVal__str tx_t39 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(false, v, 0.0, "cimport.texel:550") } });
     tx_release_str(tx_t36);
     tx_release_(bad);
     tx_release_str(s);
     tx_release_str(t);
     return tx_t39;
   }
-  if (u_is_alpha(tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:535")) || (tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:535") == UINT8_C(95))) {
+  if (u_is_alpha(tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:551")) || (tx_str_at(t, ((int64_t)INT32_C(0)), "cimport.texel:551") == UINT8_C(95))) {
     s_Header* tx_t40 = ((s_Header*)tx_retain_(self->h));
     s_Result__ConstVal__str tx_t41 = u_const_of(tx_t40, t);
     tx_release_(tx_t40);
     tx_release_str(t);
     return tx_t41;
   }
-  s_Result__ConstVal__str tx_t42 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(t), tx_write_str(TX_STR("` is not supported in a constant")), tx_sink_pop("cimport.texel:537")) } });
+  s_Result__ConstVal__str tx_t42 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(t), tx_write_str(TX_STR("` is not supported in a constant")), tx_sink_pop("cimport.texel:553")) } });
   tx_release_str(t);
   return tx_t42;
 }
@@ -52008,7 +52094,7 @@ s_Result__ConstVal__str u_ConstParser__binary(s_ConstParser* self, int32_t level
   if (level >= INT32_C(6)) {
     return u_ConstParser__primary(((s_ConstParser *)self));
   }
-  s_Result__ConstVal__str tx_t1 = u_ConstParser__binary(((s_ConstParser *)self), tx_add_i32(level, INT32_C(1), "cimport.texel:555"));
+  s_Result__ConstVal__str tx_t1 = u_ConstParser__binary(((s_ConstParser *)self), tx_add_i32(level, INT32_C(1), "cimport.texel:571"));
   if ((tx_t1).tag == INT32_C(1)) {
     s_Result__ConstVal__str tx_t2 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { tx_retain_str((tx_t1).u.v_err.error) } });
     tx_release_s_Result__ConstVal__str(tx_t1);
@@ -52032,8 +52118,8 @@ s_Result__ConstVal__str u_ConstParser__binary(s_ConstParser* self, int32_t level
       break;
     }
     tx_str op = u_ConstParser__peek(((s_ConstParser *)self));
-    self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:558");
-    s_Result__ConstVal__str tx_t10 = u_ConstParser__binary(((s_ConstParser *)self), tx_add_i32(level, INT32_C(1), "cimport.texel:559"));
+    self->pos = tx_add_i32(self->pos, INT32_C(1), "cimport.texel:574");
+    s_Result__ConstVal__str tx_t10 = u_ConstParser__binary(((s_ConstParser *)self), tx_add_i32(level, INT32_C(1), "cimport.texel:575"));
     if ((tx_t10).tag == INT32_C(1)) {
       s_Result__ConstVal__str tx_t11 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { tx_retain_str((tx_t10).u.v_err.error) } });
       tx_release_s_Result__ConstVal__str(tx_t10);
@@ -52063,9 +52149,9 @@ s_Result__ConstVal__str u_ConstParser__binary(s_ConstParser* self, int32_t level
     } else if (tx_str_eq(op, TX_STR("&"))) {
       result->i = ((int64_t)(result->i & r->i));
     } else if (tx_str_eq(op, TX_STR("<<"))) {
-      result->i = tx_shl_i64(result->i, (int64_t)(((int32_t)tx_cvt_s((int64_t)(r->i), INT32_MIN, INT32_MAX, "cimport.texel:569"))), "cimport.texel:569");
+      result->i = tx_shl_i64(result->i, (int64_t)(((int32_t)tx_cvt_s((int64_t)(r->i), INT32_MIN, INT32_MAX, "cimport.texel:585"))), "cimport.texel:585");
     } else if (tx_str_eq(op, TX_STR(">>"))) {
-      result->i = tx_shr_i64(result->i, (int64_t)(((int32_t)tx_cvt_s((int64_t)(r->i), INT32_MIN, INT32_MAX, "cimport.texel:571"))), "cimport.texel:571");
+      result->i = tx_shr_i64(result->i, (int64_t)(((int32_t)tx_cvt_s((int64_t)(r->i), INT32_MIN, INT32_MAX, "cimport.texel:587"))), "cimport.texel:587");
     } else if (tx_str_eq(op, TX_STR("+"))) {
       result->i = ((int64_t)((uint64_t)result->i + (uint64_t)r->i));
     } else if (tx_str_eq(op, TX_STR("-"))) {
@@ -52084,7 +52170,7 @@ s_Result__ConstVal__str u_ConstParser__binary(s_ConstParser* self, int32_t level
         tx_release_s_Result__ConstVal__str(tx_t1);
         return tx_t14;
       }
-      int64_t tx_t15 = (tx_str_eq(op, TX_STR("/")) ? tx_div_i64(result->i, r->i, "cimport.texel:581") : tx_mod_i64(result->i, r->i, "cimport.texel:581"));
+      int64_t tx_t15 = (tx_str_eq(op, TX_STR("/")) ? tx_div_i64(result->i, r->i, "cimport.texel:597") : tx_mod_i64(result->i, r->i, "cimport.texel:597"));
       result->i = tx_t15;
     }
     tx_release_(r);
@@ -52100,7 +52186,7 @@ s_Result__ConstVal__str u_ConstParser__binary(s_ConstParser* self, int32_t level
 }
 
 s_Result__ConstVal__str u_eval_tokens(s_Header* h, s_arr_tx_str* toks) {
-  s_ConstParser* p = tx_new_s_ConstParser(((s_Header*)tx_retain_(h)), ((s_arr_tx_str*)tx_retain_(toks)), INT32_C(0), "cimport.texel:585");
+  s_ConstParser* p = tx_new_s_ConstParser(((s_Header*)tx_retain_(h)), ((s_arr_tx_str*)tx_retain_(toks)), INT32_C(0), "cimport.texel:601");
   s_Result__ConstVal__str tx_t1 = u_ConstParser__binary(((s_ConstParser *)p), INT32_C(0));
   if ((tx_t1).tag == INT32_C(1)) {
     s_Result__ConstVal__str tx_t2 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { tx_retain_str((tx_t1).u.v_err.error) } });
@@ -52111,7 +52197,7 @@ s_Result__ConstVal__str u_eval_tokens(s_Header* h, s_arr_tx_str* toks) {
   s_ConstVal* tx_t3 = ((s_ConstVal*)tx_retain_((tx_t1).u.v_ok.value));
   s_ConstVal* r = ((s_ConstVal*)tx_retain_(tx_t3));
   int32_t tx_t4 = p->pos;
-  if (tx_t4 != ((int32_t)tx_cvt_u((uint64_t)((toks)->len), INT32_MAX, "cimport.texel:587"))) {
+  if (tx_t4 != ((int32_t)tx_cvt_u((uint64_t)((toks)->len), INT32_MAX, "cimport.texel:603"))) {
     s_Result__ConstVal__str tx_t5 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { tx_retain_str(TX_STR("this macro is not a simple constant")) } });
     tx_release_(r);
     tx_release_(tx_t3);
@@ -52135,7 +52221,7 @@ s_Result__ConstVal__str u_const_of(s_Header* h, tx_str name) {
     s_Map__str__c_CXCursor* tx_t3 = ((s_Map__str__c_CXCursor*)tx_retain_(h->consts));
     v = ((int64_t)tx_clang_getEnumConstantDeclValue(u_Map__str__c_CXCursor__at(((s_Map__str__c_CXCursor *)tx_t3), name)));
     tx_release_(tx_t3);
-    s_Result__ConstVal__str tx_t4 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(false, v, 0.0, "cimport.texel:596") } });
+    s_Result__ConstVal__str tx_t4 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_ok, .u.v_ok = { tx_new_s_ConstVal(false, v, 0.0, "cimport.texel:612") } });
     tx_release_(tx_t1);
     return tx_t4;
   }
@@ -52148,11 +52234,11 @@ s_Result__ConstVal__str u_const_of(s_Header* h, tx_str name) {
       tx_release_(tx_t1);
       return tx_t7;
     }
-    h->macro_depth = tx_add_i32(h->macro_depth, INT32_C(1), "cimport.texel:600");
+    h->macro_depth = tx_add_i32(h->macro_depth, INT32_C(1), "cimport.texel:616");
     s_Map__str__c_CXCursor* tx_t8 = ((s_Map__str__c_CXCursor*)tx_retain_(h->macros));
     s_arr_tx_str* toks = u_macro_tokens(h, u_Map__str__c_CXCursor__at(((s_Map__str__c_CXCursor *)tx_t8), name));
     s_Result__ConstVal__str r = u_eval_tokens(h, toks);
-    h->macro_depth = tx_sub_i32(h->macro_depth, INT32_C(1), "cimport.texel:603");
+    h->macro_depth = tx_sub_i32(h->macro_depth, INT32_C(1), "cimport.texel:619");
     s_Result__ConstVal__str tx_t9 = r;
     tx_release_(toks);
     tx_release_(tx_t8);
@@ -52160,15 +52246,15 @@ s_Result__ConstVal__str u_const_of(s_Header* h, tx_str name) {
     tx_release_(tx_t1);
     return tx_t9;
   }
-  s_Result__ConstVal__str tx_t10 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(name), tx_write_str(TX_STR("` is not a constant")), tx_sink_pop("cimport.texel:605")) } });
+  s_Result__ConstVal__str tx_t10 = ((s_Result__ConstVal__str){ .tag = s_Result__ConstVal__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(name), tx_write_str(TX_STR("` is not a constant")), tx_sink_pop("cimport.texel:621")) } });
   tx_release_(tx_t5);
   tx_release_(tx_t1);
   return tx_t10;
 }
 
 uint32_t u_enum_consts(CXCursor cur, CXCursor parent, void* data) {
-  if (((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:613")) == INT32_C(7)) {
-    s_Map__str__c_CXCursor* tx_t1 = ((s_Map__str__c_CXCursor*)tx_retain_(((s_Header*)tx_nn(ix_h, "cimport.texel:614"))->consts));
+  if (((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:629")) == INT32_C(7)) {
+    s_Map__str__c_CXCursor* tx_t1 = ((s_Map__str__c_CXCursor*)tx_retain_(((s_Header*)tx_nn(ix_h, "cimport.texel:630"))->consts));
     tx_str tx_t2 = u_spell(tx_clang_getCursorSpelling(cur));
     u_Map__str__c_CXCursor__set(((s_Map__str__c_CXCursor *)tx_t1), tx_t2, cur);
     tx_release_str(tx_t2);
@@ -52178,8 +52264,8 @@ uint32_t u_enum_consts(CXCursor cur, CXCursor parent, void* data) {
 }
 
 uint32_t u_index_visitor(CXCursor cur, CXCursor parent, void* data) {
-  s_Header* h = ((s_Header*)tx_retain_(((s_Header*)tx_nn(ix_h, "cimport.texel:618"))));
-  int32_t k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:620"));
+  s_Header* h = ((s_Header*)tx_retain_(((s_Header*)tx_nn(ix_h, "cimport.texel:634"))));
+  int32_t k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:636"));
   tx_str name = u_spell(tx_clang_getCursorSpelling(cur));
   if (u_length(name) == INT32_C(0)) {
     tx_release_str(name);
@@ -52243,69 +52329,18 @@ uint32_t u_index_visitor(CXCursor cur, CXCursor parent, void* data) {
   return UINT32_C(1);
 }
 
-s_Result__Header__str u_open_header(tx_str name, bool quoted, s_arr_tx_str* include_dirs, s_Target target, s_arr_tx_str* cflags) {
-  bool found = false;
-  found = (tx_cl_loaded() != INT32_C(0));
-  if (!found) {
-    return ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { tx_retain_str(TX_STR("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")) } });
-  }
-  u_ensure_libclang();
-  s_arr_tx_str* args = tx_arr_lit_tx_str(3, (tx_str[]){ tx_retain_str(TX_STR("-x")), tx_retain_str(TX_STR("c")), tx_retain_str(TX_STR("-std=c11")) }, "cimport.texel:651");
-  s_arr_tx_str* tx_t1 = ((s_arr_tx_str*)tx_retain_(cflags));
-  size_t tx_t2 = ((size_t)UINT64_C(0));
-  size_t tx_t3 = (tx_t1)->len;
-  while (((tx_t1)->len != tx_t3) || (tx_t2 < (tx_t1)->len)) {
-    if ((tx_t1)->len != tx_t3) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "cimport.texel:652");
-    }
-    size_t tx_t4 = tx_t2;
-    tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    tx_str f = tx_retain_str((*tx_arr_at_tx_str(tx_t1, ((int64_t)tx_t4), "cimport.texel:652")));
-    tx_arr_push_tx_str(args, tx_retain_str(f), "cimport.texel:653");
-    tx_release_str(f);
-  }
-  tx_release_(tx_t1);
-  tx_str tx_t5 = tx_retain_str(resource_dir);
-  bool tx_t6 = (u_length(tx_t5) > INT32_C(0));
-  if (tx_t6) {
-    tx_arr_push_tx_str(args, tx_retain_str(TX_STR("-resource-dir")), "cimport.texel:655");
-    tx_arr_push_tx_str(args, tx_retain_str(resource_dir), "cimport.texel:656");
-  }
-  s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(include_dirs));
-  size_t tx_t8 = ((size_t)UINT64_C(0));
-  size_t tx_t9 = (tx_t7)->len;
-  while (((tx_t7)->len != tx_t9) || (tx_t8 < (tx_t7)->len)) {
-    if ((tx_t7)->len != tx_t9) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "cimport.texel:657");
-    }
-    size_t tx_t10 = tx_t8;
-    tx_t8 = ((size_t)(tx_t8 + ((size_t)UINT64_C(1))));
-    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t7, ((int64_t)tx_t10), "cimport.texel:657")));
-    tx_arr_push_tx_str(args, tx_retain_str(TX_STR("-I")), "cimport.texel:658");
-    tx_arr_push_tx_str(args, tx_retain_str(d), "cimport.texel:659");
-    tx_release_str(d);
-  }
-  tx_release_(tx_t7);
-  tx_str tx_t11; memset(&tx_t11, 0, sizeof tx_t11);
-  if (quoted) {
-    tx_t11 = (tx_sink_push(), tx_write_str(TX_STR("\"")), tx_write_str(name), tx_write_str(TX_STR("\"")), tx_sink_pop("cimport.texel:660"));
-  } else {
-    tx_t11 = (tx_sink_push(), tx_write_str(TX_STR("<")), tx_write_str(name), tx_write_str(TX_STR(">")), tx_sink_pop("cimport.texel:660"));
-  }
-  tx_str tx_t12 = tx_t11;
-  tx_str tx_t13 = tx_str_cat(TX_STR("#include "), tx_t12, "cimport.texel:660");
-  tx_str src = tx_str_cat(tx_t13, TX_STR("\n"), "cimport.texel:660");
+s_Parsed* u_parse_header(tx_str name, tx_str src, s_arr_tx_str* args) {
   struct CXTranslationUnitImpl* tu = ((struct CXTranslationUnitImpl*)NULL);
   tx_str failure = tx_retain_str(TX_STR(""));
   void* idx = tx_clang_createIndex(INT32_C(0), INT32_C(0));
-  char** cargs = ((char**)((uint64_t*)tx_alloc((args)->len, sizeof(uint64_t), "cimport.texel:665")));
+  char** cargs = ((char**)((uint64_t*)tx_alloc((args)->len, sizeof(uint64_t), "cimport.texel:668")));
   if (cargs) {
     {
       const size_t tx_lo = ((size_t)UINT64_C(0));
       const size_t tx_hi = (args)->len;
       for (size_t i = tx_lo; i < tx_hi; i++) {
-        char* tx_t14 = tx_c_str((*tx_arr_at_tx_str(args, ((int64_t)i), "cimport.texel:667")), "cimport.texel:667");
-        cargs[i] = tx_t14;
+        char* tx_t1 = tx_c_str((*tx_arr_at_tx_str(args, ((int64_t)i), "cimport.texel:670")), "cimport.texel:670");
+        cargs[i] = tx_t1;
       }
     }
   } else {
@@ -52313,82 +52348,222 @@ s_Result__Header__str u_open_header(tx_str name, bool quoted, s_arr_tx_str* incl
       const size_t tx_lo = ((size_t)UINT64_C(0));
       const size_t tx_hi = (args)->len;
       for (size_t i = tx_lo; i < tx_hi; i++) {
-        char* tx_t14 = tx_c_str((*tx_arr_at_tx_str(args, ((int64_t)i), "cimport.texel:667")), "cimport.texel:667");
-        ((char**)tx_nn(cargs, "cimport.texel:667"))[i] = tx_t14;
+        char* tx_t1 = tx_c_str((*tx_arr_at_tx_str(args, ((int64_t)i), "cimport.texel:670")), "cimport.texel:670");
+        ((char**)tx_nn(cargs, "cimport.texel:670"))[i] = tx_t1;
       }
     }
   }
-  struct CXUnsavedFile* unsaved = ((struct CXUnsavedFile*)tx_alloc(((size_t)UINT64_C(1)), sizeof(struct CXUnsavedFile), "cimport.texel:668"));
-  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:669"))[INT32_C(0)].Filename = ((char*)"texel_import.c");
-  char* tx_t15 = tx_c_str(src, "cimport.texel:670");
-  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:670"))[INT32_C(0)].Contents = tx_t15;
-  unsigned long tx_t16 = ((unsigned long)(src).n);
-  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:671"))[INT32_C(0)].Length = tx_t16;
-  tu = tx_clang_parseTranslationUnit(idx, ((const char *)((char*)"texel_import.c")), ((const char *const *)cargs), ((int32_t)tx_cvt_u((uint64_t)((args)->len), INT32_MAX, "cimport.texel:673")), unsaved, UINT32_C(1), UINT32_C(65));
+  struct CXUnsavedFile* unsaved = ((struct CXUnsavedFile*)tx_alloc(((size_t)UINT64_C(1)), sizeof(struct CXUnsavedFile), "cimport.texel:671"));
+  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:672"))[INT32_C(0)].Filename = ((char*)"texel_import.c");
+  char* tx_t2 = tx_c_str(src, "cimport.texel:673");
+  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:673"))[INT32_C(0)].Contents = tx_t2;
+  unsigned long tx_t3 = ((unsigned long)(src).n);
+  ((struct CXUnsavedFile*)tx_nn(unsaved, "cimport.texel:674"))[INT32_C(0)].Length = tx_t3;
+  tu = tx_clang_parseTranslationUnit(idx, ((const char *)((char*)"texel_import.c")), ((const char *const *)cargs), ((int32_t)tx_cvt_u((uint64_t)((args)->len), INT32_MAX, "cimport.texel:676")), unsaved, UINT32_C(1), UINT32_C(65));
   free(cargs);
   free(unsaved);
   if (tu != ((struct CXTranslationUnitImpl*)NULL)) {
-    int32_t nd = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getNumDiagnostics(tu)), INT32_MAX, "cimport.texel:677"));
+    int32_t nd = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getNumDiagnostics(tu)), INT32_MAX, "cimport.texel:680"));
     {
       const int32_t tx_lo = INT32_C(0);
       const int32_t tx_hi = nd;
       for (int32_t i = tx_lo; i < tx_hi; i++) {
-        void* d = tx_clang_getDiagnostic(tu, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:679")));
-        if ((((int32_t)tx_cvt_u((uint64_t)(tx_clang_getDiagnosticSeverity(d)), INT32_MAX, "cimport.texel:680")) >= INT32_C(3)) && (u_length(failure) == INT32_C(0))) {
-          tx_str tx_t17 = u_spell(tx_clang_formatDiagnostic(d, UINT32_C(0)));
-          tx_str tx_t18 = (tx_sink_push(), tx_write_str(TX_STR("while reading ")), tx_write_str(name), tx_write_str(TX_STR(": ")), tx_write_str(tx_t17), tx_sink_pop("cimport.texel:681"));
-          tx_str tx_t19 = failure;
-          failure = tx_t18;
-          tx_release_str(tx_t19);
-          tx_release_str(tx_t17);
+        void* d = tx_clang_getDiagnostic(tu, ((uint32_t)tx_cvt_s((int64_t)(i), 0, UINT32_MAX, "cimport.texel:682")));
+        if ((((int32_t)tx_cvt_u((uint64_t)(tx_clang_getDiagnosticSeverity(d)), INT32_MAX, "cimport.texel:683")) >= INT32_C(3)) && (u_length(failure) == INT32_C(0))) {
+          tx_str tx_t4 = u_spell(tx_clang_formatDiagnostic(d, UINT32_C(0)));
+          tx_str tx_t5 = (tx_sink_push(), tx_write_str(TX_STR("while reading ")), tx_write_str(name), tx_write_str(TX_STR(": ")), tx_write_str(tx_t4), tx_sink_pop("cimport.texel:684"));
+          tx_str tx_t6 = failure;
+          failure = tx_t5;
+          tx_release_str(tx_t6);
+          tx_release_str(tx_t4);
         }
       }
     }
   }
+  s_Parsed* tx_t7 = tx_new_s_Parsed(tu, tx_retain_str(failure), "cimport.texel:685");
+  tx_release_str(failure);
+  return tx_t7;
+}
+
+s_Result__Header__str u_open_header(tx_str name, bool quoted, s_arr_tx_str* include_dirs, s_Target target, s_arr_tx_str* cflags) {
+  int32_t tx_t6 = target.ptr_bits;
+  bool tx_t5 = target.llp64;
+  tx_str tx_t1 = tx_retain_str(TX_STR("\n"));
+  tx_str tx_t2 = u_join(include_dirs, tx_t1);
+  tx_str tx_t3 = tx_retain_str(TX_STR("\n"));
+  tx_str tx_t4 = u_join(cflags, tx_t3);
+  tx_str id = (tx_sink_push(), tx_write_str(name), tx_write_str(TX_STR("\n")), tx_write_i64(((int64_t)tx_t6)), tx_write_str(TX_STR(" ")), tx_write_bool(tx_t5), tx_write_str(TX_STR("\n")), tx_write_str(tx_t2), tx_write_str(TX_STR("\n\n")), tx_write_str(tx_t4), tx_sink_pop("cimport.texel:693"));
+  bool tx_t9 = (!quoted);
+  if (tx_t9) {
+    s_Map__str__Header* tx_t7 = ((s_Map__str__Header*)tx_retain_(opened));
+    bool tx_t8 = u_Map__str__Header__has(((s_Map__str__Header *)tx_t7), id);
+    tx_t9 = tx_t8;
+    tx_release_(tx_t7);
+  }
+  if (tx_t9) {
+    s_Map__str__Header* tx_t10 = ((s_Map__str__Header*)tx_retain_(opened));
+    s_Result__Header__str tx_t11 = ((s_Result__Header__str){ .tag = s_Result__Header__str_ok, .u.v_ok = { u_Map__str__Header__at(((s_Map__str__Header *)tx_t10), id) } });
+    tx_release_(tx_t10);
+    tx_release_str(id);
+    tx_release_str(tx_t4);
+    tx_release_str(tx_t3);
+    tx_release_str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t11;
+  }
+  bool found = false;
+  found = (tx_cl_loaded() != INT32_C(0));
+  if (!found) {
+    s_Result__Header__str tx_t12 = ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { tx_retain_str(TX_STR("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")) } });
+    tx_release_str(id);
+    tx_release_str(tx_t4);
+    tx_release_str(tx_t3);
+    tx_release_str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t12;
+  }
+  s_arr_tx_str* args = tx_arr_lit_tx_str(3, (tx_str[]){ tx_retain_str(TX_STR("-x")), tx_retain_str(TX_STR("c")), tx_retain_str(TX_STR("-std=c11")) }, "cimport.texel:702");
+  s_arr_tx_str* tx_t13 = ((s_arr_tx_str*)tx_retain_(cflags));
+  size_t tx_t14 = ((size_t)UINT64_C(0));
+  size_t tx_t15 = (tx_t13)->len;
+  while (((tx_t13)->len != tx_t15) || (tx_t14 < (tx_t13)->len)) {
+    if ((tx_t13)->len != tx_t15) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "cimport.texel:703");
+    }
+    size_t tx_t16 = tx_t14;
+    tx_t14 = ((size_t)(tx_t14 + ((size_t)UINT64_C(1))));
+    tx_str f = tx_retain_str((*tx_arr_at_tx_str(tx_t13, ((int64_t)tx_t16), "cimport.texel:703")));
+    tx_arr_push_tx_str(args, tx_retain_str(f), "cimport.texel:704");
+    tx_release_str(f);
+  }
+  tx_release_(tx_t13);
+  s_arr_tx_str* tx_t17 = ((s_arr_tx_str*)tx_retain_(include_dirs));
+  size_t tx_t18 = ((size_t)UINT64_C(0));
+  size_t tx_t19 = (tx_t17)->len;
+  while (((tx_t17)->len != tx_t19) || (tx_t18 < (tx_t17)->len)) {
+    if ((tx_t17)->len != tx_t19) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "cimport.texel:705");
+    }
+    size_t tx_t20 = tx_t18;
+    tx_t18 = ((size_t)(tx_t18 + ((size_t)UINT64_C(1))));
+    tx_str d = tx_retain_str((*tx_arr_at_tx_str(tx_t17, ((int64_t)tx_t20), "cimport.texel:705")));
+    tx_arr_push_tx_str(args, tx_retain_str(TX_STR("-I")), "cimport.texel:706");
+    tx_arr_push_tx_str(args, tx_retain_str(d), "cimport.texel:707");
+    tx_release_str(d);
+  }
+  tx_release_(tx_t17);
+  tx_str tx_t21; memset(&tx_t21, 0, sizeof tx_t21);
+  if (quoted) {
+    tx_t21 = (tx_sink_push(), tx_write_str(TX_STR("\"")), tx_write_str(name), tx_write_str(TX_STR("\"")), tx_sink_pop("cimport.texel:708"));
+  } else {
+    tx_t21 = (tx_sink_push(), tx_write_str(TX_STR("<")), tx_write_str(name), tx_write_str(TX_STR(">")), tx_sink_pop("cimport.texel:708"));
+  }
+  tx_str tx_t22 = tx_t21;
+  tx_str tx_t23 = tx_str_cat(TX_STR("#include "), tx_t22, "cimport.texel:708");
+  tx_str src = tx_str_cat(tx_t23, TX_STR("\n"), "cimport.texel:708");
+  tx_str known = u_installed_resource_dir();
+  if (u_length(known) > INT32_C(0)) {
+    tx_arr_push_tx_str(args, tx_retain_str(TX_STR("-resource-dir")), "cimport.texel:711");
+    tx_arr_push_tx_str(args, tx_retain_str(known), "cimport.texel:712");
+  }
+  s_Parsed* parsed = u_parse_header(name, src, args);
+  bool tx_t27 = (u_length(known) == INT32_C(0));
+  if (tx_t27) {
+    bool tx_t26 = (parsed->tu == ((struct CXTranslationUnitImpl*)NULL));
+    if (!tx_t26) {
+      tx_str tx_t24 = tx_retain_str(parsed->failure);
+      bool tx_t25 = (u_length(tx_t24) > INT32_C(0));
+      tx_t26 = tx_t25;
+      tx_release_str(tx_t24);
+    }
+    tx_t27 = tx_t26;
+  }
+  bool tx_t31 = tx_t27;
+  if (tx_t31) {
+    tx_str tx_t28 = u_ask_resource_dir();
+    tx_str tx_t29 = tx_retain_str(tx_t28);
+    bool tx_t30 = (u_length(tx_t29) > INT32_C(0));
+    tx_t31 = tx_t30;
+    tx_release_str(tx_t29);
+    tx_release_str(tx_t28);
+  }
+  if (tx_t31) {
+    tx_arr_push_tx_str(args, tx_retain_str(TX_STR("-resource-dir")), "cimport.texel:715");
+    tx_arr_push_tx_str(args, tx_retain_str(resource_dir), "cimport.texel:716");
+    s_Parsed* tx_t32 = u_parse_header(name, src, args);
+    s_Parsed* tx_t33 = parsed;
+    parsed = tx_t32;
+    tx_release_(tx_t33);
+  }
+  struct CXTranslationUnitImpl* tu = parsed->tu;
+  tx_str failure = tx_retain_str(parsed->failure);
   if (tu == ((struct CXTranslationUnitImpl*)NULL)) {
-    s_Result__Header__str tx_t20 = ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("libclang could not read ")), tx_write_str(name), tx_sink_pop("cimport.texel:683")) } });
+    s_Result__Header__str tx_t34 = ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("libclang could not read ")), tx_write_str(name), tx_sink_pop("cimport.texel:721")) } });
     tx_release_str(failure);
+    tx_release_(parsed);
+    tx_release_str(known);
     tx_release_str(src);
-    tx_release_str(tx_t13);
-    tx_release_str(tx_t12);
-    tx_release_str(tx_t5);
+    tx_release_str(tx_t23);
+    tx_release_str(tx_t22);
     tx_release_(args);
-    return tx_t20;
+    tx_release_str(id);
+    tx_release_str(tx_t4);
+    tx_release_str(tx_t3);
+    tx_release_str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t34;
   }
   if (u_length(failure) > INT32_C(0)) {
-    s_Result__Header__str tx_t21 = ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { tx_retain_str(failure) } });
+    s_Result__Header__str tx_t35 = ((s_Result__Header__str){ .tag = s_Result__Header__str_err, .u.v_err = { tx_retain_str(failure) } });
     tx_release_str(failure);
+    tx_release_(parsed);
+    tx_release_str(known);
     tx_release_str(src);
-    tx_release_str(tx_t13);
-    tx_release_str(tx_t12);
-    tx_release_str(tx_t5);
+    tx_release_str(tx_t23);
+    tx_release_str(tx_t22);
     tx_release_(args);
-    return tx_t21;
+    tx_release_str(id);
+    tx_release_str(tx_t4);
+    tx_release_str(tx_t3);
+    tx_release_str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t35;
   }
-  tx_str tx_t30 = tx_retain_str(name);
-  s_Target tx_t29 = target;
-  struct CXTranslationUnitImpl* tx_t28 = tu;
-  s_Map__str__c_CXCursor* tx_t27 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:43");
-  s_Map__str__c_CXCursor* tx_t26 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:44");
-  s_Map__str__c_CXCursor* tx_t25 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:45");
-  s_Map__str__c_CXCursor* tx_t24 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:46");
-  s_Map__str__c_CXCursor* tx_t23 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:47");
-  s_Map__str__Ty* tx_t22 = tx_new_s_Map__str__Ty(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_TyP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:48");
-  s_Header* h = tx_new_s_Header(tx_t30, tx_t29, tx_t28, tx_t27, tx_t26, tx_t25, tx_t24, tx_t23, tx_t22, INT32_C(0), "cimport.texel:686");
-  s_Header* tx_t31 = ((s_Header*)tx_retain_(h));
-  s_Header* tx_t32 = ix_h;
-  ix_h = tx_t31;
-  tx_release_(tx_t32);
+  tx_str tx_t44 = tx_retain_str(name);
+  s_Target tx_t43 = target;
+  struct CXTranslationUnitImpl* tx_t42 = tu;
+  s_Map__str__c_CXCursor* tx_t41 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:43");
+  s_Map__str__c_CXCursor* tx_t40 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:44");
+  s_Map__str__c_CXCursor* tx_t39 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:45");
+  s_Map__str__c_CXCursor* tx_t38 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:46");
+  s_Map__str__c_CXCursor* tx_t37 = tx_new_s_Map__str__c_CXCursor(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_CXCursor(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:47");
+  s_Map__str__Ty* tx_t36 = tx_new_s_Map__str__Ty(tx_arr_new_tx_str(0, "std/prelude.texel:284"), tx_arr_new_s_TyP(0, "std/prelude.texel:285"), tx_arr_new_bool(0, "std/prelude.texel:286"), tx_arr_new_int32_t(0, "std/prelude.texel:287"), INT32_C(0), INT32_C(0), "cimport.texel:48");
+  s_Header* h = tx_new_s_Header(tx_t44, tx_t43, tx_t42, tx_t41, tx_t40, tx_t39, tx_t38, tx_t37, tx_t36, INT32_C(0), "cimport.texel:724");
+  s_Header* tx_t45 = ((s_Header*)tx_retain_(h));
+  s_Header* tx_t46 = ix_h;
+  ix_h = tx_t45;
+  tx_release_(tx_t46);
   (void)(tx_clang_visitChildren(tx_clang_getTranslationUnitCursor(tu), ((CXCursorVisitor)u_index_visitor), ((void*)NULL)));
-  s_Result__Header__str tx_t33 = ((s_Result__Header__str){ .tag = s_Result__Header__str_ok, .u.v_ok = { ((s_Header*)tx_retain_(h)) } });
+  if (!quoted) {
+    s_Map__str__Header* tx_t47 = ((s_Map__str__Header*)tx_retain_(opened));
+    u_Map__str__Header__set(((s_Map__str__Header *)tx_t47), id, h);
+    tx_release_(tx_t47);
+  }
+  s_Result__Header__str tx_t48 = ((s_Result__Header__str){ .tag = s_Result__Header__str_ok, .u.v_ok = { ((s_Header*)tx_retain_(h)) } });
   tx_release_(h);
   tx_release_str(failure);
+  tx_release_(parsed);
+  tx_release_str(known);
   tx_release_str(src);
-  tx_release_str(tx_t13);
-  tx_release_str(tx_t12);
-  tx_release_str(tx_t5);
+  tx_release_str(tx_t23);
+  tx_release_str(tx_t22);
   tx_release_(args);
-  return tx_t33;
+  tx_release_str(id);
+  tx_release_str(tx_t4);
+  tx_release_str(tx_t3);
+  tx_release_str(tx_t2);
+  tx_release_str(tx_t1);
+  return tx_t48;
 }
 
 s_Result__CMember__str u_member(s_Header* h, tx_str name) {
@@ -52414,7 +52589,7 @@ s_Result__CMember__str u_member(s_Header* h, tx_str name) {
     tx_release_c_(tx_t8);
     tx_release_c_(tx_t6);
     tx_release_s_Result__Ty__str(tx_t4);
-    s_Result__CMember__str tx_t9 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Func, ((s_Ty*)tx_retain_(t)), INT64_C(0), 0.0, "cimport.texel:699") } });
+    s_Result__CMember__str tx_t9 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Func, ((s_Ty*)tx_retain_(t)), INT64_C(0), 0.0, "cimport.texel:739") } });
     tx_release_c_(t);
     tx_release_(tx_t3);
     tx_release_(tx_t1);
@@ -52447,7 +52622,7 @@ s_Result__CMember__str u_member(s_Header* h, tx_str name) {
     tx_release_s_Result__Ty__str(tx_t15);
     tx_release_str(tx_t13);
     tx_release_(tx_t12);
-    s_Result__CMember__str tx_t20 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Var, ((s_Ty*)tx_retain_(t)), INT64_C(0), 0.0, "cimport.texel:704") } });
+    s_Result__CMember__str tx_t20 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Var, ((s_Ty*)tx_retain_(t)), INT64_C(0), 0.0, "cimport.texel:744") } });
     tx_release_c_(t);
     tx_release_(tx_t10);
     tx_release_(tx_t1);
@@ -52476,7 +52651,7 @@ s_Result__CMember__str u_member(s_Header* h, tx_str name) {
     s_ConstVal* tx_t29 = ((s_ConstVal*)tx_retain_((tx_t27).u.v_ok.value));
     s_ConstVal* v = ((s_ConstVal*)tx_retain_(tx_t29));
     if (v->is_float) {
-      s_Result__CMember__str tx_t30 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Float, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), INT64_C(0), v->f, "cimport.texel:708") } });
+      s_Result__CMember__str tx_t30 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Float, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), INT64_C(0), v->f, "cimport.texel:748") } });
       tx_release_(v);
       tx_release_(tx_t29);
       tx_release_s_Result__ConstVal__str(tx_t27);
@@ -52485,7 +52660,7 @@ s_Result__CMember__str u_member(s_Header* h, tx_str name) {
       tx_release_(tx_t1);
       return tx_t30;
     }
-    s_Result__CMember__str tx_t31 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Int, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), v->i, 0.0, "cimport.texel:709") } });
+    s_Result__CMember__str tx_t31 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_ok, .u.v_ok = { tx_new_s_CMember(s_MemberKind_Int, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), v->i, 0.0, "cimport.texel:749") } });
     tx_release_(v);
     tx_release_(tx_t29);
     tx_release_s_Result__ConstVal__str(tx_t27);
@@ -52494,7 +52669,7 @@ s_Result__CMember__str u_member(s_Header* h, tx_str name) {
     tx_release_(tx_t1);
     return tx_t31;
   }
-  s_Result__CMember__str tx_t32 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(name), tx_write_str(TX_STR("` is not declared by ")), tx_write_str(h->name), tx_sink_pop("cimport.texel:710")) } });
+  s_Result__CMember__str tx_t32 = ((s_Result__CMember__str){ .tag = s_Result__CMember__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(name), tx_write_str(TX_STR("` is not declared by ")), tx_write_str(h->name), tx_sink_pop("cimport.texel:750")) } });
   tx_release_(tx_t21);
   tx_release_(tx_t10);
   tx_release_(tx_t1);
@@ -52513,7 +52688,7 @@ s_Result__Ty___str u_type_named(s_Header* h, tx_str name) {
   s_Map__str__c_CXCursor* tx_t5 = ((s_Map__str__c_CXCursor*)tx_retain_(h->types));
   CXCursor cur = u_Map__str__c_CXCursor__at(((s_Map__str__c_CXCursor *)tx_t5), name);
   int32_t k = INT32_C(0);
-  k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:719"));
+  k = ((int32_t)tx_cvt_u((uint64_t)(tx_clang_getCursorKind(cur)), INT32_MAX, "cimport.texel:759"));
   if (k == INT32_C(20)) {
     CXType ct = u_null_type();
     ct = tx_clang_getCursorType(cur);
@@ -52589,37 +52764,37 @@ s_Result__Ty___str u_type_named(s_Header* h, tx_str name) {
 s_Ty* u_c_type_named(s_Target target, tx_str name) {
   int32_t long_bits = (((target.ptr_bits == INT32_C(64)) && (!target.llp64)) ? INT32_C(64) : INT32_C(32));
   if (tx_str_eq(name, TX_STR("char"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:742");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:782");
   }
   if (tx_str_eq(name, TX_STR("schar"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("signed char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:744");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("signed char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:784");
   }
   if (tx_str_eq(name, TX_STR("uchar"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:746");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(8), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned char")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:786");
   }
   if (tx_str_eq(name, TX_STR("short"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(16), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:748");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(16), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:788");
   }
   if (tx_str_eq(name, TX_STR("ushort"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(16), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:750");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(16), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:790");
   }
   if (tx_str_eq(name, TX_STR("int"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:752");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:792");
   }
   if (tx_str_eq(name, TX_STR("uint"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:754");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(32), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:794");
   }
   if (tx_str_eq(name, TX_STR("long"))) {
-    return tx_new_s_Ty(s_TyKind_Int, long_bits, true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:756");
+    return tx_new_s_Ty(s_TyKind_Int, long_bits, true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:796");
   }
   if (tx_str_eq(name, TX_STR("ulong"))) {
-    return tx_new_s_Ty(s_TyKind_Int, long_bits, false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:758");
+    return tx_new_s_Ty(s_TyKind_Int, long_bits, false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:798");
   }
   if (tx_str_eq(name, TX_STR("longlong"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(64), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("long long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:760");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(64), true, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("long long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:800");
   }
   if (tx_str_eq(name, TX_STR("ulonglong"))) {
-    return tx_new_s_Ty(s_TyKind_Int, INT32_C(64), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned long long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:762");
+    return tx_new_s_Ty(s_TyKind_Int, INT32_C(64), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("unsigned long long")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_tx_str(0, "ir.texel:211"), "cimport.texel:802");
   }
   if (tx_str_eq(name, TX_STR("void"))) {
     return u_t_void();
@@ -123580,6 +123755,7 @@ void u_main(void) {
   tx_release_(g_cycles);
   tx_release_(cache);
   tx_release_(never_fns);
+  tx_release_(opened);
   tx_release_(ix_h);
   tx_release_str(fa_why);
   tx_release_c_(fa_fields);

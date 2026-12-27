@@ -61,16 +61,32 @@ fn spell(s: cl.CXString): str
     cl.tx_clang_disposeString(s)
   return r
 
-## Libclang may not find its own builtin headers (stddef.h): ask `clang` where they are.
-fn ensure_libclang()
-  if resource_done
-    return
-  resource_done = true
-  match capture("clang -print-resource-dir 2>/dev/null")
-    | ok(s) =>
-      resource_dir = s.trim()
-    | err(e) =>
-      resource_dir = ""
+## The folder of builtin headers that matches this libclang, where Fedora and others put it: libclang looks next to its own
+## library, which misses it there. "" when it is elsewhere.
+fn installed_resource_dir(): str
+  var version = ""
+  unsafe
+    version = spell(cl.tx_clang_getClangVersion())      # "clang version 22.1.8 (...)", with a vendor's name in front at times
+  let at = version.find("version ")
+  if at < 0
+    return ""
+  let major = version.tail(at + 8).split(".")[0]
+  for dir in ["/usr/lib/clang/#{major}", "/usr/lib64/clang/#{major}"]
+    if file_exists(dir + "/include/stddef.h")
+      return dir
+  return ""
+
+## Where `clang` keeps its builtin headers (stddef.h), or "". Only asked when libclang did not find its own: it is a process to
+## start, and the `clang` on the PATH may be another version than the library.
+fn ask_resource_dir(): str
+  if !resource_done
+    resource_done = true
+    match capture("clang -print-resource-dir 2>/dev/null")
+      | ok(out) =>
+        resource_dir = out.trim()
+      | err(_) =>
+        resource_dir = ""
+  return resource_dir
 
 # ----------------------------------------------------------------- types
 
@@ -639,25 +655,12 @@ fn index_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       cl.tx_clang_visitChildren(cur, enum_consts, NULL)
   return cl.CXChildVisit_Continue
 
-## Parse `#include <name>` (or "name") and index its declarations.
-fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target, cflags: array[str]): Result[Header, str]
-  var found = false
-  unsafe
-    found = cl.tx_cl_loaded() != 0
-  if !found
-    return err("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")
-  ensure_libclang()
-  ## The same language mode as the final compile, or the header would declare other things.
-  var args: array[str] = ["-x", "c", "-std=c11"]
-  for f in cflags
-    args.push(f)
-  if resource_dir.length() > 0
-    args.push("-resource-dir")
-    args.push(resource_dir)
-  for d in include_dirs
-    args.push("-I")
-    args.push(d)
-  let src = "#include " + (quoted ? "\"#{name}\"" : "<#{name}>") + "\n"
+class Parsed
+  tu: cl.CXTranslationUnit
+  failure: str
+
+## One libclang parse of `src`: the unit, and the first error in it ("" when there is none).
+fn parse_header(name: str, src: str, args: array[str]): Parsed
   var tu: cl.CXTranslationUnit = NULL
   var failure = ""
   unsafe
@@ -679,6 +682,41 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
         let d = cl.tx_clang_getDiagnostic(tu, i as c.uint)
         if (cl.tx_clang_getDiagnosticSeverity(d) as int) >= 3 && failure.length() == 0
           failure = "while reading #{name}: #{spell(cl.tx_clang_formatDiagnostic(d, 0))}"
+  return Parsed.new(tu: tu, failure: failure)
+
+## System headers already read in this run, by name and flags: several modules import the same ones. A header of the program's
+## own ("name") is read every time, as the REPL and the language server outlive an edit to it.
+var opened: Map[str, Header] = Map[str, Header].new()
+
+## Parse `#include <name>` (or "name") and index its declarations.
+fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target, cflags: array[str]): Result[Header, str]
+  let id = "#{name}\n#{target.ptr_bits} #{target.llp64}\n#{include_dirs.join("\n")}\n\n#{cflags.join("\n")}"
+  if !quoted && opened.has(id)
+    return ok(opened.at(id))
+  var found = false
+  unsafe
+    found = cl.tx_cl_loaded() != 0
+  if !found
+    return err("importing a C header needs libclang, which was not found\n  install it (Fedora: clang-libs, Debian/Ubuntu: libclang1, Arch: clang)")
+  ## The same language mode as the final compile, or the header would declare other things.
+  var args: array[str] = ["-x", "c", "-std=c11"]
+  for f in cflags
+    args.push(f)
+  for d in include_dirs
+    args.push("-I")
+    args.push(d)
+  let src = "#include " + (quoted ? "\"#{name}\"" : "<#{name}>") + "\n"
+  let known = installed_resource_dir()
+  if known.length() > 0
+    args.push("-resource-dir")
+    args.push(known)
+  var parsed = parse_header(name, src, args)
+  if known.length() == 0 && (parsed.tu == NULL || parsed.failure.length() > 0) && ask_resource_dir().length() > 0
+    args.push("-resource-dir")
+    args.push(resource_dir)
+    parsed = parse_header(name, src, args)
+  let tu = parsed.tu
+  let failure = parsed.failure
   if tu == NULL
     return err("libclang could not read #{name}")
   if failure.length() > 0
@@ -687,6 +725,8 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   ix_h = h
   unsafe
     cl.tx_clang_visitChildren(cl.tx_clang_getTranslationUnitCursor(tu), index_visitor, NULL)
+  if !quoted
+    opened.set(id, h)
   return ok(h)
 
 ## What `ns.name` means. An error when the header has no such name or the declaration uses something texel cannot express.

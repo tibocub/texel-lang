@@ -55,6 +55,7 @@ TXCL(CXString, clang_formatDiagnostic, (CXDiagnostic d, unsigned opts), (d, opts
 TXCL(CXType, clang_getArgType, (CXType t, unsigned i), (t, i))
 TXCL(CXType, clang_getCanonicalType, (CXType t), (t))
 TXCL(const char *, clang_getCString, (CXString s), (s))
+TXCL(CXString, clang_getClangVersion, (void), ())
 TXCL(CXSourceRange, clang_getCursorExtent, (CXCursor c), (c))
 TXCL(long long, clang_getArraySize, (CXType t), (t))
 TXCL(CXType, clang_getArrayElementType, (CXType t), (t))
