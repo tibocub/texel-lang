@@ -14,6 +14,7 @@ import nogc
 import opt
 import cimport
 import parser
+import printer
 
 ## A declared way of calling a C function (`fn write(fd, data, data.len)` under its `import c`).
 class CShape
