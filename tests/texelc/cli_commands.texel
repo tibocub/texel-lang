@@ -8,7 +8,7 @@
 # expect: list /tmp true
 # expect: cp 2 -> z
 # expect: Usage: todo remote list [options]
-# expect: 
+# expect:
 # expect: Options:
 # expect:   -C, --repo <repo>  Folder (default: .)
 # expect:   -v
