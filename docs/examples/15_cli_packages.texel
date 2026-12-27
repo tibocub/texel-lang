@@ -2,15 +2,15 @@
 #   texelc run docs/examples/15_cli_packages.texel -- install -g ripgrep fd
 # Without arguments:
 # expect: Usage: pkg [command] [options]
-# expect: 
+# expect:
 # expect: A pretend package manager
-# expect: 
+# expect:
 # expect: Commands:
 # expect:   install, i  Install packages
 # expect:   remove, rm  Remove a package
 # expect:   search      Search the registry
 # expect:   cache       Manage the download cache
-# expect: 
+# expect:
 # expect: Options:
 # expect:   -v, --verbose  Say what is being done
 # expect:   -h, --help     Show this help
