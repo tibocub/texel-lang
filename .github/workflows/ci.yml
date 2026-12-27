@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
+      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev libsqlite3-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev
+      - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev libsqlite3-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
@@ -49,7 +49,7 @@ jobs:
     continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev gcc-mingw-w64-x86-64 wine64
+      - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev libsqlite3-dev gcc-mingw-w64-x86-64 wine64
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
@@ -65,7 +65,7 @@ jobs:
         with:
           node-version: 20
       - uses: mymindstorm/setup-emsdk@v14
-      - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev
+      - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev libsqlite3-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
@@ -95,7 +95,7 @@ jobs:
     continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
+      - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev libsqlite3-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
@@ -125,7 +125,7 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev gcc-mingw-w64-x86-64 wine64
+      - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev libsqlite3-dev gcc-mingw-w64-x86-64 wine64
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
         run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
