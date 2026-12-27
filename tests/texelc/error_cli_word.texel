@@ -1,0 +1,7 @@
+# std/cli: only its own words go directly in a `cli` block.
+# expect-error: only desc, alias, command, opt, action, preRun and postRun
+import std/cli
+
+fn main(args)
+  cli("t")
+    print("no")

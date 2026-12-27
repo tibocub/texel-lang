@@ -1,0 +1,32 @@
+# A pretend version control tool: a default action, hooks and nested commands with std/cli.
+#   texelc run docs/examples/16_cli_git.texel -- remote add origin https://example.org/x.git
+# Without arguments:
+# expect: on branch main in ., nothing to commit
+import std/cli
+
+fn main(args)
+  cli("vc")
+    desc("A pretend version control tool")
+    opt(repo, str, "-C", "--repo", "Work in this folder", ".")
+
+    action()
+      print("on branch main in #{repo}, nothing to commit")
+
+    command("commit [files...]")
+      desc("Record changes")
+      alias("ci")
+      opt(message, str, "-m", "--message", "Commit message")
+      opt(all, bool, "-a", "--all", "Include every changed file")
+      preRun()
+        if message.len == 0
+          print("note: no message")
+      action()
+        print("committed #{all ? "everything" : "#{files.len} file(s)"}: #{message}")
+
+    command("remote")
+      desc("Manage remotes")
+
+      command("add <name> <url>")
+        desc("Add a remote")
+        action()
+          print("added #{name} -> #{url} in #{repo}")

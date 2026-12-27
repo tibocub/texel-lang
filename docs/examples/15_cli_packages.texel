@@ -1,0 +1,62 @@
+# A pretend package manager: subcommands, aliases, options and generated help with std/cli.
+#   texelc run docs/examples/15_cli_packages.texel -- install -g ripgrep fd
+# Without arguments:
+# expect: Usage: pkg [command] [options]
+# expect: 
+# expect: A pretend package manager
+# expect: 
+# expect: Commands:
+# expect:   install, i  Install packages
+# expect:   remove, rm  Remove a package
+# expect:   search      Search the registry
+# expect:   cache       Manage the download cache
+# expect: 
+# expect: Options:
+# expect:   -v, --verbose  Say what is being done
+# expect:   -h, --help     Show this help
+import std/cli
+
+fn main(args)
+  cli("pkg")
+    desc("A pretend package manager")
+    opt(verbose, bool, "-v", "--verbose", "Say what is being done")
+
+    command("install <name> [more...]")
+      desc("Install packages")
+      alias("i")
+      opt(global, bool, "-g", "--global", "Install for every user")
+      opt(registry, str, "-r", "--registry", "Where to get them", "https://example.org")
+      action()
+        if verbose
+          print("registry: #{registry}")
+        let where = global ? "globally" : "here"
+        print("installing #{name} #{where}")
+        for other in more
+          print("installing #{other} #{where}")
+
+    command("remove <name>")
+      desc("Remove a package")
+      alias("rm")
+      opt(yes, bool, "-y", "--yes", "Do not ask")
+      action()
+        print(yes ? "removed #{name}" : "would remove #{name} (pass --yes)")
+
+    command("search [query]")
+      desc("Search the registry")
+      opt(limit, int, "-n", "--limit", "How many results", 10)
+      action()
+        print("searching for '#{query}', #{limit} results at most")
+
+    command("cache")
+      desc("Manage the download cache")
+
+      command("list")
+        desc("Show what is cached")
+        action()
+          print("cache is empty")
+
+      command("clear")
+        desc("Delete cached files")
+        opt(older, float, "", "--older", "Only files older than this many days")
+        action()
+          print("cleared files older than #{older} days")

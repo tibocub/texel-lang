@@ -1,0 +1,33 @@
+# std/cli by hand, without the `cli` macro: what the parser says about mistakes (`cli_run` would print it and exit with status 2).
+# expect: --count takes a whole number, not 'three'
+# expect: -c needs a value
+# expect: unknown option --nope
+# expect: missing argument <file-name>
+# expect: unexpected argument 'b'
+# expect: unknown command 'x'
+# expect: help
+# expect: ok -3
+# expect: --ratio takes a number, not '1e'
+import std/cli
+
+fn try_args(spec: str, args: array[str])
+  let root = cli_command(spec)
+  root.opt_int("count", "-c", "--count", "How many", 0)
+  root.opt_float("ratio", "", "--ratio", "", 0.0)
+  if spec == "git"
+    let _ = root.command("add")
+  var chain: array[CliCommand] = [root]
+  match cli_parse(args, chain)
+    | ok(help) => print(help ? "help" : "ok #{root.int_value("count")}")
+    | err(message) => print(message)
+
+fn main()
+  try_args("t", ["t", "--count", "three"])
+  try_args("t", ["t", "-c"])
+  try_args("t", ["t", "--nope"])
+  try_args("t <file-name>", ["t"])
+  try_args("t <a>", ["t", "a", "b"])
+  try_args("git", ["git", "x"])
+  try_args("t", ["t", "-h"])
+  try_args("t", ["t", "-c", "-3"])
+  try_args("t", ["t", "--ratio", "1e"])

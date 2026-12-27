@@ -425,7 +425,7 @@ a closure through it; there is no helper for that yet.
 ## Compile-time
 
 - `macro name(args)` with `quote` / `$x`: AST in, AST out, written in texel and run at compile time
-  (`std/ast.texel`). `comp expr` evaluates an expression at compile time. `texelc expand FILE` prints your program after imports and macros
+  (`std/ast.texel`). Macros run in the built-in interpreter, so they need no C compiler. `comp expr` evaluates an expression at compile time. `texelc expand FILE` prints your program after imports and macros
   (what the checker receives, without comments); `texelc tokens FILE` and `texelc ast FILE` show what the lexer and the parser make of a file.
 - Macros are hygienic about the locals they introduce: `let tmp` inside a `quote` becomes `tmp__h0_3`, so it
   cannot capture or be captured by the caller's `tmp`. `let it = ident("it")` then `let $it = ...` makes a
@@ -499,6 +499,8 @@ a closure through it; there is no helper for that yet.
   examples compile together with `pdflatex` (`tests/latex.sh`). `std/markdown/man` (`to_man`, `to_man_with`) writes man(7) macros with no GNU extension (sections, lists, quotes, code, tables through `tbl`); the same 664 examples as one page give no
   message from `groff -ww` (`tests/man.sh`). `std/markdown/text` (`to_text`, `to_text_with(doc, Opts)`) writes terminal text: wrapped at a width, lists and quotes indented, tables with bars, optional styles. `std/terminal` has the ANSI styles
   (`bold`, `italic`, `underline`, `fg`, `rgb`, ...) plus `strip` and `width`, which look at text that already holds escapes. All three writers run clean under the sanitizers on every spec example.
+- `std/cli`: command line programs. `cli("name")` with an indented block of `desc`, `alias`, `command("add <title> [notes...]")`, `opt(name, type, "-s", "--long", "help", default)`, `action()`, `preRun()` and `postRun()`; options and arguments are variables inside the blocks, `-h`/`--help` is generated, a mistake prints the usage and exits with status 2. It reads `args`, so `main` is `fn main(args)`. The `cli` macro only makes calls on `CliCommand`, which can be used by hand. See `docs/examples/15_cli_packages.texel` and `16_cli_git.texel`.
+- `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
   `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.

@@ -736,14 +736,14 @@ class Parser
           return err(fail_at(n, "`$` must touch the name or `(` it splices"))
         if n.kind == TokKind.Ident
           self.advance()
-          return ok(self.mk(NodeKind.Unquote, t.lo, "", [new_node(NodeKind.Name, n.lo, n.hi, n.text)]))
+          return self.parse_postfix(self.mk(NodeKind.Unquote, t.lo, "", [new_node(NodeKind.Name, n.lo, n.hi, n.text)]))
         if n.is_op("(")
           self.advance()
           self.nest += 1
           let e = self.parse_expr()?
           self.expect_op(")")?
           self.nest -= 1
-          return ok(self.mk(NodeKind.Unquote, t.lo, "", [e]))
+          return self.parse_postfix(self.mk(NodeKind.Unquote, t.lo, "", [e]))
         return err(fail_at(n, "expected a name or `(` after `$`"))
     let prim = self.parse_primary()?
     return self.parse_postfix(prim)

@@ -236,7 +236,7 @@ fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node
       stmts.push(new_node(NodeKind.Call, 0, 0, "", [mname("print"), new_node(NodeKind.Binary, 0, 0, "+", [mstr("@@R#{i} "), new_node(NodeKind.Call, 0, 0, "", [mname("ast_write"), cl])])]))
       i += 1
     fns.push(new_node(NodeKind.Fn, 0, 0, "main", [new_node(NodeKind.Params, 0, 0), new_node(NodeKind.Empty, 0, 0), new_node(NodeKind.Block, 0, 0, "", stmts)]))
-    let driver = "import std/ast\n" + print_node(new_node(NodeKind.Block, 0, 0, "", fns))
+    let driver = "import std/ast\nimport std/str\n" + print_node(new_node(NodeKind.Block, 0, 0, "", fns))
     let output = run(driver, used.len > 0 ? "macro #{used.join(", ")}" : "comp")
     # read the results back; everything else the macros printed goes to the compiler's output
     let r = Reader.new(s: output)

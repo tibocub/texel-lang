@@ -1,0 +1,60 @@
+# std/cli: the `cli` block's commands, arguments, options of every type, bundled and attached short flags, hooks and nesting.
+# expect: root . false
+# expect: add milk [] 1 false 0.5
+# expect: add milk [a, b] 3 true 2.5
+# expect: before
+# expect: add eggs [] 7 true -1.5
+# expect: after
+# expect: list /tmp true
+# expect: cp 2 -> z
+# expect: Usage: todo remote list [options]
+# expect: 
+# expect: Options:
+# expect:   -C, --repo <repo>  Folder (default: .)
+# expect:   -v
+# expect:   -h, --help         Show this help
+import std/cli
+
+fn run(args: array[str])
+  cli("todo")
+    opt(repo, str, "-C", "--repo", "Folder", ".")
+    opt(loud, bool, "-v", "", "")
+    action()
+      print("root #{repo} #{loud}")
+
+    command("add <title> [notes...]")
+      alias("a")
+      opt(priority, int, "-p", "--priority", "", 1)
+      opt(done, bool, "-d", "--done", "")
+      opt(weight, float, "", "--weight", "", 0.5)
+      action()
+        print("add #{title} #{notes} #{priority} #{done} #{weight}")
+
+    command("urgent <title>")
+      opt(priority, int, "-p", "--priority", "", 1)
+      opt(done, bool, "-d", "--done", "")
+      opt(weight, float, "", "--weight", "", 0.5)
+      preRun()
+        print("before")
+      action()
+        print("add #{title} [] #{priority} #{done} #{weight}")
+      postRun()
+        print("after")
+
+    command("cp <from...> <to>")
+      action()
+        print("cp #{from.len} -> #{to}")
+
+    command("remote")
+      command("list")
+        action()
+          print("list #{repo} #{loud}")
+
+fn main()
+  run(["todo"])
+  run(["todo", "add", "milk"])
+  run(["todo", "a", "milk", "a", "-dp3", "b", "--weight=2.5"])
+  run(["todo", "urgent", "-d", "-p", "7", "--weight", "-1.5", "--", "eggs"])
+  run(["todo", "-C", "/tmp", "remote", "list", "-v"])
+  run(["todo", "cp", "x", "y", "z"])
+  run(["todo", "remote", "list", "--help"])

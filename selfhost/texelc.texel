@@ -74,16 +74,15 @@ fn die(msg: str)
   eprint("texelc: #{msg}")
   exit(2)
 
-var g_opts: Opts = Opts.new()                  # the options of this run, for the macro runner
+var g_opts: Opts = Opts.new()                  # the options of this run, for the macro runner (its tags)
 var driver_what: str = ""                      # while a compile-time (macro) program is being checked: what it is for
-var driver_path: str = ""
 
 var g_short_errors: bool = false              # `texelc check`: one line per error, `file:line:col: error: message`
 
 fn fail_at(sm: SourceMap, e: TexelError)
   eprint(g_short_errors ? sm.render_short(e) : sm.render_error(e))
   if driver_what.length() > 0
-    eprint("texelc: this is in the compile-time program for #{driver_what}; its source is #{driver_path}")
+    eprint("texelc: this is in the compile-time program for #{driver_what}")
   exit(1)
 
 fn quote_shell(s: str): str = "'" + s.replace("'", "'\\''") + "'"
@@ -112,6 +111,10 @@ fn parse_opts(first: int): Opts
   var i = first
   while i < arg_count()
     let a = arg(i)
+    if a == "--"                             # the rest is the program's (`run`), even what looks like an option of ours
+      for k in (i + 1)..arg_count()
+        o.rest.push(arg(k))
+      break
     if a == "--cc" || a == "-O" || a == "-D" || a == "-I" || a == "-l" || a == "-o" || a == "-L" || a == "--tag" || a == "--wrap" || a == "--format" || a == "--item" || a == "--runner" || a == "--target"
       i += 1
       if i >= arg_count()
@@ -319,37 +322,25 @@ fn front_end(path: str, o: Opts): IProgram
   die("unreachable")
   return IProgram.new()
 
-## Compile and run a macro driver program; its output is what the macros printed.
+## Run a macro driver program in the interpreter (no C compiler, nothing on disk); its output is what the macros printed.
 fn run_driver(driver: str, what: str): str
-  var dir = ""
-  match capture("mktemp -d")
-    | err(e) =>
-      die("cannot make a temp directory: #{e}")
-    | ok(d) =>
-      dir = d.trim()
-  let path = dir + "/macro_driver.texel"
-  write_or_die(path, driver)
-  # the driver runs here, so the host's compiler builds it (like the Nim compiler: $CC or cc), even when the program targets mingw
-  let o2 = Opts.new(cc: getenv("CC") ?? "cc", opt: "0", inc_dirs: g_opts.inc_dirs, lib_dirs: g_opts.lib_dirs, libs: g_opts.libs, defines: g_opts.defines)
+  let sm = SourceMap.new()
   driver_what = what
-  driver_path = path
-  let prog = front_end(path, o2)
+  var out = ""
+  match load_program(sm, "<macro>", driver, g_opts.tags)
+    | err(e) =>
+      fail_at(sm, e)
+    | ok(tree) =>
+      match check_module(sm, "macro_driver", tree)
+        | err(e) =>
+          fail_at(sm, e)
+        | ok(prog) =>
+          let r = run_capture(prog)
+          if r.code != 0
+            eprint("texelc: #{what} failed while expanding")
+            exit(1)
+          out = r.output
   driver_what = ""
-  let exe = dir + "/driver"
-  if !compile_c(emit_c(prog, false), "macro_driver", o2, exe)
-    die("the C compiler rejected the compile-time program for #{what}")
-  let out_file = dir + "/out.txt"
-  let err_file = dir + "/err.txt"
-  let code = run(quote_shell(exe) + " > " + quote_shell(out_file) + " 2> " + quote_shell(err_file))
-  let err_text = read_file(err_file) ?? ""
-  if code != 0
-    eprint("texelc: #{what} failed while expanding:")
-    eprint_raw(err_text)
-    exit(1)
-  if err_text.length() > 0
-    eprint_raw(err_text)
-  let out = read_file(out_file) ?? ""
-  let _ = run("rm -rf " + quote_shell(dir))
   return out
 
 ## The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.

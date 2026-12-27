@@ -19,6 +19,8 @@ checked by `tests/run.sh` on both backends. Read them in order; each starts with
 | `12_closures_collections` | closures, pipes, spread, array arithmetic, maps, `+%` and `+\|` |
 | `13_ownership` | `weak[T]`, `own[T]`, `var` and `ref` parameters, `defer`, `@nogc`, raw memory |
 | `14_operators_tags_modules` | operators for your own types, tags (`@linux`, `--tag`), modules and `import` |
+| `15_cli_packages` | a command line tool with `std/cli`: subcommands, aliases, options, generated help |
+| `16_cli_git` | `std/cli`: a default action, `preRun`, nested commands |
 
 Debugging and the REPL are in `../DEBUGGING.md`; every non-C feature is listed in `../FEATURES.md`.
 

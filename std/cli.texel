@@ -1,0 +1,510 @@
+## Command line programs with subcommands, options and generated help.
+##
+##     import std/cli
+##
+##     fn main(args)
+##       cli("todo")
+##         desc("A tiny todo manager")
+##         command("add <title> [notes...]")
+##           desc("Add a task")
+##           alias("a")
+##           opt(priority, int, "-p", "--priority", "How urgent", 1)
+##           opt(done, bool, "-d", "--done", "Already done")
+##           action()
+##             print("#{title} #{notes.len} #{priority} #{done}")
+##
+## Inside `cli`: `desc(text)`, `alias(name)`, `command(spec)`, `opt(name, type, short, long, help, default)` (type `str`, `int`,
+## `float` or `bool`; `""` for no short flag), `action()`, `preRun()` and `postRun()`. A spec is the name, then `<required>`,
+## `[optional]` and `[rest...]` arguments. Options and arguments are variables inside the blocks, a command's own and those of the
+## commands above it. `action()` directly under `cli` is what runs without a subcommand. `-h` and `--help` print the help.
+##
+## The `cli` macro only turns the block into calls on `CliCommand`, which can also be used by hand.
+
+import std/str
+import std/os
+import std/fmt
+import c "stdio.h" as clio
+@posix
+import c "unistd.h" as cliun
+@windows
+import c "io.h" as cliwin
+
+## A line on the error stream, after what was printed so far. By file descriptor: mingw's `stderr` cannot be named here.
+fn cli_error(line: str)
+  let text = line + "\n"
+  unsafe
+    let _ = clio.fflush(NULL)
+  _cli_write(text)
+
+@posix
+fn _cli_write(text: str)
+  unsafe
+    let _ = cliun.write(2, text.ptr as c.void*, text.len)
+
+@windows
+fn _cli_write(text: str)
+  unsafe
+    let _ = cliwin._write(2, text.ptr as c.void*, text.len as c.uint)
+
+class CliOption
+  key: str = ""
+  kind: str = ""
+  short: str = ""
+  long: str = ""
+  help: str = ""
+  preset: str = ""
+  value: str = ""
+
+class CliArg
+  key: str = ""
+  required: bool = false
+  variadic: bool = false
+  values: array[str] = []
+
+class CliCommand
+  name: str = ""
+  about: str = ""
+  aliases: array[str] = []
+  params: array[CliArg] = []
+  options: array[CliOption] = []
+  subs: array[CliCommand] = []
+  before: array[fn()] = []
+  run: array[fn()] = []
+  after: array[fn()] = []
+
+  fn command(self, spec: str): CliCommand
+    let c = cli_command(spec)
+    self.subs.push(c)
+    return c
+
+  fn add_option(self, key: str, kind: str, short: str, long: str, help: str, preset: str)
+    self.options.push(CliOption.new(key: key, kind: kind, short: short, long: long, help: help, preset: preset, value: preset))
+
+  fn opt_str(self, key: str, short: str, long: str, help: str, preset: str = "")
+    self.add_option(key, "str", short, long, help, preset)
+
+  fn opt_int(self, key: str, short: str, long: str, help: str, preset: int = 0)
+    self.add_option(key, "int", short, long, help, "#{preset}")
+
+  fn opt_float(self, key: str, short: str, long: str, help: str, preset: f64 = 0.0)
+    self.add_option(key, "float", short, long, help, "#{preset}")
+
+  fn opt_bool(self, key: str, short: str, long: str, help: str, preset: bool = false)
+    self.add_option(key, "bool", short, long, help, preset ? "true" : "false")
+
+  ## The text of an option or of a single argument ("" when it was not given).
+  fn str_value(self, key: str): str
+    for o in self.options
+      if o.key == key
+        return o.value
+    for p in self.params
+      if p.key == key && p.values.len > 0
+        return p.values[0]
+    return ""
+
+  fn int_value(self, key: str): int = (self.str_value(key).parse_int() ?? 0) as int
+
+  fn float_value(self, key: str): f64 = parse_float(self.str_value(key))
+
+  fn bool_value(self, key: str): bool = self.str_value(key) == "true"
+
+  ## Every value of a `...` argument.
+  fn list_value(self, key: str): array[str]
+    var out: array[str] = []
+    for p in self.params
+      if p.key == key
+        for v in p.values
+          out.push(v)
+    return out
+
+## A command from its spec: `"add <title> [notes...]"`.
+fn cli_command(spec: str): CliCommand
+  let c = CliCommand.new()
+  for word in spec.split(" ")
+    if word.len == 0
+      continue
+    if word[0] != '<' && word[0] != '['
+      c.name = word
+      continue
+    var key = word.slice(1, word.len as int - 1)
+    let variadic = key.ends_with("...")
+    if variadic
+      key = key.slice(0, key.len as int - 3)
+    c.params.push(CliArg.new(key: key.replace("-", "_"), required: word[0] == '<', variadic: variadic))
+  return c
+
+fn cli_usage(path: str, c: CliCommand): str
+  var out = "Usage: #{path}"
+  if c.subs.len > 0
+    out += " [command]"
+  out += " [options]"
+  for p in c.params
+    let dots = p.variadic ? "..." : ""
+    let name = p.key.replace("_", "-")
+    out += p.required ? " <#{name}#{dots}>" : " [#{name}#{dots}]"
+  return out
+
+fn cli_table(title: str, left: array[str], right: array[str]): str
+  if left.len == 0
+    return ""
+  var width = 0
+  for l in left
+    if l.len as int > width
+      width = l.len as int
+  var out = "\n#{title}:\n"
+  for i in 0..left.len
+    let gap = right[i].len > 0 ? " ".repeat(width - (left[i].len as int) + 2) : ""
+    out += "  " + left[i] + gap + right[i] + "\n"
+  return out
+
+fn cli_help(path: str, chain: array[CliCommand]): str
+  let c = chain[chain.len - 1]
+  var out = cli_usage(path, c) + "\n"
+  if c.about.len > 0
+    out += "\n" + c.about + "\n"
+  var left: array[str] = []
+  var right: array[str] = []
+  for s in c.subs
+    var names = s.name
+    for a in s.aliases
+      names += ", " + a
+    left.push(names)
+    right.push(s.about)
+  out += cli_table("Commands", left, right)
+  var opts: array[str] = []
+  var help: array[str] = []
+  for cmd in chain
+    for o in cmd.options
+      var flag = o.short
+      if o.long.len > 0
+        flag = (o.short.len > 0 ? o.short + ", " : "    ") + o.long
+      if o.kind != "bool"
+        flag += o.long.len > 2 ? " <#{o.long.tail(2)}>" : " <value>"
+      opts.push(flag)
+      let shown = (o.kind == "bool" && o.preset == "false") || o.preset.len == 0 ? "" : " (default: #{o.preset})"
+      help.push(o.help + shown)
+  opts.push("-h, --help")
+  help.push("Show this help")
+  out += cli_table("Options", opts, help)
+  return out.slice(0, out.len as int - 1)          # without the last newline: `print` adds one
+
+## `12`, `-1.5`, `.5`, `2e-3`.
+fn cli_is_number(s: str): bool
+  var digits = 0
+  var dot = false
+  var exp = false
+  for i in 0..s.len
+    let ch = s[i as int]
+    if ch >= '0' && ch <= '9'
+      digits += 1
+    else if ch == '.' && !dot && !exp
+      dot = true
+    else if (ch == 'e' || ch == 'E') && !exp && digits > 0
+      exp = true
+      digits = 0
+    else if !((ch == '-' || ch == '+') && (i == 0 || s[i as int - 1] == 'e' || s[i as int - 1] == 'E'))
+      return false
+  return digits > 0
+
+## The option a flag names, in the command and then in the ones above it.
+fn cli_find(chain: array[CliCommand], flag: str): CliOption?
+  var i = chain.len as int - 1
+  while i >= 0
+    for o in chain[i].options
+      if o.long == flag || (o.short.len > 0 && o.short == flag)
+        return o
+    i -= 1
+  return NULL
+
+fn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]
+  if o.kind == "int"
+    match value.parse_int()
+      | some(n) =>
+        if n < -2147483648 || n > 2147483647
+          return err("#{flag}: #{value} is out of range")
+      | none =>
+        return err("#{flag} takes a whole number, not '#{value}'")
+  if o.kind == "float" && !cli_is_number(value)
+    return err("#{flag} takes a number, not '#{value}'")
+  if o.kind == "bool" && value != "true" && value != "false"
+    return err("#{flag} takes true or false, not '#{value}'")
+  o.value = value
+  return ok(true)
+
+## Reads `argv` (the program name first) into the commands. `chain` gets the commands named, outermost first;
+## the result says whether help was asked for.
+fn cli_parse(argv: array[str], chain: array[CliCommand]): Result[bool, str]
+  var c = chain[0]
+  var words: array[str] = []
+  var ended = false
+  var i = 1
+  while i < argv.len as int
+    let a = argv[i]
+    i += 1
+    if ended || a.len < 2 || a[0] != '-'
+      var sub: CliCommand? = NULL
+      if !ended && words.len == 0
+        for s in c.subs
+          if s.name == a || s.aliases.has(a)
+            sub = s
+      if sub != NULL
+        c = sub as CliCommand
+        chain.push(c)
+      else
+        words.push(a)
+      continue
+    if a == "--"
+      ended = true
+      continue
+    if a.starts_with("--")
+      let eq = a.find("=")
+      let flag = eq < 0 ? a : a.slice(0, eq)
+      var found = cli_find(chain, flag)
+      if found == NULL && flag == "--help"
+        return ok(true)
+      if found == NULL && flag.starts_with("--no-")
+        let off = cli_find(chain, "--" + flag.tail(5))
+        if off != NULL && (off as CliOption).kind == "bool" && eq < 0
+          (off as CliOption).value = "false"
+          continue
+      if found == NULL
+        return err("unknown option #{flag}")
+      let o = found as CliOption
+      var value = "true"
+      if eq >= 0
+        value = a.tail(eq + 1)
+      else if o.kind != "bool"
+        if i >= argv.len as int
+          return err("#{flag} needs a value")
+        value = argv[i]
+        i += 1
+      let _ = cli_set(o, flag, value)?
+      continue
+    # short flags: `-d`, `-dv`, `-p 2`, `-p2`
+    if cli_find(chain, a.slice(0, 2)) == NULL && a[1] >= '0' && a[1] <= '9'
+      words.push(a)                     # a negative number
+      continue
+    var k = 1
+    while k < a.len as int
+      let flag = "-" + a.slice(k, k + 1)
+      k += 1
+      let found = cli_find(chain, flag)
+      if found == NULL && flag == "-h"
+        return ok(true)
+      if found == NULL
+        return err("unknown option #{flag}")
+      let o = found as CliOption
+      if o.kind == "bool"
+        o.value = "true"
+        continue
+      var value = a.tail(k)
+      if value.len == 0
+        if i >= argv.len as int
+          return err("#{flag} needs a value")
+        value = argv[i]
+        i += 1
+      let _ = cli_set(o, flag, value)?
+      break
+  if c.run.len == 0 && c.subs.len > 0
+    if words.len > 0
+      return err("unknown command '#{words[0]}'")
+    return ok(true)
+  var w = 0
+  for n in 0..c.params.len
+    let p = c.params[n]
+    var needed = 0                      # words the required arguments after this one must still get
+    for m in (n + 1)..c.params.len
+      if c.params[m].required
+        needed += 1
+    if p.variadic
+      while w < words.len as int - needed
+        p.values.push(words[w])
+        w += 1
+    else if w < words.len as int && (p.required || words.len as int - w > needed)
+      p.values.push(words[w])
+      w += 1
+    if p.required && p.values.len == 0
+      return err("missing argument <#{p.key.replace("_", "-")}>")
+  if w < words.len as int
+    return err("unexpected argument '#{words[w]}'")
+  return ok(false)
+
+## Parses the command line and runs the command it names. A mistake prints the usage and ends the program with status 2.
+fn cli_run(root: CliCommand, argv: array[str])
+  var chain: array[CliCommand] = [root]
+  let parsed = cli_parse(argv, chain)
+  var path = root.name
+  for i in 1..chain.len
+    path += " " + chain[i].name
+  let c = chain[chain.len - 1]
+  match parsed
+    | err(message) =>
+      cli_error("#{path}: #{message}")
+      cli_error(cli_usage(path, c))
+      cli_error("Try '#{path} --help'.")
+      exit(2)
+    | ok(wants_help) =>
+      if wants_help
+        print(cli_help(path, chain))
+        return
+      if c.run.len == 0
+        print(cli_help(path, chain))
+        return
+      for cmd in chain
+        for hook in cmd.before
+          hook()
+      for f in c.run
+        f()
+      for cmd in chain
+        for hook in cmd.after
+          hook()
+
+## See the module's documentation. The block is read here, when compiling.
+macro cli(name, body)
+  var out: array[Ast] = []
+  var vars: array[Ast] = [ident("cli_c0")]       # the commands, the root first; the lists below go with them
+  var specs: array[Ast] = [name]
+  var blocks: array[Ast] = [as_block(body)]
+  var parents: array[int] = [-1]
+  var names: array[str] = []                     # every value declared: its name, command and type
+  var owners: array[int] = []
+  var kinds: array[str] = []
+  let root = vars[0]
+  out.push(quote
+    let $root = cli_command($name)
+  )
+  var i = 0
+  while i < vars.len as int
+    let c = vars[i]
+    let spec = specs[i]
+    if spec.kind == "Str"
+      for word in spec.text.split(" ")
+        if word.len > 2 && (word[0] == '<' || word[0] == '[')
+          var key = word.slice(1, word.len as int - 1)
+          var kind = "str"
+          if key.ends_with("...")
+            key = key.slice(0, key.len as int - 3)
+            kind = "list"
+          names.push(key.replace("-", "_"))
+          owners.push(i)
+          kinds.push(kind)
+    var hooks: array[Ast] = []                   # action, preRun and postRun calls, emitted once every value is known
+    for k in blocks[i].kids
+      var word = ""
+      if k.kind == "Call" && k.kids[0].kind == "Name"
+        word = k.kids[0].text
+      let n = k.kids.len as int - 1
+      var wrong = ""
+      if word == "desc" && n == 1
+        let text = k.kids[1]
+        out.push(quote
+          $c.about = $text
+        )
+      else if word == "alias" && n == 1
+        let other = k.kids[1]
+        out.push(quote
+          $c.aliases.push($other)
+        )
+      else if word == "command" && n == 2 && k.kids[1].kind == "Str"
+        let next = ident("cli_c#{vars.len}")
+        let sub_spec = k.kids[1]
+        out.push(quote
+          let $next = $c.command($sub_spec)
+        )
+        vars.push(next)
+        specs.push(sub_spec)
+        blocks.push(as_block(k.kids[2]))
+        parents.push(i)
+      else if word == "opt" && (n == 5 || n == 6) && k.kids[1].kind == "Name" && k.kids[2].kind == "Name"
+        let id = k.kids[1].text
+        var kind = k.kids[2].text
+        let key = ast_str(id)
+        let short = k.kids[3]
+        let long = k.kids[4]
+        let help = k.kids[5]
+        names.push(id)
+        owners.push(i)
+        kinds.push(kind)
+        var call = quote
+          $c.opt_str($key, $short, $long, $help)
+        if kind == "int"
+          call = quote
+            $c.opt_int($key, $short, $long, $help)
+        else if kind == "float"
+          call = quote
+            $c.opt_float($key, $short, $long, $help)
+        else if kind == "bool"
+          call = quote
+            $c.opt_bool($key, $short, $long, $help)
+        else if kind != "str"
+          wrong = "an option is a `str`, `int`, `float` or `bool`, not `#{kind}`"
+        if n == 6
+          call.kids.push(k.kids[6])
+        out.push(call)
+      else if (word == "action" || word == "preRun" || word == "postRun") && n == 1
+        hooks.push(k)
+      else
+        wrong = "only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`"
+      if wrong.len > 0
+        out.push(node("Call", k.lo, k.hi, 0, "", "", "", [ident("compile_error"), ast_str(wrong)]))
+    for h in hooks
+      var stmts: array[Ast] = []
+      var used: array[str] = []
+      var todo: array[Ast] = [h.kids[1]]
+      while todo.len > 0
+        let t = todo.pop()
+        if t.kind == "Name"
+          used.push(t.text)
+        for x in t.kids
+          todo.push(x)
+      var seen: array[str] = []
+      var j = names.len as int - 1               # the nearest declaration of a name wins
+      while j >= 0
+        var above = i
+        while above >= 0 && above != owners[j]
+          above = parents[above]
+        if above >= 0 && used.has(names[j]) && !seen.has(names[j])
+          seen.push(names[j])
+          let v = ident(names[j])
+          let key = ast_str(names[j])
+          let from = vars[owners[j]]
+          var get = quote
+            let $v = $from.str_value($key)
+          if kinds[j] == "int"
+            get = quote
+              let $v = $from.int_value($key)
+          else if kinds[j] == "float"
+            get = quote
+              let $v = $from.float_value($key)
+          else if kinds[j] == "bool"
+            get = quote
+              let $v = $from.bool_value($key)
+          else if kinds[j] == "list"
+            get = quote
+              let $v = $from.list_value($key)
+          stmts.push(get)
+        j -= 1
+      for s in as_block(h.kids[1]).kids
+        stmts.push(s)
+      let inner = node("Block", h.lo, h.hi, 0, "", "", "", stmts)
+      let slot = ident(h.kids[0].text == "action" ? "run" : (h.kids[0].text == "preRun" ? "before" : "after"))
+      var add = quote
+        $c.run.push(fn()
+          $inner
+        )
+      if slot.text == "before"
+        add = quote
+          $c.before.push(fn()
+            $inner
+          )
+      else if slot.text == "after"
+        add = quote
+          $c.after.push(fn()
+            $inner
+          )
+      out.push(add)
+    i += 1
+  out.push(quote
+    cli_run($root, args)
+  )
+  return node("Block", 0, 0, 0, "", "", "", out)
