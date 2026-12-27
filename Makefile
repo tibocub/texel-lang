@@ -8,15 +8,17 @@ CFLAGS ?= -O1
 CPPFLAGS ?=
 LDFLAGS ?=
 LIBS ?= -lffi -lm -ldl
-# Ubuntu, Debian and FreeBSD keep the clang-c headers under a versioned LLVM folder: take the newest (CPPFLAGS comes first and wins).
-LLVM_INC := $(addprefix -I,$(shell ls -d /usr/lib/llvm-*/include /usr/local/llvm*/include 2>/dev/null | sort -V | tail -n 1))
-# The seed was generated on Linux. macOS calls one stat field differently, and it and FreeBSD hide what is beyond POSIX unless asked.
-OSFLAGS :=
+# Ubuntu, Debian and FreeBSD keep the clang-c headers under a versioned LLVM folder: take the newest that has them (a system can have
+# other LLVM folders without). CPPFLAGS comes first and wins.
+LLVM_INC := $(patsubst %/clang-c/Index.h,-I%,$(shell ls /usr/lib/llvm-*/include/clang-c/Index.h /usr/local/llvm*/include/clang-c/Index.h 2>/dev/null | sort -V | tail -n 1))
+# The seed was generated on Linux. macOS calls one stat field differently and hides what is beyond POSIX unless asked. FreeBSD shows
+# everything only when no standard is named.
+OSFLAGS := -D_POSIX_C_SOURCE=200809L
 ifeq ($(shell uname -s),Darwin)
-OSFLAGS := -D_DARWIN_C_SOURCE -Dst_mtim=st_mtimespec
+OSFLAGS += -D_DARWIN_C_SOURCE -Dst_mtim=st_mtimespec
 endif
 ifeq ($(shell uname -s),FreeBSD)
-OSFLAGS := -D__BSD_VISIBLE=1
+OSFLAGS :=
 endif
 
 all: build/texelc
@@ -26,7 +28,7 @@ CCACHE := $(shell command -v ccache 2>/dev/null)
 
 build/texelc: bootstrap/texelc.c runtime/rt.h selfhost/ffi_shim.h selfhost/tcc_shim.h selfhost/clang_shim.h selfhost/host_shim.h
 	mkdir -p build
-	$(CCACHE) $(CC) -std=c11 -D_POSIX_C_SOURCE=200809L $(OSFLAGS) -w $(CFLAGS) $(CPPFLAGS) $(LLVM_INC) -I runtime -I selfhost -c bootstrap/texelc.c -o build/texelc.o
+	$(CCACHE) $(CC) -std=c11 $(OSFLAGS) -w $(CFLAGS) $(CPPFLAGS) $(LLVM_INC) -I runtime -I selfhost -c bootstrap/texelc.c -o build/texelc.o
 	$(CC) build/texelc.o $(LDFLAGS) -o $@ $(LIBS)
 
 # After changing selfhost/ in a way that starts using a feature the current seed lacks, write a new seed with the compiler you just built

@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - run: bash tests/seed.sh
       - name: smoke test, compiled and interpreted
@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - run: bash tests/run.sh --quick
 
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev gcc-mingw-w64-x86-64 wine64
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - run: TEXEL_WINDOWS=1 bash tests/run.sh --quick
 
@@ -67,7 +67,7 @@ jobs:
       - uses: mymindstorm/setup-emsdk@v14
       - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - run: TEXEL_WASM=1 bash tests/run.sh --quick
 
@@ -97,7 +97,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - name: tasks switch stacks on this processor (compiled, then interpreted)
         run: |
@@ -114,7 +114,7 @@ jobs:
           prepare: pkg install -y gmake libffi llvm
           run: |
             gmake CPPFLAGS="-I/usr/local/include" LDFLAGS="-L/usr/local/lib" LIBS="-lffi -lm"
-            export CPATH=/usr/local/include:$(ls -d /usr/local/llvm*/include | sort -V | tail -n 1)
+            export CPATH=/usr/local/include:$(ls /usr/local/llvm*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')
             build/texelc run docs/examples/01_basics.texel > compiled.out
             build/texelc run --interp docs/examples/01_basics.texel > interp.out
             cmp compiled.out interp.out
@@ -127,6 +127,6 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc clang make python3 libffi-dev libclang-dev gcc-mingw-w64-x86-64 wine64
       - name: where Ubuntu keeps the clang-c headers (the tests compile the compiler again)
-        run: echo "CPATH=$(ls -d /usr/lib/llvm-*/include | sort -V | tail -n 1)" >> "$GITHUB_ENV"
+        run: echo "CPATH=$(ls /usr/lib/llvm-*/include/clang-c/Index.h | sort -V | tail -n 1 | sed 's,/clang-c/Index.h,,')" >> "$GITHUB_ENV"
       - run: make
       - run: TEXEL_WINDOWS=1 bash tests/run.sh
