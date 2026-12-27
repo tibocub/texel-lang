@@ -62,6 +62,15 @@ minimal x86-64 switch did 2,000,000 round trips in 39 ms (Texel's scheduler: 0.9
 fibers took 392 MB. To verify before deciding: TinyCC with the switch, the interpreter's stack use per call, and wasm cost.
 Under B `spawn f(x)` has to be a form of its own, as `f(x)` no longer makes a task.
 
+Chosen for a throwaway test (awaiting the final word): B on fibers, started with `spawn f(x)`. The test (a C file with a
+minimal switch, called from Texel; not kept in the repository): 30 tasks yielding 20 calls deep ran right compiled and in
+the JIT. The interpreter **silently corrupted** locals, because its own variable stack was shared; giving every task its
+own, and restoring the caller's after each C call, fixed it. Not tried: a task that aborts, cycle collection across tasks,
+wasm, ASan, memory per interpreted task.
+
+To settle in the design: cancellation (a waiting call returns an error, `defer` runs), and blocking C calls, which would
+stop every task of the thread (a pool of workers to run them on).
+
 With any of them:
 
 - **Structured by default.** A `tasks` block: every task started in it has finished (or is cancelled) when the block ends,
