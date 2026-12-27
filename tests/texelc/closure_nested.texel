@@ -1,0 +1,35 @@
+# closures inside closures, and a `return` written before a capture: each captured object is released exactly once
+# expect: 14
+# expect: 14
+# expect: 7
+# expect: 7
+class C
+  n: int = 7
+
+fn run(f: fn())
+  f()
+
+fn main()
+  let keep: array[fn()] = []
+  let early: array[fn()] = []
+  if true
+    let c = C.new()
+    keep.push(fn()
+      run(fn()
+        let a = c.n
+        print(a + c.n)
+      )
+    )
+    early.push(fn()
+      if early.len > 5
+        return
+      run(fn()
+        print(c.n)
+      )
+    )
+  for f in keep
+    f()
+    f()
+  for f in early
+    f()
+    f()

@@ -54,11 +54,14 @@ class Sig
   raw: bool = false             # a raw pointer in the written signature and no `@trusted`: calling it needs `unsafe`
 
 class CaptureCtx                  # a lambda being lowered
+  frames: array[array[FrameItem]] = []   # the lambda's own open scopes: a capture is released there
   base: int = 0                  # scopes.len when it began: variables below that are outside it
   caps: array[Field] = []        # outer variables it uses, in order (copied into its environment)
   entry: array[IStmt] = []       # statements that load them at the top of its body
   frame: int = 0                 # index of its outermost ownership frame
   env_refs: array[IExpr] = []    # the `EnvField` nodes above, patched with the closure id once known
+  returns: array[IStmt] = []     # an empty block before each `return`, and ...
+  returns_seen: array[int] = []  # ... how many captures there were then: the later ones are released in it
 
 class OpFn                       # a user-defined operator: `fn +(a: Vec2, b: Vec2): Vec2`
   key: str                       # the function's name in the IR
@@ -374,7 +377,7 @@ class Checker
             let init = needs_rc(v) ? IExpr.new(kind: ExprKind.Retain, ty: v, args: [env], owned: true) : env
             cx.entry.push(stmt(StmtKind.Var, Loc(), name: name, ty: v, a: init))
             if needs_rc(v)
-              self.frames[cx.frame].push(FrameItem(name: name, ty: v, code: []))
+              cx.frames[cx.frame].push(FrameItem(name: name, ty: v, code: []))     # its own, also when a lambda inside asks
             info = VarInfo.new(ty: v, mut: false, loop_depth: 0, captured: true)
             self.scopes[cx.base].set(name, info)
             at = cx.base
@@ -567,6 +570,12 @@ class Checker
       for st in release_stmts(self.frames[i], l, skip, failed)
         self.outp.push(st)
       i -= 1
+    if self.captures.len > 0
+      let cx = self.captures[self.captures.len - 1]
+      let before = stmt(StmtKind.Block, l)
+      cx.returns.push(before)
+      cx.returns_seen.push(cx.caps.len as int)
+      self.emit(before)
     self.emit(stmt(StmtKind.Return, l, a: rv))
 
   ## The value returned from inside `tasks?` blocks, passed through each of them, the innermost first (std/task `task_result__`).
@@ -5277,6 +5286,7 @@ class Checker
     self.captures.push(cx)
     self.outp = []
     self.frames = []
+    cx.frames = self.frames
     self.loop_frames = []
     self.loops = 0
     self.tmp_n = 0
@@ -5321,6 +5331,11 @@ class Checker
       stmts = cat(stmts, release_stmts(self.frames[0], l, ""))
     let caps = cx.caps
     let entry = cx.entry
+    for i, before in cx.returns
+      # a capture first used further down is already held when this `return` runs: the whole body had to be seen to know
+      for k in cx.returns_seen[i]..(caps.len as int)
+        if needs_rc(caps[k].ty)
+          before.body.push(stmt(StmtKind.Release, before.loc, a: var_ref(caps[k].name, caps[k].ty, before.loc)))
     while (self.scopes.len as int) > cx.base
       self.scopes.pop()
     self.captures.pop()
