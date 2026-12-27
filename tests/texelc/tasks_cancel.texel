@@ -5,6 +5,7 @@
 # expect: inner cleaned up
 # expect: outer cleaned up
 # expect: receiver got none
+# expect: dropped cleaned up
 # expect: block result 7
 # expect: already done 1
 import std/task
