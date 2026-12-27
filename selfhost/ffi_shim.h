@@ -58,10 +58,22 @@ static inline int tx_ffi_call(void *fn, ffi_type *ret, int n, ffi_type **types, 
   return 1;
 }
 
-typedef struct { tx_cb cb; void *user; } tx_cbrec;
+/* The interpreter is not thread-safe: a callback that C runs on a thread it started would corrupt it, so it stops with a message. */
+#if defined(_WIN32)
+#include <windows.h>
+static unsigned long tx_thread_id(void) { return GetCurrentThreadId(); }
+#else
+#include <pthread.h>
+static uintptr_t tx_thread_id(void) { return (uintptr_t)pthread_self(); }
+#endif
+typedef struct { tx_cb cb; void *user; uintptr_t owner; } tx_cbrec;
 static void tx_closure_tramp(ffi_cif *cif, void *ret, void **args, void *user) {
   tx_cbrec *r = (tx_cbrec *)user;
   (void)cif;
+  if ((uintptr_t)tx_thread_id() != r->owner) {
+    fputs("texel: C called a texel function on another thread, which the interpreter cannot run: build the program instead\n", stderr);
+    _Exit(101);
+  }
   r->cb(ret, args, r->user);
 }
 
@@ -77,6 +89,7 @@ static inline void *tx_ffi_callback(ffi_type *ret, int n, ffi_type **types, tx_c
   tx_cbrec *r = (tx_cbrec *)malloc(sizeof *r);
   r->cb = cb;
   r->user = user;
+  r->owner = (uintptr_t)tx_thread_id();
   if (ffi_prep_closure_loc(clo, cif, tx_closure_tramp, r, code) != FFI_OK) return NULL;
   return code;
 }

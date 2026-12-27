@@ -33,7 +33,7 @@ takes about 12 minutes cold and the full run with Windows about half an hour; ne
     build/texelc run --interp FILE                         # the interpreter, no C compiler needed
     build/texelc run --jit FILE                            # TinyCC in memory (optional: tools/build-libtcc.sh PATH_TO_TINYCC)
     build/texelc same FILE                                 # run all three and require identical output
-    build/texelc repl                                      # interactive; `:help` lists the commands
+    build/texelc repl                                      # interactive; `:help` lists the commands, `:c NAME` shows a function's C
     build/texelc dbg FILE                                  # the debugger on the interpreter; `texelc debug FILE` starts gdb
     build/texelc build --lib FILE                          # libNAME.so and NAME.h for C, Python and other FFIs
     build/texelc emit-c FILE                               # read the C it generates

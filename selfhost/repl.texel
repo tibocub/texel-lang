@@ -22,6 +22,7 @@ import vm
 import tcc
 import errout
 import dbg
+import backend_c
 
 struct Decl
   name: str
@@ -183,6 +184,47 @@ fn attempt(r: Repl, new_decls: array[Node], stmts: array[Node], quiet_errors: bo
     r.lam_n = info.lam_n
   return Outcome.Ok
 
+## `:c NAME`: the C that `texelc build` writes for a function of the session or of a module it imports. `Type.method` names a method,
+## and a type or a generic function's name shows each function made from it.
+fn show_c(r: Repl, name: str)
+  let src = program_text(r, [], [])
+  let sm = SourceMap.new()
+  var failure = ""
+  match load_program(sm, "<repl>", src)
+    | err(e) =>
+      failure = without_arrow_lines(sm.render_error(e))
+    | ok(loaded) =>
+      match expand_macros(sm, loaded, repl_runner)
+        | err(e) =>
+          failure = without_arrow_lines(sm.render_error(e))
+        | ok(tree) =>
+          match check_module(sm, "<repl>", tree, ["."])
+            | err(e) =>
+              failure = without_arrow_lines(sm.render_error(e))
+            | ok(prog) =>
+              let text = emit_c(prog, false)
+              var want = name.replace(".", "__")
+              let dot = name.split(".")
+              if dot.len == 2                       # `math.sqrt` of an imported module is the function `sqrt`
+                for d in r.decls
+                  if d.name.starts_with("import ") && (d.name.ends_with(" " + dot[0]) || d.name.ends_with("/" + dot[0]))
+                    want = dot[1]
+              var found = false
+              for f in prog.funcs
+                if f.name != want && !f.name.starts_with(want + "__")
+                  continue
+                let head = fn_sig(f) + " {\n"
+                let at = text.find(head)
+                if at < 0
+                  continue
+                let rest = text.slice(at, text.length())
+                print(rest.slice(0, rest.find("\n}\n") + 2))
+                found = true
+              if !found
+                print("no function `#{name}` here (a generic function has C only once a function of the session calls it)")
+  if failure.length() > 0
+    eprint_raw(failure + "\n")
+
 fn handle(r: Repl, src: str)
   match parse_module(src)
     | err(e) =>
@@ -312,7 +354,7 @@ fn incomplete(src: str): bool
     | ok(t) =>
       return false
 
-const HELP = "commands:  :help  :vars  :reset  :quit  :break NAME  :breaks  :delete  :debug on|off\nEnter statements, declarations or expressions. A block continues on the following lines;\nan empty line ends it. `x` and `y` declared with let/var stay available in later inputs.\n"
+const HELP = "commands:  :help  :vars  :c NAME (its C)  :reset  :quit  :break NAME  :breaks  :delete  :debug on|off\nEnter statements, declarations or expressions. A block continues on the following lines;\nan empty line ends it. `x` and `y` declared with let/var stay available in later inputs.\n"
 
 ## `:vars` lists by name (the checker's scope order is an implementation detail).
 fn sorted_vars(vs: array[ReplVar]): array[ReplVar]
@@ -381,6 +423,9 @@ fn repl_main()
           else if cmd.starts_with(":break ")
             ensure_dbg(r)
             print(break_spec(r.env as DbgEnv, cmd.slice(7, cmd.length()).trim()))
+            consumed = true
+          else if cmd.starts_with(":c ")
+            show_c(r, cmd.slice(3, cmd.length()).trim())
             consumed = true
           else if cmd == ":vars"
             for v in sorted_vars(r.vars)

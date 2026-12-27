@@ -1,0 +1,14 @@
+# interp-only: yes
+# expect-exit: 101
+# The interpreter cannot run a texel function on a thread that C started: it says so instead of crashing.
+# flags: -D TX_THREADS
+import c "pthread.h" as pt
+
+fn worker(arg: void*): void*
+  return arg
+
+fn main()
+  unsafe
+    var t: array[pt.pthread_t] = [0]
+    pt.pthread_create(&t[0], NULL, worker, NULL)
+    pt.pthread_join(t[0], NULL)
