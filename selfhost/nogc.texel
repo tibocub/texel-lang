@@ -18,7 +18,7 @@ class NoGcWalk
   prog: IProgram
   names: Map[str, bool] = Map[str, bool].new()
   waits: bool = false             # `@nowait` and `await`: look for calls that can switch tasks instead
-  closures: bool = true           # does calling a function value count as waiting? (for `@nowait`, not for `await`)
+  declared: Map[str, bool] = Map[str, bool].new()   # waits mode: functions that count as waiting whatever their body
   refs: array[CallSite] = []      # waits mode: the functions whose C function pointer is taken
   found: bool = false
   first: Why = Why(loc: Loc(), msg: "")
@@ -41,7 +41,11 @@ class NoGcWalk
 
   fn add_calls(self, x: IExpr)
     if x.vcls.length() > 0
-      let want = Ty.new(kind: TyKind.Class, sname: x.vcls)
+      var want = Ty.new(kind: TyKind.Class, sname: x.vcls)
+      for t in self.prog.ifaces                     # interfaces are listed apart, and it takes the real one to match classes
+        if t.sname == x.vcls
+          want = t
+          self.calls.push(CallSite(callee: x.sval, loc: x.loc))     # the method as declared: `fn await` counts without an implementation
       for t in self.prog.structs
         if t.kind == TyKind.Class && is_subclass(t, want)
           let impl = self.impl_of(t, x.vname)
@@ -58,8 +62,8 @@ class NoGcWalk
     if self.waits
       if k == ExprKind.FnRef
         self.refs.push(CallSite(callee: x.sval, loc: x.loc))
-      if k == ExprKind.CallClosure && self.closures
-        self.flag(x.loc, "calls a function value here, and nothing says it cannot wait")
+      if k == ExprKind.CallClosure && x.vname == "await"
+        self.calls.push(CallSite(callee: A_VALUE, loc: x.loc))
       else if k == ExprKind.Call && x.vcls.length() == 0 && (x.sval.ends_with("task_suspend__") || x.sval.ends_with("task_step__"))
         self.flag(x.loc, "waits here")
       else if k == ExprKind.Call
@@ -111,12 +115,19 @@ class Found
   why: Map[str, Why] = Map[str, Why].new()                       # the functions that are not free of the thing looked for
   calls: Map[str, array[CallSite]] = Map[str, array[CallSite]].new()
 
+## Stands in the call graph for a call of a `fn await(...)` value.
+const A_VALUE = "a `fn await` value"
+
 ## Walks every function, then spreads the finding up the call graph.
 fn survey(w: NoGcWalk): Found
   let out = Found.new()
   let prog = w.prog
   for f in prog.funcs
     w.names.set(f.name, true)
+  if w.waits
+    out.why.set(A_VALUE, Why(loc: Loc(), msg: "waits"))
+    for key, _on in w.declared
+      out.why.set(key, Why(loc: Loc(), msg: "waits"))
   for f in prog.funcs
     w.found = false
     w.first = Why(loc: Loc(), msg: "")
@@ -155,8 +166,10 @@ fn loc_key(l: Loc): str = "#{l.lo}:#{l.hi}"
 ## where `spawn` was (the call inside runs in the new task). A function that may wait cannot be given to C, which would call it from a
 ## frame no other kind of task could leave.
 @discardable
-fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool]): Result[bool, TexelError]
-  let w = NoGcWalk.new(prog: prog, waits: true, closures: false)
+fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool], declared: Map[str, bool]): Result[bool, TexelError]
+  let w = NoGcWalk.new(prog: prog, waits: true)
+  for key, _on in declared                  # an interface method written `fn await name` waits whatever implements it
+    w.declared.set(key, true)
   let found = survey(w)
   let needed = Map[str, bool].new()
   for f in prog.funcs

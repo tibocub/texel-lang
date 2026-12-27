@@ -1,0 +1,53 @@
+# needs: tasks
+# `fn await(...)`: the type of a function that may wait, written `await f()` when called
+# expect: 2
+# expect: 4
+# expect: 4
+# expect: 5
+# expect: 6
+# expect: 20
+# expect: 20
+# expect: 8
+# expect: 6
+import std/task
+
+interface Source
+  fn await read(self): int
+
+class Slow < Source
+  fn read(self): int
+    let _ = await task.sleep(1)
+    return 5
+
+class Quick < Source
+  fn read(self): int = 1
+
+fn double(n: int): int = n * 2
+
+fn slow_double(n: int): int
+  let _ = await task.sleep(1)
+  return n * 2
+
+fn apply(f: fn(int): int): int = f(1)
+fn retry(f: fn await(int): int): int = await f(2)
+fn gen_run[T](x: T, f: fn await(T): T): T = await f(x)
+
+class Holder
+  ops: array[fn await(int): int] = []
+
+fn use(s: Source): int = await s.read()
+
+fn main()
+  print(apply(double))
+  print(await retry(slow_double))
+  print(await retry(double))
+  print(await retry(fn(n) await slow_double(n) + 1))
+  print(await gen_run(3, slow_double))
+  let h = Holder.new()
+  h.ops.push(double)
+  h.ops.push(slow_double)
+  for op in h.ops
+    print(await op(10))
+  let g = slow_double
+  print(await g(4))
+  print(await use(Slow.new()) + await use(Quick.new()))

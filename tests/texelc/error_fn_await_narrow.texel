@@ -1,0 +1,12 @@
+# needs: tasks
+# expect-error: found fn await
+import std/task
+
+fn slow(n: int): int
+  let _ = await task.sleep(1)
+  return n
+
+fn apply(f: fn(int): int): int = f(1)
+
+fn main()
+  print(apply(slow))

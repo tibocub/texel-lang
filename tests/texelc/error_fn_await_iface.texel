@@ -1,0 +1,16 @@
+# needs: tasks
+# expect-error: I.get does not allow that
+import std/task
+
+fn slow(n: int): int
+  let _ = await task.sleep(1)
+  return n
+
+interface I
+  fn get(self): int
+
+class C < I
+  fn get(self): int = await slow(1)
+
+fn main()
+  print(1)

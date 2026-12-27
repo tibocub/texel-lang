@@ -270,6 +270,10 @@ class Parser
   fn parse_type(self): Result[Node, TexelError]
     if self.tk().is_kw("fn") || (self.tk().kind == TokKind.Ident && self.tk().text == "fnptr" && self.peek().is_op("("))
       let kw = self.advance()
+      var how = kw.text
+      if how == "fn" && self.tk().is_kw("await")          # `fn await(int): int`: a function that may wait
+        self.advance()
+        how = "fn await"
       self.expect_op("(")?
       var kids: array[Node] = []
       while !self.tk().is_op(")")
@@ -284,7 +288,7 @@ class Parser
         kids.push(self.parse_type()?)
       else
         kids.push(empty_node(self.prev_hi()))
-      return ok(self.mk(NodeKind.TyFn, kw.lo, kw.text, kids))
+      return ok(self.mk(NodeKind.TyFn, kw.lo, how, kids))
     if self.tk().is_op("(")                        # (A, B): a tuple type, the generic struct `Tuple2[A, B]`
       let open = self.advance()
       var kids: array[Node] = []
@@ -953,6 +957,12 @@ class Parser
   ## `bare`: an interface method, which may have no body.
   fn parse_fn_decl(self, bare: bool = false): Result[Node, TexelError]
     let kw = self.advance()
+    var awaits = false
+    if self.tk().is_kw("await")
+      if !bare
+        return err(fail_at(self.tk(), "a function needs no mark: it waits if its body says `await`", "`fn await name` is only for a method of an interface"))
+      self.advance()
+      awaits = true
     ## `fn +(a: Vec2, b: Vec2): Vec2` defines an operator for your own types.
     var name = self.tk()
     if self.tk().kind == TokKind.Op && in_list(self.tk().text, ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "~"]) && self.peek().is_op("(")
@@ -975,6 +985,8 @@ class Parser
       return err(fail_at(self.tk(), "function `#{name.text}` has no body", "write `= expression` or an indented block"))
     let result = self.mk(NodeKind.Fn, kw.lo, name.text, [params, ret, body])
     result.tparams = tps
+    if awaits
+      result.set(FL_AWAITS)
     return ok(result)
 
   fn parse_interface_member(self): Result[Node, TexelError]
@@ -1225,7 +1237,7 @@ class Parser
       if t.text == "let" || t.text == "var" || t.text == "const"
         return self.parse_let()
       if t.text == "fn"
-        if self.peek().kind == TokKind.Ident || (self.peek().kind == TokKind.Op && !self.peek().is_op("("))
+        if self.peek().kind == TokKind.Ident || self.peek().is_kw("await") || (self.peek().kind == TokKind.Op && !self.peek().is_op("("))
           return self.parse_fn_decl()          # `fn +(a, b)` is an operator
       if t.text == "struct" || t.text == "class" || t.text == "interface"
         return self.parse_type_decl()

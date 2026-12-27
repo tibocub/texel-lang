@@ -81,7 +81,7 @@ if it allows other calls meanwhile.
 
 **Decided later (2026-12-27): waits are marked at the call, `await f()`, and there is no `async` on functions.** The compiler works
 out which functions wait. **Built** for direct and method calls; the examples above
-predate it. Calls through function values are not marked yet (their type would have to say whether they wait).
+predate it. A function value that may wait has the type `fn await(...)`; an interface method is written `fn await name`.
 
 Fibers against compiling waiting functions to state machines, measured with today's unoptimized `async fn` transform: a waiting call
 costs about 150 ns (it allocates a frame) where on a fiber it is an ordinary call that gcc can inline; 100,000 idle tasks take 56 MB

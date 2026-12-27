@@ -1,0 +1,15 @@
+# expect-error: `use` is @nogc but calls `C__run`
+interface I
+  fn run(self)
+
+class C < I
+  fn run(self)
+    let xs = [1]
+    print(xs.len)
+
+@nogc
+fn use(s: I)
+  s.run()
+
+fn main()
+  use(C.new())

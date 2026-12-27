@@ -208,6 +208,7 @@ class Ty
   params: array[Ty] = [] # Fn, Closure: parameters ...
   ret: Ty? = NULL        # ... and result
   variadic: bool = false
+  waits: bool = false    # Closure: `fn await(...)`, calling it may let other tasks run
   pspell: array[str] = []
 
 struct Loc
@@ -330,7 +331,7 @@ fn ty_eq(a: Ty, b: Ty): bool
   if k == TyKind.Ptr || k == TyKind.Array || k == TyKind.Weak || k == TyKind.Own
     return ty_eq_n(a.elem, b.elem)
   if k == TyKind.Closure
-    if a.params.len != b.params.len || !ty_eq_n(a.ret, b.ret)
+    if a.params.len != b.params.len || a.waits != b.waits || !ty_eq_n(a.ret, b.ret)
       return false
     return tys_equal(a.params, b.params)
   if k == TyKind.Fn
@@ -379,7 +380,7 @@ fn ty_text(t: Ty, short: bool): str
     for p in t.params
       ps.push(ty_text(p, short))
     let r = t.ret as Ty
-    return "fn(" + ps.join(", ") + ")" + (r.kind == TyKind.Void ? "" : ": " + ty_text(r, short))
+    return (t.waits ? "fn await(" : "fn(") + ps.join(", ") + ")" + (r.kind == TyKind.Void ? "" : ": " + ty_text(r, short))
   if k == TyKind.Fn
     var ps: array[str] = []
     for p in t.params

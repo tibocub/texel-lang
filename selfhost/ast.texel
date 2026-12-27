@@ -83,6 +83,7 @@ const FL_FLAGS = 16      # an enum written `flags Name`
 const FL_DISCARDABLE = 128  # a function written `@discardable`: its result may be left unused
 const FL_DISCARD = 256       # this expression is a statement: nothing uses its value (set by the checker)
 const FL_QUIET = 512         # ... and its value comes from a `@discardable` call (set by the checker)
+const FL_AWAITS = 2048      # an interface method written `fn await name`: implementations may wait
 const FL_TRUSTED = 1024      # `@trusted`: a pointer signature, or pointer fields, safe to use from outside
 const FL_GEN = 32        # a function written `gen fn` (a generator)
 const FL_ASYNC = 64      # a function written `async fn`

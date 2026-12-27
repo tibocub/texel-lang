@@ -262,6 +262,7 @@ class Checker
   spawn_count: int = 0                           # to name what each `spawn` holds
   awaited: Map[str, Loc] = Map[str, Loc].new()   # where `await` marks a call, for check_await
   spawned: Map[str, bool] = Map[str, bool].new() # and where `spawn` stands before one
+  waiting: Map[str, bool] = Map[str, bool].new() # functions whose body waits: as a value, each is a `fn await(...)`
   task_blocks: array[TaskBlock] = []             # the `tasks` blocks written around the code being checked
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
@@ -878,7 +879,7 @@ class Checker
         return err(bad(n.kids[1], "an array of void makes no sense"))
       return ok(Ty.new(kind: TyKind.Array, elem: el))
     if n.kind == NodeKind.TyFn
-      let ft = Ty.new(kind: n.text == "fnptr" ? TyKind.Fn : TyKind.Closure, ret: t_void())
+      let ft = Ty.new(kind: n.text == "fnptr" ? TyKind.Fn : TyKind.Closure, ret: t_void(), waits: n.text == "fn await")
       let last = (n.kids.len as int) - 1
       for i in 0..last
         ft.params.push(self.type_of(n.kids[i])?)
@@ -1119,6 +1120,10 @@ class Checker
     let et = e.ty as Ty
     if ty_eq(et, want)
       return e
+    if want.kind == TyKind.Closure && et.kind == TyKind.Closure && want.waits && !et.waits && ty_eq(Ty.new(kind: TyKind.Closure, params: et.params, ret: et.ret, waits: true), want)
+      # "may wait" does not mean it must: a function that never does fits where one that may is expected
+      return IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
+                       ty_arg: e.ty_arg, args: e.args, owned: e.owned, vcls: e.vcls, vname: e.vname, at: e.at, loc: e.loc)
     if want.kind == TyKind.Ptr && (want.elem as Ty).kind == TyKind.Void && et.kind == TyKind.Ptr
       # as in C, any object pointer converts to `void*` by itself
       return IExpr.new(kind: e.kind, ty: want, ival: e.ival, fval: e.fval, sval: e.sval, op: e.op, uop: e.uop, builtin: e.builtin,
@@ -3316,7 +3321,7 @@ class Checker
       self.unify(decl.kids[1], hint as Ty, binding, decl.tparams)
     for i in deferred
       let ft = params[i].kids[0]
-      let want = Ty.new(kind: TyKind.Closure)
+      let want = Ty.new(kind: TyKind.Closure, waits: ft.text == "fn await")
       let saved_tp = self.tp
       self.tp = binding
       var k = 0
@@ -4033,6 +4038,13 @@ class Checker
           return self.const_expr(n, hint)
         if self.funcs.has(n.text) && hint != NULL && (hint as Ty).kind == TyKind.Closure
           return self.fn_ref_closure(n, n.text, hint as Ty)
+        if self.waiting.has(n.text) && hint == NULL && n.text != "task_main__"     # which std/task does hand to C
+          # `let g = f` of a function that waits: a fnptr could not be given one, so it is a `fn await(...)` value
+          let sig = self.funcs.at(n.text)
+          let want = Ty.new(kind: TyKind.Closure, ret: sig.ret, waits: true)
+          for p in sig.params
+            want.params.push(p.ty)
+          return self.fn_ref_closure(n, n.text, want)
         if self.funcs.has(n.text)
           let sig = self.funcs.at(n.text)
           if sig.is_method
@@ -4757,6 +4769,8 @@ class Checker
   @discardable
   fn register_fn(self, n: Node, key: str, self_ty: Ty?): Result[bool, TexelError]
     reserved(n, n.text)?
+    if !n.has(FL_ASYNC) && (n.has(FL_AWAITS) || body_waits(n.kids[2]))
+      self.waiting.set(key, true)
     if n.has(FL_DISCARDABLE)
       self.discardable.set(key, true)
     if self.funcs.has(key)
@@ -5029,6 +5043,8 @@ class Checker
           let key = self.find_method(ct, m)
           if key.length() == 0
             return err(bad(n, "class #{n.text} does not implement #{ifc.sname}.#{m}", "add `#{hint}` to the class"))
+          if self.waiting.has(key) && !self.waiting.has(ifc.sname + "__" + m)
+            return err(bad(n, "`#{m}` in class #{n.text} waits, and #{ifc.sname}.#{m} does not allow that", "write `fn await #{m}(...)` in the interface"))
           if !self.same_sig(self.funcs.at(key), want)
             return err(bad(n, "`#{m}` in class #{n.text} does not match #{ifc.sname}.#{m}", "the interface asks for `#{hint}`"))
     return ok(true)
@@ -5170,7 +5186,7 @@ class Checker
     var as_opt: array[IExpr?] = []
     for a in args
       as_opt.push(a)
-    let r = IExpr.new(kind: ExprKind.CallClosure, ty: ft.ret, args: as_opt, loc: self.loc_of(n))
+    let r = IExpr.new(kind: ExprKind.CallClosure, ty: ft.ret, args: as_opt, loc: self.loc_of(n), vname: ft.waits ? "await" : "")
     self.last_quiet = false
     r.owned = needs_rc(ft.ret as Ty)
     return ok(r)
@@ -5211,7 +5227,8 @@ class Checker
     else
       body.push(stmt(StmtKind.Return, l, a: call_e))
     let id = self.add_closure("tx_lam#{self.lam_n}", [], sig.params, sig.ret, body, l)
-    let cl = Ty.new(kind: TyKind.Closure, ret: sig.ret)
+    self.spawned.set("#{l.lo}:#{l.hi}", true)          # the wrapper's call: whoever calls the value writes the `await`
+    let cl = Ty.new(kind: TyKind.Closure, ret: sig.ret, waits: self.waiting.has(name))
     for p in sig.params
       cl.params.push(p.ty)
     return ok(IExpr.new(kind: ExprKind.Closure, ty: cl, ival: id as i64, args: [], loc: l, owned: true))
@@ -5329,7 +5346,7 @@ class Checker
     let id = self.add_closure("tx_lam#{self.lam_n}", caps, ptypes, ret as Ty, cat(entry, stmts), l)
     for e in cx.env_refs
       e.ival = id as i64
-    let cl = Ty.new(kind: TyKind.Closure, ret: ret)
+    let cl = Ty.new(kind: TyKind.Closure, ret: ret, waits: body_waits(n.kids[1]))
     for p in ptypes
       cl.params.push(p.ty)
     var vals: array[IExpr?] = []
@@ -6535,6 +6552,20 @@ fn exportable(t: Ty, is_ret: bool): str
     return t.cname.length() > 0 ? "" : "a struct passed by value cannot cross the C ABI yet; pass a pointer"
   return "this type cannot cross the C ABI"
 
+## Does this body wait? Every call that may is written `await`, so it shows: an `await` or a `tasks` block, or (in std/task,
+## below `sleep` and `wait`) a call of the scheduler. A lambda inside is a function of its own.
+fn body_waits(n: Node): bool
+  if n.kind == NodeKind.Await
+    return true
+  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && in_list(n.kids[0].text, ["tasks__", "tasks?__", "task_turn__", "task_wait__", "task_step__", "task_suspend__"])
+    return true
+  for k in n.kids
+    if k.kind == NodeKind.Lambda
+      continue
+    if body_waits(k)
+      return true
+  return false
+
 ## Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
 ## The tree comes back without the `Annotated` wrappers.
 @discardable
@@ -6867,7 +6898,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
   check_nogc(prog, nowait_fns, nowait_generic, true)?
-  check_await(prog, c.awaited, c.spawned)?
+  check_await(prog, c.awaited, c.spawned, c.waiting)?
   guard_lent(prog)
   c.build_exports(prog, exported)?
   if repl == NULL

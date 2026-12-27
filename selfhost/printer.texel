@@ -230,7 +230,7 @@ fn p_expr(w: W, n: Node, _min_prec: int = 0)
     p_expr(w, n.kids[0])
     w.put("*")
   else if k == NodeKind.TyFn
-    w.put(n.text == "fnptr" ? "fnptr(" : "fn(")
+    w.put(n.text + "(")
     let last = n.kids.len as int - 1
     for i in 0..last
       if i > 0

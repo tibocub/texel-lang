@@ -86,6 +86,8 @@ A function is generic without writing `[T]` in several ways. The brackets appear
 - **A type test is an ordinary `if`:** `T == i32`, `T != str`, `typeof(x) == typeof(y)`, joined with `!`, `&&`, `||`. When every operand is a type, the test is decided while checking, and **only the branch that applies is checked** (the other may not even make sense
   for this type: `return x.len()` for an `i32`). What follows a branch that returns is not checked either, so `compile_error("...")` at the end of a function fires only for a type no branch took. The test is on exact type equality (`T == int` does not match `i64`).
   This applies in a generic function's body and in the methods of a generic class (`T` is the class's parameter). Anywhere else a type test is a plain compile-time `bool` (`return T == int`, `T == i32 ? 1 : 2`), but a `?:` or `if` used as a value still checks both branches.
+- **Wanted, not built:** the doc tool lists the types an `auto` or generic function handles (`int | str`), read from its type
+  tests. It can say "only these" when the function ends in `compile_error`.
 - **`compile_error("message")`:** stops checking with that message, and says which types the instance was made for ("while checking the instance with T = str"). The message is a plain string literal.
 
 All of it is settled by the checker, as generics are: one copy of the code per type, no type value at run time, so the C backend, the interpreter and the JIT run the same code (`tests/texelc/types_as_args.texel`).
@@ -251,7 +253,12 @@ fn main()
 - **`await` marks every call that may wait**, so you see where other tasks can change your data. There is no `async` on the
   function: the compiler works out which ones wait, and an `await` is an error where it is missing and where nothing waits. One
   `await` covers a method chain (`await a.wait().is_ok()`), not the arguments of its calls. `await f()?` waits, then `?`.
-  A function that may wait cannot be given to C as a callback. **Not yet marked:** calls through function values.
+  A function that may wait cannot be given to C as a callback.
+- **`fn await(int): int`** is the type of a function that may wait; `fn(int): int` is one that does not. Calling a value of the
+  first takes `await`. A function that never waits fits where one that may is expected, not the other way round. Nothing is
+  written on a function itself; a method of an interface, which has no body, is written `fn await name(...)` when its
+  implementations may wait. So a function taking a `fn await` counts as waiting even if given one that does not.
+  **Not yet:** `std/cli` and `std/repl` actions are plain `fn()`: an action can `spawn` a task but cannot `await`.
 - The arguments are worked out when `spawn` runs. A task cannot be lent a variable (`var` parameters): share a class object or an array.
 - `spawn` gives a `Spawned[T]` (`SpawnedUnit` without a result); `wait()` gives the result. Temporary names, until `std/async` is gone.
 - `task.sleep(ms)` and `task.yield_now()` let other tasks run. `main` waits for every task before the program ends.
