@@ -86,6 +86,22 @@ Fibers against compiling waiting functions to state machines, measured with toda
 costs about 150 ns (it allocates a frame) where on a fiber it is an ordinary call that gcc can inline; 100,000 idle tasks take 56 MB
 against 392 MB.
 
+| | Fibers (built) | State machines |
+|---|---|---|
+| Waiting call | ordinary call | allocates, unless folded into the caller |
+| Memory per idle task | about 4 KB | about 0.5 KB |
+| Waiting inside a C callback | works | impossible |
+| Function values, interfaces, generics | one version | the type must say whether it waits |
+| Debugger, stack traces | normal call chain | through a generated `switch` |
+| Generated C | reads like the source | hard to read |
+| WebAssembly | needs Asyncify (slower, bigger) | no extra cost |
+| New processors | needs switch code | wherever C goes |
+| Recursion in a task | limited (256 KB) | limited by memory |
+
+**Fibers are kept for now.** Look again if WASI or very small chips become real targets, or a program needs far more tasks than
+4 KB each allows. A rewrite is more work than steps 1 to 3 (not prototyped). To keep it possible: **no waiting inside a callback that
+C calls.**
+
 ## Why this and not the others
 
 | Choice                       | Rejected                                          | Reason                                                                                                                    |
