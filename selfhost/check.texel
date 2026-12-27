@@ -1596,12 +1596,29 @@ class Checker
       any = any || nd
     if !any
       return
+    # which operands are followed by one that makes a call, noted before the calls are moved into temporaries
+    var call_later: array[bool] = []
+    var seen_call = false
+    for k in 0..(es.len as int)
+      call_later.push(false)
+    var k = (es.len as int) - 1
+    while k >= 0
+      call_later[k] = seen_call
+      seen_call = seen_call || self.has_call(es[k])
+      k -= 1
     var i = (es.len as int) - 1
     while i >= 0
       if need[i]
         let e = es[i]
         let t = self.new_tmp()
-        let s = stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: e)
+        # a later call may overwrite where this value was read from, and drop it: keep a reference of our own
+        let ty = e.ty as Ty
+        var held = e
+        # (an owned result on the right is already a statement of its own by now: `e.at < max_at` says something ran since)
+        if (call_later[i] || (e.at > 0 && e.at < max_at)) && !e.owned && needs_rc(ty) && !moves_only(ty)
+          held = self.own(e)
+          self.track(t, ty)
+        let s = stmt(StmtKind.Var, e.loc, name: t, ty: e.ty, a: held)
         if all_known
           let at = e.at - 1
           self.outp.insert_at(at < (self.outp.len as int) ? at : self.outp.len as int, s)

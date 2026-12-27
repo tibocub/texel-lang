@@ -1,0 +1,49 @@
+# The right side of an operator overwrites what the left side was read from: the left value must stay alive.
+# expect: item1+c
+# expect: who1+c
+# expect: node1+c
+# expect: cell1+c
+# expect: false
+# expect: who1+cnewwho1+c
+class Node
+  name: str
+
+class Box
+  items: array[str] = []
+  grid: array[array[str]] = []
+  one: Node? = NULL
+  who: str = ""
+
+fn mk(s: str): str
+  var k = 1
+  return "#{s}#{k}"
+
+fn fresh(): Box
+  let a = Box.new()
+  a.items.push(mk("item"))
+  a.items.push(mk("second"))
+  a.grid.push([mk("cell")])
+  a.one = Node.new(name: mk("node"))
+  a.who = mk("who")
+  return a
+
+fn change(a: Box): str
+  a.items[0] = mk("new")
+  a.grid[0][0] = mk("newcell")
+  (a.one as Node).name = mk("newnode")
+  a.who = mk("newwho")
+  return "+c"
+
+fn main()
+  var a = fresh()
+  print(a.items[0] + change(a))
+  a = fresh()
+  print(a.who + change(a))
+  a = fresh()
+  print((a.one as Node).name + change(a))
+  a = fresh()
+  print(a.grid[0][0] + change(a))
+  a = fresh()
+  print(a.items[0] < change(a))
+  a = fresh()
+  print(a.who + change(a) + a.who + change(a))
