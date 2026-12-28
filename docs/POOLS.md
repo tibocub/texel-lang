@@ -46,7 +46,7 @@ fn main()
 - A function holding a `ref` into a node that gets removed: the compiler must keep what it reads alive (the same fault as
   was fixed for arrays).
 - The interpreter and the JIT need pools from the start.
-- Threads: a pool is handed over whole (`move`, after Pony's `iso`); sharing one that changes is a data race.
+- Threads: a pool is handed over whole with `move` (see `CONCURRENCY.md`); sharing one that changes is a data race.
 
 ## Measured (throwaway C, 2026-12-28, best of 7, other programs running)
 Time against passing a pool and a plain index (1.00), gcc and clang at -O2:

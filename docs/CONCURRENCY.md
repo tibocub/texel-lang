@@ -235,3 +235,24 @@ processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). V
 
 The browser itself, shadow stack hardware, ThreadSanitizer with gcc, the interpreter on other
 processors or on Windows.
+
+## Handing data to a thread without copying (agreed 2026-12-28, not built)
+
+Copying stays the default. To revisit once it has been used.
+
+```
+let t = spawn_thread(blur, move(pixels))   # handed over
+let words = freeze(load_dictionary())      # read-only, shared by any number of threads
+fn search(words: frozen array[str]): int
+```
+
+`move(x)`:
+- Using the moved variable again is a compile error until it gets a new value.
+- A plain array of numbers, or a pool: the move goes through. A later access through another reference stops the program
+  (the old array is left empty and marked, so `push` needs a small check; a pool renumbers its slots and the handles inside
+  itself and the message, one pass, so old handles are stale).
+- A class object, or a container holding objects: `move` itself stops the program if something else still refers to any of
+  it. Stopping at the later access would need a test on every field read.
+
+`freeze(x)`: makes the same "nothing else refers to it" check; writing to a frozen value is a compile error; the type is
+written `frozen T`. Frozen data needs thread-safe reference counts, a test on every count update: measure that first.
