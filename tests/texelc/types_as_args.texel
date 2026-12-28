@@ -17,7 +17,7 @@ fn size_of_t(T: type): int
   return sizeof(T) as int
 
 fn zero(T: type): T
-  if T == i32
+  if T == int
     return 7 - 7
   else if T == str
     return ""
@@ -25,19 +25,19 @@ fn zero(T: type): T
     return x_never_checked_for_i32_or_str          # not checked: this instance never takes this branch
 
 fn seven(T: type): T
-  if T == i32
+  if T == int
     return 7
-  compile_error("seven is only for i32")           # never reached for i32, so it does not fire
+  compile_error("seven is only for i32")           # never reached for int, so it does not fire
 
 fn parse(text: str, T: type): T
-  if T == i32
+  if T == int
     return 42
   else if T == f64
     return 1.5
   compile_error("no parser for this type")
 
 fn describe(x: auto): str                          # `auto`: a type parameter of its own, named by typeof(x)
-  if typeof(x) == i32
+  if typeof(x) == int
     return "int"
   else if typeof(x) == str
     return "text"
@@ -49,7 +49,7 @@ fn twice(x: auto): typeof(x)                       # typeof in a result type
 fn kind(a: auto, b: auto): str
   if typeof(a) == typeof(b)
     return "same"
-  else if typeof(a) == i32 && typeof(b) != str
+  else if typeof(a) == int && typeof(b) != str
     return "int-other"
   return "diff"
 
@@ -68,7 +68,7 @@ fn first(xs: array[T]): T                          # a one-letter capital that i
 
 fn level(T: type, n: int): str                     # a type test inside a test on a value
   if n > 0
-    if T == i32
+    if T == int
       return "pos-int"
     return "pos-other"
   return "nonpos"
@@ -76,7 +76,7 @@ fn level(T: type, n: int): str                     # a type test inside a test o
 class Box[T]
   v: T
   fn show(self): str
-    if T == i32
+    if T == int
       return "i32:#{self.v}"
     else
       return "other:#{self.v}"
@@ -85,17 +85,17 @@ fn is_int(T: type): bool                           # a type test is a plain bool
   return T == int
 
 fn pick(T: type): int
-  return T == i32 ? 1 : 2
+  return T == int ? 1 : 2
 
 fn main()
   print("#{size_of_t(i8)} #{size_of_t(f64)} #{size_of_t(f32)}")
-  print("#{zero(i32)} [#{zero(str)}] #{seven(i32)}")
-  print("#{parse("x", i32)} #{parse("x", f64)}")
+  print("#{zero(int)} [#{zero(str)}] #{seven(int)}")
+  print("#{parse("x", int)} #{parse("x", f64)}")
   print("#{describe(1)} #{describe("a")} #{describe(2.5)}")
   print("#{twice("ab")} #{twice(4)}")
   print("#{kind(1, 2)} #{kind(1, 2.5)} #{kind(1, "x")} #{kind("a", 1)}")
   print("#{tag(P)} #{tag(int)} #{tag(i64)}")
   print("#{first([3, 4])} #{first(["a", "b"])}")
-  print("#{level(i32, 1)} #{level(str, 1)} #{level(i32, 0)}")
-  print("#{Box[i32].new(v: 3).show()} #{Box[str].new(v: "x").show()}")
-  print("#{is_int(i32)} #{is_int(i64)} #{is_int(int)} | #{pick(i32)} #{pick(str)} | #{parse("x", T: i32)} #{parse("x", T: f64)}")
+  print("#{level(int, 1)} #{level(str, 1)} #{level(int, 0)}")
+  print("#{Box[int].new(v: 3).show()} #{Box[str].new(v: "x").show()}")
+  print("#{is_int(int)} #{is_int(i64)} #{is_int(int)} | #{pick(int)} #{pick(str)} | #{parse("x", T: int)} #{parse("x", T: f64)}")

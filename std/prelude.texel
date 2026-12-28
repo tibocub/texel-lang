@@ -85,34 +85,34 @@ fn value_or[T](self: Option[T], fallback: T): T
 ## at the line that reads past the end. The compiler rewrites `s[i]` to `s.base[s.pos(i)]`. A slice is a struct, so copying it copies the view, not the elements.
 struct Slice[T]
   base: array[T]
-  off: usize
-  len: usize
+  off: int
+  len: int
 
   ## The position in `base` of the slice's element `i`. When `i` is outside the slice (or the array has shrunk below it) the position is one past the end of
   ## the array, so that `base[...]` stops with the array's own message at the line that indexed the slice, and not at a line of this library.
-  fn pos(self, i: i64): usize
-    if i < 0 || i >= (self.len as i64) || self.off + (i as usize) >= self.base.len
+  fn pos(self, i: i64): int
+    if i < 0 || i >= (self.len as i64) || self.off + (i as int) >= self.base.len
       return self.base.len
-    return self.off + (i as usize)
+    return self.off + (i as int)
 
   ## A copy of the elements, as an array of their own.
   fn to_array(self): array[T]
     var out: array[T] = []
     for i in 0..(self.len as int)
-      out.push(self.base[self.off + (i as usize)])
+      out.push(self.base[self.off + (i as int)])
     return out
 
   ## `self[lo..hi]` and `self[lo..]`: a smaller view of the same elements.
   fn sub(self, lo: i64, hi: i64): Slice[T]
     if lo < 0 || hi < lo || hi > (self.len as i64)
       panic("slice range out of bounds")
-    return Slice[T](base: self.base, off: self.off + (lo as usize), len: ((hi - lo) as usize))
+    return Slice[T](base: self.base, off: self.off + (lo as int), len: ((hi - lo) as int))
 
   fn sub_tail(self, lo: i64): Slice[T]
     return self.sub(lo, self.len as i64)
 
 ## `array_from(p, n)` (inside `unsafe`; the compiler checks that and the element type): a new array with a copy of the `n` elements at `p`.
-fn array_from__[T](p: T*, n: usize): array[T]
+fn array_from__[T](p: T*, n: int): array[T]
   var out: array[T] = []
   unsafe
     for i in 0..(n as int)
@@ -124,7 +124,7 @@ fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
   if a.len != b.len
     return false
   for i in 0..(a.len as int)
-    if a.base[a.off + (i as usize)] != b.base[b.off + (i as usize)]
+    if a.base[a.off + (i as int)] != b.base[b.off + (i as int)]
       return false
   return true
 
@@ -132,7 +132,7 @@ fn slice_eq__[T](a: Slice[T], b: Slice[T]): bool
 fn slice_of__[T](a: array[T], lo: i64, hi: i64): Slice[T]
   if lo < 0 || hi < lo || hi > (a.len as i64)
     panic("slice range out of bounds")
-  return Slice[T](base: a, off: lo as usize, len: ((hi - lo) as usize))
+  return Slice[T](base: a, off: lo as int, len: ((hi - lo) as int))
 
 fn slice_tail__[T](a: array[T], lo: i64): Slice[T]
   return slice_of__(a, lo, a.len as i64)
@@ -249,7 +249,7 @@ fn sum[T](self: array[T]): T
 fn take[T](self: array[T], n: int): array[T]
   var res: array[T] = []
   for i, x in self
-    if i >= n as usize
+    if i >= n as int
       break
     res.push(x)
   return res

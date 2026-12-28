@@ -14,7 +14,7 @@ fn main()
     var s = alloc(u8, cap)
     let tmp = alloc(u8, 16)
     for i in 0..n
-      let m = io.snprintf(tmp as c.char*, 16, "%d ", i) as usize
+      let m = io.snprintf(tmp as c.char*, 16, "%td ", i) as usize
       if len + m > cap
         while len + m > cap
           cap *= 2

@@ -39,7 +39,7 @@ fn cli_error(line: str)
 @posix
 fn _cli_write(text: str)
   unsafe
-    let _ = cliun.write(2, text.ptr as c.void*, text.len)
+    let _ = cliun.write(2, text.ptr as c.void*, text.len as usize)
 
 @windows
 fn _cli_write(text: str)

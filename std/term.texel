@@ -239,7 +239,7 @@ fn _read(var buf: str, ms: int): bool
     var p: array[tpl.pollfd] = [zeroed(tpl.pollfd)]
     p[0].fd = 0
     p[0].events = tpl.POLLIN as i16
-    if tpl.poll(p.ptr, 1, ms) <= 0
+    if tpl.poll(p.ptr, 1, ms as i32) <= 0
       return false
     var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     let n = tun.read(0, bytes.ptr as c.void*, 16)

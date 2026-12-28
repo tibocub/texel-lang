@@ -4,5 +4,5 @@
 fn main()
   print("ok")
   let x: i32 = -2147483648
-  let m = -1
+  let m: i32 = -1
   print("#{x / m}")

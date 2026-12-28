@@ -42,7 +42,7 @@ fn main()
   # an array of structs sorted by C's qsort, comparing through a texel callback
   var pairs: array[Pair] = [Pair(a: 9, b: 1), Pair(a: 7, b: 2), Pair(a: 8, b: 3)]
   unsafe
-    libc.qsort(pairs.ptr as c.void*, pairs.len, sizeof(Pair), cmp)
+    libc.qsort(pairs.ptr as c.void*, pairs.len as usize, sizeof(Pair), cmp)
   print("#{pairs[0].a} #{pairs[1].a}")
   print("#{pairs[2].a}")
   # pointer arithmetic over one array

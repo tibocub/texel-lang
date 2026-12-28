@@ -99,8 +99,9 @@ discussion of December 2026; change them freely, but change them here.
   `*p`, `p->x`; casts are `x as T`, not `(T)x` (same reason).
 - **Type names (decided; changed 2026-12-24):** generated C uses `<stdint.h>` names everywhere. In source and in every message the
   short names are canonical (`i8 i16 i32 i64 u8 u16 u32 u64 usize isize f32 f64`, like Zig and Rust); C's spellings (`uint8_t`,
-  `int32_t`, `size_t`, `double`, `float`) are still accepted and are the same types. `int` is exactly `i32` (C's `int` on every
-  mainstream target), lengths are `usize`, as `size_t` in C. `long`, `char`, `wchar_t` (platform-dependent) exist only as
+  `int32_t`, `size_t`, `double`, `float`) are still accepted and are the same types. `int` is the pointer-sized signed
+  integer (`ptrdiff_t`; `isize` is another spelling), as in Go and Nim, and lengths are `int` (changed 2026-12-28: with
+  unsigned lengths `a.len - 1` wrapped on an empty array). C's `int` is `c.int`; `i32` is the 32-bit type. `long`, `char`, `wchar_t` (platform-dependent) exist only as
   `c.long`, `c.char`, ... **Why (decided, December 2026, after surveying how Lua, LuaJIT, Revo, Nim, Rust, Zig, Go,
   Swift, .NET, Java, Julia, Odin and Python handle it):** the layout and the generated code match C exactly, but C's *rules* are
   not copied. `int64_t` is `long` on Linux and `long long` on Windows and macOS, `long` is 32 or 64 bits, `char` is signed or
@@ -387,7 +388,7 @@ rule for user-defined continuations (`catch`, ...); open.
   Checked: signed `+ - *`, `/` and `%` (also by zero, and `MIN / -1`), negation of the minimum,
   shift counts, negative or overflowing left shifts, float-to-integer casts.
 - **Number literals take their type from context** (`let x: u8 = 255`, `x + 1`), default `int`
-  (`int32_t`); one that does not fit is an error. Suffixes `u`, `ll`, `ull`, `f` as in C.
+  (`ptrdiff_t`); one that does not fit is an error. Suffixes `u`, `ll`, `ull`, `f` as in C.
 - **Strings so far:** `str` is a pointer and byte length; literals only. A string with `#{}`
   works only as the argument of `print` (it writes the pieces, no allocation). Floats print with
   `%g`, or fixed with `#{x:.N}`. This is provisional until heap strings exist.

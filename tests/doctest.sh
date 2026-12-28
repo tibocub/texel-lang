@@ -7,7 +7,7 @@ files="docs/doc_example/geometry.texel $(grep -l '```texel' std/*.texel std/*/*.
 out=$($T test --doc $files 2>&1) || { echo "doctest: the examples of our docs fail:"; echo "$out"; fail=1; }
 bad=$($T test --doc tests/doctest/bad.texel 2>&1); rc=$?
 [ $rc = 1 ] || { echo "doctest: bad.texel should fail (rc=$rc)"; fail=1; }
-for want in "bad.add, example 1: printed something else (compiled)" "want: 4" "got:  3" "bad.add, example 2: failed to run (compiled)" "expected i32, found str" "3 examples, 2 failed, 1 not run"; do
+for want in "bad.add, example 1: printed something else (compiled)" "want: 4" "got:  3" "bad.add, example 2: failed to run (compiled)" "expected int, found str" "3 examples, 2 failed, 1 not run"; do
   echo "$bad" | grep -qF -- "$want" || { echo "doctest: bad.texel output lacks \"$want\":"; echo "$bad"; fail=1; }
 done
 echo "$bad" | grep -q 'example 3' && { echo "doctest: the passing example 3 was reported"; fail=1; }

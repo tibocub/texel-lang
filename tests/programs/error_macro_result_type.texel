@@ -1,4 +1,4 @@
-# expect-error: initializer of `s`: expected str, found i32
+# expect-error: initializer of `s`: expected str, found int
 macro twice(e)
   quote
     $e + $e

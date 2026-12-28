@@ -780,6 +780,18 @@ static inline int64_t tx_mul_i64(int64_t a, int64_t b, const char *loc) { TX_STA
   return a * b; }
 #endif
 
+/* What a loop asks once, before running without checks: the same sums, noting instead of panicking when int64 is too small. */
+TX_UNUSED static inline int64_t tx_rng_add(int64_t a, int64_t b, bool *ok) {
+  if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b)) { *ok = false; return 0; }
+  return a + b; }
+TX_UNUSED static inline int64_t tx_rng_sub(int64_t a, int64_t b, bool *ok) {
+  if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b)) { *ok = false; return 0; }
+  return a - b; }
+TX_UNUSED static inline int64_t tx_rng_mul(int64_t a, int64_t b, bool *ok) {
+  if (a > 0 ? (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a) : (b > 0 ? a < INT64_MIN / b : (a != 0 && b < INT64_MAX / a))) {
+    *ok = false; return 0; }
+  return a * b; }
+
 /* ---- unsigned integers: + - * wrap in plain C; the rest need checks ---- */
 #define TX_UNSIGNED(N, T, BITS)                                                         \
   static inline T tx_div_##N(T a, T b, const char *loc) {                               \

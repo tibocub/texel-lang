@@ -6,14 +6,14 @@ fn main()
   var nums: array[c.int] = [5, 3, 9, 1]
   # a lambda that uses nothing from outside can be handed to C directly, as a function pointer
   unsafe
-    libc.qsort(nums.ptr, nums.len, sizeof(c.int), fn(a: c.void*, b: c.void*)
+    libc.qsort(nums.ptr, nums.len as usize, sizeof(c.int), fn(a: c.void*, b: c.void*)
       unsafe
         let x = *(a as c.int*)
         let y = *(b as c.int*)
         y < x ? -1 : y > x ? 1 : 0)
   print("#{nums}")
   unsafe
-    libc.qsort(nums.ptr, nums.len, sizeof(c.int), fn(a: c.void*, b: c.void*)
+    libc.qsort(nums.ptr, nums.len as usize, sizeof(c.int), fn(a: c.void*, b: c.void*)
       unsafe
         let x = *(a as c.int*)
         let y = *(b as c.int*)

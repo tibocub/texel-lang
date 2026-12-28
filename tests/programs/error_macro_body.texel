@@ -1,4 +1,4 @@
-# expect-error: initializer of `x`: expected i32, found str
+# expect-error: initializer of `x`: expected int, found str
 macro broken(e)
   let x: int = "no"
   e

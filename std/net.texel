@@ -41,7 +41,7 @@ fn _complain(line: str)
 @posix
 fn _to_stderr(text: str)
   unsafe
-    let _ = netun.write(2, text.ptr as c.void*, text.len)
+    let _ = netun.write(2, text.ptr as c.void*, text.len as usize)
 
 @windows
 fn _to_stderr(text: str)
@@ -94,7 +94,7 @@ fn wait_fd__(fd: i64, kind: u8): Result[Unit, str]
     await task.park__()
   for i in 0..WAITING.len
     if WAITING[i].seq == w.seq
-      let _ = remove_at(WAITING, i as i32)
+      let _ = remove_at(WAITING, i)
       break
   if task.cancelled()
     return err("cancelled")

@@ -53,7 +53,7 @@ fn write_file(path: str, text: str): Result[bool, str]
     if f == NULL
       return err("cannot write " + path)
     if text.len > 0
-      io.fwrite(text.ptr as c.void*, 1, text.len, f)
+      io.fwrite(text.ptr as c.void*, 1, text.len as usize, f)
     io.fclose(f)
     ok(true)
 

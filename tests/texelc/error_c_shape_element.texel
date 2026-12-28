@@ -1,4 +1,4 @@
-# expect-error: takes a str or an array of bytes, found array[i32]
+# expect-error: takes a str or an array of bytes, found array[int]
 import c "unistd.h" as un
   fn write(fd, data, data.len)
 

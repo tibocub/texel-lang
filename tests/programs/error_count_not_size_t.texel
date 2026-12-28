@@ -1,4 +1,4 @@
-# expect-error: the count of `alloc`: expected usize, found i32
+# expect-error: the count of `alloc`: expected int, found f64
 struct P
   x: int
   y: int
@@ -6,6 +6,6 @@ struct P
     self.x += 1
 
 fn main()
-  let n = 3
+  let n = 3.0
   unsafe
     let p = alloc(int, n)

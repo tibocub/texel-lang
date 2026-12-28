@@ -22,7 +22,7 @@ fn send(conn: net.Conn, data: str): Result[Unit, str]
 fn exchange(port: int, data: str): Result[bool, str]
   let conn = await net.connect("127.0.0.1", port)?
   var back = StringBuilder.new()
-  var got: usize = 0
+  var got = 0
   tasks?
     spawn send(conn, data)
     while got < data.len

@@ -289,8 +289,6 @@ fn via_fn(name: str, t: Ty, a: str, b: str, loc: str): str
   let k = key(t)
   if t.size_t
     return "((size_t)tx_" + name + "_" + k + "((uint64_t)(" + a + "), (uint64_t)(" + b + "), " + loc + "))"
-  if t.isize
-    return "((ptrdiff_t)tx_" + name + "_" + k + "((int64_t)(" + a + "), (int64_t)(" + b + "), " + loc + "))"
   return "tx_" + name + "_" + k + "(" + a + ", " + b + ", " + loc + ")"
 
 fn arith(e: IExpr): str
@@ -355,8 +353,6 @@ fn arith(e: IExpr): str
     let k = key(t)
     if t.size_t
       return "((size_t)tx_" + nm + "_" + k + "((uint64_t)(" + a + "), " + cnt + ", " + loc + "))"
-    if t.isize
-      return "((ptrdiff_t)tx_" + nm + "_" + k + "((int64_t)(" + a + "), " + cnt + ", " + loc + "))"
     return "tx_" + nm + "_" + k + "(" + a + ", " + cnt + ", " + loc + ")"
   return "/* bad op */"
 
@@ -500,14 +496,14 @@ fn rng_shape(e: IExpr, loop_var: str): RngIdx
     return rng_shape(arg_of(e, 0), loop_var)                  # a widening the compiler added
   if e.kind == ExprKind.Binary && (e.op == Op.Add || e.op == Op.Sub || e.op == Op.Mul)
     let t = ty_of(e)
-    if t.kind == TyKind.Int && t.signed && !t.size_t && !t.isize && t.bits <= 32      # so that int64 holds any step
+    if t.kind == TyKind.Int && t.signed && !t.size_t
       let a = rng_shape(arg_of(e, 0), loop_var)
       let b = rng_shape(arg_of(e, 1), loop_var)
       let straight = e.op != Op.Mul || !(a.uses && b.uses)
       return RngIdx.new(ok: a.ok && b.ok && straight, uses: a.uses || b.uses)
   return RngIdx.new(ok: false)
 
-## `e` computed in int64, with the loop variable read as `at`. With `tests`, also collects what keeps each step in its type.
+## `e` computed in int64 (`tx_ok` turns false if a step does not fit even that), with the loop variable read as `at`. With `tests`, also collects what keeps each step in its type.
 fn rng_value(e: IExpr, loop_var: str, at: str, tests: array[str], collect: bool): str
   if e.kind == ExprKind.Int
     return "(int64_t)" + int_literal(e)
@@ -517,8 +513,10 @@ fn rng_value(e: IExpr, loop_var: str, at: str, tests: array[str], collect: bool)
     return rng_value(arg_of(e, 0), loop_var, at, tests, collect)
   let a = rng_value(arg_of(e, 0), loop_var, at, tests, collect)
   let b = rng_value(arg_of(e, 1), loop_var, at, tests, collect)
-  let v = "((" + a + ") " + (e.op == Op.Add ? "+" : (e.op == Op.Sub ? "-" : "*")) + " (" + b + "))"
-  if collect
+  let fun = e.op == Op.Add ? "tx_rng_add" : (e.op == Op.Sub ? "tx_rng_sub" : "tx_rng_mul")
+  # in the loop the steps are known to fit; before it they are what is being asked
+  let v = collect ? "#{fun}(#{a}, #{b}, &tx_ok)" : "((" + a + ") " + (e.op == Op.Add ? "+" : (e.op == Op.Sub ? "-" : "*")) + " (" + b + "))"
+  if collect && ty_of(e).bits < 64
     let (lo, hi) = int_limits(ty_of(e))
     tests.push("#{v} >= #{lo} && #{v} <= #{hi}")
   return v
@@ -590,7 +588,7 @@ fn split_range(em: Em, s: IStmt): bool
   if rng_on || s.inclusive
     return false
   let t = s.ty as Ty
-  let narrow = t.kind == TyKind.Int && t.signed && !t.size_t && !t.isize && t.bits <= 32
+  let narrow = t.kind == TyKind.Int && t.signed && !t.size_t
   if !narrow && !(t.kind == TyKind.Int && !t.signed)
     return false
   let w = RngScan.new()
@@ -611,8 +609,10 @@ fn split_range(em: Em, s: IStmt): bool
     return false
   put(em, "{")
   em.ind += 1
-  put(em, "const int64_t tx_first = (int64_t)(#{ex(s.a as IExpr)}), tx_last = (int64_t)(#{ex(s.b as IExpr)}) - 1;")
-  put(em, "if (tx_first > tx_last || (" + tests.join(" && ") + ")) {")
+  put(em, "const int64_t tx_first = (int64_t)(#{ex(s.a as IExpr)}), tx_end = (int64_t)(#{ex(s.b as IExpr)});")
+  put(em, "const int64_t tx_last = tx_end > tx_first ? tx_end - 1 : tx_first;")
+  put(em, "bool tx_ok = true;")
+  put(em, "if (tx_first >= tx_end || (" + tests.join(" && ") + " && tx_ok)) {")
   em.ind += 1
   rng_on = true
   rng_var = s.name
@@ -850,11 +850,11 @@ fn ex_builtin(e: IExpr): str
   if b == Builtin.StrFrom
     return "tx_str_new((const char *)(" + ex(arg_of(e, 0)) + "), " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.StrLen
-    return "(" + ex(arg_of(e, 0)) + ").n"
+    return "((ptrdiff_t)(" + ex(arg_of(e, 0)) + ").n)"
   if b == Builtin.StrAt
     return "tx_str_at(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.ArrLen
-    return "(" + ex(arg_of(e, 0)) + ")->len"
+    return "((ptrdiff_t)(" + ex(arg_of(e, 0)) + ")->len)"
   if b == Builtin.ArrPtr
     return "(" + ex(arg_of(e, 0)) + ")->data"
   if b == Builtin.StrPtr

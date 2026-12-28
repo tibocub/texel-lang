@@ -4,4 +4,4 @@
 fn main()
   print("ok")
   let n = 40
-  print("#{8 >> n}")
+  print("#{8i32 >> n}")

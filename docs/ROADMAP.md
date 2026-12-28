@@ -48,8 +48,6 @@ Next, in order: the same for loops that call pure functions (`sqrt`, as in `nbod
 ## Design debts (found 2026-12-28)
 
 Decide soon, since code written now depends on it:
-- **Lengths are unsigned.** `.len` is `usize`, so `a.len - 1 >= 0` is true for an empty array (it wraps), `i - 1` at 0 gives an
-  "index out of bounds", and an `int` counter can't be compared with a length without `as int`.
 - **Two spellings of size:** `.len` on arrays and `str`, `.length()` on other types, `.count` on `Map`.
 
 Can wait:

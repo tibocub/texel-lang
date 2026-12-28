@@ -3,5 +3,5 @@
 # expect-stderr: integer overflow at abort_shl_overflow.texel:7
 fn main()
   print("ok")
-  let a = 1073741824
+  let a: i32 = 1073741824
   print("#{a << 1}")

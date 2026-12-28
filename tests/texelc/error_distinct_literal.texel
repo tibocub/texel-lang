@@ -1,4 +1,4 @@
-# expect-error: expected UserId, found i32
+# expect-error: expected UserId, found int
 type UserId = distinct int
 type OrderId = distinct int
 fn load(u: UserId): int = u as int

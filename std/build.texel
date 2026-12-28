@@ -18,7 +18,7 @@ import c "stdio.h" as io
 fn fail(msg: str)
   unsafe
     let line = "error: " + msg + "\n"
-    let _ = io.fwrite(line.ptr as c.void*, 1, line.len, io.stderr)
+    let _ = io.fwrite(line.ptr as c.void*, 1, line.len as usize, io.stderr)
     libc.exit(1)
 
 ## Runs a shell command and says whether it succeeded. What it prints goes out as it is.

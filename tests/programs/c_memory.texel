@@ -36,7 +36,7 @@ fn main()
     print(libc.getenv(c"TEXEL_SURELY_NOT_SET_XYZ") == NULL ? "getenv NULL" : "getenv set")
     var q: c.int = 0
     var arr: array[c.int] = [5, 1, 3]
-    libc.qsort(arr.ptr, arr.len, sizeof(c.int), fn(a: c.void*, b: c.void*)
+    libc.qsort(arr.ptr, arr.len as usize, sizeof(c.int), fn(a: c.void*, b: c.void*)
       unsafe
         let x = *(a as c.int*)
         let y = *(b as c.int*)

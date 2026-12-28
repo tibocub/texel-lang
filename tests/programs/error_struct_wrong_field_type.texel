@@ -1,4 +1,4 @@
-# expect-error: field `x`: expected i32, found bool
+# expect-error: field `x`: expected int, found bool
 struct P
   x: int
   y: int

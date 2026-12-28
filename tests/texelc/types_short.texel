@@ -37,7 +37,7 @@ fn main()
   let old: uint8_t = a                    # the same type
   let back: u8 = old
   let w: i32 = 5
-  let m: int = w                          # `int` is `i32`
+  let m: int = w as int                   # `int` is pointer-sized; `i32` is not the same type
   if old == back && widen(a) == 200 && m == 5 && 1.5f32 == 1.5f32 && 2f64 > 1f64 && 3usize == 3usize
     print("ok")
   let px = Rgb(r: 1, g: 2, b: 3)

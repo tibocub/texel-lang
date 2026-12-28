@@ -1,4 +1,4 @@
-# expect-error: does not implement S[i32]
+# expect-error: does not implement S[int]
 interface S[T]
   fn get(self): T
 

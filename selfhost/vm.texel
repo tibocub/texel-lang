@@ -148,13 +148,13 @@ fn put_str(s: str)
     captured += s
   else
     unsafe
-      let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stdout)
+      let _ = io.fwrite(s.ptr as void*, 1, s.len as usize, io.stdout)
 
 fn eput(s: str)
   unsafe
     if !capturing
       io.fflush(io.stdout)        # what was printed so far comes first when both streams share a pipe
-    let _ = io.fwrite(s.ptr as void*, 1, s.len, io.stderr)
+    let _ = io.fwrite(s.ptr as void*, 1, s.len as usize, io.stderr)
 
 fn loc_text(l: Loc): str = "#{l.file}:#{l.line}"
 
@@ -744,7 +744,7 @@ fn cstr_of(s: str): u64
   let m = c_calloc(1, s.length() + 1)
   if s.length() > 0
     unsafe
-      cs.memcpy(m as void*, s.ptr as void*, s.len)
+      cs.memcpy(m as void*, s.ptr as void*, s.len as usize)
   cstr_cache.set(s, m)
   return m
 
@@ -1303,7 +1303,7 @@ fn new_str(dst: u64, s: str, l: Loc)
   let o = new_obj(OBJ_HEADER + n + 1, di, l)
   if n > 0
     unsafe
-      cs.memcpy(pa(o, OBJ_HEADER) as void*, s.ptr as void*, s.len)
+      cs.memcpy(pa(o, OBJ_HEADER) as void*, s.ptr as void*, s.len as usize)
   set_str(dst, pa(o, OBJ_HEADER), n, o)
 
 fn arr_len_of(a: u64): int = ldi64(pa(a, ARR_LEN)) as int
@@ -1319,20 +1319,27 @@ fn new_array(arr_ty: Ty, cap: int, l: Loc): u64
     sti64(pa(a, ARR_CAP), cap as i64)
   return a
 
-fn arr_push(arr_ty: Ty, a: u64, v: u64, l: Loc)
+fn arr_push(arr_ty: Ty, a: u64, elem: u64, l: Loc)
   let es0 = size_of_t(arr_ty.elem as Ty)
   let es = es0 > 1 ? es0 : 1
   let n = arr_len_of(a)
   var cap = ldi64(pa(a, ARR_CAP)) as int
+  var v = elem
   if n == cap
     let ncap = cap > 0 ? cap * 2 : 4
     if prof_on
       prof_grow += 1
     if ncap < cap || ncap > 2147483647 / es
       vpanic("array too large", l)
-    let d = c_realloc(ld64(pa(a, ARR_DATA)), ncap * es)
+    let old = ld64(pa(a, ARR_DATA))
+    # `v` may be an element of this very array (`extend(b, b)`): it moves with the data
+    let inside = old != 0 && v >= old && v < pa(old, n * es)
+    let at = inside ? v - old : 0 as u64
+    let d = c_realloc(old, ncap * es)
     if d == 0
       vpanic("out of memory", l)
+    if inside
+      v = d + at
     zero_mem(pa(d, cap * es), (ncap - cap) * es)
     st64(pa(a, ARR_DATA), d)
     sti64(pa(a, ARR_CAP), ncap as i64)

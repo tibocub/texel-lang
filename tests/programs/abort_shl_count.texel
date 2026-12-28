@@ -4,4 +4,4 @@
 fn main()
   print("ok")
   let n = 32
-  print("#{1 << n}")
+  print("#{1i32 << n}")

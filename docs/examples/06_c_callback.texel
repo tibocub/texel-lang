@@ -18,5 +18,5 @@ fn compare_ints(a: c.void*, b: c.void*): c.int
 fn main()
   var nums: array[c.int] = [5, 3, 9, 1]
   unsafe
-    libc.qsort(nums.ptr, nums.len, sizeof(c.int), compare_ints)
+    libc.qsort(nums.ptr, nums.len as usize, sizeof(c.int), compare_ints)
   print("#{nums}")                  # arrays print as [a, b, c]

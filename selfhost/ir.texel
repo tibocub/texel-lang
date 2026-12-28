@@ -413,7 +413,7 @@ fn ty_text(t: Ty, short: bool): str
   if t.size_t
     return short ? "usize" : "size_t"
   if t.isize
-    return short ? "isize" : "ptrdiff_t"
+    return short ? "int" : "ptrdiff_t"
   if short
     return (t.signed ? "i" : "u") + "#{t.bits}"
   return (t.signed ? "int" : "uint") + "#{t.bits}_t"

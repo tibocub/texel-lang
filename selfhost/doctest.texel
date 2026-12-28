@@ -44,7 +44,7 @@ fn lines_of(text: str): array[str]
 
 fn first_lines(text: str, n: int): str
   var parts = lines_of(text)
-  if parts.len > (n as usize)
+  if parts.len > n
     parts = parts.sub(0, n)
   return parts.join("\n    ")
 
