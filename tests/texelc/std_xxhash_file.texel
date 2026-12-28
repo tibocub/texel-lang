@@ -1,0 +1,50 @@
+# expect: 10172400987821369196
+# expect: 3963391202
+# expect: same as hashing the whole file at once: true
+# expect: ok
+# Hashing a file in blocks, the way a large file is checked without loading it whole. The 300 bytes are (i*31+7) & 255; the numbers are the
+# reference C implementation's XXH64 and XXH32 of them (see std_xxhash.texel).
+import std/fs
+import std/str
+import std/xxhash
+
+fn text(r: Result[str, IoError]): str
+  return match r
+    | ok(s) => s
+    | err(e) => "ERR " + message(e)
+
+fn must(r: Result[bool, IoError], what: str)
+  match r
+    | ok(b) => return
+    | err(e) => panic("#{what}: #{message(e)}")
+
+## The pattern for a big file: read it in blocks, never all at once.
+fn file_xxh64(path: str, block: int = 65536): Result[u64, IoError]
+  let f = open(path, "r")?
+  let h = xxh64_stream()
+  while true
+    let piece = f.read(block)?
+    if piece.len == 0
+      break
+    h.update(piece)
+  f.close()?
+  return ok(h.digest())
+
+fn hash_or_zero(path: str, block: int): u64
+  return match file_xxh64(path, block)
+    | ok(h) => h
+    | err(e) => 0
+
+fn main()
+  let dir = text(make_temp_dir("xxh"))
+  let file = dir + "/data.bin"
+  let sb = StringBuilder.new()
+  for i in 0..300
+    sb.add_byte(((i * 31 + 7) & 255) as u8)
+  let content = sb.to_str()
+  must(write_file(file, content), "write")
+  print("#{hash_or_zero(file, 64)}")
+  print("#{xxh32(text(read_file(file)))}")
+  print("same as hashing the whole file at once: #{hash_or_zero(file, 7) == xxh64(content)}")
+  must(remove_all(dir), "remove")
+  print("ok")

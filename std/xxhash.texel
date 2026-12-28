@@ -1,0 +1,234 @@
+## xxHash: a very fast hash that is NOT secret-safe. `import std/xxhash`.
+## Use it to compare files, find duplicates, or key a table. Do not use it for passwords, signatures or anything an attacker chooses.
+## XXH32 and XXH64 follow the reference algorithm (Yann Collet, BSD-2-Clause, github.com/Cyan4973/xxHash) and give the same
+## numbers on every machine and backend. Input is a `str`, which holds any bytes: it is what `std/fs` reads from a file.
+
+import c "string.h" as cstr
+
+const _P32_1: u32 = 2654435761
+const _P32_2: u32 = 2246822519
+const _P32_3: u32 = 3266489917
+const _P32_4: u32 = 668265263
+const _P32_5: u32 = 374761393
+
+const _P64_1: u64 = 11400714785074694791
+const _P64_2: u64 = 14029467366897019727
+const _P64_3: u64 = 1609587929392839161
+const _P64_4: u64 = 9650029242287828579
+const _P64_5: u64 = 2870177450012600261
+
+fn _rotl32(x: u32, r: u32): u32 = (x << r) | (x >> (32 - r))
+fn _rotl64(x: u64, r: u64): u64 = (x << r) | (x >> (64 - r))
+
+## Whether this machine stores the low byte of a number first. The hash is defined on little-endian words, so a big-endian machine swaps.
+fn _little_endian(): bool
+  var v: u32 = 1
+  var first: u8 = 0
+  unsafe
+    cstr.memcpy(&first as c.void*, &v as c.void*, 1)
+  return first == 1
+
+## One 4-byte word of `s`, read in a single load (a byte-by-byte read was about ten times slower).
+fn _read32(s: str, i: int, le: bool): u32
+  var v: u32 = 0
+  unsafe
+    cstr.memcpy(&v as c.void*, (s.ptr + i) as c.void*, 4)
+  if le
+    return v
+  return (v << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24)
+
+fn _read64(s: str, i: int, le: bool): u64
+  var v: u64 = 0
+  unsafe
+    cstr.memcpy(&v as c.void*, (s.ptr + i) as c.void*, 8)
+  if le
+    return v
+  return ((_read32(s, i + 4, false) as u64) << 32) | (_read32(s, i, false) as u64)
+
+fn _round32(acc: u32, input: u32): u32 = _rotl32(acc +% input *% _P32_2, 13) *% _P32_1
+fn _round64(acc: u64, input: u64): u64 = _rotl64(acc +% input *% _P64_2, 31) *% _P64_1
+fn _merge64(acc: u64, v: u64): u64 = (acc ^ _round64(0, v)) *% _P64_1 +% _P64_4
+
+fn _finish32(h0: u32, s: str, from: int, to: int, le: bool): u32
+  var h = h0
+  var i = from
+  while i + 4 <= to
+    h = _rotl32(h +% _read32(s, i, le) *% _P32_3, 17) *% _P32_4
+    i += 4
+  while i < to
+    h = _rotl32(h +% (s[i] as u32) *% _P32_5, 11) *% _P32_1
+    i += 1
+  h = (h ^ (h >> 15)) *% _P32_2
+  h = (h ^ (h >> 13)) *% _P32_3
+  return h ^ (h >> 16)
+
+fn _finish64(h0: u64, s: str, from: int, to: int, le: bool): u64
+  var h = h0
+  var i = from
+  while i + 8 <= to
+    h = _rotl64(h ^ _round64(0, _read64(s, i, le)), 27) *% _P64_1 +% _P64_4
+    i += 8
+  if i + 4 <= to
+    h = _rotl64(h ^ ((_read32(s, i, le) as u64) *% _P64_1), 23) *% _P64_2 +% _P64_3
+    i += 4
+  while i < to
+    h = _rotl64(h ^ ((s[i] as u64) *% _P64_5), 11) *% _P64_1
+    i += 1
+  h = (h ^ (h >> 33)) *% _P64_2
+  h = (h ^ (h >> 29)) *% _P64_3
+  return h ^ (h >> 32)
+
+## The 32-bit hash of all the bytes of `data`. The same input and seed always give the same number.
+fn xxh32(data: str, seed: u32 = 0): u32
+  let le = _little_endian()
+  let n = data.len as int
+  var h: u32 = seed +% _P32_5
+  var i = 0
+  if n >= 16
+    var v1 = seed +% _P32_1 +% _P32_2
+    var v2 = seed +% _P32_2
+    var v3 = seed
+    var v4 = seed -% _P32_1
+    while i + 16 <= n
+      v1 = _round32(v1, _read32(data, i, le))
+      v2 = _round32(v2, _read32(data, i + 4, le))
+      v3 = _round32(v3, _read32(data, i + 8, le))
+      v4 = _round32(v4, _read32(data, i + 12, le))
+      i += 16
+    h = _rotl32(v1, 1) +% _rotl32(v2, 7) +% _rotl32(v3, 12) +% _rotl32(v4, 18)
+  return _finish32(h +% (n as% u32), data, i, n, le)
+
+## The 64-bit hash of all the bytes of `data`. This is the one to pick on a 64-bit machine: it is faster than `xxh32` on long input.
+fn xxh64(data: str, seed: u64 = 0): u64
+  let le = _little_endian()
+  let n = data.len as int
+  var h: u64 = seed +% _P64_5
+  var i = 0
+  if n >= 32
+    var v1 = seed +% _P64_1 +% _P64_2
+    var v2 = seed +% _P64_2
+    var v3 = seed
+    var v4 = seed -% _P64_1
+    while i + 32 <= n
+      v1 = _round64(v1, _read64(data, i, le))
+      v2 = _round64(v2, _read64(data, i + 8, le))
+      v3 = _round64(v3, _read64(data, i + 16, le))
+      v4 = _round64(v4, _read64(data, i + 24, le))
+      i += 32
+    h = _rotl64(v1, 1) +% _rotl64(v2, 7) +% _rotl64(v3, 12) +% _rotl64(v4, 18)
+    h = _merge64(h, v1)
+    h = _merge64(h, v2)
+    h = _merge64(h, v3)
+    h = _merge64(h, v4)
+  return _finish64(h +% (n as u64), data, i, n, le)
+
+## A hash you feed in pieces, for data you do not want to hold whole (a big file read in blocks).
+## `h.update(piece)` as often as you like, then `h.digest()`; the result equals `xxh64` of all the pieces joined.
+## `digest` does not change the state, so you can read a running value and keep going.
+class Xxh64
+  seed: u64 = 0
+  v1: u64 = 0
+  v2: u64 = 0
+  v3: u64 = 0
+  v4: u64 = 0
+  total: u64 = 0
+  tail: str = ""
+
+  ## Adds the bytes of `data`.
+  fn update(self, data: str)
+    let le = _little_endian()
+    self.total += data.len as u64
+    var s = data
+    if self.tail.len > 0
+      s = self.tail + data
+    let n = s.len as int
+    var i = 0
+    while i + 32 <= n
+      self.v1 = _round64(self.v1, _read64(s, i, le))
+      self.v2 = _round64(self.v2, _read64(s, i + 8, le))
+      self.v3 = _round64(self.v3, _read64(s, i + 16, le))
+      self.v4 = _round64(self.v4, _read64(s, i + 24, le))
+      i += 32
+    self.tail = s[i..n]
+
+  ## The hash of everything added so far.
+  fn digest(self): u64
+    let le = _little_endian()
+    var h: u64 = self.seed +% _P64_5
+    if self.total >= 32
+      h = _rotl64(self.v1, 1) +% _rotl64(self.v2, 7) +% _rotl64(self.v3, 12) +% _rotl64(self.v4, 18)
+      h = _merge64(h, self.v1)
+      h = _merge64(h, self.v2)
+      h = _merge64(h, self.v3)
+      h = _merge64(h, self.v4)
+    return _finish64(h +% self.total, self.tail, 0, self.tail.len as int, le)
+
+## A streaming 64-bit hasher with this seed.
+fn xxh64_stream(seed: u64 = 0): Xxh64
+  let h = Xxh64.new()
+  h.seed = seed
+  h.v1 = seed +% _P64_1 +% _P64_2
+  h.v2 = seed +% _P64_2
+  h.v3 = seed
+  h.v4 = seed -% _P64_1
+  return h
+
+## Like `Xxh64`, for the 32-bit hash.
+class Xxh32
+  seed: u32 = 0
+  v1: u32 = 0
+  v2: u32 = 0
+  v3: u32 = 0
+  v4: u32 = 0
+  total: u64 = 0
+  tail: str = ""
+
+  ## Adds the bytes of `data`.
+  fn update(self, data: str)
+    let le = _little_endian()
+    self.total += data.len as u64
+    var s = data
+    if self.tail.len > 0
+      s = self.tail + data
+    let n = s.len as int
+    var i = 0
+    while i + 16 <= n
+      self.v1 = _round32(self.v1, _read32(s, i, le))
+      self.v2 = _round32(self.v2, _read32(s, i + 4, le))
+      self.v3 = _round32(self.v3, _read32(s, i + 8, le))
+      self.v4 = _round32(self.v4, _read32(s, i + 12, le))
+      i += 16
+    self.tail = s[i..n]
+
+  ## The hash of everything added so far.
+  fn digest(self): u32
+    let le = _little_endian()
+    var h: u32 = self.seed +% _P32_5
+    if self.total >= 16
+      h = _rotl32(self.v1, 1) +% _rotl32(self.v2, 7) +% _rotl32(self.v3, 12) +% _rotl32(self.v4, 18)
+    # the reference adds the length modulo 2^32
+    return _finish32(h +% (self.total as% u32), self.tail, 0, self.tail.len as int, le)
+
+## A streaming 32-bit hasher with this seed.
+fn xxh32_stream(seed: u32 = 0): Xxh32
+  let h = Xxh32.new()
+  h.seed = seed
+  h.v1 = seed +% _P32_1 +% _P32_2
+  h.v2 = seed +% _P32_2
+  h.v3 = seed
+  h.v4 = seed -% _P32_1
+  return h
+
+## The 16 lowercase hex digits of a 64-bit hash (what `xxhsum` prints), so a hash can be shown or stored as text.
+fn hex64(h: u64): str
+  let digits = "0123456789abcdef"
+  var out = ""
+  var shift: i64 = 60
+  while shift >= 0
+    out = out + digits[((h >> (shift as u64)) & 15) as int .. ((h >> (shift as u64)) & 15) as int + 1]
+    shift -= 4
+  return out
+
+## The 8 lowercase hex digits of a 32-bit hash.
+fn hex32(h: u32): str
+  return hex64(h as u64)[8..16]
