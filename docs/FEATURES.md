@@ -382,6 +382,10 @@ fn drain(s: Source[T]) ...      # T is inferred from whatever class is passed in
 - A generic class may list interfaces, but still cannot have a base class.
 - With UFCS, a generic function over `Source[T]` also reads as a method: `words.drain()`.
 
+## Calling a function held in a field
+
+`o.f(x)` calls the function in field `f`. A method named `f` wins over the field, and the field wins over a free function `f(o, x)`.
+
 ## `for await`
 
 `for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,

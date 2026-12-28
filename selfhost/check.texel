@@ -3166,6 +3166,11 @@ class Checker
       let gm = self.find_generic_method(rt, callee.text)
       if gm != NULL
         return self.generic_call(n, hint, gm as GenMethod, obj)
+      for f in field_list(rt)
+        if f.name == callee.text && f.count == 0 && (f.ty.kind == TyKind.Closure || f.ty.kind == TyKind.Fn)
+          # `o.f(x)` calls the function the field holds. It is held for the call, which may well replace the field
+          let held = self.stable_arg(field(obj, f.name, f.ty, l))
+          return f.ty.kind == TyKind.Closure ? self.closure_call(n, held) : self.ptr_call(n, held)
       let u = self.ufcs(n, obj)?
       if u != NULL
         return ok(u as IExpr)

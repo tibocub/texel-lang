@@ -1,0 +1,58 @@
+# `o.f(x)` calls the function a field holds: on classes, structs and inherited fields; a method or field wins over a free
+# function; the function may replace its own field while it runs
+# expect: 6 11 8
+# expect: method field
+# expect: hello! hello! bye
+# expect: waited 9
+# expect: ptr 4
+import std/task
+
+class Stage
+  f: fn(int): int
+
+  fn run(self, x: int): int = self.f(x)
+
+class Sub < Stage
+  extra: int = 0
+
+struct Op
+  f: fn(int): int
+
+class Both
+  name: fn(): str = fn() "field"
+
+  fn who(self): str = "method"
+
+fn name(b: Both): str = "free"
+
+class Self_
+  go: fn(Self_): str = fn(s) "bye"
+
+class Later
+  get: fn await(): int
+
+fn four(x: int): int = x + 1
+
+class Raw
+  p: fnptr(int): int
+
+fn main()
+  let a = Stage.new(f: fn(x) x * 2)
+  let b = Sub.new(f: fn(x) x + 1)
+  let c = Op(f: fn(x) x * x - 1)
+  print("#{a.f(3)} #{b.run(10)} #{c.f(3)}")
+  print("#{Both.new().who()} #{Both.new().name()}")
+  let kept = "hello!"
+  let s = Self_.new()
+  s.go = fn(me)
+    me.go = fn(_again) "bye"
+    return kept
+  let first = s.go(s)
+  print("#{first} #{kept} #{s.go(s)}")
+  let later = Later.new(get: fn()
+    let _ = await task.sleep(1)
+    return 9
+  )
+  print("waited #{await later.get()}")
+  let r = Raw.new(p: four)
+  print("ptr #{r.p(3)}")
