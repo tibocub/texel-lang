@@ -26,7 +26,8 @@ Measured 2026-12-28, std against the C call:
 | `str.find` (loop in Texel) against `strstr` | 0.12 s against under 0.01 s | 24x | over 2000x |
 
 `str.find`, `str.rfind` and `str.repeat` have since moved into the runtime (C, `memchr`/`memcmp`/`memcpy`): `find` is now
-on par with `strstr` compiled, and the same code serves the interpreter. Next candidates: `std/json`, `std/fs`.
+on par with `strstr` compiled, and the same code serves the interpreter. `join` (behind every `"#{...}"`) and `StringBuilder.add` copy in one go too, which brought
+`std/json` and file writing to about 1.4x C. `std/fs` itself was not the cost.
 
 - Now: a std function calls the C library where C has the job (`memchr`, `memcmp`, `memcpy`), with no copy or allocation on
   the way. Keep it ISO C and safe with NUL bytes inside a `str`.

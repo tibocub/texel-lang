@@ -88,8 +88,10 @@ class NoGcWalk
         let b = x.builtin
         if b == Builtin.StrCat
           self.flag(x.loc, "joins strings here")
-        else if b == Builtin.RtCall && x.sval == "tx_str_repeat"
+        else if b == Builtin.RtCall && (x.sval == "tx_str_repeat" || x.sval == "tx_str_join")
           self.flag(x.loc, "builds a string here")
+        else if b == Builtin.RtCall && x.sval == "tx_bytes_add"
+          self.flag(x.loc, "grows an array here")
         else if b == Builtin.ArrPush
           self.flag(x.loc, "grows an array here")
         else if b == Builtin.ArrPop

@@ -190,8 +190,15 @@ class StringBuilder
   bytes: array[u8] = []
 
   fn add(self, s: str)
-    for i in 0..s.length()
-      self.bytes.push(s[i])
+    unsafe
+      rt_call(c.void, "tx_bytes_add", self.bytes, s.ptr as c.void*, s.len)
+
+  ## Appends bytes `lo` up to `hi` of `s`, without making a slice first. Aborts when the range is outside `s`.
+  fn add_slice(self, s: str, lo: int, hi: int)
+    if lo < 0 || hi < lo || hi > s.length()
+      panic("add_slice: range outside the text")
+    unsafe
+      rt_call(c.void, "tx_bytes_add", self.bytes, (s.ptr + lo) as c.void*, (hi - lo) as usize)
 
   ## Appends one byte (not a character: `é` is two bytes).
   fn add_byte(self, c: u8)

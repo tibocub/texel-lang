@@ -1475,6 +1475,40 @@ static inline tx_str tx_str_repeat(const void *s, size_t n, int64_t times) {
   return (tx_str){ d, all, o };
 }
 
+/* Appending to an array[u8] and joining an array[str] in one go, for std. The layout is the one the C backend gives every array. */
+typedef struct tx_bytes { tx_obj hdr; size_t len, cap; uint8_t *data; } tx_bytes;
+typedef struct tx_strs { tx_obj hdr; size_t len, cap; tx_str *data; } tx_strs;
+static inline void tx_bytes_add(void *to, const void *p, size_t n) {
+  tx_bytes *b = (tx_bytes *)to;
+  if (!n) return;
+  if (n > b->cap - b->len) {
+    size_t cap = b->cap ? b->cap : 16;
+    while (n > cap - b->len) { if (cap > SIZE_MAX / 2) tx_panic("array too large", "std"); cap *= 2; }
+    uint8_t *d = (uint8_t *)realloc(b->data, cap);
+    if (!d) tx_panic("out of memory", "std");
+    TX_STAT(TXS_GROW);
+    TX_M_ALLOC(cap);
+    b->data = d; b->cap = cap;
+  }
+  memcpy(b->data + b->len, p, n);
+  b->len += n;
+}
+static inline tx_str tx_str_join(const void *parts, const void *sep, size_t m) {
+  const tx_strs *a = (const tx_strs *)parts;
+  size_t all = a->len ? (a->len - 1) * m : 0;
+  for (size_t i = 0; i < a->len; i++) all += a->data[i].n;
+  if (!all) return tx_str_new("", 0, "join");
+  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + all + 1, tx_drop_plain, "join");
+  TX_STAT(TXS_STR);
+  char *d = (char *)(o + 1), *at = d;
+  for (size_t i = 0; i < a->len; i++) {
+    if (i && m) { memcpy(at, sep, m); at += m; }
+    if (a->data[i].n) { memcpy(at, a->data[i].p, a->data[i].n); at += a->data[i].n; }
+  }
+  d[all] = 0;
+  return (tx_str){ d, all, o };
+}
+
 /* A code point as UTF-8 in `o` (at most 4 bytes); one that is not a character (a surrogate, past U+10FFFF) becomes U+FFFD. */
 static inline size_t tx_utf8_enc(uint32_t c, unsigned char *o) {
   if (c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)) c = 0xFFFDu;

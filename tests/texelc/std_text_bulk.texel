@@ -1,0 +1,35 @@
+# The bulk copies behind join, StringBuilder and std/json: empty pieces, NUL bytes, escapes on both sides, and an object
+# with enough keys for the parser to switch to a map.
+# expect: [] [a] [a--b-] 3
+# expect: [bcd] 3
+# expect: {"a":"x\"y\\z\n\u0001é","b":""}
+# expect: 40 99 k39 {"k0":99,"k1":1
+# expect: {"k":2}
+import std/json
+import std/str
+
+fn main()
+  var none: array[str] = []
+  print("[#{none.join(",")}] [#{["a"].join(",")}] [#{["a", "", "b", ""].join("-")}] #{["a\0", "b"].join("").len}")
+  let sb = StringBuilder.new()
+  sb.add_slice("abcdef", 1, 4)
+  sb.add_slice("abc", 3, 3)
+  sb.add("")
+  print("[#{sb.to_str()}] #{sb.length()}")
+  match parse("{\"a\":\"x\\\"y\\\\z\\n\\u0001é\",\"b\":\"\"}")
+    | ok(v) => print(v.stringify())
+    | err(e) => print(e)
+  let big = StringBuilder.new()
+  big.add("{")
+  for i in 0..40
+    big.add("\"k#{i}\":#{i},")
+  big.add("\"k0\":99}")
+  match parse(big.to_str())
+    | ok(v) =>
+      match v
+        | Obj(keys, vals) => print("#{keys.len} #{vals[0].as_num() ?? 0.0} #{keys[39]} #{v.stringify().slice(0, 15)}")
+        | _ => print("not an object")
+    | err(e) => print(e)
+  match parse("{\"k\":1,\"k\":2}")
+    | ok(v) => print(v.stringify())
+    | err(e) => print(e)

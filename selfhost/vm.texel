@@ -2146,6 +2146,11 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       vm_net(f, e, dst)
     | Builtin.RtCall if e.sval.starts_with("tx_str_") =>
       vm_str(f, e, dst)
+    | Builtin.RtCall if e.sval == "tx_bytes_add" =>
+      let to = eval_w(f, ea(e, 0))
+      let from = eval_w(f, ea(e, 1))
+      for i in 0..(eval_w(f, ea(e, 2)) as int)
+        arr_push(ety(ea(e, 0)), to, from + (i as u64), e.loc)
     | Builtin.RawThreadStart, Builtin.RawThreadJoin, Builtin.RtCall =>
       vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
     | _ =>
@@ -2594,6 +2599,20 @@ fn vm_str(f: Frame, e: IExpr, dst: u64)
   var a: array[u64] = []
   for i in 0..(e.args.len as int)
     a.push(eval_w(f, ea(e, i)))
+  if e.sval == "tx_str_join"
+    let sb = StringBuilder.new()
+    var sep = ""
+    unsafe
+      sep = str_from(a[1] as% usize as u8*, a[2] as% usize)
+    for i in 0..arr_len_of(a[0])
+      let part = ld64(pa(a[0], ARR_DATA)) + ((i * size_of_t(t_str())) as u64)
+      if i > 0
+        sb.add(sep)
+      if ld64(pa(part, 8)) > 0
+        unsafe
+          sb.add(str_from(ld64(part) as% usize as u8*, ld64(pa(part, 8)) as% usize))
+    new_str(dst, sb.to_str(), e.loc)
+    return
   unsafe
     if e.sval == "tx_str_repeat"
       new_str(dst, rt_call(str, "tx_str_repeat", a[0] as c.void*, a[1] as% usize, a[2] as% i64), e.loc)
