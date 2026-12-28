@@ -1,0 +1,16 @@
+# expect: 20 7
+# A local variable (or parameter, or pattern binding) named like a generic function is that variable: `items[i]` indexes it.
+import std/stream
+
+fn pick(xs: array[int], i: int): Option[int]
+  let items = xs
+  return i >= 0 && i < (items.len as int) ? some(items[i]) : none
+
+fn first_of(a: array[int]): int
+  match a.len > 0
+    | true => return a[0]
+    | false => return -1
+
+fn main()
+  let items = [10, 20, 30]
+  print("#{items[1]} #{pick([5, 6, 7], 2) ?? -1}")

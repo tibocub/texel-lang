@@ -2124,7 +2124,7 @@ class Checker
     else if sh.kind >= 0 && !(i == (m.shapes.len as int) - 1 && !m.catch_all && m.st.kind == TyKind.Enum)
       let tag = IExpr.new(kind: ExprKind.TagOf, ty: int_ty(32, true), args: [m.sc], loc: l)
       test = binary(Op.Eq, t_bool(), tag, int_lit(int_ty(32, true), sh.kind as i64, l), l)
-    else if sh.kind == -1
+    else if sh.kind == -1 && !(i == (m.shapes.len as int) - 1 && !m.catch_all && m.st.kind == TyKind.Bool)       # both `true` and `false` are covered, so the last arm needs no test
       let pv = self.expr(sh.lit, m.st)?
       test = self.bin_pair(sh.lit, "==", m.sc, pv)?
     if test == NULL
@@ -4230,7 +4230,7 @@ class Checker
         return self.ns_member(n, hint)
       return self.field_expr(n)
     if k == NodeKind.Index
-      if n.kids[0].kind == NodeKind.Name && self.generic_fns.has(n.kids[0].text)
+      if n.kids[0].kind == NodeKind.Name && self.generic_fns.has(n.kids[0].text) && self.lookup(n.kids[0].text) == NULL       # a local variable of that name is the array
         return self.generic_fn_value(n)
       return self.index_expr(n, NULL)
     if k == NodeKind.Name

@@ -1,0 +1,14 @@
+# expect: 4 -1 yes no
+# `match` on a bool that covers `true` and `false` needs no `_` arm, and the last arm needs no test.
+fn first_of(a: array[int]): int
+  match a.len > 0
+    | true => return a[0]
+    | false => return -1
+
+fn word(b: bool): str
+  return match b
+    | false => "no"
+    | true => "yes"
+
+fn main()
+  print("#{first_of([4])} #{first_of([])} #{word(true)} #{word(false)}")

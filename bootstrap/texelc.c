@@ -67689,7 +67689,7 @@ s_Result__IExpr__TexelError u_Checker__match_build(s_Checker* self, s_MatchCtx* 
     tx_release_c_(tx_t12);
     tx_release_c_(tx_t11);
     tx_release_c_(tag);
-  } else if (sh.kind == INT32_C(-1)) {
+  } else if ((sh.kind == INT32_C(-1)) && (!(((i == tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((m->shapes)->len), INT32_MAX, "check.texel:2127")), INT32_C(1), "check.texel:2127")) && (!m->catch_all)) && (m->st->kind == s_TyKind_Bool)))) {
     s_ast__Node* tx_t17 = ((s_ast__Node*)tx_retain_(sh.lit));
     s_Ty* tx_t18 = ((s_Ty*)tx_retain_(m->st));
     s_Result__IExpr__TexelError tx_t19 = u_Checker__expr(((s_Checker *)self), tx_t17, tx_t18);
@@ -83034,368 +83034,380 @@ s_Result__IExpr__TexelError u_Checker__expr_raw0(s_Checker* self, s_ast__Node* n
       tx_release_(tx_t105);
     }
     bool tx_t110 = tx_t109;
-    if (tx_t110) {
-      s_Result__IExpr__TexelError tx_t111 = u_Checker__generic_fn_value(((s_Checker *)self), n);
+    bool tx_t115 = tx_t110;
+    if (tx_t115) {
+      s_arr_s_ast__NodeP* tx_t111 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
+      tx_str tx_t112 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t111, ((int64_t)INT32_C(0)), "check.texel:4233"))->text);
+      s_VarInfo* tx_t113 = u_Checker__lookup(((s_Checker *)self), tx_t112);
+      bool tx_t114 = (tx_t113 == ((s_VarInfo*)NULL));
+      tx_t115 = tx_t114;
+      tx_release_(tx_t113);
+      tx_release_str(tx_t112);
+      tx_release_c_(tx_t111);
+    }
+    bool tx_t116 = tx_t115;
+    if (tx_t116) {
+      s_Result__IExpr__TexelError tx_t117 = u_Checker__generic_fn_value(((s_Checker *)self), n);
       tx_release_c_(tx_t103);
       tx_release_s_Loc(l);
-      return tx_t111;
+      return tx_t117;
     }
-    s_Result__IExpr__TexelError tx_t112 = u_Checker__index_expr(((s_Checker *)self), n, ((s_IExpr*)NULL));
+    s_Result__IExpr__TexelError tx_t118 = u_Checker__index_expr(((s_Checker *)self), n, ((s_IExpr*)NULL));
     tx_release_c_(tx_t103);
     tx_release_s_Loc(l);
-    return tx_t112;
+    return tx_t118;
   }
   if (k == s_NodeKind_Name) {
-    tx_str tx_t113 = tx_retain_str(n->text);
-    s_VarInfo* info = u_Checker__lookup(((s_Checker *)self), tx_t113);
+    tx_str tx_t119 = tx_retain_str(n->text);
+    s_VarInfo* info = u_Checker__lookup(((s_Checker *)self), tx_t119);
     if (info == ((s_VarInfo*)NULL)) {
-      tx_str tx_t114 = tx_retain_str(n->text);
-      tx_str ga = u_variant_alias(tx_t114);
-      bool tx_t117 = (u_length(ga) > INT32_C(0));
-      if (tx_t117) {
-        s_Map__str__ast__Node* tx_t115 = ((s_Map__str__ast__Node*)tx_retain_(self->generics));
-        bool tx_t116 = u_Map__str__ast__Node__has(((s_Map__str__ast__Node *)tx_t115), ga);
-        tx_t117 = tx_t116;
-        tx_release_(tx_t115);
+      tx_str tx_t120 = tx_retain_str(n->text);
+      tx_str ga = u_variant_alias(tx_t120);
+      bool tx_t123 = (u_length(ga) > INT32_C(0));
+      if (tx_t123) {
+        s_Map__str__ast__Node* tx_t121 = ((s_Map__str__ast__Node*)tx_retain_(self->generics));
+        bool tx_t122 = u_Map__str__ast__Node__has(((s_Map__str__ast__Node *)tx_t121), ga);
+        tx_t123 = tx_t122;
+        tx_release_(tx_t121);
       }
-      bool tx_t122 = tx_t117;
-      if (tx_t122) {
-        s_Map__str__Sig* tx_t118 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
-        tx_str tx_t119 = tx_retain_str(n->text);
-        bool tx_t120 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t118), tx_t119);
-        bool tx_t121 = (!tx_t120);
-        tx_t122 = tx_t121;
-        tx_release_str(tx_t119);
-        tx_release_(tx_t118);
+      bool tx_t128 = tx_t123;
+      if (tx_t128) {
+        s_Map__str__Sig* tx_t124 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
+        tx_str tx_t125 = tx_retain_str(n->text);
+        bool tx_t126 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t124), tx_t125);
+        bool tx_t127 = (!tx_t126);
+        tx_t128 = tx_t127;
+        tx_release_str(tx_t125);
+        tx_release_(tx_t124);
       }
-      if (tx_t122) {
+      if (tx_t128) {
         s_arr_s_ast__NodeP* none_args = tx_arr_new_s_ast__NodeP(0, "check.texel:4241");
-        tx_str tx_t123 = tx_retain_str(n->text);
-        s_Result__IExpr__TexelError tx_t124 = u_Checker__generic_variant(((s_Checker *)self), n, ga, tx_t123, none_args, hint);
-        tx_release_str(tx_t123);
+        tx_str tx_t129 = tx_retain_str(n->text);
+        s_Result__IExpr__TexelError tx_t130 = u_Checker__generic_variant(((s_Checker *)self), n, ga, tx_t129, none_args, hint);
+        tx_release_str(tx_t129);
         tx_release_c_(none_args);
         tx_release_str(ga);
-        tx_release_str(tx_t114);
+        tx_release_str(tx_t120);
         tx_release_(info);
-        tx_release_str(tx_t113);
+        tx_release_str(tx_t119);
         tx_release_s_Loc(l);
-        return tx_t124;
+        return tx_t130;
       }
-      s_Map__str__ast__Node* tx_t125 = ((s_Map__str__ast__Node*)tx_retain_(self->consts));
-      tx_str tx_t126 = tx_retain_str(n->text);
-      bool tx_t127 = u_Map__str__ast__Node__has(((s_Map__str__ast__Node *)tx_t125), tx_t126);
-      if (tx_t127) {
-        s_Result__IExpr__TexelError tx_t128 = u_Checker__const_expr(((s_Checker *)self), n, hint);
-        tx_release_str(tx_t126);
-        tx_release_(tx_t125);
-        tx_release_str(ga);
-        tx_release_str(tx_t114);
-        tx_release_(info);
-        tx_release_str(tx_t113);
-        tx_release_s_Loc(l);
-        return tx_t128;
-      }
-      s_Map__str__Sig* tx_t129 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
-      tx_str tx_t130 = tx_retain_str(n->text);
-      bool tx_t131 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t129), tx_t130);
-      bool tx_t132 = (tx_t131 && (hint != ((s_Ty*)NULL)));
-      bool tx_t133 = (tx_t132 && (((s_Ty*)tx_nn(hint, "check.texel:4245"))->kind == s_TyKind_Closure));
+      s_Map__str__ast__Node* tx_t131 = ((s_Map__str__ast__Node*)tx_retain_(self->consts));
+      tx_str tx_t132 = tx_retain_str(n->text);
+      bool tx_t133 = u_Map__str__ast__Node__has(((s_Map__str__ast__Node *)tx_t131), tx_t132);
       if (tx_t133) {
-        tx_str tx_t134 = tx_retain_str(n->text);
-        s_Ty* tx_t135 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(hint, "check.texel:4246"))));
-        s_Result__IExpr__TexelError tx_t136 = u_Checker__fn_ref_closure(((s_Checker *)self), n, tx_t134, tx_t135);
-        tx_release_c_(tx_t135);
-        tx_release_str(tx_t134);
-        tx_release_str(tx_t130);
-        tx_release_(tx_t129);
-        tx_release_str(tx_t126);
-        tx_release_(tx_t125);
+        s_Result__IExpr__TexelError tx_t134 = u_Checker__const_expr(((s_Checker *)self), n, hint);
+        tx_release_str(tx_t132);
+        tx_release_(tx_t131);
         tx_release_str(ga);
-        tx_release_str(tx_t114);
+        tx_release_str(tx_t120);
         tx_release_(info);
-        tx_release_str(tx_t113);
+        tx_release_str(tx_t119);
         tx_release_s_Loc(l);
-        return tx_t136;
+        return tx_t134;
       }
-      s_Map__str__bool* tx_t137 = ((s_Map__str__bool*)tx_retain_(self->waiting));
-      tx_str tx_t138 = tx_retain_str(n->text);
-      bool tx_t139 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t137), tx_t138);
-      bool tx_t140 = (tx_t139 && (hint == ((s_Ty*)NULL)));
-      bool tx_t141 = (tx_t140 && (!tx_str_eq(n->text, TX_STR("task_main__"))));
-      if (tx_t141) {
-        s_Map__str__Sig* tx_t142 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
-        tx_str tx_t143 = tx_retain_str(n->text);
-        s_Sig* sig = u_Map__str__Sig__at(((s_Map__str__Sig *)tx_t142), tx_t143);
+      s_Map__str__Sig* tx_t135 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
+      tx_str tx_t136 = tx_retain_str(n->text);
+      bool tx_t137 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t135), tx_t136);
+      bool tx_t138 = (tx_t137 && (hint != ((s_Ty*)NULL)));
+      bool tx_t139 = (tx_t138 && (((s_Ty*)tx_nn(hint, "check.texel:4245"))->kind == s_TyKind_Closure));
+      if (tx_t139) {
+        tx_str tx_t140 = tx_retain_str(n->text);
+        s_Ty* tx_t141 = ((s_Ty*)tx_retain_(((s_Ty*)tx_nn(hint, "check.texel:4246"))));
+        s_Result__IExpr__TexelError tx_t142 = u_Checker__fn_ref_closure(((s_Checker *)self), n, tx_t140, tx_t141);
+        tx_release_c_(tx_t141);
+        tx_release_str(tx_t140);
+        tx_release_str(tx_t136);
+        tx_release_(tx_t135);
+        tx_release_str(tx_t132);
+        tx_release_(tx_t131);
+        tx_release_str(ga);
+        tx_release_str(tx_t120);
+        tx_release_(info);
+        tx_release_str(tx_t119);
+        tx_release_s_Loc(l);
+        return tx_t142;
+      }
+      s_Map__str__bool* tx_t143 = ((s_Map__str__bool*)tx_retain_(self->waiting));
+      tx_str tx_t144 = tx_retain_str(n->text);
+      bool tx_t145 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t143), tx_t144);
+      bool tx_t146 = (tx_t145 && (hint == ((s_Ty*)NULL)));
+      bool tx_t147 = (tx_t146 && (!tx_str_eq(n->text, TX_STR("task_main__"))));
+      if (tx_t147) {
+        s_Map__str__Sig* tx_t148 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
+        tx_str tx_t149 = tx_retain_str(n->text);
+        s_Sig* sig = u_Map__str__Sig__at(((s_Map__str__Sig *)tx_t148), tx_t149);
         s_Ty* want = tx_new_s_Ty(s_TyKind_Closure, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(sig->ret)), false, true, tx_arr_new_tx_str(0, "ir.texel:212"), "check.texel:4250");
-        s_arr_s_ir__Param* tx_t144 = ((s_arr_s_ir__Param*)tx_retain_(sig->params));
-        size_t tx_t145 = ((size_t)UINT64_C(0));
-        size_t tx_t146 = (tx_t144)->len;
-        while (((tx_t144)->len != tx_t146) || (tx_t145 < (tx_t144)->len)) {
-          if ((tx_t144)->len != tx_t146) {
+        s_arr_s_ir__Param* tx_t150 = ((s_arr_s_ir__Param*)tx_retain_(sig->params));
+        size_t tx_t151 = ((size_t)UINT64_C(0));
+        size_t tx_t152 = (tx_t150)->len;
+        while (((tx_t150)->len != tx_t152) || (tx_t151 < (tx_t150)->len)) {
+          if ((tx_t150)->len != tx_t152) {
             tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "check.texel:4251");
           }
-          size_t tx_t147 = tx_t145;
-          tx_t145 = ((size_t)(tx_t145 + ((size_t)UINT64_C(1))));
-          s_ir__Param p = tx_retain_s_ir__Param((*tx_arr_at_s_ir__Param(tx_t144, ((int64_t)tx_t147), "check.texel:4251")));
-          s_Ty* tx_t149 = ((s_Ty*)tx_retain_(p.ty));
-          s_arr_s_TyP* tx_t148 = ((s_arr_s_TyP*)tx_retain_(want->params));
-          tx_arr_push_s_TyP(tx_t148, tx_t149, "check.texel:4252");
-          tx_release_c_(tx_t148);
+          size_t tx_t153 = tx_t151;
+          tx_t151 = ((size_t)(tx_t151 + ((size_t)UINT64_C(1))));
+          s_ir__Param p = tx_retain_s_ir__Param((*tx_arr_at_s_ir__Param(tx_t150, ((int64_t)tx_t153), "check.texel:4251")));
+          s_Ty* tx_t155 = ((s_Ty*)tx_retain_(p.ty));
+          s_arr_s_TyP* tx_t154 = ((s_arr_s_TyP*)tx_retain_(want->params));
+          tx_arr_push_s_TyP(tx_t154, tx_t155, "check.texel:4252");
+          tx_release_c_(tx_t154);
           tx_release_s_ir__Param(p);
         }
-        tx_release_(tx_t144);
-        tx_str tx_t150 = tx_retain_str(n->text);
-        s_Result__IExpr__TexelError tx_t151 = u_Checker__fn_ref_closure(((s_Checker *)self), n, tx_t150, want);
-        tx_release_str(tx_t150);
+        tx_release_(tx_t150);
+        tx_str tx_t156 = tx_retain_str(n->text);
+        s_Result__IExpr__TexelError tx_t157 = u_Checker__fn_ref_closure(((s_Checker *)self), n, tx_t156, want);
+        tx_release_str(tx_t156);
         tx_release_c_(want);
         tx_release_(sig);
-        tx_release_str(tx_t143);
-        tx_release_(tx_t142);
-        tx_release_str(tx_t138);
-        tx_release_(tx_t137);
-        tx_release_str(tx_t130);
-        tx_release_(tx_t129);
-        tx_release_str(tx_t126);
-        tx_release_(tx_t125);
+        tx_release_str(tx_t149);
+        tx_release_(tx_t148);
+        tx_release_str(tx_t144);
+        tx_release_(tx_t143);
+        tx_release_str(tx_t136);
+        tx_release_(tx_t135);
+        tx_release_str(tx_t132);
+        tx_release_(tx_t131);
         tx_release_str(ga);
-        tx_release_str(tx_t114);
+        tx_release_str(tx_t120);
         tx_release_(info);
-        tx_release_str(tx_t113);
+        tx_release_str(tx_t119);
         tx_release_s_Loc(l);
-        return tx_t151;
+        return tx_t157;
       }
-      s_Map__str__Sig* tx_t152 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
-      tx_str tx_t153 = tx_retain_str(n->text);
-      bool tx_t154 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t152), tx_t153);
-      if (tx_t154) {
-        s_Map__str__Sig* tx_t155 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
-        tx_str tx_t156 = tx_retain_str(n->text);
-        s_Sig* sig = u_Map__str__Sig__at(((s_Map__str__Sig *)tx_t155), tx_t156);
+      s_Map__str__Sig* tx_t158 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
+      tx_str tx_t159 = tx_retain_str(n->text);
+      bool tx_t160 = u_Map__str__Sig__has(((s_Map__str__Sig *)tx_t158), tx_t159);
+      if (tx_t160) {
+        s_Map__str__Sig* tx_t161 = ((s_Map__str__Sig*)tx_retain_(self->funcs));
+        tx_str tx_t162 = tx_retain_str(n->text);
+        s_Sig* sig = u_Map__str__Sig__at(((s_Map__str__Sig *)tx_t161), tx_t162);
         if (sig->is_method) {
-          tx_str tx_t157 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` is a method; call it as `value.")), tx_write_str(n->text), tx_write_str(TX_STR("(...)`")), tx_sink_pop("check.texel:4257"));
-          tx_str tx_t158 = tx_retain_str(TX_STR(""));
-          s_Result__IExpr__TexelError tx_t159 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t157, tx_t158) } });
-          tx_release_str(tx_t158);
-          tx_release_str(tx_t157);
+          tx_str tx_t163 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` is a method; call it as `value.")), tx_write_str(n->text), tx_write_str(TX_STR("(...)`")), tx_sink_pop("check.texel:4257"));
+          tx_str tx_t164 = tx_retain_str(TX_STR(""));
+          s_Result__IExpr__TexelError tx_t165 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t163, tx_t164) } });
+          tx_release_str(tx_t164);
+          tx_release_str(tx_t163);
           tx_release_(sig);
-          tx_release_str(tx_t156);
-          tx_release_(tx_t155);
-          tx_release_str(tx_t153);
-          tx_release_(tx_t152);
-          tx_release_str(tx_t138);
-          tx_release_(tx_t137);
-          tx_release_str(tx_t130);
-          tx_release_(tx_t129);
-          tx_release_str(tx_t126);
-          tx_release_(tx_t125);
+          tx_release_str(tx_t162);
+          tx_release_(tx_t161);
+          tx_release_str(tx_t159);
+          tx_release_(tx_t158);
+          tx_release_str(tx_t144);
+          tx_release_(tx_t143);
+          tx_release_str(tx_t136);
+          tx_release_(tx_t135);
+          tx_release_str(tx_t132);
+          tx_release_(tx_t131);
           tx_release_str(ga);
-          tx_release_str(tx_t114);
+          tx_release_str(tx_t120);
           tx_release_(info);
-          tx_release_str(tx_t113);
+          tx_release_str(tx_t119);
           tx_release_s_Loc(l);
-          return tx_t159;
+          return tx_t165;
         }
-        tx_str tx_t160 = tx_retain_str(n->text);
-        s_Result__bool__TexelError tx_t161 = u_Checker__need_trusted(((s_Checker *)self), sig, n, tx_t160);
-        if ((tx_t161).tag == INT32_C(1)) {
-          s_Result__IExpr__TexelError tx_t162 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t161).u.v_err.error) } });
-          tx_release_s_Result__bool__TexelError(tx_t161);
-          tx_release_str(tx_t160);
+        tx_str tx_t166 = tx_retain_str(n->text);
+        s_Result__bool__TexelError tx_t167 = u_Checker__need_trusted(((s_Checker *)self), sig, n, tx_t166);
+        if ((tx_t167).tag == INT32_C(1)) {
+          s_Result__IExpr__TexelError tx_t168 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t167).u.v_err.error) } });
+          tx_release_s_Result__bool__TexelError(tx_t167);
+          tx_release_str(tx_t166);
           tx_release_(sig);
-          tx_release_str(tx_t156);
-          tx_release_(tx_t155);
-          tx_release_str(tx_t153);
-          tx_release_(tx_t152);
-          tx_release_str(tx_t138);
-          tx_release_(tx_t137);
-          tx_release_str(tx_t130);
-          tx_release_(tx_t129);
-          tx_release_str(tx_t126);
-          tx_release_(tx_t125);
+          tx_release_str(tx_t162);
+          tx_release_(tx_t161);
+          tx_release_str(tx_t159);
+          tx_release_(tx_t158);
+          tx_release_str(tx_t144);
+          tx_release_(tx_t143);
+          tx_release_str(tx_t136);
+          tx_release_(tx_t135);
+          tx_release_str(tx_t132);
+          tx_release_(tx_t131);
           tx_release_str(ga);
-          tx_release_str(tx_t114);
+          tx_release_str(tx_t120);
           tx_release_(info);
-          tx_release_str(tx_t113);
+          tx_release_str(tx_t119);
           tx_release_s_Loc(l);
-          return tx_t162;
+          return tx_t168;
         }
-        bool tx_t163 = (tx_t161).u.v_ok.value;
+        bool tx_t169 = (tx_t167).u.v_ok.value;
         s_Ty* ft = tx_new_s_Ty(s_TyKind_Fn, INT32_C(0), false, false, false, false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_arr_new_s_Variant(0, "ir.texel:189"), tx_retain_str(TX_STR("")), tx_arr_new_s_TyP(0, "ir.texel:191"), tx_arr_new_s_Field(0, "ir.texel:192"), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), false, false, INT32_C(-1), INT32_C(1), tx_retain_str(TX_STR("")), false, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), ((s_Ty*)tx_retain_(((s_Ty*)NULL))), false, tx_arr_new_s_TyP(0, "ir.texel:207"), tx_arr_new_s_TyP(0, "ir.texel:208"), ((s_Ty*)tx_retain_(sig->ret)), false, false, tx_arr_new_tx_str(0, "ir.texel:212"), "check.texel:4259");
-        s_arr_s_ir__Param* tx_t164 = ((s_arr_s_ir__Param*)tx_retain_(sig->params));
-        size_t tx_t165 = ((size_t)UINT64_C(0));
-        size_t tx_t166 = (tx_t164)->len;
-        while (((tx_t164)->len != tx_t166) || (tx_t165 < (tx_t164)->len)) {
-          if ((tx_t164)->len != tx_t166) {
+        s_arr_s_ir__Param* tx_t170 = ((s_arr_s_ir__Param*)tx_retain_(sig->params));
+        size_t tx_t171 = ((size_t)UINT64_C(0));
+        size_t tx_t172 = (tx_t170)->len;
+        while (((tx_t170)->len != tx_t172) || (tx_t171 < (tx_t170)->len)) {
+          if ((tx_t170)->len != tx_t172) {
             tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "check.texel:4260");
           }
-          size_t tx_t167 = tx_t165;
-          tx_t165 = ((size_t)(tx_t165 + ((size_t)UINT64_C(1))));
-          s_ir__Param p = tx_retain_s_ir__Param((*tx_arr_at_s_ir__Param(tx_t164, ((int64_t)tx_t167), "check.texel:4260")));
-          s_Ty* tx_t169 = ((s_Ty*)tx_retain_(p.ty));
-          s_arr_s_TyP* tx_t168 = ((s_arr_s_TyP*)tx_retain_(ft->params));
-          tx_arr_push_s_TyP(tx_t168, tx_t169, "check.texel:4261");
-          tx_release_c_(tx_t168);
+          size_t tx_t173 = tx_t171;
+          tx_t171 = ((size_t)(tx_t171 + ((size_t)UINT64_C(1))));
+          s_ir__Param p = tx_retain_s_ir__Param((*tx_arr_at_s_ir__Param(tx_t170, ((int64_t)tx_t173), "check.texel:4260")));
+          s_Ty* tx_t175 = ((s_Ty*)tx_retain_(p.ty));
+          s_arr_s_TyP* tx_t174 = ((s_arr_s_TyP*)tx_retain_(ft->params));
+          tx_arr_push_s_TyP(tx_t174, tx_t175, "check.texel:4261");
+          tx_release_c_(tx_t174);
           tx_release_s_ir__Param(p);
         }
-        tx_release_(tx_t164);
-        s_Result__IExpr__TexelError tx_t170 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { tx_new_s_IExpr(s_ExprKind_FnRef, ((s_Ty*)tx_retain_(ft)), tx_retain_s_Loc(l), INT64_C(0), 0.0, tx_retain_str(n->text), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:231"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:4262") } });
+        tx_release_(tx_t170);
+        s_Result__IExpr__TexelError tx_t176 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { tx_new_s_IExpr(s_ExprKind_FnRef, ((s_Ty*)tx_retain_(ft)), tx_retain_s_Loc(l), INT64_C(0), 0.0, tx_retain_str(n->text), s_Op_Add, s_UnOp_Neg, s_Builtin_WriteStr, ((s_Ty*)tx_retain_(((s_Ty*)NULL))), tx_arr_new_s_IExprP(0, "ir.texel:231"), false, tx_retain_str(TX_STR("")), tx_retain_str(TX_STR("")), INT32_C(0), "check.texel:4262") } });
         tx_release_c_(ft);
-        tx_release_s_Result__bool__TexelError(tx_t161);
-        tx_release_str(tx_t160);
+        tx_release_s_Result__bool__TexelError(tx_t167);
+        tx_release_str(tx_t166);
         tx_release_(sig);
-        tx_release_str(tx_t156);
-        tx_release_(tx_t155);
-        tx_release_str(tx_t153);
-        tx_release_(tx_t152);
-        tx_release_str(tx_t138);
-        tx_release_(tx_t137);
-        tx_release_str(tx_t130);
-        tx_release_(tx_t129);
-        tx_release_str(tx_t126);
-        tx_release_(tx_t125);
+        tx_release_str(tx_t162);
+        tx_release_(tx_t161);
+        tx_release_str(tx_t159);
+        tx_release_(tx_t158);
+        tx_release_str(tx_t144);
+        tx_release_(tx_t143);
+        tx_release_str(tx_t136);
+        tx_release_(tx_t135);
+        tx_release_str(tx_t132);
+        tx_release_(tx_t131);
         tx_release_str(ga);
-        tx_release_str(tx_t114);
+        tx_release_str(tx_t120);
         tx_release_(info);
-        tx_release_str(tx_t113);
+        tx_release_str(tx_t119);
         tx_release_s_Loc(l);
-        return tx_t170;
+        return tx_t176;
       }
-      tx_str tx_t171 = (tx_sink_push(), tx_write_str(TX_STR("unknown name `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("check.texel:4263"));
-      tx_str tx_t172 = tx_retain_str(TX_STR(""));
-      s_Result__IExpr__TexelError tx_t173 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t171, tx_t172) } });
-      tx_release_str(tx_t172);
-      tx_release_str(tx_t171);
-      tx_release_str(tx_t153);
-      tx_release_(tx_t152);
-      tx_release_str(tx_t138);
-      tx_release_(tx_t137);
-      tx_release_str(tx_t130);
-      tx_release_(tx_t129);
-      tx_release_str(tx_t126);
-      tx_release_(tx_t125);
+      tx_str tx_t177 = (tx_sink_push(), tx_write_str(TX_STR("unknown name `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("check.texel:4263"));
+      tx_str tx_t178 = tx_retain_str(TX_STR(""));
+      s_Result__IExpr__TexelError tx_t179 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t177, tx_t178) } });
+      tx_release_str(tx_t178);
+      tx_release_str(tx_t177);
+      tx_release_str(tx_t159);
+      tx_release_(tx_t158);
+      tx_release_str(tx_t144);
+      tx_release_(tx_t143);
+      tx_release_str(tx_t136);
+      tx_release_(tx_t135);
+      tx_release_str(tx_t132);
+      tx_release_(tx_t131);
       tx_release_str(ga);
-      tx_release_str(tx_t114);
+      tx_release_str(tx_t120);
       tx_release_(info);
-      tx_release_str(tx_t113);
+      tx_release_str(tx_t119);
       tx_release_s_Loc(l);
-      return tx_t173;
+      return tx_t179;
     }
     s_VarInfo* vi = ((s_VarInfo*)tx_retain_(((s_VarInfo*)tx_nn(info, "check.texel:4264"))));
     if (vi->moved) {
-      tx_str tx_t174 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` was moved earlier and has no value now")), tx_sink_pop("check.texel:4266"));
-      tx_str tx_t175 = tx_retain_str(TX_STR("assign it a new value first"));
-      s_Result__IExpr__TexelError tx_t176 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t174, tx_t175) } });
-      tx_release_str(tx_t175);
-      tx_release_str(tx_t174);
-      tx_release_(vi);
-      tx_release_(info);
-      tx_release_str(tx_t113);
-      tx_release_s_Loc(l);
-      return tx_t176;
-    }
-    bool tx_t179 = vi->captured;
-    if (tx_t179) {
-      s_Ty* tx_t177 = ((s_Ty*)tx_retain_(vi->ty));
-      bool tx_t178 = u_moves_only(tx_t177);
-      tx_t179 = tx_t178;
-      tx_release_c_(tx_t177);
-    }
-    if (tx_t179) {
-      tx_str tx_t180 = tx_retain_str(TX_STR("an `own` value cannot be captured by a closure"));
-      tx_str tx_t181 = tx_retain_str(TX_STR("a closure copies what it captures and an `own` value has one owner; pass what it needs another way"));
+      tx_str tx_t180 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` was moved earlier and has no value now")), tx_sink_pop("check.texel:4266"));
+      tx_str tx_t181 = tx_retain_str(TX_STR("assign it a new value first"));
       s_Result__IExpr__TexelError tx_t182 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t180, tx_t181) } });
       tx_release_str(tx_t181);
       tx_release_str(tx_t180);
       tx_release_(vi);
       tx_release_(info);
-      tx_release_str(tx_t113);
+      tx_release_str(tx_t119);
       tx_release_s_Loc(l);
       return tx_t182;
     }
-    tx_str tx_t183 = tx_retain_str(n->text);
-    s_Result__IExpr__TexelError tx_t184 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_Checker__var_of(((s_Checker *)self), tx_t183, vi, l) } });
-    tx_release_str(tx_t183);
+    bool tx_t185 = vi->captured;
+    if (tx_t185) {
+      s_Ty* tx_t183 = ((s_Ty*)tx_retain_(vi->ty));
+      bool tx_t184 = u_moves_only(tx_t183);
+      tx_t185 = tx_t184;
+      tx_release_c_(tx_t183);
+    }
+    if (tx_t185) {
+      tx_str tx_t186 = tx_retain_str(TX_STR("an `own` value cannot be captured by a closure"));
+      tx_str tx_t187 = tx_retain_str(TX_STR("a closure copies what it captures and an `own` value has one owner; pass what it needs another way"));
+      s_Result__IExpr__TexelError tx_t188 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_bad(n, tx_t186, tx_t187) } });
+      tx_release_str(tx_t187);
+      tx_release_str(tx_t186);
+      tx_release_(vi);
+      tx_release_(info);
+      tx_release_str(tx_t119);
+      tx_release_s_Loc(l);
+      return tx_t188;
+    }
+    tx_str tx_t189 = tx_retain_str(n->text);
+    s_Result__IExpr__TexelError tx_t190 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_Checker__var_of(((s_Checker *)self), tx_t189, vi, l) } });
+    tx_release_str(tx_t189);
     tx_release_(vi);
     tx_release_(info);
-    tx_release_str(tx_t113);
+    tx_release_str(tx_t119);
     tx_release_s_Loc(l);
-    return tx_t184;
+    return tx_t190;
   }
   if (k == s_NodeKind_Unary) {
     int32_t known = (tx_str_eq(n->text, TX_STR("!")) ? u_Checker__const_cond(((s_Checker *)self), n) : INT32_C(-1));
     if (known >= INT32_C(0)) {
-      bool tx_t186 = (known == INT32_C(1));
-      s_Loc tx_t185 = u_Checker__loc_of(((s_Checker *)self), n);
-      s_Result__IExpr__TexelError tx_t187 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_bool_lit(tx_t186, tx_t185) } });
-      tx_release_s_Loc(tx_t185);
+      bool tx_t192 = (known == INT32_C(1));
+      s_Loc tx_t191 = u_Checker__loc_of(((s_Checker *)self), n);
+      s_Result__IExpr__TexelError tx_t193 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_bool_lit(tx_t192, tx_t191) } });
+      tx_release_s_Loc(tx_t191);
       tx_release_s_Loc(l);
-      return tx_t187;
+      return tx_t193;
     }
-    s_Result__IExpr__TexelError tx_t188 = u_Checker__unary_expr(((s_Checker *)self), n, hint);
+    s_Result__IExpr__TexelError tx_t194 = u_Checker__unary_expr(((s_Checker *)self), n, hint);
     tx_release_s_Loc(l);
-    return tx_t188;
+    return tx_t194;
   }
   if (k == s_NodeKind_Binary) {
     int32_t known = u_Checker__const_cond(((s_Checker *)self), n);
     if (known >= INT32_C(0)) {
-      bool tx_t190 = (known == INT32_C(1));
-      s_Loc tx_t189 = u_Checker__loc_of(((s_Checker *)self), n);
-      s_Result__IExpr__TexelError tx_t191 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_bool_lit(tx_t190, tx_t189) } });
-      tx_release_s_Loc(tx_t189);
+      bool tx_t196 = (known == INT32_C(1));
+      s_Loc tx_t195 = u_Checker__loc_of(((s_Checker *)self), n);
+      s_Result__IExpr__TexelError tx_t197 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_ok, .u.v_ok = { u_bool_lit(tx_t196, tx_t195) } });
+      tx_release_s_Loc(tx_t195);
       tx_release_s_Loc(l);
-      return tx_t191;
+      return tx_t197;
     }
-    s_Result__IExpr__TexelError tx_t192 = u_Checker__binary_expr(((s_Checker *)self), n, hint);
-    tx_release_s_Loc(l);
-    return tx_t192;
-  }
-  if (k == s_NodeKind_Cast) {
-    s_Result__IExpr__TexelError tx_t193 = u_Checker__cast_expr(((s_Checker *)self), n);
-    tx_release_s_Loc(l);
-    return tx_t193;
-  }
-  if (k == s_NodeKind_Is) {
-    s_Result__IExpr__TexelError tx_t194 = u_Checker__is_expr(((s_Checker *)self), n);
-    tx_release_s_Loc(l);
-    return tx_t194;
-  }
-  if (k == s_NodeKind_Lambda) {
-    s_Result__IExpr__TexelError tx_t195 = u_Checker__lambda_expr(((s_Checker *)self), n, hint);
-    tx_release_s_Loc(l);
-    return tx_t195;
-  }
-  if (k == s_NodeKind_Map) {
-    s_Result__IExpr__TexelError tx_t196 = u_Checker__map_literal(((s_Checker *)self), n, hint);
-    tx_release_s_Loc(l);
-    return tx_t196;
-  }
-  if (k == s_NodeKind_Ternary) {
-    s_Result__IExpr__TexelError tx_t197 = u_Checker__ternary(((s_Checker *)self), n, hint);
-    tx_release_s_Loc(l);
-    return tx_t197;
-  }
-  if (k == s_NodeKind_If) {
-    s_Result__IExpr__TexelError tx_t198 = u_Checker__if_expr(((s_Checker *)self), n, hint);
+    s_Result__IExpr__TexelError tx_t198 = u_Checker__binary_expr(((s_Checker *)self), n, hint);
     tx_release_s_Loc(l);
     return tx_t198;
   }
-  if (k == s_NodeKind_Call) {
-    s_Result__IExpr__TexelError tx_t199 = u_Checker__call_expr(((s_Checker *)self), n, hint);
+  if (k == s_NodeKind_Cast) {
+    s_Result__IExpr__TexelError tx_t199 = u_Checker__cast_expr(((s_Checker *)self), n);
     tx_release_s_Loc(l);
     return tx_t199;
   }
-  if (k == s_NodeKind_Block) {
-    s_Result__IExpr__TexelError tx_t200 = u_Checker__block_value(((s_Checker *)self), n, hint);
+  if (k == s_NodeKind_Is) {
+    s_Result__IExpr__TexelError tx_t200 = u_Checker__is_expr(((s_Checker *)self), n);
     tx_release_s_Loc(l);
     return tx_t200;
   }
-  tx_str tx_t201 = u_ast__kind_name(k);
-  tx_str tx_t202 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t201), tx_write_str(TX_STR("`")), tx_sink_pop("check.texel:4296"));
-  s_Result__IExpr__TexelError tx_t203 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_check__unsupported(n, tx_t202) } });
-  tx_release_str(tx_t202);
-  tx_release_str(tx_t201);
+  if (k == s_NodeKind_Lambda) {
+    s_Result__IExpr__TexelError tx_t201 = u_Checker__lambda_expr(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t201;
+  }
+  if (k == s_NodeKind_Map) {
+    s_Result__IExpr__TexelError tx_t202 = u_Checker__map_literal(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t202;
+  }
+  if (k == s_NodeKind_Ternary) {
+    s_Result__IExpr__TexelError tx_t203 = u_Checker__ternary(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t203;
+  }
+  if (k == s_NodeKind_If) {
+    s_Result__IExpr__TexelError tx_t204 = u_Checker__if_expr(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t204;
+  }
+  if (k == s_NodeKind_Call) {
+    s_Result__IExpr__TexelError tx_t205 = u_Checker__call_expr(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t205;
+  }
+  if (k == s_NodeKind_Block) {
+    s_Result__IExpr__TexelError tx_t206 = u_Checker__block_value(((s_Checker *)self), n, hint);
+    tx_release_s_Loc(l);
+    return tx_t206;
+  }
+  tx_str tx_t207 = u_ast__kind_name(k);
+  tx_str tx_t208 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t207), tx_write_str(TX_STR("`")), tx_sink_pop("check.texel:4296"));
+  s_Result__IExpr__TexelError tx_t209 = ((s_Result__IExpr__TexelError){ .tag = s_Result__IExpr__TexelError_err, .u.v_err = { u_check__unsupported(n, tx_t208) } });
+  tx_release_str(tx_t208);
+  tx_release_str(tx_t207);
   tx_release_s_Loc(l);
-  return tx_t203;
+  return tx_t209;
 }
 
 s_Result__bool__TexelError u_Checker__map_for(s_Checker* self, s_ast__Node* n, s_IExpr* m) {
