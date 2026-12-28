@@ -1,0 +1,511 @@
+# more classes than a chain of tests is used for: interface and overridden calls switch on the class number
+# expect: 2485 2485 70
+interface Shape
+  fn area(self): int
+
+class Base
+  k: int = 0
+
+  fn who(self): int = 70
+
+class C0 < Base, Shape
+  fn area(self): int = 0 + self.k
+
+  fn who(self): int = 0 + self.k
+
+class C1 < Base, Shape
+  fn area(self): int = 1 + self.k
+
+  fn who(self): int = 1 + self.k
+
+class C2 < Base, Shape
+  fn area(self): int = 2 + self.k
+
+  fn who(self): int = 2 + self.k
+
+class C3 < Base, Shape
+  fn area(self): int = 3 + self.k
+
+  fn who(self): int = 3 + self.k
+
+class C4 < Base, Shape
+  fn area(self): int = 4 + self.k
+
+  fn who(self): int = 4 + self.k
+
+class C5 < Base, Shape
+  fn area(self): int = 5 + self.k
+
+  fn who(self): int = 5 + self.k
+
+class C6 < Base, Shape
+  fn area(self): int = 6 + self.k
+
+  fn who(self): int = 6 + self.k
+
+class C7 < Base, Shape
+  fn area(self): int = 7 + self.k
+
+  fn who(self): int = 7 + self.k
+
+class C8 < Base, Shape
+  fn area(self): int = 8 + self.k
+
+  fn who(self): int = 8 + self.k
+
+class C9 < Base, Shape
+  fn area(self): int = 9 + self.k
+
+  fn who(self): int = 9 + self.k
+
+class C10 < Base, Shape
+  fn area(self): int = 10 + self.k
+
+  fn who(self): int = 10 + self.k
+
+class C11 < Base, Shape
+  fn area(self): int = 11 + self.k
+
+  fn who(self): int = 11 + self.k
+
+class C12 < Base, Shape
+  fn area(self): int = 12 + self.k
+
+  fn who(self): int = 12 + self.k
+
+class C13 < Base, Shape
+  fn area(self): int = 13 + self.k
+
+  fn who(self): int = 13 + self.k
+
+class C14 < Base, Shape
+  fn area(self): int = 14 + self.k
+
+  fn who(self): int = 14 + self.k
+
+class C15 < Base, Shape
+  fn area(self): int = 15 + self.k
+
+  fn who(self): int = 15 + self.k
+
+class C16 < Base, Shape
+  fn area(self): int = 16 + self.k
+
+  fn who(self): int = 16 + self.k
+
+class C17 < Base, Shape
+  fn area(self): int = 17 + self.k
+
+  fn who(self): int = 17 + self.k
+
+class C18 < Base, Shape
+  fn area(self): int = 18 + self.k
+
+  fn who(self): int = 18 + self.k
+
+class C19 < Base, Shape
+  fn area(self): int = 19 + self.k
+
+  fn who(self): int = 19 + self.k
+
+class C20 < Base, Shape
+  fn area(self): int = 20 + self.k
+
+  fn who(self): int = 20 + self.k
+
+class C21 < Base, Shape
+  fn area(self): int = 21 + self.k
+
+  fn who(self): int = 21 + self.k
+
+class C22 < Base, Shape
+  fn area(self): int = 22 + self.k
+
+  fn who(self): int = 22 + self.k
+
+class C23 < Base, Shape
+  fn area(self): int = 23 + self.k
+
+  fn who(self): int = 23 + self.k
+
+class C24 < Base, Shape
+  fn area(self): int = 24 + self.k
+
+  fn who(self): int = 24 + self.k
+
+class C25 < Base, Shape
+  fn area(self): int = 25 + self.k
+
+  fn who(self): int = 25 + self.k
+
+class C26 < Base, Shape
+  fn area(self): int = 26 + self.k
+
+  fn who(self): int = 26 + self.k
+
+class C27 < Base, Shape
+  fn area(self): int = 27 + self.k
+
+  fn who(self): int = 27 + self.k
+
+class C28 < Base, Shape
+  fn area(self): int = 28 + self.k
+
+  fn who(self): int = 28 + self.k
+
+class C29 < Base, Shape
+  fn area(self): int = 29 + self.k
+
+  fn who(self): int = 29 + self.k
+
+class C30 < Base, Shape
+  fn area(self): int = 30 + self.k
+
+  fn who(self): int = 30 + self.k
+
+class C31 < Base, Shape
+  fn area(self): int = 31 + self.k
+
+  fn who(self): int = 31 + self.k
+
+class C32 < Base, Shape
+  fn area(self): int = 32 + self.k
+
+  fn who(self): int = 32 + self.k
+
+class C33 < Base, Shape
+  fn area(self): int = 33 + self.k
+
+  fn who(self): int = 33 + self.k
+
+class C34 < Base, Shape
+  fn area(self): int = 34 + self.k
+
+  fn who(self): int = 34 + self.k
+
+class C35 < Base, Shape
+  fn area(self): int = 35 + self.k
+
+  fn who(self): int = 35 + self.k
+
+class C36 < Base, Shape
+  fn area(self): int = 36 + self.k
+
+  fn who(self): int = 36 + self.k
+
+class C37 < Base, Shape
+  fn area(self): int = 37 + self.k
+
+  fn who(self): int = 37 + self.k
+
+class C38 < Base, Shape
+  fn area(self): int = 38 + self.k
+
+  fn who(self): int = 38 + self.k
+
+class C39 < Base, Shape
+  fn area(self): int = 39 + self.k
+
+  fn who(self): int = 39 + self.k
+
+class C40 < Base, Shape
+  fn area(self): int = 40 + self.k
+
+  fn who(self): int = 40 + self.k
+
+class C41 < Base, Shape
+  fn area(self): int = 41 + self.k
+
+  fn who(self): int = 41 + self.k
+
+class C42 < Base, Shape
+  fn area(self): int = 42 + self.k
+
+  fn who(self): int = 42 + self.k
+
+class C43 < Base, Shape
+  fn area(self): int = 43 + self.k
+
+  fn who(self): int = 43 + self.k
+
+class C44 < Base, Shape
+  fn area(self): int = 44 + self.k
+
+  fn who(self): int = 44 + self.k
+
+class C45 < Base, Shape
+  fn area(self): int = 45 + self.k
+
+  fn who(self): int = 45 + self.k
+
+class C46 < Base, Shape
+  fn area(self): int = 46 + self.k
+
+  fn who(self): int = 46 + self.k
+
+class C47 < Base, Shape
+  fn area(self): int = 47 + self.k
+
+  fn who(self): int = 47 + self.k
+
+class C48 < Base, Shape
+  fn area(self): int = 48 + self.k
+
+  fn who(self): int = 48 + self.k
+
+class C49 < Base, Shape
+  fn area(self): int = 49 + self.k
+
+  fn who(self): int = 49 + self.k
+
+class C50 < Base, Shape
+  fn area(self): int = 50 + self.k
+
+  fn who(self): int = 50 + self.k
+
+class C51 < Base, Shape
+  fn area(self): int = 51 + self.k
+
+  fn who(self): int = 51 + self.k
+
+class C52 < Base, Shape
+  fn area(self): int = 52 + self.k
+
+  fn who(self): int = 52 + self.k
+
+class C53 < Base, Shape
+  fn area(self): int = 53 + self.k
+
+  fn who(self): int = 53 + self.k
+
+class C54 < Base, Shape
+  fn area(self): int = 54 + self.k
+
+  fn who(self): int = 54 + self.k
+
+class C55 < Base, Shape
+  fn area(self): int = 55 + self.k
+
+  fn who(self): int = 55 + self.k
+
+class C56 < Base, Shape
+  fn area(self): int = 56 + self.k
+
+  fn who(self): int = 56 + self.k
+
+class C57 < Base, Shape
+  fn area(self): int = 57 + self.k
+
+  fn who(self): int = 57 + self.k
+
+class C58 < Base, Shape
+  fn area(self): int = 58 + self.k
+
+  fn who(self): int = 58 + self.k
+
+class C59 < Base, Shape
+  fn area(self): int = 59 + self.k
+
+  fn who(self): int = 59 + self.k
+
+class C60 < Base, Shape
+  fn area(self): int = 60 + self.k
+
+  fn who(self): int = 60 + self.k
+
+class C61 < Base, Shape
+  fn area(self): int = 61 + self.k
+
+  fn who(self): int = 61 + self.k
+
+class C62 < Base, Shape
+  fn area(self): int = 62 + self.k
+
+  fn who(self): int = 62 + self.k
+
+class C63 < Base, Shape
+  fn area(self): int = 63 + self.k
+
+  fn who(self): int = 63 + self.k
+
+class C64 < Base, Shape
+  fn area(self): int = 64 + self.k
+
+  fn who(self): int = 64 + self.k
+
+class C65 < Base, Shape
+  fn area(self): int = 65 + self.k
+
+  fn who(self): int = 65 + self.k
+
+class C66 < Base, Shape
+  fn area(self): int = 66 + self.k
+
+  fn who(self): int = 66 + self.k
+
+class C67 < Base, Shape
+  fn area(self): int = 67 + self.k
+
+  fn who(self): int = 67 + self.k
+
+class C68 < Base, Shape
+  fn area(self): int = 68 + self.k
+
+  fn who(self): int = 68 + self.k
+
+class C69 < Base, Shape
+  fn area(self): int = 69 + self.k
+
+  fn who(self): int = 69 + self.k
+
+fn main()
+  var all: array[Shape] = []
+  var bases: array[Base] = []
+  all.push(C0.new())
+  bases.push(C0.new())
+  all.push(C1.new())
+  bases.push(C1.new())
+  all.push(C2.new())
+  bases.push(C2.new())
+  all.push(C3.new())
+  bases.push(C3.new())
+  all.push(C4.new())
+  bases.push(C4.new())
+  all.push(C5.new())
+  bases.push(C5.new())
+  all.push(C6.new())
+  bases.push(C6.new())
+  all.push(C7.new())
+  bases.push(C7.new())
+  all.push(C8.new())
+  bases.push(C8.new())
+  all.push(C9.new())
+  bases.push(C9.new())
+  all.push(C10.new())
+  bases.push(C10.new())
+  all.push(C11.new())
+  bases.push(C11.new())
+  all.push(C12.new())
+  bases.push(C12.new())
+  all.push(C13.new())
+  bases.push(C13.new())
+  all.push(C14.new())
+  bases.push(C14.new())
+  all.push(C15.new())
+  bases.push(C15.new())
+  all.push(C16.new())
+  bases.push(C16.new())
+  all.push(C17.new())
+  bases.push(C17.new())
+  all.push(C18.new())
+  bases.push(C18.new())
+  all.push(C19.new())
+  bases.push(C19.new())
+  all.push(C20.new())
+  bases.push(C20.new())
+  all.push(C21.new())
+  bases.push(C21.new())
+  all.push(C22.new())
+  bases.push(C22.new())
+  all.push(C23.new())
+  bases.push(C23.new())
+  all.push(C24.new())
+  bases.push(C24.new())
+  all.push(C25.new())
+  bases.push(C25.new())
+  all.push(C26.new())
+  bases.push(C26.new())
+  all.push(C27.new())
+  bases.push(C27.new())
+  all.push(C28.new())
+  bases.push(C28.new())
+  all.push(C29.new())
+  bases.push(C29.new())
+  all.push(C30.new())
+  bases.push(C30.new())
+  all.push(C31.new())
+  bases.push(C31.new())
+  all.push(C32.new())
+  bases.push(C32.new())
+  all.push(C33.new())
+  bases.push(C33.new())
+  all.push(C34.new())
+  bases.push(C34.new())
+  all.push(C35.new())
+  bases.push(C35.new())
+  all.push(C36.new())
+  bases.push(C36.new())
+  all.push(C37.new())
+  bases.push(C37.new())
+  all.push(C38.new())
+  bases.push(C38.new())
+  all.push(C39.new())
+  bases.push(C39.new())
+  all.push(C40.new())
+  bases.push(C40.new())
+  all.push(C41.new())
+  bases.push(C41.new())
+  all.push(C42.new())
+  bases.push(C42.new())
+  all.push(C43.new())
+  bases.push(C43.new())
+  all.push(C44.new())
+  bases.push(C44.new())
+  all.push(C45.new())
+  bases.push(C45.new())
+  all.push(C46.new())
+  bases.push(C46.new())
+  all.push(C47.new())
+  bases.push(C47.new())
+  all.push(C48.new())
+  bases.push(C48.new())
+  all.push(C49.new())
+  bases.push(C49.new())
+  all.push(C50.new())
+  bases.push(C50.new())
+  all.push(C51.new())
+  bases.push(C51.new())
+  all.push(C52.new())
+  bases.push(C52.new())
+  all.push(C53.new())
+  bases.push(C53.new())
+  all.push(C54.new())
+  bases.push(C54.new())
+  all.push(C55.new())
+  bases.push(C55.new())
+  all.push(C56.new())
+  bases.push(C56.new())
+  all.push(C57.new())
+  bases.push(C57.new())
+  all.push(C58.new())
+  bases.push(C58.new())
+  all.push(C59.new())
+  bases.push(C59.new())
+  all.push(C60.new())
+  bases.push(C60.new())
+  all.push(C61.new())
+  bases.push(C61.new())
+  all.push(C62.new())
+  bases.push(C62.new())
+  all.push(C63.new())
+  bases.push(C63.new())
+  all.push(C64.new())
+  bases.push(C64.new())
+  all.push(C65.new())
+  bases.push(C65.new())
+  all.push(C66.new())
+  bases.push(C66.new())
+  all.push(C67.new())
+  bases.push(C67.new())
+  all.push(C68.new())
+  bases.push(C68.new())
+  all.push(C69.new())
+  bases.push(C69.new())
+  bases.push(Base.new())
+  var a = 0
+  for x in all
+    a += x.area()
+  var b = 0
+  for x in bases
+    b += x.who()
+  print("#{a - 0 + 70} #{b} #{bases[70].who()}")

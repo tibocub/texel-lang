@@ -700,7 +700,7 @@ _Static_assert(sizeof(int) == 4 && sizeof(short) == 2, "texel: int must be 32 bi
  * Reference cycles are found by a cycle collector (synchronous trial deletion, Bacon and Rajan 2001; docs/CYCLES.md). The flags it needs
  * live in the high bits of `weak`; the weak count is the low bits, and `weak == 0` still means "no weak reference
  * and no flag", which is when the memory may be freed. */
-typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; } tx_obj;   /* ci: where the object is in the candidate list */
+typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; int32_t cls; } tx_obj;   /* ci: where the object is in the candidate list; cls: class number, for method dispatch */
 #define TX_F_BUF   0x40000000   /* is in the candidate list */
 #define TX_F_DEAD  0x20000000   /* its count reached 0 while in the list: dropped already, the collector frees the memory */
 #define TX_F_DYING 0x10000000   /* garbage found by the collector, being dropped */
@@ -962,6 +962,11 @@ static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *lo
   tx_lk_add(o, loc);
   TX_STAT(TXS_OBJ);
   TX_STAT_ADD(TXS_BYTES, size);
+  return o;
+}
+static inline void *tx_new_cls(size_t size, void (*drop)(void *), int32_t cls, const char *loc) {
+  tx_obj *o = (tx_obj *)tx_new_obj(size, drop, loc);
+  o->cls = cls;
   return o;
 }
 static inline void tx_free_mem(tx_obj *o) { tx_live--; tx_lk_del(o); TX_STAT(TXS_FREE); free(o); }

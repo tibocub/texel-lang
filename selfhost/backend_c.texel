@@ -30,6 +30,9 @@ fn c_name(name: str): str
 
 fn c_fn(name: str): str = "u_" + name
 
+## Above this many classes a dispatcher switches on the class number. Below it the chain of drop-function tests is faster
+## (measured with gcc and clang: 2 to 3 times at 8 to 20 classes, even at about 64, slower at 100).
+const SWITCH_OVER = 64
 var classes: array[Ty] = []                       # every class of the program, base classes before the classes derived from them
 var func_names: Map[str, bool] = Map[str, bool].new()   # texel function names, to find which classes define a method
 var iface_tys: array[Ty] = []                     # the interfaces of the program
@@ -65,6 +68,26 @@ fn impl_of(k: Ty, m: str): str
       return c.sname + "__" + m
     cur = c.super
   return ""
+
+## The number a class's objects carry, which interface and virtual calls switch on; 0 is every other object.
+fn class_no(t: Ty): int
+  for i in 0..(classes.len as int)
+    if classes[i].sname == t.sname
+      return i + 1
+  return 0
+
+## Run `cases[i]` when the object `obj` is of class `ks[i]`; falls through when it is none of them.
+fn dispatch(obj: str, ks: array[Ty], cases: array[str]): str
+  let out = StringBuilder.new()
+  if ks.len > SWITCH_OVER
+    out.add("  switch (#{obj}->cls) {\n")
+    for i in 0..(ks.len as int)
+      out.add("  case #{class_no(ks[i])}: #{cases[i]}\n")
+    out.add("  default: break;\n  }\n")
+  else
+    for i in 0..(ks.len as int)
+      out.add("  if (#{obj}->drop == tx_drop_#{tag_of(ks[i])}) #{cases[i]}\n")
+  return out.to_str()
 
 fn class_named(name: str): Ty?
   for k in classes
@@ -696,7 +719,7 @@ fn ex_builtin(e: IExpr): str
     return "((" + c_type(ty_of(e)) + "){0})"            # a C struct: all zero bytes
   if b == Builtin.Zeroed
     let zt = tag_of(plain_class(ty_of(e)))
-    return "((" + zt + " *)tx_new_obj(sizeof(" + zt + "), tx_drop_" + zt + ", " + loc_str(e.loc) + "))"
+    return "((" + zt + " *)tx_new_cls(sizeof(" + zt + "), tx_drop_" + zt + ", #{class_no(plain_class(ty_of(e)))}, " + loc_str(e.loc) + "))"
   if b == Builtin.RawThreadJoin
     uses_threads = true
     return "tx_thread_join(" + ex(arg_of(e, 0)) + ")"
@@ -963,11 +986,15 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         vc_protos.add(head + ";\n")
         let is_void = info.ret.kind == TyKind.Void
         vc_bodies.add(head + " {\n")
+        var ks: array[Ty] = []
         for k in classes
-          if !is_subclass(k, s) || impl_of(k, m) == base
-            continue
+          if is_subclass(k, s) && impl_of(k, m) != base
+            ks.push(k)
+        var cases: array[str] = []
+        for k in ks
           let c = vc_call_of(impl_of(k, m), m, rest)
-          vc_bodies.add("  if (((tx_obj *)self)->drop == tx_drop_" + tag_of(k) + ") " + (is_void ? "{ " + c + "; return; }\n" : "return " + c + ";\n"))
+          cases.push(is_void ? "{ " + c + "; return; }" : "return " + c + ";")
+        vc_bodies.add(dispatch("((tx_obj *)self)", ks, cases))
         let last = vc_call_of(base, m, rest)
         vc_bodies.add(is_void ? "  " + last + ";\n}\n\n" : "  return " + last + ";\n}\n\n")
       anc = a.super
@@ -1070,7 +1097,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       if func_names.has(st.sname + "__drop")
         rc_defs.add("void " + c_fn(st.sname + "__drop") + "(" + tag + " *self);\n")
       rc_defs.add("TX_UNUSED static inline " + tag + " *tx_new_" + tag + "(" + ps.join(", ") + ") {\n")
-      rc_defs.add("  " + tag + " *tx_o = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_" + tag + ", tx_loc);\n")
+      rc_defs.add("  " + tag + " *tx_o = (" + tag + " *)tx_new_cls(sizeof(" + tag + "), tx_drop_" + tag + ", #{class_no(st)}, tx_loc);\n")
       for f in field_list(st)
         rc_defs.add("  tx_o->" + fpath(st, f.name) + " = " + c_name(f.name) + ";\n")
       rc_defs.add("  return tx_o;\n}\nTX_UNUSED static inline void tx_drop_" + tag + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
@@ -1249,11 +1276,15 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     let head = "TX_UNUSED static inline " + c_type(f.ret) + " tx_vc_" + f.name + "(" + ps.join(", ") + ")"
     vc_protos.add(head + ";\n")
     vc_bodies.add(head + " {\n")
+    var ks: array[Ty] = []
+    var cases: array[str] = []
     for k in classes
       if !is_subclass(k, ifc as Ty)
         continue
       let call = vc_call_of(impl_of(k, m), m, rest)
-      vc_bodies.add("  if (self->drop == tx_drop_" + tag_of(k) + ") " + (f.ret.kind == TyKind.Void ? "{ " + call + "; return; }\n" : "return " + call + ";\n"))
+      ks.push(k)
+      cases.push(f.ret.kind == TyKind.Void ? "{ " + call + "; return; }" : "return " + call + ";")
+    vc_bodies.add(dispatch("self", ks, cases))
     vc_bodies.add("  tx_panic(\"a " + iname + " call on an object that does not implement it\", \"interface\");\n}\n\n")
   let is_protos = StringBuilder.new()
   let is_defs = StringBuilder.new()
