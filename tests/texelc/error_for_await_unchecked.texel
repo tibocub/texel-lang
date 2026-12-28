@@ -1,0 +1,10 @@
+# expect-error: can fail: write `for await
+import std/net
+
+fn read(conn: net.Conn): Result[Unit, str]
+  for await chunk in conn
+    print(chunk)
+  return ok(Unit())
+
+fn main()
+  return

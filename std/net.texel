@@ -159,6 +159,13 @@ class Conn
       out = str_from(buf.ptr, n)
     return ok(out)
 
+  ## `for await chunk in conn?`: what arrives, piece by piece, until the other side closes.
+  fn next(self): Result[Option[str], str]
+    let chunk = await self.read()?
+    if chunk.len == 0
+      return ok(none)
+    return ok(some(chunk))
+
   ## Sends all of `data`, waiting while the other side is not keeping up.
   fn write(self, data: str): Result[Unit, str]
     var sent: i64 = 0

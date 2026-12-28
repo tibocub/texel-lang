@@ -1,0 +1,74 @@
+# needs: tasks
+# `for await`: over a channel (cannot fail) and over a connection (`?`: a read that fails leaves the function); break and continue
+# expect: channel 1 3 done
+# expect: stopped at 2
+# expect: closed cleanly after hello world
+# expect: the function returned: cancelled
+import std/net
+import std/task
+
+fn feed(ch: Chan[int])
+  for i in 1..=4
+    ch.send(i)
+    await task.yield_now()
+  ch.close()
+
+fn say(conn: net.Conn): Result[Unit, str]
+  await conn.write("hello ")?
+  await conn.write("world")?
+  conn.close()
+  return ok(Unit())
+
+fn collect(conn: net.Conn): Result[str, str]
+  var all = ""
+  for await chunk in conn?
+    all += chunk
+  return ok(all)
+
+fn silent(server: net.Listener): Result[str, str]
+  let conn = await net.connect("127.0.0.1", server.port())?
+  return await collect(conn)
+
+fn hold(conn: net.Conn): Result[Unit, str]
+  await task.sleep(5000)?
+  return ok(Unit())
+
+fn main()
+  let ch = Chan[int].new()
+  spawn feed(ch)
+  var said = "channel"
+  for await v in ch
+    if v % 2 == 0
+      continue
+    said += " #{v}"
+  print("#{said} done")
+  let two = Chan[int].new()
+  two.send(1)
+  two.send(2)
+  two.send(3)
+  for await v in two
+    if v == 2
+      print("stopped at #{v}")
+      break
+  match net.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      let serving = spawn server.serve(say)
+      match await net.connect("127.0.0.1", server.port())
+        | err(why) => print(why)
+        | ok(conn) => print("closed cleanly after #{(await collect(conn)) ?? "?"}")
+      server.close()
+      let _ = await serving.wait()
+  match net.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      let serving = spawn server.serve(hold)
+      let waiting = spawn silent(server)
+      let _ = await task.sleep(30)
+      waiting.cancel()
+      match await waiting.wait()
+        | ok(_) => print("read something")
+        | err(why) => print("the function returned: #{why}")
+      server.close()
+      serving.cancel()
+      let _ = await serving.wait()

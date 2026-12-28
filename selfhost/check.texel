@@ -4598,6 +4598,44 @@ class Checker
     self.emit(stmt(StmtKind.Assign, l, a: lhs, b: v))
     return ok(true)
 
+  ## `for await x in it` takes `it.next()` until it is `none`. When reading can fail, `next` returns a Result and the loop is written
+  ## `for await x in it?`, so that the `?` shows the function may return from here. It is a `while` around a `match`.
+  fn for_await(self, n: Node): Result[bool, TexelError]
+    let whole = n.kids[1].kids[0]
+    let checked = whole.kind == NodeKind.Propagate
+    let src = checked ? whole.kids[0] : whole
+    let held = self.park_name(self.expr(src, NULL)?, src.lo, src.hi)
+    let ty = self.expr(held, NULL)?.ty as Ty
+    let key = ty.kind == TyKind.Class && !ty.nullable ? self.find_method(ty, "next") : ""
+    if key.len == 0
+      return err(bad(src, "`for await` needs something with a `next` method, found #{ty_name(ty)}", ty.gname == "Result" ? "open it first: `let conn = ...?`, then `for await x in conn?`" : "a connection or a channel has one"))
+    let ret = self.funcs.at(key).ret
+    let fails = ret.kind == TyKind.Enum && ret.gname == "Result"
+    if fails && !checked
+      return err(bad(src, "reading from #{ty_name(ty)} can fail: write `for await ... in ...?`", "the `?` returns the error from this function"))
+    if checked && !fails
+      return err(bad(whole, "reading from #{ty_name(ty)} cannot fail", "drop the `?`"))
+    let at = n.kids[1]
+    let pat = n.kids[0]
+    var next = new_node(NodeKind.Call, at.lo, at.hi, "", [new_node(NodeKind.Field, at.lo, at.hi, "next", [held])])
+    if checked
+      next = new_node(NodeKind.Propagate, whole.lo, whole.hi, whole.text, [next])
+    next = new_node(NodeKind.Await, at.lo, at.hi, "", [next])
+    let body = n.kids[2]
+    var turn: array[Node] = []
+    for s in body.kids
+      turn.push(s)
+    let last = turn.len > 0 ? turn[turn.len - 1].kind : NodeKind.Empty
+    if last != NodeKind.Return && last != NodeKind.Break && last != NodeKind.Continue
+      turn.push(new_node(NodeKind.Continue, body.hi, body.hi))          # so that the arm has no value, whatever the body ends in
+    let some_pat = new_node(NodeKind.Call, pat.lo, pat.hi, "", [new_node(NodeKind.Name, pat.lo, pat.hi, "some"), pat])
+    let got = new_node(NodeKind.Arm, pat.lo, body.hi, "", [some_pat, new_node(NodeKind.Empty, pat.hi, pat.hi), new_node(NodeKind.Block, body.lo, body.hi, "", turn)])
+    let over = new_node(NodeKind.Arm, body.hi, body.hi, "", [new_node(NodeKind.Name, body.hi, body.hi, "none"), new_node(NodeKind.Empty, body.hi, body.hi),
+                        new_node(NodeKind.Block, body.hi, body.hi, "", [new_node(NodeKind.Break, body.hi, body.hi)])])
+    let turns = new_node(NodeKind.Match, n.lo, n.hi, "", [next, got, over])
+    self.stmt(new_node(NodeKind.While, n.lo, n.hi, "", [new_node(NodeKind.Bool, n.lo, n.lo, "true"), new_node(NodeKind.Block, body.lo, body.hi, "", [turns])]))?
+    return ok(true)
+
   @discardable
   fn stmt(self, n: Node): Result[bool, TexelError]
     self.stmt0(n)?
@@ -4673,6 +4711,8 @@ class Checker
       return ok(true)
     if k == NodeKind.For
       let it = n.kids[1]
+      if it.kind == NodeKind.Await && it.text == "for"
+        return self.for_await(n)
       if it.kind != NodeKind.Range
         return self.for_array(n, l)
       if n.kids[0].kind != NodeKind.Name

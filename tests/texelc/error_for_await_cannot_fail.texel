@@ -1,0 +1,10 @@
+# expect-error: cannot fail
+import std/task
+
+fn read(ch: Chan[int]): Result[Unit, str]
+  for await v in ch?
+    print(v)
+  return ok(Unit())
+
+fn main()
+  return

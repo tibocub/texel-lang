@@ -11,10 +11,7 @@ import std/task
 import std/str
 
 fn echo(conn: net.Conn): Result[Unit, str]
-  while true
-    let chunk = await conn.read()?
-    if chunk.len == 0
-      break
+  for await chunk in conn?
     await conn.write(chunk)?
   return ok(Unit())
 

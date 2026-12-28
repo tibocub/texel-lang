@@ -384,6 +384,10 @@ class Chan[T]
     while self.waiting.len > 0
       TASKS.ready.push(remove_at(self.waiting, 0))
 
+  ## `for await v in ch`: every value until the channel is closed.
+  fn next(self): Option[T]
+    return await self.recv()
+
   ## The next value, waiting for one. `none` once the channel is closed and empty, or the task is cancelled.
   fn recv(self): Option[T]
     while self.len() == 0

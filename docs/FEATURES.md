@@ -318,16 +318,20 @@ fn worker(ch: Chan[int]): int
   function uses it, since `spawn_thread` takes a plain `fn`.
 - There is no `async fn` and no `std/async` any more.
 
+## `for await`
+
+`for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,
+a channel its values. When reading can fail the loop is written `for await x in thing?`: the `?` shows that the function may
+return from there. A channel cannot fail, so it takes none. For a class of your own, give it `next(): Option[T]`, or
+`next(): Result[Option[T], E]`; `next` has to be a method that waits.
+
 ## TCP connections (`import std/net`)
 
 ```
 import std/net
 
 fn echo(conn: net.Conn): Result[Unit, str]
-  while true
-    let chunk = await conn.read()?      # "" once the other side has closed
-    if chunk.len == 0
-      break
+  for await chunk in conn?             # until the other side closes; a failed read returns the error
     await conn.write(chunk)?
   return ok(Unit())
 

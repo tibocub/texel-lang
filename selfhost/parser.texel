@@ -1263,12 +1263,18 @@ class Parser
         return ok(self.mk(NodeKind.While, t.lo, "", [cond, body]))
       if t.text == "for"
         self.advance()
+        var each_await = false
+        if self.tk().is_kw("await")          # `for await x in conn?`: each turn waits for the next one
+          self.advance()
+          each_await = true
         var names = [self.expect_ident()?]
         while self.tk().is_op(",")
           self.advance()
           names.push(self.expect_ident()?)
         self.expect_kw("in")?
-        let iter = self.parse_expr()?
+        var iter = self.parse_expr()?
+        if each_await
+          iter = new_node(NodeKind.Await, iter.lo, iter.hi, "for", [iter])
         let body = self.parse_block()?
         var pat = new_node(NodeKind.Name, names[0].lo, names[0].hi, names[0].text)
         if names.len > 1
