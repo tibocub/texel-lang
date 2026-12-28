@@ -7,6 +7,7 @@
 # expect: inherited 9
 # expect: swapped 2 1
 # expect: waited 6
+# expect: typed 5 3
 import std/task
 
 class Box[T]
@@ -49,6 +50,11 @@ class Runner
     let _ = await task.sleep(1)
     return x
 
+class Typed
+  fn twice(self, x: auto): typeof(x) = x + x
+
+  fn pick(self, a: int, t: type, b: int): t = (a + b) as t
+
 fn main()
   let b = Box[int].new(v: 5)
   let s = b.to(fn(x) "n#{x}")
@@ -67,3 +73,5 @@ fn main()
   let got = p.swap_and("swapped")
   print("#{got} #{p.a} #{p.b}")
   print("waited #{await Runner.new().after(p.map(fn(x) x * 2))}")
+  let t = Typed.new()
+  print("typed #{t.twice(2.5)} #{t.pick(1, i64, 2)}")
