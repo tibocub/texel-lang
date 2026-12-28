@@ -370,7 +370,7 @@ fn ex_list(args: array[IExpr?]): array[str]
 fn checked_ptr(e: IExpr): str
   let p = arg_of(e, 0)
   let key = nn_path(p)
-  if key.len > 0 && nn_known.has(key)
+  if e.sval == "set" || (key.len > 0 && nn_known.has(key))
     return ex(p)
   return "((" + c_type(ty_of(p)) + ")tx_nn(" + ex(p) + ", " + loc_str(e.loc) + "))"
 

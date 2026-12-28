@@ -641,6 +641,11 @@ fn addr_of(a: IExpr, loc: Loc): IExpr
 fn deref(p: IExpr, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Deref, ty: elem_of(p.ty as Ty), args: [p], loc: loc)
 
+## A dereference of an address the compiler took itself, so never NULL: the C backend leaves out its check, which GCC would
+## remove anyway but TinyCC (--jit) keeps.
+fn deref_set(p: IExpr, loc: Loc): IExpr
+  return IExpr.new(kind: ExprKind.Deref, ty: elem_of(p.ty as Ty), sval: "set", args: [p], loc: loc)
+
 fn index_ptr(p: IExpr, i: IExpr, loc: Loc): IExpr
   return IExpr.new(kind: ExprKind.Index, ty: elem_of(p.ty as Ty), args: [p, i], loc: loc)
 

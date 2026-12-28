@@ -2281,7 +2281,7 @@ class Checker
 
   fn var_of(self, name: str, info: VarInfo, l: Loc): IExpr
     if info.by_ref
-      return deref(var_ref(name, ptr_to(info.ty), l), l)
+      return deref_set(var_ref(name, ptr_to(info.ty), l), l)
     return var_ref(name, info.ty, l)
 
   fn is_lvalue(self, e: IExpr): bool
@@ -4779,7 +4779,7 @@ class Checker
         if !self.is_pure(lhs)           # evaluate the target's address once, after the new value
           let pt = self.new_tmp()
           self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
-          lhs = deref(var_ref(pt, ptr_to(lt), l), l)
+          lhs = deref_set(var_ref(pt, ptr_to(lt), l), l)
         self.emit(stmt(StmtKind.Var, l, name: to, ty: lt, a: lhs))
         self.emit(stmt(StmtKind.Assign, l, a: lhs, b: var_ref(tn, lt, l)))
         self.emit(stmt(StmtKind.Release, l, a: var_ref(to, lt, l)))
@@ -4794,7 +4794,7 @@ class Checker
       if !self.is_pure(lhs)             # evaluate the target's address once
         let pt = self.new_tmp()
         self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
-        target = deref(var_ref(pt, ptr_to(lt), l), l)
+        target = deref_set(var_ref(pt, ptr_to(lt), l), l)
       v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), target, rhs)?
       lhs = target
       if !ty_eq(v.ty as Ty, lt)
