@@ -66,21 +66,13 @@ fn ends_with(self: str, p: str): bool = has_at(self, p, self.length() - p.length
 
 ## The first position of `p` in `s` at or after `from`, or -1. An empty `p` is found at `from`.
 fn find(self: str, p: str, from: int = 0): int
-  var i = from
-  while i + p.length() <= self.length()
-    if has_at(self, p, i)
-      return i
-    i += 1
-  return -1
+  unsafe
+    return rt_call(i64, "tx_str_find", self.ptr as c.void*, self.len, p.ptr as c.void*, p.len, from as i64) as int
 
 ## The last position of `p` in `s`, or -1. An empty `p` is found at the end.
 fn rfind(self: str, p: str): int
-  var i = self.length() - p.length()
-  while i >= 0
-    if has_at(self, p, i)
-      return i
-    i -= 1
-  return -1
+  unsafe
+    return rt_call(i64, "tx_str_rfind", self.ptr as c.void*, self.len, p.ptr as c.void*, p.len) as int
 
 ## Is `p` anywhere in `s`? An empty `p` is.
 fn contains(self: str, p: str): bool = find(self, p) >= 0
@@ -147,11 +139,8 @@ fn trim(self: str): str = self.trim_start().trim_end()
 
 ## `s` written `n` times; empty when `n` is 0 or negative.
 fn repeat(self: str, n: int): str
-  # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)
-  let b = StringBuilder.new()
-  for i in 0..n
-    b.add(self)
-  return b.to_str()
+  unsafe
+    return rt_call(str, "tx_str_repeat", self.ptr as c.void*, self.len, n as i64)
 
 ## `s` with its ASCII letters in lower (or upper) case; other bytes, such as the bytes of `é`, are unchanged.
 fn to_lower(self: str): str

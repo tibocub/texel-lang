@@ -4046,7 +4046,7 @@ class Checker
       var ropt: array[IExpr?] = []
       for a in rvals
         ropt.push(a)
-      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.RtCall, ty: rtt, sval: n.kids[first].text, args: ropt, loc: l))
+      return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.RtCall, ty: rtt, sval: n.kids[first].text, args: ropt, loc: l, owned: rtt.kind == TyKind.Str))
     if callee.text == "raw_thread_start" && !self.funcs.has("raw_thread_start")
       self.need_unsafe(callee, "`raw_thread_start`")?
       if n.kids.len != 3

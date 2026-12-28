@@ -25,6 +25,9 @@ Measured 2026-12-28, std against the C call:
 | `math.sqrt` (thin wrapper) | same | 1.15x | 2x |
 | `str.find` (loop in Texel) against `strstr` | 0.12 s against under 0.01 s | 24x | over 2000x |
 
+`str.find`, `str.rfind` and `str.repeat` have since moved into the runtime (C, `memchr`/`memcmp`/`memcpy`): `find` is now
+on par with `strstr` compiled, and the same code serves the interpreter. Next candidates: `std/json`, `std/fs`.
+
 - Now: a std function calls the C library where C has the job (`memchr`, `memcmp`, `memcpy`), with no copy or allocation on
   the way. Keep it ISO C and safe with NUL bytes inside a `str`.
 - Later, with the new interpreter and JIT: std functions are known to them, as LuaJIT's library functions and FFI calls

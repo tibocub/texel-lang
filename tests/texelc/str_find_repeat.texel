@@ -1,0 +1,18 @@
+# std/str's find, rfind, repeat and what is built on them: the edges, and a NUL byte inside the text.
+# expect: 1 4 -1 1 3
+# expect: 0 2 -1 5 -1
+# expect: 4 0 5 -1
+# expect: [] [] [ab] [ababab] 7000
+# expect: 2 3 a+b+c
+# expect: 2 3
+import std/str
+
+fn main()
+  let s = "abcab"
+  print("#{s.find("bc")} #{"abcdbc".find("bc", 2)} #{s.find("x")} #{s.find("b", -7)} #{s.find("ab", 1)}")
+  print("#{s.find("")} #{s.find("", 2)} #{s.find("", 6)} #{s.find("", 5)} #{s.find("abcabc")}")
+  print("#{s.rfind("b")} #{s.rfind("abc")} #{s.rfind("")} #{"ab".rfind("abc")}")
+  print("[#{"ab".repeat(0)}] [#{"".repeat(5)}] [#{"ab".repeat(1)}] [#{"ab".repeat(3)}] #{"abcdefg".repeat(1000).len}")
+  print("#{"aaaa".count("aa")} #{"a,b,c".split(",").len} #{"a-b-c".replace("-", "+")}")
+  let z = "a\0b\0"
+  print("#{z.find("b")} #{z.rfind("\0")}")

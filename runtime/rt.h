@@ -1437,6 +1437,44 @@ static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
   d[n] = 0;
   return (tx_str){ d, n, o };
 }
+/* std/str's searches and repeat: the C library does the scanning (memchr, memcmp, memcpy); a text may hold NUL bytes. */
+static inline int64_t tx_str_find(const void *s, size_t n, const void *p, size_t m, int64_t from) {
+  size_t i = from > 0 ? (size_t)from : 0;
+  if (i > n || m > n - i) return -1;
+  if (!m) return (int64_t)i;
+  const char *h = (const char *)s, *q = (const char *)p, *end = h + (n - m) + 1;       /* one past the last place it fits */
+  for (const char *c = h + i; c < end; c++) {
+    c = (const char *)memchr(c, (unsigned char)q[0], (size_t)(end - c));
+    if (!c) break;
+    if (!memcmp(c + 1, q + 1, m - 1)) return (int64_t)(c - h);
+  }
+  return -1;
+}
+static inline int64_t tx_str_rfind(const void *s, size_t n, const void *p, size_t m) {
+  if (m > n) return -1;
+  if (!m) return (int64_t)n;
+  const char *h = (const char *)s, *q = (const char *)p;
+  for (size_t i = n - m + 1; i-- > 0;)
+    if (h[i] == q[0] && !memcmp(h + i + 1, q + 1, m - 1)) return (int64_t)i;
+  return -1;
+}
+static inline tx_str tx_str_repeat(const void *s, size_t n, int64_t times) {
+  if (times <= 0 || !n) return tx_str_new("", 0, "str.repeat");
+  if ((uint64_t)times > (SIZE_MAX - sizeof(tx_obj) - 1) / n) tx_panic("out of memory", "str.repeat");
+  size_t all = n * (size_t)times;
+  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + all + 1, tx_drop_plain, "str.repeat");
+  TX_STAT(TXS_STR);
+  char *d = (char *)(o + 1);
+  memcpy(d, s, n);
+  for (size_t done = n; done < all;) {                                                 /* copy what is there, doubling */
+    size_t k = done < all - done ? done : all - done;
+    memcpy(d + done, d, k);
+    done += k;
+  }
+  d[all] = 0;
+  return (tx_str){ d, all, o };
+}
+
 /* A code point as UTF-8 in `o` (at most 4 bytes); one that is not a character (a surrogate, past U+10FFFF) becomes U+FFFD. */
 static inline size_t tx_utf8_enc(uint32_t c, unsigned char *o) {
   if (c > 0x10FFFFu || (c >= 0xD800u && c <= 0xDFFFu)) c = 0xFFFDu;

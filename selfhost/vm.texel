@@ -2144,6 +2144,8 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       vm_fiber(f, e, dst)
     | Builtin.RtCall if e.sval.starts_with("tx_net_") =>
       vm_net(f, e, dst)
+    | Builtin.RtCall if e.sval.starts_with("tx_str_") =>
+      vm_str(f, e, dst)
     | Builtin.RawThreadStart, Builtin.RawThreadJoin, Builtin.RtCall =>
       vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
     | _ =>
@@ -2586,6 +2588,19 @@ fn vm_fiber(f: Frame, e: IExpr, dst: u64)
       unsafe
         rt_call(c.void, "tx_fib_idle", ms)
     | _ =>
+
+## std/str: the same runtime functions compiled code calls.
+fn vm_str(f: Frame, e: IExpr, dst: u64)
+  var a: array[u64] = []
+  for i in 0..(e.args.len as int)
+    a.push(eval_w(f, ea(e, i)))
+  unsafe
+    if e.sval == "tx_str_repeat"
+      new_str(dst, rt_call(str, "tx_str_repeat", a[0] as c.void*, a[1] as% usize, a[2] as% i64), e.loc)
+    else if e.sval == "tx_str_find"
+      store_w(dst, ety(e), iw(rt_call(i64, "tx_str_find", a[0] as c.void*, a[1] as% usize, a[2] as c.void*, a[3] as% usize, a[4] as% i64)))
+    else
+      store_w(dst, ety(e), iw(rt_call(i64, "tx_str_rfind", a[0] as c.void*, a[1] as% usize, a[2] as c.void*, a[3] as% usize)))
 
 ## std/net: the same runtime functions compiled code calls.
 fn vm_net(f: Frame, e: IExpr, dst: u64)
