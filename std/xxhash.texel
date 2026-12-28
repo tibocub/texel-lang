@@ -1,9 +1,10 @@
-## xxHash: a very fast hash that is NOT secret-safe. `import std/xxhash`.
+## xxHash: very fast hashes that are NOT secret-safe. `import std/xxhash`.
 ## Use it to compare files, find duplicates, or key a table. Do not use it for passwords, signatures or anything an attacker chooses.
-## XXH32 and XXH64 follow the reference algorithm (Yann Collet, BSD-2-Clause, github.com/Cyan4973/xxHash) and give the same
+## XXH32, XXH64 and XXH3 (64 bit) follow the reference algorithm (Yann Collet, BSD-2-Clause, github.com/Cyan4973/xxHash) and give the same
 ## numbers on every machine and backend. Input is a `str`, which holds any bytes: it is what `std/fs` reads from a file.
 
 import c "string.h" as cstr
+import std/str
 
 const _P32_1: u32 = 2654435761
 const _P32_2: u32 = 2246822519
@@ -217,6 +218,335 @@ fn xxh32_stream(seed: u32 = 0): Xxh32
   h.v2 = seed +% _P32_2
   h.v3 = seed
   h.v4 = seed -% _P32_1
+  return h
+
+# ---- XXH3 (64 bit) ----------------------------------------------------------------------------------------------------------------------------
+
+## The 192 bytes of key material the algorithm mixes in (the reference's `XXH3_kSecret`).
+const _SECRET =
+  "\xb8\xfe\x6c\x39\x23\xa4\x4b\xbe\x7c\x01\x81\x2c\xf7\x21\xad\x1c" +
+  "\xde\xd4\x6d\xe9\x83\x90\x97\xdb\x72\x40\xa4\xa4\xb7\xb3\x67\x1f" +
+  "\xcb\x79\xe6\x4e\xcc\xc0\xe5\x78\x82\x5a\xd0\x7d\xcc\xff\x72\x21" +
+  "\xb8\x08\x46\x74\xf7\x43\x24\x8e\xe0\x35\x90\xe6\x81\x3a\x26\x4c" +
+  "\x3c\x28\x52\xbb\x91\xc3\x00\xcb\x88\xd0\x65\x8b\x1b\x53\x2e\xa3" +
+  "\x71\x64\x48\x97\xa2\x0d\xf9\x4e\x38\x19\xef\x46\xa9\xde\xac\xd8" +
+  "\xa8\xfa\x76\x3f\xe3\x9c\x34\x3f\xf9\xdc\xbb\xc7\xc7\x0b\x4f\x1d" +
+  "\x8a\x51\xe0\x4b\xcd\xb4\x59\x31\xc8\x9f\x7e\xc9\xd9\x78\x73\x64" +
+  "\xea\xc5\xac\x83\x34\xd3\xeb\xc3\xc5\x81\xa0\xff\xfa\x13\x63\xeb" +
+  "\x17\x0d\xdd\x51\xb7\xf0\xda\x49\xd3\x16\x55\x26\x29\xd4\x68\x9e" +
+  "\x2b\x16\xbe\x58\x7d\x47\xa1\xfc\x8f\xf8\xb8\xd1\x7a\xd0\x31\xce" +
+  "\x45\xcb\x3a\x8f\x95\x16\x04\x28\xaf\xd7\xfb\xca\xbb\x4b\x40\x7e"
+
+const _PRIME_MX1: u64 = 0x165667919E3779F9
+const _PRIME_MX2: u64 = 0x9FB21C651E98DF25
+
+fn _swap32(x: u32): u32 = (x << 24) | ((x & 0xFF00) << 8) | ((x >> 8) & 0xFF00) | (x >> 24)
+fn _swap64(x: u64): u64 = ((_swap32(x as% u32) as u64) << 32) | (_swap32((x >> 32) as% u32) as u64)
+
+## The 128-bit product of a and b, folded to 64 bits (low half xor high half). There is no 128-bit type, so it is built from 32-bit pieces.
+fn _mul128_fold64(a: u64, b: u64): u64
+  let a_lo = a & 0xFFFFFFFF
+  let a_hi = a >> 32
+  let b_lo = b & 0xFFFFFFFF
+  let b_hi = b >> 32
+  let lo_lo = a_lo *% b_lo
+  let hi_lo = a_hi *% b_lo
+  let lo_hi = a_lo *% b_hi
+  let hi_hi = a_hi *% b_hi
+  let cross = (lo_lo >> 32) +% (hi_lo & 0xFFFFFFFF) +% lo_hi
+  let upper = (hi_lo >> 32) +% (cross >> 32) +% hi_hi
+  let lower = (cross << 32) | (lo_lo & 0xFFFFFFFF)
+  return lower ^ upper
+
+fn _xorshift(v: u64, s: u64): u64 = v ^ (v >> s)
+
+fn _avalanche3(h0: u64): u64
+  var h = _xorshift(h0, 37)
+  h = h *% _PRIME_MX1
+  return _xorshift(h, 32)
+
+## XXH64's final mixing, which XXH3 also uses for very short input.
+fn _avalanche64(h0: u64): u64
+  var h = (h0 ^ (h0 >> 33)) *% _P64_2
+  h = (h ^ (h >> 29)) *% _P64_3
+  return h ^ (h >> 32)
+
+fn _rrmxmx(h0: u64, len: u64): u64
+  var h = h0 ^ (_rotl64(h0, 49) ^ _rotl64(h0, 24))
+  h = h *% _PRIME_MX2
+  h = h ^ ((h >> 35) +% len)
+  h = h *% _PRIME_MX2
+  return _xorshift(h, 28)
+
+fn _mix16b(inp: str, i: int, sec: str, so: int, seed: u64, le: bool): u64
+  let lo = _read64(inp, i, le)
+  let hi = _read64(inp, i + 8, le)
+  return _mul128_fold64(lo ^ (_read64(sec, so, le) +% seed), hi ^ (_read64(sec, so + 8, le) -% seed))
+
+fn _len_1to3(inp: str, n: int, sec: str, seed: u64, le: bool): u64
+  let c1 = inp[0] as u32
+  let c2 = inp[n >> 1] as u32
+  let c3 = inp[n - 1] as u32
+  let combined = (c1 << 16) | (c2 << 24) | c3 | ((n as u32) << 8)
+  let bitflip = ((_read32(sec, 0, le) ^ _read32(sec, 4, le)) as u64) +% seed
+  return _avalanche64((combined as u64) ^ bitflip)
+
+fn _len_4to8(inp: str, n: int, sec: str, seed0: u64, le: bool): u64
+  let seed = seed0 ^ ((_swap32(seed0 as% u32) as u64) << 32)
+  let input1 = _read32(inp, 0, le)
+  let input2 = _read32(inp, n - 4, le)
+  let bitflip = (_read64(sec, 8, le) ^ _read64(sec, 16, le)) -% seed
+  let input64 = (input2 as u64) +% ((input1 as u64) << 32)
+  return _rrmxmx(input64 ^ bitflip, n as u64)
+
+fn _len_9to16(inp: str, n: int, sec: str, seed: u64, le: bool): u64
+  let bitflip1 = (_read64(sec, 24, le) ^ _read64(sec, 32, le)) +% seed
+  let bitflip2 = (_read64(sec, 40, le) ^ _read64(sec, 48, le)) -% seed
+  let lo = _read64(inp, 0, le) ^ bitflip1
+  let hi = _read64(inp, n - 8, le) ^ bitflip2
+  let acc = (n as u64) +% _swap64(lo) +% hi +% _mul128_fold64(lo, hi)
+  return _avalanche3(acc)
+
+fn _len_17to128(inp: str, n: int, sec: str, seed: u64, le: bool): u64
+  var acc = (n as u64) *% _P64_1
+  if n > 32
+    if n > 64
+      if n > 96
+        acc = acc +% _mix16b(inp, 48, sec, 96, seed, le)
+        acc = acc +% _mix16b(inp, n - 64, sec, 112, seed, le)
+      acc = acc +% _mix16b(inp, 32, sec, 64, seed, le)
+      acc = acc +% _mix16b(inp, n - 48, sec, 80, seed, le)
+    acc = acc +% _mix16b(inp, 16, sec, 32, seed, le)
+    acc = acc +% _mix16b(inp, n - 32, sec, 48, seed, le)
+  acc = acc +% _mix16b(inp, 0, sec, 0, seed, le)
+  acc = acc +% _mix16b(inp, n - 16, sec, 16, seed, le)
+  return _avalanche3(acc)
+
+fn _len_129to240(inp: str, n: int, sec: str, seed: u64, le: bool): u64
+  var acc = (n as u64) *% _P64_1
+  for i in 0..8
+    acc = acc +% _mix16b(inp, 16 * i, sec, 16 * i, seed, le)
+  var acc_end = _mix16b(inp, n - 16, sec, 119, seed, le)
+  acc = _avalanche3(acc)
+  for i in 8..(n / 16)
+    acc_end = acc_end +% _mix16b(inp, 16 * i, sec, 16 * (i - 8) + 3, seed, le)
+  return _avalanche3(acc +% acc_end)
+
+## The eight running sums of the long-input mode.
+class _Acc
+  a0: u64 = 0
+  a1: u64 = 0
+  a2: u64 = 0
+  a3: u64 = 0
+  a4: u64 = 0
+  a5: u64 = 0
+  a6: u64 = 0
+  a7: u64 = 0
+
+  fn init(self)
+    self.a0 = 3266489917
+    self.a1 = _P64_1
+    self.a2 = _P64_2
+    self.a3 = _P64_3
+    self.a4 = _P64_4
+    self.a5 = 2246822519
+    self.a6 = _P64_5
+    self.a7 = 2654435761
+
+  fn copy(self): _Acc
+    let c = _Acc.new()
+    c.a0 = self.a0
+    c.a1 = self.a1
+    c.a2 = self.a2
+    c.a3 = self.a3
+    c.a4 = self.a4
+    c.a5 = self.a5
+    c.a6 = self.a6
+    c.a7 = self.a7
+    return c
+
+  ## Feeds `count` stripes of 64 bytes, starting at inp[i0]; stripe k uses the key at sec[so0 + 8 * k]. The sums live in locals inside the loop:
+  ## held in the object they would be written back after every stripe, because a store to them might change the input bytes as far as C knows.
+  fn stripes(self, inp: str, i0: int, count: int, sec: str, so0: int, le: bool)
+    var a0 = self.a0
+    var a1 = self.a1
+    var a2 = self.a2
+    var a3 = self.a3
+    var a4 = self.a4
+    var a5 = self.a5
+    var a6 = self.a6
+    var a7 = self.a7
+    var i = i0
+    var so = so0
+    let m: u64 = 0xFFFFFFFF
+    for k in 0..count
+      let v0 = _read64(inp, i, le)
+      let v1 = _read64(inp, i + 8, le)
+      let v2 = _read64(inp, i + 16, le)
+      let v3 = _read64(inp, i + 24, le)
+      let v4 = _read64(inp, i + 32, le)
+      let v5 = _read64(inp, i + 40, le)
+      let v6 = _read64(inp, i + 48, le)
+      let v7 = _read64(inp, i + 56, le)
+      let k0 = v0 ^ _read64(sec, so, le)
+      let k1 = v1 ^ _read64(sec, so + 8, le)
+      let k2 = v2 ^ _read64(sec, so + 16, le)
+      let k3 = v3 ^ _read64(sec, so + 24, le)
+      let k4 = v4 ^ _read64(sec, so + 32, le)
+      let k5 = v5 ^ _read64(sec, so + 40, le)
+      let k6 = v6 ^ _read64(sec, so + 48, le)
+      let k7 = v7 ^ _read64(sec, so + 56, le)
+      a0 = a0 +% v1 +% (k0 & m) *% (k0 >> 32)
+      a1 = a1 +% v0 +% (k1 & m) *% (k1 >> 32)
+      a2 = a2 +% v3 +% (k2 & m) *% (k2 >> 32)
+      a3 = a3 +% v2 +% (k3 & m) *% (k3 >> 32)
+      a4 = a4 +% v5 +% (k4 & m) *% (k4 >> 32)
+      a5 = a5 +% v4 +% (k5 & m) *% (k5 >> 32)
+      a6 = a6 +% v7 +% (k6 & m) *% (k6 >> 32)
+      a7 = a7 +% v6 +% (k7 & m) *% (k7 >> 32)
+      i += 64
+      so += 8
+    self.a0 = a0
+    self.a1 = a1
+    self.a2 = a2
+    self.a3 = a3
+    self.a4 = a4
+    self.a5 = a5
+    self.a6 = a6
+    self.a7 = a7
+
+  ## After every full block of 16 stripes the sums are stirred with the last 64 bytes of the key.
+  fn scramble(self, sec: str, so: int, le: bool)
+    self.a0 = ((self.a0 ^ (self.a0 >> 47)) ^ _read64(sec, so, le)) *% _P32_1_64
+    self.a1 = ((self.a1 ^ (self.a1 >> 47)) ^ _read64(sec, so + 8, le)) *% _P32_1_64
+    self.a2 = ((self.a2 ^ (self.a2 >> 47)) ^ _read64(sec, so + 16, le)) *% _P32_1_64
+    self.a3 = ((self.a3 ^ (self.a3 >> 47)) ^ _read64(sec, so + 24, le)) *% _P32_1_64
+    self.a4 = ((self.a4 ^ (self.a4 >> 47)) ^ _read64(sec, so + 32, le)) *% _P32_1_64
+    self.a5 = ((self.a5 ^ (self.a5 >> 47)) ^ _read64(sec, so + 40, le)) *% _P32_1_64
+    self.a6 = ((self.a6 ^ (self.a6 >> 47)) ^ _read64(sec, so + 48, le)) *% _P32_1_64
+    self.a7 = ((self.a7 ^ (self.a7 >> 47)) ^ _read64(sec, so + 56, le)) *% _P32_1_64
+
+  ## Folds the eight sums to one number; `start` is the length times a prime.
+  fn merge(self, sec: str, so: int, start: u64, le: bool): u64
+    var r = start
+    r = r +% _mul128_fold64(self.a0 ^ _read64(sec, so, le), self.a1 ^ _read64(sec, so + 8, le))
+    r = r +% _mul128_fold64(self.a2 ^ _read64(sec, so + 16, le), self.a3 ^ _read64(sec, so + 24, le))
+    r = r +% _mul128_fold64(self.a4 ^ _read64(sec, so + 32, le), self.a5 ^ _read64(sec, so + 40, le))
+    r = r +% _mul128_fold64(self.a6 ^ _read64(sec, so + 48, le), self.a7 ^ _read64(sec, so + 56, le))
+    return _avalanche3(r)
+
+const _P32_1_64: u64 = 2654435761
+
+## The key for a non-zero seed: the default key with the seed added to each low word and taken from each high word.
+fn _custom_secret(seed: u64, le: bool): str
+  let sb = StringBuilder.new()
+  for i in 0..12
+    let lo = _read64(_SECRET, 16 * i, le) +% seed
+    let hi = _read64(_SECRET, 16 * i + 8, le) -% seed
+    for j in 0..8
+      sb.add_byte(((lo >> ((j * 8) as u64)) & 0xFF) as u8)
+    for j in 0..8
+      sb.add_byte(((hi >> ((j * 8) as u64)) & 0xFF) as u8)
+  return sb.to_str()
+
+fn _hash_long(inp: str, n: int, sec: str, le: bool): u64
+  let acc = _Acc.new()
+  acc.init()
+  # 16 stripes of 64 bytes make a block; a block is only closed when at least one more byte follows it
+  let blocks = (n - 1) / 1024
+  for b in 0..blocks
+    acc.stripes(inp, b * 1024, 16, sec, 0, le)
+    acc.scramble(sec, 128, le)
+  let rest = ((n - 1) - 1024 * blocks) / 64
+  acc.stripes(inp, blocks * 1024, rest, sec, 0, le)
+  acc.stripes(inp, n - 64, 1, sec, 121, le)
+  return acc.merge(sec, 11, (n as u64) *% _P64_1, le)
+
+fn _xxh3_short(inp: str, n: int, seed: u64, le: bool): u64
+  if n > 128
+    return _len_129to240(inp, n, _SECRET, seed, le)
+  if n > 16
+    return _len_17to128(inp, n, _SECRET, seed, le)
+  if n > 8
+    return _len_9to16(inp, n, _SECRET, seed, le)
+  if n >= 4
+    return _len_4to8(inp, n, _SECRET, seed, le)
+  if n > 0
+    return _len_1to3(inp, n, _SECRET, seed, le)
+  return _avalanche64(seed ^ (_read64(_SECRET, 56, le) ^ _read64(_SECRET, 64, le)))
+
+## The XXH3 64-bit hash of all the bytes of `data`: the fastest of the three on long input, and the best on short input.
+## The seed changes every result; the same seed gives the same result everywhere.
+fn xxh3_64(data: str, seed: u64 = 0): u64
+  let le = _little_endian()
+  let n = data.len as int
+  if n <= 240
+    return _xxh3_short(data, n, seed, le)
+  if seed == 0
+    return _hash_long(data, n, _SECRET, le)
+  return _hash_long(data, n, _custom_secret(seed, le), le)
+
+## A hash you feed in pieces, like `Xxh64`: `h.update(piece)`, then `h.digest()` equals `xxh3_64` of all the pieces joined.
+class Xxh3
+  seed: u64 = 0
+  total: u64 = 0
+  # the bytes not yet taken into the sums (everything, while the input is still 240 bytes or less)
+  buf: str = ""
+  # the last 64 bytes seen: the final stripe of a long input overlaps what was already taken in
+  hist: str = ""
+  long: bool = false
+  acc: _Acc = _Acc.new()
+  sec: str = ""
+  stripe: int = 0
+
+  ## Adds the bytes of `data`.
+  fn update(self, data: str)
+    let le = _little_endian()
+    self.total += data.len as u64
+    if self.buf.len == 0
+      self.buf = data
+    else
+      self.buf = self.buf + data
+    if !self.long
+      if self.buf.len <= 240
+        return
+      # now it is a long input: from here on the sums run
+      self.long = true
+      self.acc.init()
+      self.sec = self.seed == 0 ? _SECRET : _custom_secret(self.seed, le)
+    let n = self.buf.len as int
+    # the last 64 bytes of the input, before whole stripes are taken out of the front of buf (buf alone may hold fewer than 64)
+    if n >= 64
+      self.hist = self.buf[n - 64..n]
+    else
+      let h = self.hist + data
+      self.hist = h[h.len - 64..h.len]
+    var i = 0
+    while n - i >= 65
+      # a stripe is taken in only while at least one byte follows it, as in the one-shot hash
+      let room = (n - i - 1) / 64
+      let todo = room < 16 - self.stripe ? room : 16 - self.stripe
+      self.acc.stripes(self.buf, i, todo, self.sec, self.stripe * 8, le)
+      i += todo * 64
+      self.stripe += todo
+      if self.stripe == 16
+        self.acc.scramble(self.sec, 128, le)
+        self.stripe = 0
+    self.buf = self.buf[i..n]
+
+  ## The hash of everything added so far.
+  fn digest(self): u64
+    let le = _little_endian()
+    if !self.long
+      return _xxh3_short(self.buf, self.buf.len as int, self.seed, le)
+    let a = self.acc.copy()
+    a.stripes(self.hist, 0, 1, self.sec, 121, le)
+    return a.merge(self.sec, 11, self.total *% _P64_1, le)
+
+## A streaming XXH3 64-bit hasher with this seed.
+fn xxh3_stream(seed: u64 = 0): Xxh3
+  let h = Xxh3.new()
+  h.seed = seed
   return h
 
 ## The 16 lowercase hex digits of a 64-bit hash (what `xxhsum` prints), so a hash can be shown or stored as text.

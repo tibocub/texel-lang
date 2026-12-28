@@ -643,13 +643,16 @@ a closure through it; there is no helper for that yet.
   numbers everywhere) and `std/json` (`parse(text)`: a `Result[Json, str]` whose error names the line and column; `stringify`, `pretty`, `get`, `at`,
   `as_str`/`as_num`/`as_bool`, `put`; `enum Json` with `Null, Bool, Num, Str, Arr, Obj`, so `Json.Num(1.0)` builds and `| Num(n) =>` matches). The
   JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
-- `std/xxhash` (a very fast hash that is **not cryptographic**: for comparing files, finding duplicates and keying tables, never for secrets or
-  anything an attacker chooses): `xxh64(data, seed = 0): u64`, `xxh32(data, seed = 0): u32`, a streaming `xxh64_stream(seed)` / `xxh32_stream(seed)`
-  with `h.update(piece)` and a non-destructive `h.digest()` for files read in blocks, and `hex64` / `hex32` (what `xxhsum` prints). `data` is a `str`,
-  which holds any bytes. It is the reference algorithm (xxHash 0.8.5): all 903 hashes of the inputs of length 0 to 300 with three seeds each, XXH32 and
-  XXH64, equal the reference C's, compiled and interpreted; also on PowerPC64 and s390x (big-endian), AArch64 and 32-bit x86 under qemu. Compiled it runs at
-  the speed of the reference C without SIMD (64 MiB: XXH64 8 ms against 9 ms, XXH32 14 ms against 16 ms, on this machine); words are read with one `memcpy`
-  load and byte-swapped on a big-endian CPU. The interpreter does about 1 MiB per second. XXH3 and XXH128 are not built.
+- `std/xxhash` (very fast hashes that are **not cryptographic**: for comparing files, finding duplicates and keying tables, never for secrets or
+  anything an attacker chooses): `xxh3_64(data, seed = 0)` (XXH3, the best on short input and the one to pick by default), `xxh64(data, seed = 0)` and
+  `xxh32(data, seed = 0)`; for data you do not want to hold whole, `xxh3_stream(seed)`, `xxh64_stream(seed)` and `xxh32_stream(seed)` with `h.update(piece)`
+  and a non-destructive `h.digest()`; and `hex64` / `hex32` (what `xxhsum` prints). `data` is a `str`, which holds any bytes. These are the reference
+  algorithms (xxHash 0.8.5) and equal the reference C's output exactly: 903 XXH32/XXH64 hashes (lengths 0 to 300, three seeds) and 1,595 XXH3 hashes
+  (lengths 0 to 300 and up to 16,385 bytes, four seeds and no seed), compiled and interpreted, and on PowerPC64 and s390x (big-endian), AArch64 and 32-bit
+  x86 under qemu. Words are read with one `memcpy` load and byte-swapped on a big-endian CPU. Speed on 64 MiB, on this machine, against the reference C
+  (which uses SSE2 for XXH3; texel's generated C has no SIMD): XXH64 8 ms against 9 ms and XXH32 14 ms against 16 ms; XXH3 19 ms when built with clang
+  and 55 ms with gcc, against 8 ms. On this CPU XXH64 is as fast as the reference XXH3 on large input (memory is the limit), so XXH3's gain is mostly on short
+  input. The interpreter does about 1 MiB per second. Not built: XXH128 and the custom-secret variants of XXH3.
 - `std/date`: a UTC calendar in plain arithmetic, so the same everywhere (checked against Python's `datetime` on 2,398 timestamps, years 1 to 9999):
   `from_unix`/`to_unix`, `weekday`, `day_of_year`, `format(d, "%Y-%m-%d %H:%M:%S %a %b ...")`, `iso`, `parse_iso` (an `Option`), `unix_now`. No time zones yet.
 - `std/markdown` and `std/markdown/html`: CommonMark 0.31.2 read into a tree (`markdown.parse(text)`: `Node` with `kind: Kind`, `text`, `kids`, `level`,

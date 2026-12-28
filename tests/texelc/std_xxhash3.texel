@@ -1,0 +1,50 @@
+# expect: [3244421341483603138, 5502495245947142431, 1582743943441612892, 15897727546751563449, 16052704444545341486, 14691748285104259005, 9099606716676871632, 2345212530088924167, 17954568492486910600, 17939920976028066042, 14755823527060053763, 809349449570470400, 17353267451234812155, 2575082683865311686, 13880058576091512194, 5784106328234771061, 6169931020318013678, 3210199550417681072]
+# expect: [13263124662754734566, 2600686616122158917, 6045646543371730307, 11550667076329160920, 15712969540449081540, 16364148923771973524, 13773173589783162264, 6742499762928118668, 1094899325431957884, 10695779191799335744, 3328998769781194904, 13562027955566002096, 10981748397829649807, 17383059500994503059, 16015495015139964445, 15701080883299393720, 17875166394664221786, 662913071012301177]
+# expect: 0 mismatches in 120 streamed hashes
+# expect: ok
+# The numbers are what the reference C implementation (xxHash 0.8.5, XXH3_64bits_withSeed) prints for the bytes (i*31+7) & 255: seed 0 on the
+# first line, seed 12345678901234567 on the second. 241 bytes is the first length that takes the long path; 1025 the first with a closed block.
+import std/str
+import std/xxhash
+
+fn input(n: int): str
+  let sb = StringBuilder.new()
+  for i in 0..n
+    sb.add_byte(((i * 31 + 7) & 255) as u8)
+  return sb.to_str()
+
+fn main()
+  let ns = [0, 1, 3, 4, 8, 9, 16, 17, 128, 129, 240, 241, 1023, 1024, 1025, 2049, 5000, 16385]
+  var a: array[u64] = []
+  var b: array[u64] = []
+  for n in ns
+    let d = input(n)
+    a.push(xxh3_64(d))
+    b.push(xxh3_64(d, 12345678901234567))
+  print("#{a}")
+  print("#{b}")
+  # feeding the bytes in pieces of any size gives the same hash as hashing them in one go
+  var bad = 0
+  var total = 0
+  for n in [0, 1, 63, 64, 65, 240, 241, 300, 1025, 2100]
+    let d = input(n)
+    for seed in [0, 5]
+      let want = xxh3_64(d, seed as u64)
+      for step in [1, 7, 64, 65, 241, 1000]
+        let h = xxh3_stream(seed as u64)
+        var i = 0
+        while i < n
+          let j = i + step < n ? i + step : n
+          h.update(d[i..j])
+          i = j
+        total += 1
+        if h.digest() != want
+          bad += 1
+  print("#{bad} mismatches in #{total} streamed hashes")
+  let s = xxh3_stream()
+  s.update(input(500))
+  let first = s.digest()
+  s.update(input(10))
+  if first != xxh3_64(input(500)) || s.digest() != xxh3_64(input(500) + input(10))
+    print("digest changed the state")
+  print("ok")

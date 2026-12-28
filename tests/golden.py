@@ -44,7 +44,7 @@ def dump_of(prog, extra=()):
 NOSELF = ["docs/examples/*.texel", "tests/programs/*.texel", "std/*.texel"]
 
 def run(cmd, stdin=None):
-    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
+    r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, errors="replace")   # a string literal may hold any byte (std/xxhash has raw ones)
     return r.stdout + r.stderr          # the old scripts compared `2>&1`
 
 def uses_macros(f):
