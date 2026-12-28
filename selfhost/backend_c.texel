@@ -810,6 +810,87 @@ fn stmts(em: Em, body: array[IStmt])
     if never_falls_through(s)
       return
 
+## An `if` / `else if` chain (also what `match` becomes) that compares one integer or plain enum against constants.
+class Chain
+  subject: str = ""
+  labels: array[str] = []        # the `case` lines of each arm
+  bodies: array[array[IStmt]] = []
+  seen: array[i64] = []
+  rest: array[IStmt] = []        # the final `else`
+
+## Add the `case` lines for `c` to `labels`; false when `c` is not `subject == constant` or several of those joined by `||`.
+fn case_labels(ch: Chain, c: IExpr, labels: StringBuilder): bool
+  if c.kind != ExprKind.Binary
+    return false
+  if c.op == Op.LOr
+    return case_labels(ch, c.args[0] as IExpr, labels) && case_labels(ch, c.args[1] as IExpr, labels)
+  if c.op != Op.Eq
+    return false
+  let a = c.args[0] as IExpr
+  let b = c.args[1] as IExpr
+  if b.kind != ExprKind.Int || (a.kind != ExprKind.Var && a.kind != ExprKind.Field)
+    return false
+  let t = ty_of(a)
+  if t.kind != TyKind.Int && !(t.kind == TyKind.Enum && is_plain_enum(t))
+    return false
+  let text = ex(a)
+  if ch.subject.length() == 0
+    ch.subject = text
+  else if ch.subject != text
+    return false
+  if !ch.seen.has(b.ival)          # a repeated value is unreachable, and C refuses it
+    ch.seen.push(b.ival)
+    labels.add("case #{ex(b)}: ")
+  return true
+
+## A `break` here would leave a C `switch`, not the loop.
+fn breaks_out(body: array[IStmt]): bool
+  for s in body
+    if s.kind == StmtKind.Break
+      return true
+    if s.kind != StmtKind.While && s.kind != StmtKind.ForRange && (breaks_out(s.body) || breaks_out(s.els))
+      return true
+  return false
+
+## Write the chain as a `switch`, which every C compiler turns into its best form (TinyCC does not do that for a chain).
+fn switch_chain(em: Em, s: IStmt): bool
+  let ch = Chain.new()
+  var cur = s
+  while true
+    let labels = StringBuilder.new()
+    if !case_labels(ch, cur.a as IExpr, labels) || breaks_out(cur.body)
+      return false
+    ch.labels.push(labels.to_str())
+    ch.bodies.push(cur.body)
+    if cur.els.len == 1 && cur.els[0].kind == StmtKind.If
+      cur = cur.els[0]
+    else
+      ch.rest = cur.els
+      break
+  if ch.seen.len < 5 || breaks_out(ch.rest)
+    return false
+  put(em, "switch (#{ch.subject}) {")
+  for i in 0..(ch.bodies.len as int)
+    if ch.labels[i].length() == 0
+      continue
+    put(em, "#{ch.labels[i]}{")
+    switch_arm(em, ch.bodies[i])
+  if ch.rest.len > 0
+    put(em, "default: {")
+    switch_arm(em, ch.rest)
+  else
+    put(em, "default: break;")
+  put(em, "}")
+  return true
+
+fn switch_arm(em: Em, body: array[IStmt])
+  em.ind += 1
+  stmts(em, body)
+  if !list_never_falls_through(body)
+    put(em, "break;")
+  em.ind -= 1
+  put(em, "}")
+
 fn stmt1(em: Em, s: IStmt)
   line_directive(em, s.loc)
   let k = s.kind
@@ -832,6 +913,8 @@ fn stmt1(em: Em, s: IStmt)
     put(em, release_text(ty_of(s.a as IExpr), ex(s.a as IExpr)) + ";")
     return
   if k == StmtKind.If
+    if switch_chain(em, s)
+      return
     put(em, "if (" + cond_text(s.a as IExpr) + ") {")
     em.ind += 1
     stmts(em, s.body)
