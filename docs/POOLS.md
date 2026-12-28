@@ -3,8 +3,9 @@
 Agreed 2026-12-28. Built on the `pools` branch, not merged: `pool struct`, `Pool[N].new()`, `add`, `remove`, `len`, `items()`,
 `.alive`, the checks on stale handles and the wrong pool. Handles are still the 16-byte pair.
 
-Open before merging: a `ref` or `var` parameter given a field of a node reads freed values if the node is removed during the call
-(a NULL read: it stops, but not with a message). `for n in pool` and top-level pools are not supported.
+A `ref` parameter given a field of a node gets a copy; a `var` one (or a `var self` method) is a compile error, since the
+node may be removed during the call. `for n in pool` walks the nodes there were when the loop
+started. Top-level pools are not supported.
 
 ## Decisions
 - A type opts in with `pool struct`. `Node` then always means a handle; reading a field through it looks like a class.

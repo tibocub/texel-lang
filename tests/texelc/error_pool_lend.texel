@@ -1,0 +1,13 @@
+# expect-exit: 1
+# expect-stderr: can't be lent to be changed
+pool struct Node
+  count: int = 0
+
+fn bump(var n: int)
+  n += 1
+
+fn main()
+  var nodes = Pool[Node].new()
+  let a = nodes.add()
+  bump(a.count)
+  print(a.count)

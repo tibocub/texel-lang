@@ -233,6 +233,7 @@ class IExpr
   vcls: str = ""         # Call of a method: the static class of args[0]
   vname: str = ""        # ... and the method's name
   at: int = 0            # lowering only
+  pooled: bool = false   # a field of a pooled node, reached through its handle
 
 class IStmt
   kind: StmtKind

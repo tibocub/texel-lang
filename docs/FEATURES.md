@@ -526,6 +526,9 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   (`var s: st.stat`) or made with `zeroed(st.stat)`: all bytes 0, like `= {0}`. Both are allowed only for C structs. A C `union` is a struct whose
   members share their bytes: `Num(i: 5)` sets one member, any can be read. Bit-fields (`s.a`, wrapping to their width) and nameless struct or union
   members (`s.i`) work like ordinary members; a struct with a member of an unnamed type stays opaque (pointers still work, and the error says why).
+- **Pooled structs.** `pool struct Node` makes `Node` a handle into a `Pool[Node]` (`var nodes = Pool[Node].new()`, `nodes.add(val: 1)`,
+  `nodes.remove(a)`, `for n in nodes`, `nodes.len`, `a.alive`). Fields read and write like a class; a removed node's handle stops the
+  program. See `POOLS.md`.
 - **Call shapes.** Lines under an `import c` say what a C function receives, by position, when it takes a pointer and a length:
 
   ```

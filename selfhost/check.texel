@@ -2437,6 +2437,7 @@ class Checker
       let at = self.expr_raw(method_node(held, "_at", [], n), NULL)?
       let node = self.struct_member(deref(at, l), n, l)?
       if node != NULL
+        (node as IExpr).pooled = true
         return ok(node as IExpr)
     let ot = o.ty as Ty
     # one spelling for size on every type: `x.len` reads a `len` method too, without parentheses
@@ -2918,7 +2919,7 @@ class Checker
           if co == NULL
             return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, v.ty as Ty))
           v = co as IExpr
-        if !self.is_lvalue(v)
+        if !self.is_lvalue(v) || in_pooled_node(v)       # a node may be removed during the call: lend a copy
           let t = self.new_tmp()
           self.emit(stmt(StmtKind.Var, v.loc, name: t, ty: v.ty, a: self.own(v)))
           self.track(t, v.ty as Ty)
@@ -2934,6 +2935,7 @@ class Checker
           place = deref(place, place.loc)
         if !self.is_lvalue(place)
           return err(bad(an, "argument #{i + 1} of `#{what}` is a `var` parameter", "pass a variable, a field or an element that can be changed"))
+        self.keep_in_pool(place, an)?
         self.guard_place(place, an)?
         if !ty_eq(place.ty as Ty, pe)
           return err(mismatch(an, "argument #{i + 1} of `#{what}`", pe, place.ty as Ty))
@@ -2981,6 +2983,14 @@ class Checker
     return err(e)
 
   ## `place` is about to be changed: check every struct or class on the way to it.
+  @discardable
+  ## A `var` loan of part of a pooled node would outlive the node if the callee removed it.
+  @discardable
+  fn keep_in_pool(self, place: IExpr, n: Node): Result[bool, TexelError]
+    if in_pooled_node(place)
+      return err(bad(n, "part of a pooled node can't be lent to be changed: the node may be removed during the call", "copy it to a variable, pass that, and store it back"))
+    return ok(true)
+
   @discardable
   fn guard_place(self, place: IExpr, n: Node): Result[bool, TexelError]
     var x = place
@@ -3316,6 +3326,7 @@ class Checker
       if !self.is_lvalue(obj)
         return err(bad(obj_node, "`#{callee.text}` changes its receiver, which must be a variable or a field"))
       self.check_mutable(obj, obj_node)?
+      self.keep_in_pool(obj, obj_node)?
       args.push(lend(obj, "lent-var"))
     else
       args.push(obj)
@@ -3609,6 +3620,7 @@ class Checker
         if !self.is_lvalue(me)
           return err(bad(n.kids[0].kids[0], "`#{n.kids[0].text}` changes its receiver, which must be a variable or a field"))
         self.check_mutable(me, n.kids[0].kids[0])?
+        self.keep_in_pool(me, n.kids[0].kids[0])?
         args.push(lend(me, "lent-var"))
       else
         let base = (gm as GenMethod).self_ty
@@ -4436,7 +4448,10 @@ class Checker
   ## `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array.
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
-    let arr = self.expr(it, NULL)?
+    var arr = self.expr(it, NULL)?
+    if (arr.ty as Ty).kind == TyKind.Class && (arr.ty as Ty).sname.ends_with("__pool") && self.pooled.has((arr.ty as Ty).sname.replace("__pool", ""))
+      let held = self.park_name(arr, it.lo, it.hi)       # over the nodes there are as the loop starts
+      arr = self.expr_raw(method_node(held, "items", [], it), NULL)?
     let at_ty = arr.ty as Ty
     if is_map(at_ty)
       return self.map_for(n, arr)
@@ -6863,6 +6878,12 @@ fn builtin_names(): array[str]
   return ["print", "typeof", "compile_error", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "array_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 
 ## Check one parsed program. For now: top-level functions and structs.
+fn in_pooled_node(place: IExpr): bool
+  var x = place
+  while !x.pooled && x.args.len > 0 && (x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.Index || x.kind == ExprKind.Deref || x.kind == ExprKind.VarField)
+    x = x.args[0] as IExpr
+  return x.pooled
+
 ## `Pool[N]`, as a type or before `.new()`, is `N__pool`; `N?` is `N`, whose empty value says "no node".
 fn rename_pool_types(n: Node, pooled: Map[str, bool])
   for k in n.kids

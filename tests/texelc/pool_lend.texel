@@ -1,0 +1,28 @@
+# expect: ref 1 x7
+# expect: 0
+# expect: 4 a!
+pool struct Node
+  words: array[str] = []
+  count: int = 3
+
+fn read_ref(nodes: Pool[Node], h: Node, ref words: array[str])
+  nodes.remove(h)
+  print("ref #{words.len} #{words.join(",")}")
+
+fn bump(var n: int, var words: array[str])
+  n += 1
+  words[0] += "!"
+
+fn main()
+  var nodes = Pool[Node].new()
+  let k = 7
+  let a = nodes.add(words: ["x#{k}"])
+  read_ref(nodes, a, a.words)
+  print(nodes.len)
+  let b = nodes.add(words: ["a"])
+  var n = b.count
+  var w = b.words
+  bump(n, w)
+  b.count = n
+  b.words = w
+  print("#{b.count} #{b.words[0]}")
