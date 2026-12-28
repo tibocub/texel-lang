@@ -65,3 +65,16 @@ Time against passing a pool and a plain index (1.00), gcc and clang at -O2:
 
 A handle that carried a pointer to its pool cost up to 1.5 times the time and 1.5 times the memory, so it was dropped.
 Slot retirement was not in the test, and nothing was compared with today's classes or run under the JIT.
+
+## Pools against classes (2026-12-28, best of 3, one machine with other programs running)
+`tree` builds and walks 32k-node trees; `ent` updates 10,000 entities and replaces 200 a round.
+
+| Seconds | compiled -O2 | `--jit` | `--interp` (1/20 the work) |
+|---|---|---|---|
+| tree, class | 0.50 | 1.14 | 4.5 |
+| tree, pool | 0.34 | 1.58 | 37.3 |
+| ent, class | 0.38 | 2.51 | 1.4 |
+| ent, pool | 0.28 | 3.51 | 7.3 |
+
+Memory was about the same. Compiled, pools are 1.4 times as fast; under TinyCC 1.4 times as slow, and in the interpreter 5 to
+8 times. Likely cause, not profiled: every field read through a handle calls `_at()`, which neither of those inlines.
