@@ -1,0 +1,40 @@
+# Memory: what was agreed, and the order to build it (2026-12-28)
+
+Nothing below is built. `MEMORY_MODEL.md` is the study that came before; where they differ, this file holds.
+
+## The levels
+1. **Counted, with a cycle collector** (today): classes, arrays, `str`. Files, sockets and child processes close themselves.
+2. **Pooled types** (`POOLS.md`): `pool struct`, named pools, 8-byte handles checked by generation.
+3. **Values and borrows** (today): structs, `ref` and `var` parameters.
+4. **`unsafe`** (today): raw pointers and C resources, now with a warning when one is forgotten.
+
+For threads: copy by default, `move` and `freeze` (`CONCURRENCY.md`).
+
+## The warning
+`alloc` memory, and what a C function returns that must be given back, warn when the function can end without it being freed:
+
+```
+unsafe
+  let p = alloc(int, 4)                    # warning: `p` is never freed [not-freed]
+
+import c "stdio.h" as io
+  fn fopen(path, mode) closed by fclose    # under the import, next to the call shapes
+```
+
+Quiet when it is freed (`free`, `defer`), returned, stored, or passed to a function: fewer false alarms, at the price of missing a
+function that only reads it. std declares the common libc pairs.
+
+Left out: a warning for a written file that is dropped without `close` (its write error goes unreported).
+
+## Order of work
+1. The `not-freed` warning for `alloc` (checker only).
+2. `closed by` under an import, and the libc pairs in std.
+3. Pools: checker and C backend, then interpreter and JIT, then the `ref`-into-a-removed-node case (`POOLS.md`).
+4. `move(x)`.
+5. `freeze(x)`, after measuring what thread-safe counts cost.
+
+Before 3: the test runner in Texel, so that a change this large is quicker to check.
+
+## Still open
+- The grow-only array of `MEMORY_MODEL.md`: pools may cover what it was for. Decide after pools are in use.
+- The compiler optimisations listed in `ROADMAP.md` are on hold until the language is more settled.
