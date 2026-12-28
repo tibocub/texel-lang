@@ -107,3 +107,4 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 MIT (`LICENSE`). TinyCC is LGPL: texel loads `libtcc` at run time when you ask for `--jit` and never links, embeds or ships it.
 
 - [`STREAMS.md`](STREAMS.md): design of streams (not built).
+- [ROADMAP.md](ROADMAP.md): what is next and what is put off.
