@@ -102,6 +102,7 @@ step fs_python tests/fs_python.sh
 step doc_model tests/doc_model.sh
 step lsp tests/lsp.sh
 step xxsum tests/xxsum.sh
+step stable_names tests/stable_names.sh
 step verify tests/verify.sh
 step fuzz_arith python3 tests/fuzz_arith.py 8 1
 step sat_reference python3 tests/sat_reference.py

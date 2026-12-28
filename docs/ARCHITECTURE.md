@@ -39,6 +39,21 @@ of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{`
 - The checker lowers a `match` with guards in two phases (`match_select`, then the usual chain on the arm number held in a temporary): see `match_expr` in `check.texel`.
 - Names and field privacy are one pass over the merged tree (`modules.texel`, `walk_names`): the same rule for a `_name` and a `_field`.
 
+## Names in the generated C are stable
+
+Editing one function may change the C of that function and of nothing else; this is what a split build needs (`txpm/design/incremental.md`), so no generated
+name may come from a counter that other code also advances. The rules (`selfhost/check.texel` `lam_name`, `selfhost/backend_c.texel`):
+
+- **Lambdas:** `tx_lam_<function>_<k>`, `k` counting the lambdas of that function in the order they are written (the function's key goes through `ident_of`, which is
+  one to one, so `max[int]` and `max_int` cannot meet). A closure's `tx_env_`, `tx_mk_env_` and `tx_drop_env_` carry the same suffix. In the REPL, and for a lambda
+  outside any function, the name is `tx_lam_0_<n>` from one running counter (every REPL input is `repl_input`, and earlier inputs' lambdas stay in later programs).
+- **Function-pointer typedefs:** `tx_fn_<hash>`, an xxh3 hash of how texel spells the type, the same wherever the type is first met.
+- **Class numbers** (`tx_new_cls`, the `switch` of interface calls): a hash of the class name, the next free number if two names collide, so adding a class renumbers no other.
+
+`tests/stable_names.sh` holds this: seven edits to a small three-module program (add a function with a lambda, add a lambda to one, add a class, add a generic
+use, add a function-pointer type, insert a function before all others, edit a body) must change only the lines of the function edited. Line numbers in location
+strings (`"m1.texel:9"`) do move with an edit and rebuild that file's own unit, as they must; the test normalises them.
+
 ## The Nim compiler is gone (2026-12-24)
 
 The compiler began as a Nim program, which was the bootstrap stage and the reference the texel stages were compared with. It was retired in steps
