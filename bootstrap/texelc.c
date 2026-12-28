@@ -45636,7 +45636,7 @@ s_Result__str__str u_docs__render_item(s_doc__Item* it, tx_str format, bool priv
 }
 
 s_arr_tx_str* u_std_names(void) {
-  return tx_arr_lit_tx_str(39, (tx_str[]){ tx_retain_str(TX_STR("prelude")), tx_retain_str(TX_STR("math")), tx_retain_str(TX_STR("ast")), tx_retain_str(TX_STR("build")), tx_retain_str(TX_STR("arena")), tx_retain_str(TX_STR("str")), tx_retain_str(TX_STR("os")), tx_retain_str(TX_STR("fmt")), tx_retain_str(TX_STR("time")), tx_retain_str(TX_STR("net")), tx_retain_str(TX_STR("process")), tx_retain_str(TX_STR("thread")), tx_retain_str(TX_STR("gc")), tx_retain_str(TX_STR("path")), tx_retain_str(TX_STR("fs")), tx_retain_str(TX_STR("utf8")), tx_retain_str(TX_STR("random")), tx_retain_str(TX_STR("json")), tx_retain_str(TX_STR("date")), tx_retain_str(TX_STR("testing")), tx_retain_str(TX_STR("doc")), tx_retain_str(TX_STR("markdown")), tx_retain_str(TX_STR("markdown/html")), tx_retain_str(TX_STR("markdown/md")), tx_retain_str(TX_STR("markdown/tex")), tx_retain_str(TX_STR("markdown/man")), tx_retain_str(TX_STR("markdown/text")), tx_retain_str(TX_STR("terminal")), tx_retain_str(TX_STR("term")), tx_retain_str(TX_STR("task")), tx_retain_str(TX_STR("cli")), tx_retain_str(TX_STR("readline")), tx_retain_str(TX_STR("repl")), tx_retain_str(TX_STR("colors")), tx_retain_str(TX_STR("lsp")), tx_retain_str(TX_STR("doc/md_page")), tx_retain_str(TX_STR("doc/term")), tx_retain_str(TX_STR("doc/html_page")), tx_retain_str(TX_STR("doc/man_page")) }, "modules.texel:15");
+  return tx_arr_lit_tx_str(41, (tx_str[]){ tx_retain_str(TX_STR("prelude")), tx_retain_str(TX_STR("math")), tx_retain_str(TX_STR("ast")), tx_retain_str(TX_STR("build")), tx_retain_str(TX_STR("arena")), tx_retain_str(TX_STR("str")), tx_retain_str(TX_STR("os")), tx_retain_str(TX_STR("fmt")), tx_retain_str(TX_STR("time")), tx_retain_str(TX_STR("net")), tx_retain_str(TX_STR("process")), tx_retain_str(TX_STR("thread")), tx_retain_str(TX_STR("gc")), tx_retain_str(TX_STR("path")), tx_retain_str(TX_STR("fs")), tx_retain_str(TX_STR("utf8")), tx_retain_str(TX_STR("random")), tx_retain_str(TX_STR("json")), tx_retain_str(TX_STR("date")), tx_retain_str(TX_STR("testing")), tx_retain_str(TX_STR("doc")), tx_retain_str(TX_STR("markdown")), tx_retain_str(TX_STR("markdown/html")), tx_retain_str(TX_STR("markdown/md")), tx_retain_str(TX_STR("markdown/tex")), tx_retain_str(TX_STR("markdown/man")), tx_retain_str(TX_STR("markdown/text")), tx_retain_str(TX_STR("terminal")), tx_retain_str(TX_STR("term")), tx_retain_str(TX_STR("task")), tx_retain_str(TX_STR("cli")), tx_retain_str(TX_STR("readline")), tx_retain_str(TX_STR("repl")), tx_retain_str(TX_STR("stream")), tx_retain_str(TX_STR("stream/files")), tx_retain_str(TX_STR("colors")), tx_retain_str(TX_STR("lsp")), tx_retain_str(TX_STR("doc/md_page")), tx_retain_str(TX_STR("doc/term")), tx_retain_str(TX_STR("doc/html_page")), tx_retain_str(TX_STR("doc/man_page")) }, "modules.texel:15");
 }
 
 s_arr_tx_str* u_builtin_tags(void) {
@@ -45921,14 +45921,14 @@ s_Result__str__str u_std_source(tx_str name) {
     return tx_t14;
   }
   if (tx_str_eq(name, TX_STR("process"))) {
-    s_Result__str__str tx_t15 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Other programs, run as tasks: while one waits for a program, the others go on. `import std/process`.\n##\n## The command is a list, its first item the program (looked up in PATH), the others its arguments exactly as they are: no shell\n## reads them, so nothing needs quoting. For a shell line, `std/os` has `run` and `capture`, or ask for one: `[\"sh\", \"-c\", line]`.\n## Not available in WebAssembly.\n##\n## A `Child` that is closed, or dropped, while its program still runs kills it: `wait()` for it to let it finish.\n##\n## # Examples\n## ```texel\n## import std/process\n## fn main()\n##   match await process.run([\"echo\", \"hello\"])\n##     | ok(done) => print(\"#{done.code}: #{done.out.trim()}\")\n##     | err(why) => print(why)\n## # expect: 0: hello\n## ```\nimport std/net\nimport std/task\nimport std/str\n\n## What a finished program left: its exit code (a signal is 128 + its number), its output and its error output.\nstruct Output\n  code: int\n  out: str\n  errors: str\n\nclass Child\n  handle: i64 = -1\n  input: i64 = -1\n  output: i64 = -1\n  error_output: i64 = -1\n  code: int = -1\n  done: bool = false\n\n  fn drop(self)\n    self.close()\n\n  ## Closes the pipes, and kills the program if it has not ended.\n  fn close(self)\n    self.close_input()\n    let out = self.output\n    self.output = -1\n    _close(out)\n    let errors = self.error_output\n    self.error_output = -1\n    _close(errors)\n    if !self.done && self.handle >= 0\n      unsafe\n        rt_call(c.void, \"tx_net_kill\", self.handle, 1 as i32)\n      let _ = self._ended(1)\n\n  ## Tells the program that there is no more input.\n  fn close_input(self)\n    let fd = self.input\n    self.input = -1\n    _close(fd)\n\n  ## Asks the program to stop (on Windows it is stopped at once).\n  fn kill(self)\n    if !self.done && self.handle >= 0\n      unsafe\n        rt_call(c.void, \"tx_net_kill\", self.handle, 0 as i32)\n\n  ## Looks whether the program has ended (with `block`, waits for it, stopping every task).\n  fn _ended(self, block: int): bool\n    var code: i64 = 0\n    unsafe\n      code = rt_call(i64, \"tx_net_exit\", self.handle, block as i32)\n    if code == -1\n      return false\n    self.done = true\n    self.code = code < 0 \? -1 : (code as% i32) as int\n    return true\n\n  ## Waits for the program to end and gives its exit code. Read its output first, or it may wait for you to.\n  fn wait(self): Result[int, str]\n    var pause = 1\n    while !self.done\n      if self._ended(0)\n        break\n      let _ = await task.sleep(pause)\?\n      if pause < 20\n        pause += 1\n    if self.code < 0\n      return err(net.why__(\"wait\"))\n    return ok(self.code)\n\n  fn _read(self, errors: bool, max: int): Result[str, str]\n    var buf = net.bytes__(max)\n    while true\n      let fd = errors \? self.error_output : self.output\n      if fd < 0\n        return err(errors \? \"the error output is not captured: `start(args, errors: true)`\" : \"the output is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_read\", fd, buf.ptr as c.void*, buf.len as i64)\n      if n >= 0\n        var piece = \"\"\n        unsafe\n          piece = str_from(buf.ptr, n as usize)\n        return ok(piece)\n      if n < -1\n        return err(net.why__(\"read\"))\n      await net.wait_fd__(fd, 2)\?\n    return err(\"unreachable\")\n\n  ## The next piece of the output. \"\": the program has closed it.\n  fn read(self, max: int = 16384): Result[str, str]\n    return await self._read(false, max)\n\n  ## The same for the error output, when it was asked for.\n  fn read_errors(self, max: int = 16384): Result[str, str]\n    return await self._read(true, max)\n\n  ## `for await chunk in child\?`: the output, piece by piece.\n  fn next(self): Result[Option[str], str]\n    let chunk = await self.read()\?\n    if chunk.len == 0\n      return ok(none)\n    return ok(some(chunk))\n\n  ## Sends all of `data` to the program's input, waiting while it is not keeping up.\n  fn write(self, data: str): Result[Unit, str]\n    var sent: i64 = 0\n    while sent < (data.len as i64)\n      if self.input < 0\n        return err(\"the input is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_write\", self.input, data.ptr as c.void*, sent, data.len as i64)\n      if n >= 0\n        sent += n\n      else if n < -1\n        return err(net.why__(\"write\"))\n      else\n        await net.wait_fd__(self.input, 3)\?\n    return ok(Unit())\n\nfn _close(fd: i64)\n  if fd < 0\n    return\n  net.wake_fd__(fd)\n  unsafe\n    rt_call(c.void, \"tx_net_pclose\", fd)\n\n## Starts a program. Its input and output are pipes; its error output is the terminal's unless `errors` asks for it (then read it,\n## or the program may stop when the pipe is full).\nfn start(args: array[str], errors: bool = false): Result[Child, str]\n  if args.len == 0\n    return err(\"there is no program to start\")\n  for a in args\n    if a.contains(\"\\0\")\n      return err(\"an argument cannot hold a zero byte\")\n  let blob = args.join(\"\\0\") + \"\\0\"\n  var fds: array[i64] = [-1, -1, -1]\n  var handle: i64 = 0\n  unsafe\n    handle = rt_call(i64, \"tx_net_spawn\", blob.ptr as c.void*, args.len as i32, (errors \? 1 : 0) as i32, fds.ptr as c.void*)\n  if handle < 0\n    return err(net.why__(\"start #{args[0]}\"))\n  return ok(Child.new(handle: handle, input: fds[0], output: fds[1], error_output: fds[2]))\n\nfn _feed(child: Child, input: str): Result[Unit, str]\n  match await child.write(input)\n    | err(why) =>\n      if task.cancelled()                        # otherwise: the program ended without reading it all, which is its right\n        return err(why)\n    | ok(_) =>\n      let _ = 0\n  child.close_input()\n  return ok(Unit())\n\nfn _drain(child: Child, errors: bool, into: StringBuilder): Result[Unit, str]\n  while true\n    let chunk = await child._read(errors, 16384)\?\n    if chunk.len == 0\n      break\n    into.add(chunk)\n  return ok(Unit())\n\n## Runs a program to its end, giving it `input` and collecting what it writes. A program that fails is not an error here: look at\n## `code`. Cancelling the task kills the program.\nfn run(args: array[str], input: str = \"\"): Result[Output, str]\n  let child = start(args, errors: true)\?\n  defer child.close()\n  var out = StringBuilder.new()\n  var errors = StringBuilder.new()\n  tasks\?\n    spawn _feed(child, input)\n    spawn _drain(child, false, out)\n    spawn _drain(child, true, errors)\n  let code = await child.wait()\?\n  return ok(Output(code: code, out: out.to_str(), errors: errors.to_str()))\n")) } });
+    s_Result__str__str tx_t15 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Other programs, run as tasks: while one waits for a program, the others go on. `import std/process`.\n##\n## The command is a list, its first item the program (looked up in PATH), the others its arguments exactly as they are: no shell\n## reads them, so nothing needs quoting. For a shell line, `std/os` has `run` and `capture`, or ask for one: `[\"sh\", \"-c\", line]`.\n## Not available in WebAssembly.\n##\n## A `Child` that is closed, or dropped, while its program still runs kills it: `wait()` for it to let it finish.\n##\n## # Examples\n## ```texel\n## import std/process\n## fn main()\n##   match await process.run([\"echo\", \"hello\"])\n##     | ok(done) => print(\"#{done.code}: #{done.out.trim()}\")\n##     | err(why) => print(why)\n## # expect: 0: hello\n## ```\nimport std/net\nimport std/task\nimport std/str\nimport std/stream\n\n## What a finished program left: its exit code (a signal is 128 + its number), its output and its error output.\nstruct Output\n  code: int\n  out: str\n  errors: str\n\nclass Child < stream.Source[str], stream.Sink[str]\n  handle: i64 = -1\n  input: i64 = -1\n  output: i64 = -1\n  error_output: i64 = -1\n  code: int = -1\n  done: bool = false\n\n  fn drop(self)\n    self.close()\n\n  ## Closes the pipes, and kills the program if it has not ended.\n  fn close(self)\n    self.close_input()\n    let out = self.output\n    self.output = -1\n    _close(out)\n    let errors = self.error_output\n    self.error_output = -1\n    _close(errors)\n    if !self.done && self.handle >= 0\n      unsafe\n        rt_call(c.void, \"tx_net_kill\", self.handle, 1 as i32)\n      let _ = self._ended(1)\n\n  ## Tells the program that there is no more input.\n  fn close_input(self)\n    let fd = self.input\n    self.input = -1\n    _close(fd)\n\n  ## As a `stream.Sink`: no more input for the program.\n  fn finish(self): Result[Unit, str]\n    self.close_input()\n    return ok(Unit())\n\n  ## Asks the program to stop (on Windows it is stopped at once).\n  fn kill(self)\n    if !self.done && self.handle >= 0\n      unsafe\n        rt_call(c.void, \"tx_net_kill\", self.handle, 0 as i32)\n\n  ## Looks whether the program has ended (with `block`, waits for it, stopping every task).\n  fn _ended(self, block: int): bool\n    var code: i64 = 0\n    unsafe\n      code = rt_call(i64, \"tx_net_exit\", self.handle, block as i32)\n    if code == -1\n      return false\n    self.done = true\n    self.code = code < 0 \? -1 : (code as% i32) as int\n    return true\n\n  ## Waits for the program to end and gives its exit code. Read its output first, or it may wait for you to.\n  fn wait(self): Result[int, str]\n    var pause = 1\n    while !self.done\n      if self._ended(0)\n        break\n      let _ = await task.sleep(pause)\?\n      if pause < 20\n        pause += 1\n    if self.code < 0\n      return err(net.why__(\"wait\"))\n    return ok(self.code)\n\n  fn _read(self, errors: bool, max: int): Result[str, str]\n    var buf = net.bytes__(max)\n    while true\n      let fd = errors \? self.error_output : self.output\n      if fd < 0\n        return err(errors \? \"the error output is not captured: `start(args, errors: true)`\" : \"the output is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_read\", fd, buf.ptr as c.void*, buf.len as i64)\n      if n >= 0\n        var piece = \"\"\n        unsafe\n          piece = str_from(buf.ptr, n as usize)\n        return ok(piece)\n      if n < -1\n        return err(net.why__(\"read\"))\n      await net.wait_fd__(fd, 2)\?\n    return err(\"unreachable\")\n\n  ## The next piece of the output. \"\": the program has closed it.\n  fn read(self, max: int = 16384): Result[str, str]\n    return await self._read(false, max)\n\n  ## The same for the error output, when it was asked for.\n  fn read_errors(self, max: int = 16384): Result[str, str]\n    return await self._read(true, max)\n\n  ## `for await chunk in child\?`: the output, piece by piece.\n  fn next(self): Result[Option[str], str]\n    let chunk = await self.read()\?\n    if chunk.len == 0\n      return ok(none)\n    return ok(some(chunk))\n\n  ## Sends all of `data` to the program's input, waiting while it is not keeping up.\n  fn write(self, data: str): Result[Unit, str]\n    var sent: i64 = 0\n    while sent < (data.len as i64)\n      if self.input < 0\n        return err(\"the input is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_write\", self.input, data.ptr as c.void*, sent, data.len as i64)\n      if n >= 0\n        sent += n\n      else if n < -1\n        return err(net.why__(\"write\"))\n      else\n        await net.wait_fd__(self.input, 3)\?\n    return ok(Unit())\n\nfn _close(fd: i64)\n  if fd < 0\n    return\n  net.wake_fd__(fd)\n  unsafe\n    rt_call(c.void, \"tx_net_pclose\", fd)\n\n## Starts a program. Its input and output are pipes; its error output is the terminal's unless `errors` asks for it (then read it,\n## or the program may stop when the pipe is full).\nfn start(args: array[str], errors: bool = false): Result[Child, str]\n  if args.len == 0\n    return err(\"there is no program to start\")\n  for a in args\n    if a.contains(\"\\0\")\n      return err(\"an argument cannot hold a zero byte\")\n  let blob = args.join(\"\\0\") + \"\\0\"\n  var fds: array[i64] = [-1, -1, -1]\n  var handle: i64 = 0\n  unsafe\n    handle = rt_call(i64, \"tx_net_spawn\", blob.ptr as c.void*, args.len as i32, (errors \? 1 : 0) as i32, fds.ptr as c.void*)\n  if handle < 0\n    return err(net.why__(\"start #{args[0]}\"))\n  return ok(Child.new(handle: handle, input: fds[0], output: fds[1], error_output: fds[2]))\n\nfn _feed(child: Child, input: str): Result[Unit, str]\n  match await child.write(input)\n    | err(why) =>\n      if task.cancelled()                        # otherwise: the program ended without reading it all, which is its right\n        return err(why)\n    | ok(_) =>\n      let _ = 0\n  child.close_input()\n  return ok(Unit())\n\nfn _drain(child: Child, errors: bool, into: StringBuilder): Result[Unit, str]\n  while true\n    let chunk = await child._read(errors, 16384)\?\n    if chunk.len == 0\n      break\n    into.add(chunk)\n  return ok(Unit())\n\n## Runs a program to its end, giving it `input` and collecting what it writes. A program that fails is not an error here: look at\n## `code`. Cancelling the task kills the program.\nfn run(args: array[str], input: str = \"\"): Result[Output, str]\n  let child = start(args, errors: true)\?\n  defer child.close()\n  var out = StringBuilder.new()\n  var errors = StringBuilder.new()\n  tasks\?\n    spawn _feed(child, input)\n    spawn _drain(child, false, out)\n    spawn _drain(child, true, errors)\n  let code = await child.wait()\?\n  return ok(Output(code: code, out: out.to_str(), errors: errors.to_str()))\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t15;
   }
   if (tx_str_eq(name, TX_STR("net"))) {
-    s_Result__str__str tx_t16 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## TCP connections for tasks: while one task waits for a socket, the others run. `import std/net`.\n##\n## Every call that may wait returns a `Result`; a cancelled task gets `err(\"cancelled\")`. Data is `str`, which holds any bytes;\n## `read_into` fills your own `array[u8]` without allocating. Not available in WebAssembly. No TLS.\n##\n## # Examples\n## ```texel\n## import std/net\n## import std/task\n## fn hello(conn: net.Conn): Result[Unit, str]\n##   await conn.write(\"hello\")\?\n##   return ok(Unit())\n##\n## fn main()\n##   match net.listen(0, \"127.0.0.1\")               # port 0: any free one\n##     | err(why) => print(why)\n##     | ok(server) =>\n##       let serving = spawn server.serve(hello)\n##       match await net.connect(\"127.0.0.1\", server.port())\n##         | err(why) => print(why)\n##         | ok(conn) => print((await conn.read()) \?\? \"\?\")\n##       server.close()                             # ends `serve`\n##       let _ = await serving.wait()\n## # expect: hello\n## ```\nimport std/task\nimport c \"stdio.h\" as netio\n@posix\nimport c \"unistd.h\" as netun\n@windows\nimport c \"io.h\" as netwin\n\n## A line on the error stream, after what was printed so far.\nfn _complain(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = netio.fflush(NULL)\n  _to_stderr(text)\n\n@posix\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\n@wasm\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netio.fputs(c_str(text), netio.stdout)     # there are no sockets here to complain about\n\nclass Waiter\n  fd: i64\n  kind: u8                # 0 read a socket, 1 write it, 2 read a pipe, 3 write it\n  id: int                 # the task to wake; 0 outside any\n  seq: int\n  ready: bool = false\n\nvar WAITING: array[Waiter] = []\nvar WAITS: int = 0\n\n## What the scheduler calls when it has nothing to do (or now and then): wakes the tasks whose socket is ready.\nfn _poll(ms: int): bool\n  if WAITING.len == 0\n    return false\n  var fds: array[i64] = []\n  var writing: array[u8] = []\n  var ready: array[u8] = []\n  for w in WAITING\n    fds.push(w.fd)\n    writing.push(w.kind)\n    ready.push(0)\n  unsafe\n    let _ = rt_call(i32, \"tx_net_poll\", fds.ptr as c.void*, writing.ptr as c.void*, ready.ptr as c.void*, fds.len as i32, ms as i32)\n  for i, w in WAITING\n    if ready[i] != 0 && !w.ready\n      w.ready = true\n      task.task_wake__(w.id)\n  return true\n\n## Waits until the socket or pipe can be read (or written). Also for std/process.\nfn wait_fd__(fd: i64, kind: u8): Result[Unit, str]\n  if task.cancelled()\n    return err(\"cancelled\")\n  task.task_io_hook__(fn(ms: int) _poll(ms))\n  WAITS += 1\n  let w = Waiter.new(fd: fd, kind: kind, id: task.task_current__(), seq: WAITS)\n  WAITING.push(w)\n  while !w.ready && !task.cancelled()\n    await task.park__()\n  for i in 0..WAITING.len\n    if WAITING[i].seq == w.seq\n      let _ = remove_at(WAITING, i as i32)\n      break\n  if task.cancelled()\n    return err(\"cancelled\")\n  return ok(Unit())\n\n## Wakes whoever waits for a socket or pipe that is being closed.\nfn wake_fd__(fd: i64)\n  for w in WAITING\n    if w.fd == fd && !w.ready\n      w.ready = true\n      task.task_wake__(w.id)\n\nfn _close(fd: i64)\n  wake_fd__(fd)\n  unsafe\n    rt_call(c.void, \"tx_net_close\", fd)\n\nfn bytes__(n: int): array[u8]\n  var out: array[u8] = []\n  for _i in 0..n\n    out.push(0)\n  return out\n\nfn why__(what: str): str\n  var buf = bytes__(256)\n  var said = what\n  unsafe\n    let n = rt_call(i32, \"tx_net_why\", buf.ptr as c.void*, 256 as i32)\n    said = \"#{what}: #{str_from(buf.ptr, n as usize)}\"\n  return said\n\n## One end of a connection. It is closed by `close`, or when the last reference to it goes.\nclass Conn\n  fd: i64 = -1            # the system's socket, for C calls; -1 once closed\n\n  fn drop(self)\n    self.close()\n\n  fn close(self)\n    if self.fd >= 0\n      let fd = self.fd\n      self.fd = -1\n      _close(fd)\n\n  ## Fills the start of `buf` with what has arrived, waiting for something. 0: the other side has closed.\n  fn read_into(self, buf: array[u8]): Result[usize, str]\n    while true\n      if self.fd < 0\n        return err(\"the connection is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_recv\", self.fd, buf.ptr as c.void*, buf.len as i64)\n      if n >= 0\n        return ok(n as usize)\n      if n < -1\n        return err(why__(\"read\"))\n      await wait_fd__(self.fd, 0)\?\n    return err(\"unreachable\")\n\n  ## The next piece of data, at most `max` bytes. \"\": the other side has closed.\n  fn read(self, max: int = 16384): Result[str, str]\n    var buf = bytes__(max)\n    let n = await self.read_into(buf)\?\n    var out = \"\"\n    unsafe\n      out = str_from(buf.ptr, n)\n    return ok(out)\n\n  ## `for await chunk in conn\?`: what arrives, piece by piece, until the other side closes.\n  fn next(self): Result[Option[str], str]\n    let chunk = await self.read()\?\n    if chunk.len == 0\n      return ok(none)\n    return ok(some(chunk))\n\n  ## Sends all of `data`, waiting while the other side is not keeping up.\n  fn write(self, data: str): Result[Unit, str]\n    var sent: i64 = 0\n    while sent < (data.len as i64)\n      if self.fd < 0\n        return err(\"the connection is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_send\", self.fd, data.ptr as c.void*, sent, data.len as i64)\n      if n >= 0\n        sent += n\n      else if n < -1\n        return err(why__(\"write\"))\n      else\n        await wait_fd__(self.fd, 1)\?\n    return ok(Unit())\n\n## Connects to `host` (a name or an address), trying each of its addresses.\nfn connect(host: str, port: int): Result[Conn, str]\n  var nth = 0\n  var why = \"\"\n  while true\n    var fd: i64 = 0\n    unsafe\n      fd = rt_call(i64, \"tx_net_dial\", c_str(host), port as i32, nth as i32)\n    if fd == -1\n      break\n    if fd < 0\n      why = why__(\"connect\")\n    else\n      match await wait_fd__(fd, 1)\n        | err(e) =>\n          _close(fd)\n          return err(e)\n        | ok(_) =>\n          var failed: i32 = 0\n          unsafe\n            failed = rt_call(i32, \"tx_net_connected\", fd)\n          if failed == 0\n            return ok(Conn.new(fd: fd))\n          why = why__(\"connect\")\n          _close(fd)\n    nth += 1\n  if why.len == 0\n    why = why__(\"connect\")\n  return err(\"#{host}:#{port}: #{why}\")\n\n## A port waiting for connections.\nclass Listener\n  fd: i64 = -1\n\n  fn drop(self)\n    self.close()\n\n  fn close(self)\n    if self.fd >= 0\n      let fd = self.fd\n      self.fd = -1\n      _close(fd)\n\n  ## The port listened on (the one chosen by the system after `listen(0)`).\n  fn port(self): int\n    var p: i32 = 0\n    unsafe\n      p = rt_call(i32, \"tx_net_port\", self.fd)\n    return p as int\n\n  ## The next connection.\n  fn accept(self): Result[Conn, str]\n    while true\n      if self.fd < 0\n        return err(\"the listener is closed\")\n      var fd: i64 = 0\n      unsafe\n        fd = rt_call(i64, \"tx_net_accept\", self.fd)\n      if fd >= 0\n        return ok(Conn.new(fd: fd))\n      if fd < -1\n        return err(why__(\"accept\"))\n      await wait_fd__(self.fd, 0)\?\n    return err(\"unreachable\")\n\n  ## Gives every connection to `handler`, each in a task of its own, until the listener is closed or the task is cancelled.\n  ## A handler that fails is reported on the error output and the others go on.\n  fn serve(self, handler: fn await(Conn): Result[Unit, str]): Result[Unit, str]\n    while true\n      match await self.accept()\n        | ok(conn) =>\n          _start(conn, handler)\n        | err(why) =>\n          if self.fd < 0 || task.cancelled()\n            return err(why)\n          _complain(why)                           # out of sockets, say: rest and try again\n          let _ = await task.sleep(100)\?\n    return ok(Unit())\n\nfn _start(conn: Conn, handler: fn await(Conn): Result[Unit, str])\n  spawn _handle(conn, handler)\n\nfn _handle(conn: Conn, handler: fn await(Conn): Result[Unit, str])\n  defer conn.close()\n  match await handler(conn)\n    | err(why) => _complain(\"connection failed: #{why}\")\n    | ok(_) =>\n      return\n\n## Listens on `port` (0: any free one). `host` \"\" means every interface, \"127.0.0.1\" this machine only.\nfn listen(port: int, host: str = \"\"): Result[Listener, str]\n  var fd: i64 = 0\n  unsafe\n    fd = rt_call(i64, \"tx_net_listen\", c_str(host), port as i32)\n  if fd < 0\n    return err(why__(\"listen on port #{port}\"))\n  return ok(Listener.new(fd: fd))\n\n## `listen` and `serve` in one.\nfn serve(port: int, handler: fn await(Conn): Result[Unit, str], host: str = \"\"): Result[Unit, str]\n  let server = listen(port, host)\?\n  await server.serve(handler)\?\n  return ok(Unit())\n")) } });
+    s_Result__str__str tx_t16 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## TCP connections for tasks: while one task waits for a socket, the others run. `import std/net`.\n##\n## Every call that may wait returns a `Result`; a cancelled task gets `err(\"cancelled\")`. Data is `str`, which holds any bytes;\n## `read_into` fills your own `array[u8]` without allocating. Not available in WebAssembly. No TLS.\n##\n## # Examples\n## ```texel\n## import std/net\n## import std/task\n## fn hello(conn: net.Conn): Result[Unit, str]\n##   await conn.write(\"hello\")\?\n##   return ok(Unit())\n##\n## fn main()\n##   match net.listen(0, \"127.0.0.1\")               # port 0: any free one\n##     | err(why) => print(why)\n##     | ok(server) =>\n##       let serving = spawn server.serve(hello)\n##       match await net.connect(\"127.0.0.1\", server.port())\n##         | err(why) => print(why)\n##         | ok(conn) => print((await conn.read()) \?\? \"\?\")\n##       server.close()                             # ends `serve`\n##       let _ = await serving.wait()\n## # expect: hello\n## ```\nimport std/task\nimport std/stream\nimport c \"stdio.h\" as netio\n@posix\nimport c \"unistd.h\" as netun\n@windows\nimport c \"io.h\" as netwin\n\n## A line on the error stream, after what was printed so far.\nfn _complain(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = netio.fflush(NULL)\n  _to_stderr(text)\n\n@posix\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\n@wasm\nfn _to_stderr(text: str)\n  unsafe\n    let _ = netio.fputs(c_str(text), netio.stdout)     # there are no sockets here to complain about\n\nclass Waiter\n  fd: i64\n  kind: u8                # 0 read a socket, 1 write it, 2 read a pipe, 3 write it\n  id: int                 # the task to wake; 0 outside any\n  seq: int\n  ready: bool = false\n\nvar WAITING: array[Waiter] = []\nvar WAITS: int = 0\n\n## What the scheduler calls when it has nothing to do (or now and then): wakes the tasks whose socket is ready.\nfn _poll(ms: int): bool\n  if WAITING.len == 0\n    return false\n  var fds: array[i64] = []\n  var writing: array[u8] = []\n  var ready: array[u8] = []\n  for w in WAITING\n    fds.push(w.fd)\n    writing.push(w.kind)\n    ready.push(0)\n  unsafe\n    let _ = rt_call(i32, \"tx_net_poll\", fds.ptr as c.void*, writing.ptr as c.void*, ready.ptr as c.void*, fds.len as i32, ms as i32)\n  for i, w in WAITING\n    if ready[i] != 0 && !w.ready\n      w.ready = true\n      task.task_wake__(w.id)\n  return true\n\n## Waits until the socket or pipe can be read (or written). Also for std/process.\nfn wait_fd__(fd: i64, kind: u8): Result[Unit, str]\n  if task.cancelled()\n    return err(\"cancelled\")\n  task.task_io_hook__(fn(ms: int) _poll(ms))\n  WAITS += 1\n  let w = Waiter.new(fd: fd, kind: kind, id: task.task_current__(), seq: WAITS)\n  WAITING.push(w)\n  while !w.ready && !task.cancelled()\n    await task.park__()\n  for i in 0..WAITING.len\n    if WAITING[i].seq == w.seq\n      let _ = remove_at(WAITING, i as i32)\n      break\n  if task.cancelled()\n    return err(\"cancelled\")\n  return ok(Unit())\n\n## Wakes whoever waits for a socket or pipe that is being closed.\nfn wake_fd__(fd: i64)\n  for w in WAITING\n    if w.fd == fd && !w.ready\n      w.ready = true\n      task.task_wake__(w.id)\n\nfn _close(fd: i64)\n  wake_fd__(fd)\n  unsafe\n    rt_call(c.void, \"tx_net_close\", fd)\n\nfn bytes__(n: int): array[u8]\n  var out: array[u8] = []\n  for _i in 0..n\n    out.push(0)\n  return out\n\nfn why__(what: str): str\n  var buf = bytes__(256)\n  var said = what\n  unsafe\n    let n = rt_call(i32, \"tx_net_why\", buf.ptr as c.void*, 256 as i32)\n    said = \"#{what}: #{str_from(buf.ptr, n as usize)}\"\n  return said\n\n## One end of a connection. It is closed by `close`, or when the last reference to it goes.\nclass Conn < stream.Source[str], stream.Sink[str]\n  fd: i64 = -1            # the system's socket, for C calls; -1 once closed\n\n  fn drop(self)\n    self.close()\n\n  fn close(self)\n    if self.fd >= 0\n      let fd = self.fd\n      self.fd = -1\n      _close(fd)\n\n  ## Fills the start of `buf` with what has arrived, waiting for something. 0: the other side has closed.\n  fn read_into(self, buf: array[u8]): Result[usize, str]\n    while true\n      if self.fd < 0\n        return err(\"the connection is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_recv\", self.fd, buf.ptr as c.void*, buf.len as i64)\n      if n >= 0\n        return ok(n as usize)\n      if n < -1\n        return err(why__(\"read\"))\n      await wait_fd__(self.fd, 0)\?\n    return err(\"unreachable\")\n\n  ## The next piece of data, at most `max` bytes. \"\": the other side has closed.\n  fn read(self, max: int = 16384): Result[str, str]\n    var buf = bytes__(max)\n    let n = await self.read_into(buf)\?\n    var out = \"\"\n    unsafe\n      out = str_from(buf.ptr, n)\n    return ok(out)\n\n  ## `for await chunk in conn\?`: what arrives, piece by piece, until the other side closes.\n  fn next(self): Result[Option[str], str]\n    let chunk = await self.read()\?\n    if chunk.len == 0\n      return ok(none)\n    return ok(some(chunk))\n\n  ## Sends all of `data`, waiting while the other side is not keeping up.\n  fn write(self, data: str): Result[Unit, str]\n    var sent: i64 = 0\n    while sent < (data.len as i64)\n      if self.fd < 0\n        return err(\"the connection is closed\")\n      var n: i64 = 0\n      unsafe\n        n = rt_call(i64, \"tx_net_send\", self.fd, data.ptr as c.void*, sent, data.len as i64)\n      if n >= 0\n        sent += n\n      else if n < -1\n        return err(why__(\"write\"))\n      else\n        await wait_fd__(self.fd, 1)\?\n    return ok(Unit())\n\n## Connects to `host` (a name or an address), trying each of its addresses.\nfn connect(host: str, port: int): Result[Conn, str]\n  var nth = 0\n  var why = \"\"\n  while true\n    var fd: i64 = 0\n    unsafe\n      fd = rt_call(i64, \"tx_net_dial\", c_str(host), port as i32, nth as i32)\n    if fd == -1\n      break\n    if fd < 0\n      why = why__(\"connect\")\n    else\n      match await wait_fd__(fd, 1)\n        | err(e) =>\n          _close(fd)\n          return err(e)\n        | ok(_) =>\n          var failed: i32 = 0\n          unsafe\n            failed = rt_call(i32, \"tx_net_connected\", fd)\n          if failed == 0\n            return ok(Conn.new(fd: fd))\n          why = why__(\"connect\")\n          _close(fd)\n    nth += 1\n  if why.len == 0\n    why = why__(\"connect\")\n  return err(\"#{host}:#{port}: #{why}\")\n\n## A port waiting for connections.\nclass Listener\n  fd: i64 = -1\n\n  fn drop(self)\n    self.close()\n\n  fn close(self)\n    if self.fd >= 0\n      let fd = self.fd\n      self.fd = -1\n      _close(fd)\n\n  ## The port listened on (the one chosen by the system after `listen(0)`).\n  fn port(self): int\n    var p: i32 = 0\n    unsafe\n      p = rt_call(i32, \"tx_net_port\", self.fd)\n    return p as int\n\n  ## The next connection.\n  fn accept(self): Result[Conn, str]\n    while true\n      if self.fd < 0\n        return err(\"the listener is closed\")\n      var fd: i64 = 0\n      unsafe\n        fd = rt_call(i64, \"tx_net_accept\", self.fd)\n      if fd >= 0\n        return ok(Conn.new(fd: fd))\n      if fd < -1\n        return err(why__(\"accept\"))\n      await wait_fd__(self.fd, 0)\?\n    return err(\"unreachable\")\n\n  ## Gives every connection to `handler`, each in a task of its own, until the listener is closed or the task is cancelled.\n  ## A handler that fails is reported on the error output and the others go on.\n  fn serve(self, handler: fn await(Conn): Result[Unit, str]): Result[Unit, str]\n    while true\n      match await self.accept()\n        | ok(conn) =>\n          _start(conn, handler)\n        | err(why) =>\n          if self.fd < 0 || task.cancelled()\n            return err(why)\n          _complain(why)                           # out of sockets, say: rest and try again\n          let _ = await task.sleep(100)\?\n    return ok(Unit())\n\nfn _start(conn: Conn, handler: fn await(Conn): Result[Unit, str])\n  spawn _handle(conn, handler)\n\nfn _handle(conn: Conn, handler: fn await(Conn): Result[Unit, str])\n  defer conn.close()\n  match await handler(conn)\n    | err(why) => _complain(\"connection failed: #{why}\")\n    | ok(_) =>\n      return\n\n## Listens on `port` (0: any free one). `host` \"\" means every interface, \"127.0.0.1\" this machine only.\nfn listen(port: int, host: str = \"\"): Result[Listener, str]\n  var fd: i64 = 0\n  unsafe\n    fd = rt_call(i64, \"tx_net_listen\", c_str(host), port as i32)\n  if fd < 0\n    return err(why__(\"listen on port #{port}\"))\n  return ok(Listener.new(fd: fd))\n\n## `listen` and `serve` in one.\nfn serve(port: int, handler: fn await(Conn): Result[Unit, str], host: str = \"\"): Result[Unit, str]\n  let server = listen(port, host)\?\n  await server.serve(handler)\?\n  return ok(Unit())\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
@@ -46074,92 +46074,106 @@ s_Result__str__str u_std_source(tx_str name) {
     tx_release_str(tx_t1);
     return tx_t36;
   }
-  if (tx_str_eq(name, TX_STR("repl"))) {
-    s_Result__str__str tx_t37 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## A command shell: a prompt that stays while tasks run. `import std/repl`.\n##\n##     import std/task\n##     import std/repl\n##\n##     fn main()\n##       repl(\"p2p> \")\n##         desc(\"A tiny peer shell\")\n##         command(\"get <url>\")\n##           desc(\"Fetch something\")\n##           action()\n##             let _ = await task.sleep(1000)   # the prompt stays, and other commands run meanwhile\n##             print(\"got #{url}\")\n##         otherwise(line)\n##           print(\"you said #{line}\")\n##\n## The block takes the words of `std/cli`'s `cli` (see there) and `otherwise(name)`, for a line that is not a command.\n## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at\n## spaces; \"...\" and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.\n##\n## Each command runs as a task, so it may `await` while the prompt stays; what it prints goes above the line being typed. A\n## command that computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell\n## cancels the tasks still waiting; with piped input they are run to the end.\n\nimport std/cli\nimport std/readline\nimport std/term\nimport std/task\nimport std/str\nimport std/time\n\nvar _leaving: bool = false\n\n## Leaves the shell once the current line is done.\nfn quit()\n  _leaving = true\n\n## The words of a line: split at spaces, with \"...\" and '...' keeping spaces, and `\\` taking the next character as it is\n## (outside '...').\nfn words(line: str): Result[array[str], str]\n  var out: array[str] = []\n  var word = \"\"\n  var started = false\n  var mark = \"\"                      # the quote being read, or \"\"\n  var i = 0\n  let n = line.len as int\n  while i < n\n    let ch = line.slice(i, i + 1)\n    i += 1\n    if ch == \"\\\\\" && mark != \"'\" && i < n\n      word += line.slice(i, i + 1)\n      started = true\n      i += 1\n    else if mark != \"\"\n      if ch == mark\n        mark = \"\"\n      else\n        word += ch\n    else if ch == \"\\\"\" || ch == \"'\"\n      mark = ch\n      started = true\n    else if ch == \" \" || ch == \"\\t\"\n      if started\n        out.push(word)\n      word = \"\"\n      started = false\n    else\n      word += ch\n      started = true\n  if mark != \"\"\n    return err(\"a #{mark} is not closed\")\n  if started\n    out.push(word)\n  return ok(out)\n\nfn _sub(c: CliCommand, name: str): CliCommand\?\n  for s in c.subs\n    if s.name == name || s.aliases.has(name)\n      return s\n  return NULL\n\nfn _path(chain: array[CliCommand]): str\n  var names: array[str] = []\n  for i in 1..chain.len\n    names.push(chain[i].name)\n  return names.join(\" \")\n\nfn _help(root: CliCommand, topic: array[str])\n  var chain: array[CliCommand] = [root]\n  for name in topic\n    let next = _sub(chain[chain.len - 1], name)\n    if next == NULL\n      print(\"no command '#{topic.join(\" \")}'\")\n      return\n    chain.push(next as CliCommand)\n  if chain.len > 1\n    print(cli_help(_path(chain), chain))\n    return\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in root.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  left.push(\"help [command]\")\n  right.push(\"Show help\")\n  left.push(\"quit\")\n  right.push(\"Leave\")\n  let table = cli_table(\"Commands\", left, right)\n  print(table.slice(1, table.len as int - 1))\n\n## Runs one line of the shell.\nfn repl_line(root: CliCommand, line: str)\n  var argv: array[str] = []\n  match words(line)\n    | ok(w) => argv = w\n    | err(e) =>\n      print(e)\n      return\n  if argv.len == 0\n    return\n  cli_reset(root)\n  root.typed = line\n  let first = argv[0]\n  if _sub(root, first) == NULL\n    if first == \"help\"\n      _help(root, argv.sub(1, argv.len as int))\n    else if first == \"quit\" || first == \"exit\"\n      quit()\n    else if root.fallback.len > 0\n      task_post__(fn()\n        for f in root.fallback\n          f()\n      )\n    else\n      print(\"unknown command '#{first}' (try help)\")\n    return\n  insert_at(argv, 0, root.name)\n  var chain: array[CliCommand] = [root]\n  match cli_parse(argv, chain)\n    | err(message) =>\n      print(\"#{_path(chain)}: #{message}\")\n      print(cli_usage(_path(chain), chain[chain.len - 1]))\n    | ok(wants_help) =>\n      if wants_help || chain[chain.len - 1].run.len == 0\n        print(cli_help(_path(chain), chain))\n        return\n      task_post__(fn() _run_command(chain))\n\nfn _run_command(chain: array[CliCommand])\n  for cmd in chain\n    for hook in cmd.before\n      hook()\n  for f in chain[chain.len - 1].run\n    f()\n  for cmd in chain\n    for hook in cmd.after\n      hook()\n\n## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.\nfn completions(root: CliCommand, line: str, word: str): array[str]\n  var c = root\n  var chain: array[CliCommand] = [root]\n  let done = line.slice(0, line.len as int - word.len as int)\n  for w in done.split(\" \")\n    let next = _sub(c, w)\n    if next != NULL\n      c = next as CliCommand\n      chain.push(c)\n  var names: array[str] = []\n  if word.starts_with(\"-\")\n    for cmd in chain\n      for o in cmd.options\n        names.push(o.long)\n    names.push(\"--help\")\n  else\n    for s in c.subs\n      names.push(s.name)\n    if done.trim().len == 0\n      names.push(\"help\")\n      names.push(\"quit\")\n  var out: array[str] = []\n  for name in names\n    if name.len > 0 && name.starts_with(word)\n      out.push(name + \" \")\n  return out\n\n# piped input: every line in turn, tasks running between them and to the end\nfn _run_piped(root: CliCommand, editor: Editor)\n  while !_leaving\n    match editor.read(\"\")\n      | Line(line) =>\n        repl_line(root, line)\n        task_pump__()\n      | _ => break\n  task_leave__(false)\n\n## The loop behind the `repl` block.\nfn repl_run(root: CliCommand, prompt: str)\n  _leaving = false\n  let editor = Editor.new()\n  editor.breaks = \" \"\n  editor.complete = fn(line: str, word: str) completions(root, line, word)\n  if !is_tty() || !raw_on()\n    _run_piped(root, editor)\n    return\n  if root.about.len > 0\n    write(root.about + \"\\n\")\n  editor.begin()\n  editor.draw(prompt)\n  while !_leaving\n    let wait = task_next_ms__()\n    match read_key(wait)\n      | none =>\n        if wait < 0\n          break                       # waiting for ever and nothing came: the input is gone\n      | some(k) =>\n        if key_name(k) == \"Ctrl-l\"\n          write(\"\\x1b[H\\x1b[2J\")\n        match editor.press(k)\n          | some(done) =>\n            editor.draw(prompt)\n            write(\"\\n\")\n            match done\n              | Line(line) =>\n                editor.remember(line)\n                raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it\n                repl_line(root, line)\n                task_pump__()         # it runs up to its first wait, or to its end, before the next prompt\n                let _ = raw_on()\n              | Interrupt => write(\"\")\n              | Eof => _leaving = true\n            editor.begin()\n            if !_leaving\n              editor.draw(prompt)\n          | none =>\n            editor.show_listing()\n            editor.draw(prompt)\n    if !_leaving && task_next_ms__() == 0\n      write(\"\\r\\x1b[K\")               # what tasks print goes where the prompt was, which is then drawn again below it\n      raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was\n      task_pump__()\n      let _ = raw_on()\n      if !_leaving\n        editor.draw(prompt)\n  raw_off()\n  task_leave__(true)\n\n## See the module's documentation.\nmacro repl(prompt, body)\n  var stmts: array[Ast] = [quote\n    interactive_shell()\n  ]\n  for s in as_block(body).kids\n    stmts.push(s)\n  let block = node(\"Block\", body.lo, body.hi, 0, \"\", \"\", \"\", stmts)\n  return quote\n    cli($prompt, $block)\n")) } });
+  if (tx_str_eq(name, TX_STR("stream"))) {
+    s_Result__str__str tx_t37 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Streams: values that arrive one at a time, such as the bytes of a connection, the lines of a file, or anything of your own.\n##\n## ```\n## import std/stream\n## import std/net\n## import std/str\n##\n## fn count_errors(conn: net.Conn): Result[int, str]\n##   var n = 0\n##   for await line in stream.by_line(conn).filter(fn(l) l.starts_with(\"error\"))\?\n##     n += 1\n##   return ok(n)\n## ```\n##\n## Nothing is read until it is asked for, so a slow reader slows the writer down and no queue grows. A failure travels down the\n## pipeline and ends it: the loop's `\?` returns it. There is nothing to close: a stage holds its source, and a connection, file\n## or program is closed when the last reference to it goes away. Files are in `std/stream/files`.\nimport std/task\nimport std/str\n\n## Anything that gives values one at a time: `none` is the normal end, `err` a failure. List it to make your own class a stream.\ninterface Source[T]\n  fn await next(self): Result[Option[T], str]\n\n## Anything that takes values one at a time.\ninterface Sink[T]\n  fn await write(self, v: T): Result[Unit, str]\n\n  ## Says there is no more: flushes, or tells the other side. Fails if something written earlier could not be delivered.\n  fn await finish(self): Result[Unit, str]\n    return ok(Unit())\n\n## A source with the pipeline methods. `from`, `items`, `by_line` and `from_channel` make one.\nclass Stream[T] < Source[T]\n  pull: fn await(): Result[Option[T], str]\n\n  fn next(self): Result[Option[T], str]\n    return await self.pull()\n\n  ## Each value put through `f`.\n  fn map[U](self, f: fn await(T): U): Stream[U]\n    let src = self\n    return Stream[U].new(pull: fn()\n      match await src.next()\?\n        | some(x) => return ok(some(await f(x)))\n        | none => return ok(none)\n    )\n\n  ## Like `map`, for a step that can fail: the first `err` ends the stream.\n  fn try_map[U](self, f: fn await(T): Result[U, str]): Stream[U]\n    let src = self\n    return Stream[U].new(pull: fn()\n      match await src.next()\?\n        | some(x) => return ok(some(await f(x)\?))\n        | none => return ok(none)\n    )\n\n  ## Only the values `keep` says yes to.\n  fn filter(self, keep: fn await(T): bool): Stream[T]\n    let src = self\n    return Stream[T].new(pull: fn()\n      while true\n        match await src.next()\?\n          | some(x) =>\n            if await keep(x)\n              return ok(some(x))\n          | none => break\n      return ok(none)\n    )\n\n  ## The first `n` values; nothing after them is read.\n  fn take(self, n: int): Stream[T]\n    let src = self\n    let left = Count.new(n: n)\n    return Stream[T].new(pull: fn()\n      if left.n <= 0\n        return ok(none)\n      left.n -= 1\n      return await src.next()\n    )\n\n  ## Every value, in an array.\n  fn collect(self): Result[array[T], str]\n    var out: array[T] = []\n    for await x in self\?\n      out.push(x)\n    return ok(out)\n\n  ## Writes every value to `sink`, one at a time, then finishes it.\n  fn pipe(self, sink: Sink[T]): Result[Unit, str]\n    for await x in self\?\n      await sink.write(x)\?\n    return await sink.finish()\n\n## `s` as a `Stream`, to put stages on it.\nfn from(s: Source[T]): Stream[T]\n  return Stream[T].new(pull: fn() await s.next())\n\n## The elements of an array, as a stream.\nfn items(a: array[T]): Stream[T]\n  let at = Count.new()\n  return Stream[T].new(pull: fn()\n    if at.n >= (a.len as int)\n      return ok(none)\n    at.n += 1\n    return ok(some(a[at.n - 1]))\n  )\n\n## What is received from a channel, until it is closed and empty (or the task is cancelled, which ends it the same way).\nfn from_channel(ch: task.Chan[T]): Stream[T]\n  return Stream[T].new(pull: fn() ok(await ch.recv()))\n\n## Cuts chunks of text into lines, without their `\\n` or `\\r\\n`. A line longer than `limit` bytes is an error, not an end.\nfn by_line(chunks: Source[str], limit: int = 1048576): Stream[str]\n  let cut = Cutter.new()\n  return Stream[str].new(pull: fn()\n    while true\n      let end = cut.buf.find(\"\\n\", cut.at)\n      if end >= 0\n        let line = cut.line(end)\n        cut.at = end + 1\n        return ok(some(line))\n      if cut.buf.length() - cut.at > limit\n        return err(\"a line is longer than #{limit} bytes\")\n      if cut.ended\n        break\n      match await chunks.next()\?\n        | some(more) =>\n          cut.buf = cut.buf.slice(cut.at, cut.buf.length()) + more\n          cut.at = 0\n        | none => cut.ended = true\n    if cut.at >= cut.buf.length()\n      return ok(none)\n    let last = cut.line(cut.buf.length())        # the last line needs no newline\n    cut.at = cut.buf.length()\n    return ok(some(last))\n  )\n\n# ------------------------------------------------------------------------------------------------------------------- helpers\nclass Count\n  n: int = 0\n\nclass Cutter\n  buf: str = \"\"\n  at: int = 0\n  ended: bool = false\n\n  ## The line from `at` up to `end`, without a `\\r` at its end.\n  fn line(self, end: int): str\n    var stop = end\n    if stop > self.at && self.buf[stop - 1] == '\\r'\n      stop -= 1\n    return self.buf.slice(self.at, stop)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t37;
   }
-  if (tx_str_eq(name, TX_STR("cli"))) {
-    s_Result__str__str tx_t38 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Command line programs with subcommands, options and generated help.\n##\n##     import std/cli\n##\n##     fn main(args)\n##       cli(\"todo\")\n##         desc(\"A tiny todo manager\")\n##         command(\"add <title> [notes...]\")\n##           desc(\"Add a task\")\n##           alias(\"a\")\n##           opt(priority, int, \"-p\", \"--priority\", \"How urgent\", 1)\n##           opt(done, bool, \"-d\", \"--done\", \"Already done\")\n##           action()\n##             print(\"#{title} #{notes.len} #{priority} #{done}\")\n##\n## Inside `cli`: `desc(text)`, `alias(name)`, `command(spec)`, `opt(name, type, short, long, help, default)` (type `str`, `int`,\n## `float` or `bool`; `\"\"` for no short flag), `action()`, `preRun()` and `postRun()`. A spec is the name, then `<required>`,\n## `[optional]` and `[rest...]` arguments. Options and arguments are variables inside the blocks, a command's own and those of the\n## commands above it. `action()` directly under `cli` is what runs without a subcommand. `-h` and `--help` print the help.\n##\n## The `cli` macro only turns the block into calls on `CliCommand`, which can also be used by hand.\n\nimport std/str\nimport std/os\nimport std/fmt\nimport c \"stdio.h\" as clio\n@posix\nimport c \"unistd.h\" as cliun\n@windows\nimport c \"io.h\" as cliwin\n\n## A line on the error stream, after what was printed so far. By file descriptor: mingw's `stderr` cannot be named here.\nfn cli_error(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = clio.fflush(NULL)\n  _cli_write(text)\n\n@posix\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\nclass CliOption\n  key: str = \"\"\n  kind: str = \"\"\n  short: str = \"\"\n  long: str = \"\"\n  help: str = \"\"\n  preset: str = \"\"\n  value: str = \"\"\n\nclass CliArg\n  key: str = \"\"\n  required: bool = false\n  variadic: bool = false\n  values: array[str] = []\n\nclass CliCommand\n  name: str = \"\"\n  about: str = \"\"\n  aliases: array[str] = []\n  params: array[CliArg] = []\n  options: array[CliOption] = []\n  subs: array[CliCommand] = []\n  before: array[fn()] = []\n  run: array[fn()] = []\n  after: array[fn()] = []\n  ## In a shell (std/repl): what runs for a line that is not a command, and that line.\n  fallback: array[fn()] = []\n  typed: str = \"\"\n\n  fn command(self, spec: str): CliCommand\n    let c = cli_command(spec)\n    self.subs.push(c)\n    return c\n\n  fn add_option(self, key: str, kind: str, short: str, long: str, help: str, preset: str)\n    self.options.push(CliOption.new(key: key, kind: kind, short: short, long: long, help: help, preset: preset, value: preset))\n\n  fn opt_str(self, key: str, short: str, long: str, help: str, preset: str = \"\")\n    self.add_option(key, \"str\", short, long, help, preset)\n\n  fn opt_int(self, key: str, short: str, long: str, help: str, preset: int = 0)\n    self.add_option(key, \"int\", short, long, help, \"#{preset}\")\n\n  fn opt_float(self, key: str, short: str, long: str, help: str, preset: f64 = 0.0)\n    self.add_option(key, \"float\", short, long, help, \"#{preset}\")\n\n  fn opt_bool(self, key: str, short: str, long: str, help: str, preset: bool = false)\n    self.add_option(key, \"bool\", short, long, help, preset \? \"true\" : \"false\")\n\n  ## The text of an option or of a single argument (\"\" when it was not given).\n  fn str_value(self, key: str): str\n    for o in self.options\n      if o.key == key\n        return o.value\n    for p in self.params\n      if p.key == key && p.values.len > 0\n        return p.values[0]\n    return \"\"\n\n  fn int_value(self, key: str): int = (self.str_value(key).parse_int() \?\? 0) as int\n\n  fn float_value(self, key: str): f64 = parse_float(self.str_value(key))\n\n  fn bool_value(self, key: str): bool = self.str_value(key) == \"true\"\n\n  ## Every value of a `...` argument.\n  fn list_value(self, key: str): array[str]\n    var out: array[str] = []\n    for p in self.params\n      if p.key == key\n        for v in p.values\n          out.push(v)\n    return out\n\n## Puts options back to their defaults and forgets the arguments, before a shell reads its next line.\nfn cli_reset(c: CliCommand)\n  for o in c.options\n    o.value = o.preset\n  for p in c.params\n    p.values = []\n  for s in c.subs\n    cli_reset(s)\n\n## A command from its spec: `\"add <title> [notes...]\"`.\nfn cli_command(spec: str): CliCommand\n  let c = CliCommand.new()\n  for word in spec.split(\" \")\n    if word.len == 0\n      continue\n    if word[0] != '<' && word[0] != '['\n      c.name = word\n      continue\n    var key = word.slice(1, word.len as int - 1)\n    let variadic = key.ends_with(\"...\")\n    if variadic\n      key = key.slice(0, key.len as int - 3)\n    c.params.push(CliArg.new(key: key.replace(\"-\", \"_\"), required: word[0] == '<', variadic: variadic))\n  return c\n\nfn cli_usage(path: str, c: CliCommand): str\n  var out = \"Usage: #{path}\"\n  if c.subs.len > 0\n    out += \" [command]\"\n  out += \" [options]\"\n  for p in c.params\n    let dots = p.variadic \? \"...\" : \"\"\n    let name = p.key.replace(\"_\", \"-\")\n    out += p.required \? \" <#{name}#{dots}>\" : \" [#{name}#{dots}]\"\n  return out\n\nfn cli_table(title: str, left: array[str], right: array[str]): str\n  if left.len == 0\n    return \"\"\n  var width = 0\n  for l in left\n    if l.len as int > width\n      width = l.len as int\n  var out = \"\\n#{title}:\\n\"\n  for i in 0..left.len\n    let gap = right[i].len > 0 \? \" \".repeat(width - (left[i].len as int) + 2) : \"\"\n    out += \"  \" + left[i] + gap + right[i] + \"\\n\"\n  return out\n\nfn cli_help(path: str, chain: array[CliCommand]): str\n  let c = chain[chain.len - 1]\n  var out = cli_usage(path, c) + \"\\n\"\n  if c.about.len > 0\n    out += \"\\n\" + c.about + \"\\n\"\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in c.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  out += cli_table(\"Commands\", left, right)\n  var opts: array[str] = []\n  var help: array[str] = []\n  for cmd in chain\n    for o in cmd.options\n      var flag = o.short\n      if o.long.len > 0\n        flag = (o.short.len > 0 \? o.short + \", \" : \"    \") + o.long\n      if o.kind != \"bool\"\n        flag += o.long.len > 2 \? \" <#{o.long.tail(2)}>\" : \" <value>\"\n      opts.push(flag)\n      let shown = (o.kind == \"bool\" && o.preset == \"false\") || o.preset.len == 0 \? \"\" : \" (default: #{o.preset})\"\n      help.push(o.help + shown)\n  opts.push(\"-h, --help\")\n  help.push(\"Show this help\")\n  out += cli_table(\"Options\", opts, help)\n  return out.slice(0, out.len as int - 1)          # without the last newline: `print` adds one\n\n## `12`, `-1.5`, `.5`, `2e-3`.\nfn cli_is_number(s: str): bool\n  var digits = 0\n  var dot = false\n  var exp = false\n  for i in 0..s.len\n    let ch = s[i as int]\n    if ch >= '0' && ch <= '9'\n      digits += 1\n    else if ch == '.' && !dot && !exp\n      dot = true\n    else if (ch == 'e' || ch == 'E') && !exp && digits > 0\n      exp = true\n      digits = 0\n    else if !((ch == '-' || ch == '+') && (i == 0 || s[i as int - 1] == 'e' || s[i as int - 1] == 'E'))\n      return false\n  return digits > 0\n\n## The option a flag names, in the command and then in the ones above it.\nfn cli_find(chain: array[CliCommand], flag: str): CliOption\?\n  var i = chain.len as int - 1\n  while i >= 0\n    for o in chain[i].options\n      if o.long == flag || (o.short.len > 0 && o.short == flag)\n        return o\n    i -= 1\n  return NULL\n\nfn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]\n  if o.kind == \"int\"\n    match value.parse_int()\n      | some(n) =>\n        if n < -2147483648 || n > 2147483647\n          return err(\"#{flag}: #{value} is out of range\")\n      | none =>\n        return err(\"#{flag} takes a whole number, not '#{value}'\")\n  if o.kind == \"float\" && !cli_is_number(value)\n    return err(\"#{flag} takes a number, not '#{value}'\")\n  if o.kind == \"bool\" && value != \"true\" && value != \"false\"\n    return err(\"#{flag} takes true or false, not '#{value}'\")\n  o.value = value\n  return ok(true)\n\n## Reads `argv` (the program name first) into the commands. `chain` gets the commands named, outermost first;\n## the result says whether help was asked for.\nfn cli_parse(argv: array[str], chain: array[CliCommand]): Result[bool, str]\n  var c = chain[0]\n  var words: array[str] = []\n  var ended = false\n  var i = 1\n  while i < argv.len as int\n    let a = argv[i]\n    i += 1\n    if ended || a.len < 2 || a[0] != '-'\n      var sub: CliCommand\? = NULL\n      if !ended && words.len == 0\n        for s in c.subs\n          if s.name == a || s.aliases.has(a)\n            sub = s\n      if sub != NULL\n        c = sub as CliCommand\n        chain.push(c)\n      else\n        words.push(a)\n      continue\n    if a == \"--\"\n      ended = true\n      continue\n    if a.starts_with(\"--\")\n      let eq = a.find(\"=\")\n      let flag = eq < 0 \? a : a.slice(0, eq)\n      var found = cli_find(chain, flag)\n      if found == NULL && flag == \"--help\"\n        return ok(true)\n      if found == NULL && flag.starts_with(\"--no-\")\n        let off = cli_find(chain, \"--\" + flag.tail(5))\n        if off != NULL && (off as CliOption).kind == \"bool\" && eq < 0\n          (off as CliOption).value = \"false\"\n          continue\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      var value = \"true\"\n      if eq >= 0\n        value = a.tail(eq + 1)\n      else if o.kind != \"bool\"\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      continue\n    # short flags: `-d`, `-dv`, `-p 2`, `-p2`\n    if cli_find(chain, a.slice(0, 2)) == NULL && a[1] >= '0' && a[1] <= '9'\n      words.push(a)                     # a negative number\n      continue\n    var k = 1\n    while k < a.len as int\n      let flag = \"-\" + a.slice(k, k + 1)\n      k += 1\n      let found = cli_find(chain, flag)\n      if found == NULL && flag == \"-h\"\n        return ok(true)\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      if o.kind == \"bool\"\n        o.value = \"true\"\n        continue\n      var value = a.tail(k)\n      if value.len == 0\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      break\n  if c.run.len == 0 && c.subs.len > 0\n    if words.len > 0\n      return err(\"unknown command '#{words[0]}'\")\n    return ok(true)\n  var w = 0\n  for n in 0..c.params.len\n    let p = c.params[n]\n    var needed = 0                      # words the required arguments after this one must still get\n    for m in (n + 1)..c.params.len\n      if c.params[m].required\n        needed += 1\n    if p.variadic\n      while w < words.len as int - needed\n        p.values.push(words[w])\n        w += 1\n    else if w < words.len as int && (p.required || words.len as int - w > needed)\n      p.values.push(words[w])\n      w += 1\n    if p.required && p.values.len == 0\n      return err(\"missing argument <#{p.key.replace(\"_\", \"-\")}>\")\n  if w < words.len as int\n    return err(\"unexpected argument '#{words[w]}'\")\n  return ok(false)\n\n## Parses the command line and runs the command it names. A mistake prints the usage and ends the program with status 2.\nfn cli_run(root: CliCommand, argv: array[str])\n  var chain: array[CliCommand] = [root]\n  let parsed = cli_parse(argv, chain)\n  var path = root.name\n  for i in 1..chain.len\n    path += \" \" + chain[i].name\n  let c = chain[chain.len - 1]\n  match parsed\n    | err(message) =>\n      cli_error(\"#{path}: #{message}\")\n      cli_error(cli_usage(path, c))\n      cli_error(\"Try '#{path} --help'.\")\n      exit(2)\n    | ok(wants_help) =>\n      if wants_help\n        print(cli_help(path, chain))\n        return\n      if c.run.len == 0\n        print(cli_help(path, chain))\n        return\n      for cmd in chain\n        for hook in cmd.before\n          hook()\n      for f in c.run\n        f()\n      for cmd in chain\n        for hook in cmd.after\n          hook()\n\n## See the module's documentation. The block is read here, when compiling.\nmacro cli(name, body)\n  var out: array[Ast] = []\n  var vars: array[Ast] = [ident(\"cli_c0\")]       # the commands, the root first; the lists below go with them\n  var specs: array[Ast] = [name]\n  var blocks: array[Ast] = [as_block(body)]\n  var parents: array[int] = [-1]\n  var names: array[str] = []                     # every value declared: its name, command and type\n  var owners: array[int] = []\n  var kinds: array[str] = []\n  var shell = false                             # `repl` puts `interactive_shell()` first in the block\n  let root = vars[0]\n  out.push(quote\n    let $root = cli_command($name)\n  )\n  var i = 0\n  while i < vars.len as int\n    let c = vars[i]\n    let spec = specs[i]\n    if spec.kind == \"Str\"\n      for word in spec.text.split(\" \")\n        if word.len > 2 && (word[0] == '<' || word[0] == '[')\n          var key = word.slice(1, word.len as int - 1)\n          var kind = \"str\"\n          if key.ends_with(\"...\")\n            key = key.slice(0, key.len as int - 3)\n            kind = \"list\"\n          names.push(key.replace(\"-\", \"_\"))\n          owners.push(i)\n          kinds.push(kind)\n    var hooks: array[Ast] = []                   # action, preRun and postRun calls, emitted once every value is known\n    for k in blocks[i].kids\n      var word = \"\"\n      if k.kind == \"Call\" && k.kids[0].kind == \"Name\"\n        word = k.kids[0].text\n      let n = k.kids.len as int - 1\n      var wrong = \"\"\n      match word\n        | \"desc\" if n == 1 =>\n          let text = k.kids[1]\n          out.push(quote\n            $c.about = $text\n          )\n        | \"alias\" if n == 1 =>\n          let other = k.kids[1]\n          out.push(quote\n            $c.aliases.push($other)\n          )\n        | \"command\" if n == 2 && k.kids[1].kind == \"Str\" =>\n          let next = ident(\"cli_c#{vars.len}\")\n          let sub_spec = k.kids[1]\n          out.push(quote\n            let $next = $c.command($sub_spec)\n          )\n          vars.push(next)\n          specs.push(sub_spec)\n          blocks.push(as_block(k.kids[2]))\n          parents.push(i)\n        | \"opt\" if (n == 5 || n == 6) && k.kids[1].kind == \"Name\" && k.kids[2].kind == \"Name\" =>\n          let id = k.kids[1].text\n          var kind = k.kids[2].text\n          let key = ast_str(id)\n          let short = k.kids[3]\n          let long = k.kids[4]\n          let help = k.kids[5]\n          names.push(id)\n          owners.push(i)\n          kinds.push(kind)\n          var call = quote\n            $c.opt_str($key, $short, $long, $help)\n          if kind == \"int\"\n            call = quote\n              $c.opt_int($key, $short, $long, $help)\n          else if kind == \"float\"\n            call = quote\n              $c.opt_float($key, $short, $long, $help)\n          else if kind == \"bool\"\n            call = quote\n              $c.opt_bool($key, $short, $long, $help)\n          else if kind != \"str\"\n            wrong = \"an option is a `str`, `int`, `float` or `bool`, not `#{kind}`\"\n          if n == 6\n            call.kids.push(k.kids[6])\n          out.push(call)\n        | \"action\", \"preRun\", \"postRun\" if n == 1 =>\n          hooks.push(k)\n        | \"interactive_shell\" if n == 0 && i == 0 =>\n          shell = true\n        | \"otherwise\" if n == 2 && shell && i == 0 && k.kids[1].kind == \"Name\" =>\n          hooks.push(k)\n        | _ =>\n          wrong = \"only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`\"\n      if wrong.len > 0\n        out.push(node(\"Call\", k.lo, k.hi, 0, \"\", \"\", \"\", [ident(\"compile_error\"), ast_str(wrong)]))\n    for h in hooks\n      var stmts: array[Ast] = []\n      var used: array[str] = []\n      var waits = false                          # the body says `await`, so std/task drives it\n      let block = h.kids[h.kids.len as int - 1]\n      var todo: array[Ast] = [block]\n      while todo.len > 0\n        let t = todo.pop()\n        if t.kind == \"Name\"\n          used.push(t.text)\n        if t.kind == \"Await\"\n          waits = true\n        for x in t.kids\n          todo.push(x)\n      var seen: array[str] = []\n      var j = names.len as int - 1               # the nearest declaration of a name wins\n      while j >= 0\n        var above = i\n        while above >= 0 && above != owners[j]\n          above = parents[above]\n        if above >= 0 && used.has(names[j]) && !seen.has(names[j])\n          seen.push(names[j])\n          let v = ident(names[j])\n          let key = ast_str(names[j])\n          let from = vars[owners[j]]\n          var get = quote\n            let $v = $from.str_value($key)\n          if kinds[j] == \"int\"\n            get = quote\n              let $v = $from.int_value($key)\n          else if kinds[j] == \"float\"\n            get = quote\n              let $v = $from.float_value($key)\n          else if kinds[j] == \"bool\"\n            get = quote\n              let $v = $from.bool_value($key)\n          else if kinds[j] == \"list\"\n            get = quote\n              let $v = $from.list_value($key)\n          stmts.push(get)\n        j -= 1\n      if h.kids[0].text == \"otherwise\"\n        let line = ident(h.kids[1].text)\n        stmts.push(quote\n          let $line = $root.typed\n        )\n      for s in as_block(block).kids\n        stmts.push(s)\n      var inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", stmts)\n      if waits\n        let plain = inner\n        let driven = quote\n          task_drive__(fn()\n            $plain\n          )\n        inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", [driven])\n      let slot = ident(h.kids[0].text == \"action\" \? \"run\" : (h.kids[0].text == \"preRun\" \? \"before\" : \"after\"))\n      var add = quote\n        $c.run.push(fn()\n          $inner\n        )\n      if h.kids[0].text == \"otherwise\"\n        add = quote\n          $c.fallback.push(fn()\n            $inner\n          )\n      else if slot.text == \"before\"\n        add = quote\n          $c.before.push(fn()\n            $inner\n          )\n      else if slot.text == \"after\"\n        add = quote\n          $c.after.push(fn()\n            $inner\n          )\n      out.push(add)\n    i += 1\n  var last = quote\n    cli_run($root, args)\n  if shell\n    last = quote\n      repl_run($root, $name)\n  out.push(last)\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", out)\n")) } });
+  if (tx_str_eq(name, TX_STR("stream/files"))) {
+    s_Result__str__str tx_t38 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Files as streams: the lines of a file as a `stream.Stream`, and a file as a `stream.Sink`.\nimport std/stream\nimport std/fs\n\n## The lines of a file, read as they are asked for.\nfn open_lines(path: str): Result[stream.Stream[str], str]\n  return ok(stream.by_line(FileSource.new(file: opened(path, \"r\")\?)))\n\n## A sink that writes each value to a file as it is (add the `\\n` yourself). `mode`: \"w\" replaces the file, \"a\" appends.\nfn to_file(path: str, mode: str = \"w\"): Result[stream.Sink[str], str]\n  return ok(FileSink.new(file: opened(path, mode)\?))\n\nfn opened(path: str, mode: str): Result[fs.File, str]\n  match fs.open(path, mode)\n    | ok(f) => return ok(f)\n    | err(e) => return err(fs.message(e))\n\nclass FileSource < stream.Source[str]\n  file: fs.File\n\n  fn next(self): Result[Option[str], str]\n    match self.file.read(65536)\n      | ok(chunk) =>\n        if chunk.length() == 0\n          return ok(none)\n        return ok(some(chunk))\n      | err(e) => return err(fs.message(e))\n\nclass FileSink < stream.Sink[str]\n  file: fs.File\n\n  fn write(self, v: str): Result[Unit, str]\n    match self.file.write(v)\n      | ok(_done) => return ok(Unit())\n      | err(e) => return err(fs.message(e))\n\n  fn finish(self): Result[Unit, str]\n    match self.file.close()\n      | ok(_done) => return ok(Unit())\n      | err(e) => return err(fs.message(e))\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t38;
   }
-  if (tx_str_eq(name, TX_STR("term"))) {
-    s_Result__str__str tx_t39 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Keys and raw mode, for line editors and terminal programs. `import std/term`.\n##\n## `raw_on` switches the terminal to raw mode (no echo, no line buffering, Ctrl-C arrives as a key), `read_key` waits for the next key,\n## `raw_off` puts the terminal back; a compiled program also does that when it exits (the interpreter\n## cannot, so call `raw_off` yourself). Unix terminals and the Windows 10+ console send the\n## same escape sequences, so `decode_key` reads both. (The design follows the input layer of vaporUI.)\n##\n## # Examples\n## ```texel\n## import std/term\n## fn main()\n##   let keys = term.decode_keys(\"a\\x1b[A\\x03\")\n##   for k in keys\n##     print(term.key_name(k))\n## # expect: a\n## # expect: Up\n## # expect: Ctrl-c\n## ```\nimport c \"stdio.h\" as tio\nimport c \"stdlib.h\" as tlib\n@posix\nimport c \"unistd.h\" as tun\n@posix\nimport c \"termios.h\" as tos\n@posix\nimport c \"poll.h\" as tpl\n@posix\nimport c \"sys/ioctl.h\" as tct\nimport std/str\n\nenum KeyCode\n  Char\n  Enter\n  Tab\n  Backspace\n  Delete\n  Escape\n  Up\n  Down\n  Left\n  Right\n  Home\n  End\n  PageUp\n  PageDown\n  Insert\n  Unknown\n\nstruct Key\n  code: KeyCode\n  text: str = \"\"          # for `Char`: the character, as UTF-8\n  ctrl: bool = false\n  alt: bool = false\n  shift: bool = false\n\n## `a`, `Ctrl-c`, `Alt-Left`, `Enter`...\nfn key_name(k: Key): str\n  let names = [\"\", \"Enter\", \"Tab\", \"Backspace\", \"Delete\", \"Escape\", \"Up\", \"Down\", \"Left\", \"Right\", \"Home\", \"End\", \"PageUp\", \"PageDown\", \"Insert\", \"Unknown\"]\n  var out = \"\"\n  if k.ctrl\n    out += \"Ctrl-\"\n  if k.alt\n    out += \"Alt-\"\n  if k.shift\n    out += \"Shift-\"\n  return out + (k.code == KeyCode.Char \? k.text : names[k.code as int])\n\nstruct Decoded\n  key: Key\n  used: int               # bytes of the input it took\n\nfn _byte(s: str, i: int): int = i < s.length() \? s[i] as int : -1\n\n## The key at the start of `s` (which is not empty), and how many bytes it takes. `none` when `s` ends inside a key: read more, or, if\n## nothing more comes, a lone ESC byte is the Escape key.\nfn decode_key(s: str): Option[Decoded]\n  let c = _byte(s, 0)\n  if c == 27\n    let n = _byte(s, 1)\n    if n < 0\n      return none\n    if n == '[' || n == 'O'\n      return _sequence(s)\n    match decode_key(s.slice(1, s.length()))        # Alt is sent as an ESC in front\n      | some(d) =>\n        var k = d.key\n        k.alt = true\n        return some(Decoded(key: k, used: d.used + 1))\n      | none =>\n        return none\n  if c == 13 || c == 10\n    return some(Decoded(key: Key(code: KeyCode.Enter), used: 1))\n  if c == 9\n    return some(Decoded(key: Key(code: KeyCode.Tab), used: 1))\n  if c == 127 || c == 8\n    return some(Decoded(key: Key(code: KeyCode.Backspace), used: 1))\n  if c >= 1 && c <= 26\n    return some(Decoded(key: Key(code: KeyCode.Char, text: char_str((c + 96) as u8), ctrl: true), used: 1))\n  if c < 32\n    return some(Decoded(key: Key(code: KeyCode.Unknown), used: 1))\n  let len = c < 0x80 \? 1 : c >= 0xf0 \? 4 : c >= 0xe0 \? 3 : c >= 0xc0 \? 2 : 1\n  if len > s.length()\n    return none\n  return some(Decoded(key: Key(code: KeyCode.Char, text: s.slice(0, len)), used: len))\n\n# `ESC [ params final` and `ESC O final`\nfn _sequence(s: str): Option[Decoded]\n  var i = 2\n  var params: array[int] = [0]\n  while i < s.length() && (is_digit(s[i]) || s[i] == ';')\n    if s[i] == ';'\n      params.push(0)\n    else if params[params.len - 1] < 100000            # input is not trusted: no overflow\n      params[params.len - 1] = params[params.len - 1] * 10 + ((s[i] - '0') as int)\n    i += 1\n  let f = _byte(s, i)\n  if f < 0\n    return none\n  var code = KeyCode.Unknown\n  match f\n    | 'A' =>\n      code = KeyCode.Up\n    | 'B' =>\n      code = KeyCode.Down\n    | 'C' =>\n      code = KeyCode.Right\n    | 'D' =>\n      code = KeyCode.Left\n    | 'H' =>\n      code = KeyCode.Home\n    | 'F' =>\n      code = KeyCode.End\n    | 'Z' =>\n      code = KeyCode.Tab\n    | '~' =>\n      let p = params[0]\n      match p\n        | 1, 7 =>\n          code = KeyCode.Home\n        | 4, 8 =>\n          code = KeyCode.End\n        | 2 =>\n          code = KeyCode.Insert\n        | 3 =>\n          code = KeyCode.Delete\n        | 5 =>\n          code = KeyCode.PageUp\n        | 6 =>\n          code = KeyCode.PageDown\n        | _ =>\n    | _ =>\n  var k = Key(code: code, shift: f == 'Z')\n  if params.len > 1 && params[1] > 1                    # `ESC [ 1 ; mod X`: mod is 1 + shift(1) alt(2) ctrl(4)\n    let m = params[1] - 1\n    k.shift = (m & 1) != 0\n    k.alt = (m & 2) != 0\n    k.ctrl = (m & 4) != 0\n  return some(Decoded(key: k, used: i + 1))\n\n## Every key in `s`; an unfinished one at the end is dropped, except a lone ESC.\nfn decode_keys(s: str): array[Key]\n  var out: array[Key] = []\n  var at = 0\n  while at < s.length()\n    match decode_key(s.slice(at, s.length()))\n      | some(d) =>\n        out.push(d.key)\n        at += d.used\n      | none =>\n        if s.length() - at == 1 && s[at] == 27\n          out.push(Key(code: KeyCode.Escape))\n        break\n  return out\n\n## Is standard input a terminal, and standard output too\?\n@posix\nfn is_tty(): bool\n  unsafe\n    return tun.isatty(0) != 0 && tun.isatty(1) != 0\n\n@windows\nfn is_tty(): bool\n  unsafe\n    return rt_call(i32, \"tx_win_con_isatty\") != 0\n\n## Writes `s` to standard output at once.\nfn write(s: str)\n  unsafe\n    for i in 0..s.len                    # not `fwrite(..., stdout)`: mingw's `stdout` is a function call, which cannot be named here\n      let _ = tio.putchar(s[i as int] as c.int)\n    let _ = tio.fflush(NULL)\n\n## Columns of the terminal; 80 when it cannot tell.\n@posix\nfn width(): int\n  unsafe\n    var ws: array[tct.winsize] = [zeroed(tct.winsize)]\n    if tct.ioctl(1, tct.TIOCGWINSZ, ws.ptr) == 0 && ws[0].ws_col > 0\n      return ws[0].ws_col as int\n  return 80\n\n@posix\nvar _saved: tos.termios* = NULL\n\n## Raw mode. False when standard input is not a terminal.\n@posix\nfn raw_on(): bool\n  unsafe\n    if _saved != NULL\n      return true\n    let old = alloc(tos.termios, 1)\n    if tos.tcgetattr(0, old) != 0\n      free(old)\n      return false\n    var t: array[tos.termios] = [*old]\n    t[0].c_iflag = t[0].c_iflag & ~((tos.IXON | tos.ICRNL | tos.INLCR) as tos.tcflag_t)\n    t[0].c_lflag = t[0].c_lflag & ~((tos.ECHO | tos.ICANON | tos.IEXTEN | tos.ISIG) as tos.tcflag_t)\n    t[0].c_cc[tos.VMIN] = 1\n    t[0].c_cc[tos.VTIME] = 0\n    if tos.tcsetattr(0, tos.TCSADRAIN, t.ptr) != 0\n      free(old)\n      return false\n    _saved = old\n    _at_exit()\n    return true\n\n@posix\nfn raw_off()\n  unsafe\n    if _saved != NULL\n      let _ = tos.tcsetattr(0, tos.TCSADRAIN, _saved)\n      free(_saved)\n      _saved = NULL\n\n# waits up to `ms` (-1: for ever) and appends what arrived; false at the end of input or when the time passed\n@posix\nfn _read(var buf: str, ms: int): bool\n  unsafe\n    var p: array[tpl.pollfd] = [zeroed(tpl.pollfd)]\n    p[0].fd = 0\n    p[0].events = tpl.POLLIN as i16\n    if tpl.poll(p.ptr, 1, ms) <= 0\n      return false\n    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n    let n = tun.read(0, bytes.ptr as c.void*, 16)\n    if n <= 0\n      return false\n    buf += str_from(bytes.ptr, n as usize)\n    return true\n\n@windows\nfn width(): int\n  unsafe\n    return rt_call(i32, \"tx_win_con_width\")\n\n@windows\nfn raw_on(): bool\n  unsafe\n    return rt_call(i32, \"tx_win_con_raw\", 1 as i32) != 0\n\n@windows\nfn raw_off()\n  unsafe\n    let _ = rt_call(i32, \"tx_win_con_raw\", 0 as i32)\n\n@windows\nfn _read(var buf: str, ms: int): bool\n  unsafe\n    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n    let n = rt_call(i32, \"tx_win_con_read\", bytes.ptr as c.void*, 16 as i32, ms as i32)\n    if n <= 0\n      return false\n    buf += str_from(bytes.ptr, n as usize)\n    return true\n\n# The interpreter cannot call `atexit` (it has no symbol in the C library), so there a program that aborts leaves the terminal raw.\n@posix\nvar _hooked: bool = false\n\n@posix\nfn _restore()\n  raw_off()\n\n@compiled\n@posix\nfn _at_exit()\n  if !_hooked\n    _hooked = true\n    unsafe\n      let _ = tlib.atexit(_restore)\n\n@interp\n@posix\nfn _at_exit()\n  return\n\nvar _pending: str = \"\"          # bytes read and not yet decoded\n\n## The next key, waiting at most `ms` milliseconds (-1: for ever). `none` when the time passed or the input ended.\nfn read_key(ms: int = -1): Option[Key]\n  while true\n    if _pending.length() > 0\n      match decode_key(_pending)\n        | some(d) =>\n          _pending = _pending.slice(d.used, _pending.length())\n          return some(d.key)\n        | none =>\n          if !_read(_pending, 25)                   # nothing follows: a lone ESC is the Escape key\n            _pending = \"\"\n            return some(Key(code: KeyCode.Escape))\n          continue\n    if !_read(_pending, ms)\n      return none\n  return none\n")) } });
+  if (tx_str_eq(name, TX_STR("repl"))) {
+    s_Result__str__str tx_t39 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## A command shell: a prompt that stays while tasks run. `import std/repl`.\n##\n##     import std/task\n##     import std/repl\n##\n##     fn main()\n##       repl(\"p2p> \")\n##         desc(\"A tiny peer shell\")\n##         command(\"get <url>\")\n##           desc(\"Fetch something\")\n##           action()\n##             let _ = await task.sleep(1000)   # the prompt stays, and other commands run meanwhile\n##             print(\"got #{url}\")\n##         otherwise(line)\n##           print(\"you said #{line}\")\n##\n## The block takes the words of `std/cli`'s `cli` (see there) and `otherwise(name)`, for a line that is not a command.\n## `help`, `help <command>`, `quit`, `exit` and Ctrl-D come with it; `repl.quit()` leaves from an action. Words are split at\n## spaces; \"...\" and '...' keep one together. Tab completes commands and flags, Up and Down walk this session's lines.\n##\n## Each command runs as a task, so it may `await` while the prompt stays; what it prints goes above the line being typed. A\n## command that computes for long, or a blocking call, stops the prompt until it is done. At a terminal, leaving the shell\n## cancels the tasks still waiting; with piped input they are run to the end.\n\nimport std/cli\nimport std/readline\nimport std/term\nimport std/task\nimport std/str\nimport std/time\n\nvar _leaving: bool = false\n\n## Leaves the shell once the current line is done.\nfn quit()\n  _leaving = true\n\n## The words of a line: split at spaces, with \"...\" and '...' keeping spaces, and `\\` taking the next character as it is\n## (outside '...').\nfn words(line: str): Result[array[str], str]\n  var out: array[str] = []\n  var word = \"\"\n  var started = false\n  var mark = \"\"                      # the quote being read, or \"\"\n  var i = 0\n  let n = line.len as int\n  while i < n\n    let ch = line.slice(i, i + 1)\n    i += 1\n    if ch == \"\\\\\" && mark != \"'\" && i < n\n      word += line.slice(i, i + 1)\n      started = true\n      i += 1\n    else if mark != \"\"\n      if ch == mark\n        mark = \"\"\n      else\n        word += ch\n    else if ch == \"\\\"\" || ch == \"'\"\n      mark = ch\n      started = true\n    else if ch == \" \" || ch == \"\\t\"\n      if started\n        out.push(word)\n      word = \"\"\n      started = false\n    else\n      word += ch\n      started = true\n  if mark != \"\"\n    return err(\"a #{mark} is not closed\")\n  if started\n    out.push(word)\n  return ok(out)\n\nfn _sub(c: CliCommand, name: str): CliCommand\?\n  for s in c.subs\n    if s.name == name || s.aliases.has(name)\n      return s\n  return NULL\n\nfn _path(chain: array[CliCommand]): str\n  var names: array[str] = []\n  for i in 1..chain.len\n    names.push(chain[i].name)\n  return names.join(\" \")\n\nfn _help(root: CliCommand, topic: array[str])\n  var chain: array[CliCommand] = [root]\n  for name in topic\n    let next = _sub(chain[chain.len - 1], name)\n    if next == NULL\n      print(\"no command '#{topic.join(\" \")}'\")\n      return\n    chain.push(next as CliCommand)\n  if chain.len > 1\n    print(cli_help(_path(chain), chain))\n    return\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in root.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  left.push(\"help [command]\")\n  right.push(\"Show help\")\n  left.push(\"quit\")\n  right.push(\"Leave\")\n  let table = cli_table(\"Commands\", left, right)\n  print(table.slice(1, table.len as int - 1))\n\n## Runs one line of the shell.\nfn repl_line(root: CliCommand, line: str)\n  var argv: array[str] = []\n  match words(line)\n    | ok(w) => argv = w\n    | err(e) =>\n      print(e)\n      return\n  if argv.len == 0\n    return\n  cli_reset(root)\n  root.typed = line\n  let first = argv[0]\n  if _sub(root, first) == NULL\n    if first == \"help\"\n      _help(root, argv.sub(1, argv.len as int))\n    else if first == \"quit\" || first == \"exit\"\n      quit()\n    else if root.fallback.len > 0\n      task_post__(fn()\n        for f in root.fallback\n          f()\n      )\n    else\n      print(\"unknown command '#{first}' (try help)\")\n    return\n  insert_at(argv, 0, root.name)\n  var chain: array[CliCommand] = [root]\n  match cli_parse(argv, chain)\n    | err(message) =>\n      print(\"#{_path(chain)}: #{message}\")\n      print(cli_usage(_path(chain), chain[chain.len - 1]))\n    | ok(wants_help) =>\n      if wants_help || chain[chain.len - 1].run.len == 0\n        print(cli_help(_path(chain), chain))\n        return\n      task_post__(fn() _run_command(chain))\n\nfn _run_command(chain: array[CliCommand])\n  for cmd in chain\n    for hook in cmd.before\n      hook()\n  for f in chain[chain.len - 1].run\n    f()\n  for cmd in chain\n    for hook in cmd.after\n      hook()\n\n## What Tab offers: command names, then the command's subcommands, and its long flags after a `-`.\nfn completions(root: CliCommand, line: str, word: str): array[str]\n  var c = root\n  var chain: array[CliCommand] = [root]\n  let done = line.slice(0, line.len as int - word.len as int)\n  for w in done.split(\" \")\n    let next = _sub(c, w)\n    if next != NULL\n      c = next as CliCommand\n      chain.push(c)\n  var names: array[str] = []\n  if word.starts_with(\"-\")\n    for cmd in chain\n      for o in cmd.options\n        names.push(o.long)\n    names.push(\"--help\")\n  else\n    for s in c.subs\n      names.push(s.name)\n    if done.trim().len == 0\n      names.push(\"help\")\n      names.push(\"quit\")\n  var out: array[str] = []\n  for name in names\n    if name.len > 0 && name.starts_with(word)\n      out.push(name + \" \")\n  return out\n\n# piped input: every line in turn, tasks running between them and to the end\nfn _run_piped(root: CliCommand, editor: Editor)\n  while !_leaving\n    match editor.read(\"\")\n      | Line(line) =>\n        repl_line(root, line)\n        task_pump__()\n      | _ => break\n  task_leave__(false)\n\n## The loop behind the `repl` block.\nfn repl_run(root: CliCommand, prompt: str)\n  _leaving = false\n  let editor = Editor.new()\n  editor.breaks = \" \"\n  editor.complete = fn(line: str, word: str) completions(root, line, word)\n  if !is_tty() || !raw_on()\n    _run_piped(root, editor)\n    return\n  if root.about.len > 0\n    write(root.about + \"\\n\")\n  editor.begin()\n  editor.draw(prompt)\n  while !_leaving\n    let wait = task_next_ms__()\n    match read_key(wait)\n      | none =>\n        if wait < 0\n          break                       # waiting for ever and nothing came: the input is gone\n      | some(k) =>\n        if key_name(k) == \"Ctrl-l\"\n          write(\"\\x1b[H\\x1b[2J\")\n        match editor.press(k)\n          | some(done) =>\n            editor.draw(prompt)\n            write(\"\\n\")\n            match done\n              | Line(line) =>\n                editor.remember(line)\n                raw_off()             # a command runs on a normal terminal: it may read, and Ctrl-C stops it\n                repl_line(root, line)\n                task_pump__()         # it runs up to its first wait, or to its end, before the next prompt\n                let _ = raw_on()\n              | Interrupt => write(\"\")\n              | Eof => _leaving = true\n            editor.begin()\n            if !_leaving\n              editor.draw(prompt)\n          | none =>\n            editor.show_listing()\n            editor.draw(prompt)\n    if !_leaving && task_next_ms__() == 0\n      write(\"\\r\\x1b[K\")               # what tasks print goes where the prompt was, which is then drawn again below it\n      raw_off()                       # a task too: Ctrl-C can stop it, and a crash leaves the terminal as it was\n      task_pump__()\n      let _ = raw_on()\n      if !_leaving\n        editor.draw(prompt)\n  raw_off()\n  task_leave__(true)\n\n## See the module's documentation.\nmacro repl(prompt, body)\n  var stmts: array[Ast] = [quote\n    interactive_shell()\n  ]\n  for s in as_block(body).kids\n    stmts.push(s)\n  let block = node(\"Block\", body.lo, body.hi, 0, \"\", \"\", \"\", stmts)\n  return quote\n    cli($prompt, $block)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t39;
   }
-  if (tx_str_eq(name, TX_STR("doc/md_page"))) {
-    s_Result__str__str tx_t40 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one Markdown page. `import std/doc/md_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes what a reader of a repository or a static site wants: the module's text, then its types, functions and\n## constants, each with a heading that carries an anchor, its doc comment, a table of what it holds (variants, fields, methods) and a link to its source line. Private items (a name that\n## starts with `_`) are left out.\n##\n## A `[name]` in a doc comment becomes a link to the heading of what it names, written as code (`[area]` gives [`area`](#area)); a name that\n## is not in scope is shown as code without a link. The text of every comment is read and written again by `std/markdown/md`, so it comes out in that one style.\n##\n## The anchor of an item is its path without the module name, in lower case, with `-` for the dots: `geometry.Polygon.sides` is `#polygon-sides`.\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/md\n\n# the tags that say where code is available, as opposed to what it is (`nogc`, `export`...)\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n## The anchor of a path.\nfn anchor(path: str): str\n  let i = path.find(\".\")\n  let rest = i < 0 \? path : path.tail(i + 1)\n  return to_lower(rest).replace(\".\", \"-\")\n\nfn _target(d: doc.DocText, name: str): str\n  for l in d.links\n    if l.text == name\n      return l.to\n  return \"\"\n\n## Turns every `[name]` of a parsed doc comment (`markdown.parse(text, refs: true)`) into a link to the heading it names, written as code, or into plain code when nothing of that name is in scope. `d` is the comment's `DocText`, which knows what each name means.\nfn resolve_links(n: markdown.Node, d: doc.DocText)\n  for k in n.kids\n    resolve_links(k, d)\n  if n.kind == markdown.Kind.Link && n.ref != \"\"\n    let to = _target(d, n.ref)\n    let name = n.ref\n    if to != \"\"\n      n.dest = \"#\" + anchor(to)\n      n.ref = \"\"\n      n.kids = [markdown.Node.new(kind: markdown.Kind.Code, text: name)]\n    else\n      n.kind = markdown.Kind.Code\n      n.text = name\n      n.ref = \"\"\n      n.kids = []\n\n# a piece of doc text, links resolved, written as Markdown\nfn _text(text: str, d: doc.DocText): str\n  let tree = markdown.parse(text, refs: true)\n  resolve_links(tree, d)\n  return md.to_md(tree).trim_end()\n\n# the same for a table cell: one line, pipes escaped\nfn _cell(text: str, d: doc.DocText): str\n  return _text(text, d).replace(\"\\n\", \" \").replace(\"|\", \"\\\\|\")\n\nfn _code(s: str): str = \"`\" + s.replace(\"|\", \"\\\\|\") + \"`\"\n\nfn _table(head: str, rows: array[array[str]]): str\n  var lines: array[str] = [\"| \" + head + \" | |\", \"|---|---|\"]\n  for r in rows\n    lines.push(\"| \" + r[0] + \" | \" + r[1] + \" |\")\n  return lines.join(\"\\n\")\n\nfn _public(kids: array[doc.Item], kind: str): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.kind == kind && k.vis == \"public\"\n      out.push(k)\n  return out\n\nfn _summary(it: doc.Item): str = it.has_doc \? _cell(it.doc.summary, it.doc) : \"\"\n\n# the doc comment: its first paragraph, the rest, then each section under a heading\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_text(d.summary, d))\n  if d.body != \"\"\n    parts.push(_text(d.body, d))\n  for s in d.sections\n    if s.title == \"Deprecated\"\n      continue\n    parts.push(\"#### \" + s.title)\n    if s.title == \"Params\"\n      var lines: array[str] = []\n      for p in it.params\n        if p.doc != \"\"\n          lines.push(\"- `\" + p.name + \"`: \" + _text(p.doc, d))\n      if lines.len > 0\n        parts.push(lines.join(\"\\n\"))\n        continue\n    parts.push(_text(s.body, d))\n  return parts\n\nfn _item(it: doc.Item): array[str]\n  var parts: array[str] = [\"### `\" + it.sig + \"` {#\" + anchor(it.path) + \"}\"]\n  if it.deprecated != \"\"\n    parts.push(\"> **Deprecated.** \" + _text(it.deprecated, it.doc))\n  var platforms: array[str] = []\n  var other: array[str] = []\n  for t in it.tags\n    if _PLATFORMS.index_of(t) >= 0\n      platforms.push(t)\n    else\n      other.push(t)\n  if platforms.len > 0\n    parts.push(\"*Only on: \" + platforms.join(\", \") + \".*\")\n  if other.len > 0\n    parts.push(\"*Tags: \" + other.join(\", \") + \".*\")\n  for p in _doc_parts(it)\n    parts.push(p)\n  var rows: array[array[str]] = []\n  for v in _public(it.children, \"variant\")\n    rows.push([_code(v.sig), _summary(v)])\n  if rows.len > 0\n    parts.push(_table(\"Variant\", rows))\n  rows = []\n  for f in _public(it.children, \"field\")\n    rows.push([_code(f.name + \": \" + f.type), _summary(f)])\n  if rows.len > 0\n    parts.push(_table(\"Field\", rows))\n  rows = []\n  for m in _public(it.children, \"fn\")\n    rows.push([_code(m.sig), _summary(m)])\n  if rows.len > 0\n    parts.push(_table(\"Method\", rows))\n  parts.push(\"[source](\" + it.at.file + \"#L\" + \"#{it.at.line})\")\n  return parts\n\nfn _group(m: doc.Item, title: str, kinds: array[str]): array[str]\n  var parts: array[str] = []\n  for c in m.children\n    if c.vis == \"public\" && kinds.index_of(c.kind) >= 0\n      if parts.len == 0\n        parts.push(\"## \" + title)\n      for p in _item(c)\n        parts.push(p)\n  return parts\n\n## The part of the page for one item that is not a module: its heading, text, tables and source link, with no newline at the end.\nfn render_item(it: doc.Item): str = _item(it).join(\"\\n\\n\")\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  var parts: array[str] = [\"# Module `\" + m.name + \"`\", \"*Source: [\" + m.at.file + \"](\" + m.at.file + \")*\"]\n  for p in _doc_parts(m)\n    parts.push(p)\n  for g in [_group(m, \"Types\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"]), _group(m, \"Functions\", [\"fn\", \"macro\"]), _group(m, \"Constants\", [\"const\", \"var\"])]\n    for p in g\n      parts.push(p)\n  return parts.join(\"\\n\\n\") + \"\\n\"\n")) } });
+  if (tx_str_eq(name, TX_STR("cli"))) {
+    s_Result__str__str tx_t40 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Command line programs with subcommands, options and generated help.\n##\n##     import std/cli\n##\n##     fn main(args)\n##       cli(\"todo\")\n##         desc(\"A tiny todo manager\")\n##         command(\"add <title> [notes...]\")\n##           desc(\"Add a task\")\n##           alias(\"a\")\n##           opt(priority, int, \"-p\", \"--priority\", \"How urgent\", 1)\n##           opt(done, bool, \"-d\", \"--done\", \"Already done\")\n##           action()\n##             print(\"#{title} #{notes.len} #{priority} #{done}\")\n##\n## Inside `cli`: `desc(text)`, `alias(name)`, `command(spec)`, `opt(name, type, short, long, help, default)` (type `str`, `int`,\n## `float` or `bool`; `\"\"` for no short flag), `action()`, `preRun()` and `postRun()`. A spec is the name, then `<required>`,\n## `[optional]` and `[rest...]` arguments. Options and arguments are variables inside the blocks, a command's own and those of the\n## commands above it. `action()` directly under `cli` is what runs without a subcommand. `-h` and `--help` print the help.\n##\n## The `cli` macro only turns the block into calls on `CliCommand`, which can also be used by hand.\n\nimport std/str\nimport std/os\nimport std/fmt\nimport c \"stdio.h\" as clio\n@posix\nimport c \"unistd.h\" as cliun\n@windows\nimport c \"io.h\" as cliwin\n\n## A line on the error stream, after what was printed so far. By file descriptor: mingw's `stderr` cannot be named here.\nfn cli_error(line: str)\n  let text = line + \"\\n\"\n  unsafe\n    let _ = clio.fflush(NULL)\n  _cli_write(text)\n\n@posix\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliun.write(2, text.ptr as c.void*, text.len)\n\n@windows\nfn _cli_write(text: str)\n  unsafe\n    let _ = cliwin._write(2, text.ptr as c.void*, text.len as c.uint)\n\nclass CliOption\n  key: str = \"\"\n  kind: str = \"\"\n  short: str = \"\"\n  long: str = \"\"\n  help: str = \"\"\n  preset: str = \"\"\n  value: str = \"\"\n\nclass CliArg\n  key: str = \"\"\n  required: bool = false\n  variadic: bool = false\n  values: array[str] = []\n\nclass CliCommand\n  name: str = \"\"\n  about: str = \"\"\n  aliases: array[str] = []\n  params: array[CliArg] = []\n  options: array[CliOption] = []\n  subs: array[CliCommand] = []\n  before: array[fn()] = []\n  run: array[fn()] = []\n  after: array[fn()] = []\n  ## In a shell (std/repl): what runs for a line that is not a command, and that line.\n  fallback: array[fn()] = []\n  typed: str = \"\"\n\n  fn command(self, spec: str): CliCommand\n    let c = cli_command(spec)\n    self.subs.push(c)\n    return c\n\n  fn add_option(self, key: str, kind: str, short: str, long: str, help: str, preset: str)\n    self.options.push(CliOption.new(key: key, kind: kind, short: short, long: long, help: help, preset: preset, value: preset))\n\n  fn opt_str(self, key: str, short: str, long: str, help: str, preset: str = \"\")\n    self.add_option(key, \"str\", short, long, help, preset)\n\n  fn opt_int(self, key: str, short: str, long: str, help: str, preset: int = 0)\n    self.add_option(key, \"int\", short, long, help, \"#{preset}\")\n\n  fn opt_float(self, key: str, short: str, long: str, help: str, preset: f64 = 0.0)\n    self.add_option(key, \"float\", short, long, help, \"#{preset}\")\n\n  fn opt_bool(self, key: str, short: str, long: str, help: str, preset: bool = false)\n    self.add_option(key, \"bool\", short, long, help, preset \? \"true\" : \"false\")\n\n  ## The text of an option or of a single argument (\"\" when it was not given).\n  fn str_value(self, key: str): str\n    for o in self.options\n      if o.key == key\n        return o.value\n    for p in self.params\n      if p.key == key && p.values.len > 0\n        return p.values[0]\n    return \"\"\n\n  fn int_value(self, key: str): int = (self.str_value(key).parse_int() \?\? 0) as int\n\n  fn float_value(self, key: str): f64 = parse_float(self.str_value(key))\n\n  fn bool_value(self, key: str): bool = self.str_value(key) == \"true\"\n\n  ## Every value of a `...` argument.\n  fn list_value(self, key: str): array[str]\n    var out: array[str] = []\n    for p in self.params\n      if p.key == key\n        for v in p.values\n          out.push(v)\n    return out\n\n## Puts options back to their defaults and forgets the arguments, before a shell reads its next line.\nfn cli_reset(c: CliCommand)\n  for o in c.options\n    o.value = o.preset\n  for p in c.params\n    p.values = []\n  for s in c.subs\n    cli_reset(s)\n\n## A command from its spec: `\"add <title> [notes...]\"`.\nfn cli_command(spec: str): CliCommand\n  let c = CliCommand.new()\n  for word in spec.split(\" \")\n    if word.len == 0\n      continue\n    if word[0] != '<' && word[0] != '['\n      c.name = word\n      continue\n    var key = word.slice(1, word.len as int - 1)\n    let variadic = key.ends_with(\"...\")\n    if variadic\n      key = key.slice(0, key.len as int - 3)\n    c.params.push(CliArg.new(key: key.replace(\"-\", \"_\"), required: word[0] == '<', variadic: variadic))\n  return c\n\nfn cli_usage(path: str, c: CliCommand): str\n  var out = \"Usage: #{path}\"\n  if c.subs.len > 0\n    out += \" [command]\"\n  out += \" [options]\"\n  for p in c.params\n    let dots = p.variadic \? \"...\" : \"\"\n    let name = p.key.replace(\"_\", \"-\")\n    out += p.required \? \" <#{name}#{dots}>\" : \" [#{name}#{dots}]\"\n  return out\n\nfn cli_table(title: str, left: array[str], right: array[str]): str\n  if left.len == 0\n    return \"\"\n  var width = 0\n  for l in left\n    if l.len as int > width\n      width = l.len as int\n  var out = \"\\n#{title}:\\n\"\n  for i in 0..left.len\n    let gap = right[i].len > 0 \? \" \".repeat(width - (left[i].len as int) + 2) : \"\"\n    out += \"  \" + left[i] + gap + right[i] + \"\\n\"\n  return out\n\nfn cli_help(path: str, chain: array[CliCommand]): str\n  let c = chain[chain.len - 1]\n  var out = cli_usage(path, c) + \"\\n\"\n  if c.about.len > 0\n    out += \"\\n\" + c.about + \"\\n\"\n  var left: array[str] = []\n  var right: array[str] = []\n  for s in c.subs\n    var names = s.name\n    for a in s.aliases\n      names += \", \" + a\n    left.push(names)\n    right.push(s.about)\n  out += cli_table(\"Commands\", left, right)\n  var opts: array[str] = []\n  var help: array[str] = []\n  for cmd in chain\n    for o in cmd.options\n      var flag = o.short\n      if o.long.len > 0\n        flag = (o.short.len > 0 \? o.short + \", \" : \"    \") + o.long\n      if o.kind != \"bool\"\n        flag += o.long.len > 2 \? \" <#{o.long.tail(2)}>\" : \" <value>\"\n      opts.push(flag)\n      let shown = (o.kind == \"bool\" && o.preset == \"false\") || o.preset.len == 0 \? \"\" : \" (default: #{o.preset})\"\n      help.push(o.help + shown)\n  opts.push(\"-h, --help\")\n  help.push(\"Show this help\")\n  out += cli_table(\"Options\", opts, help)\n  return out.slice(0, out.len as int - 1)          # without the last newline: `print` adds one\n\n## `12`, `-1.5`, `.5`, `2e-3`.\nfn cli_is_number(s: str): bool\n  var digits = 0\n  var dot = false\n  var exp = false\n  for i in 0..s.len\n    let ch = s[i as int]\n    if ch >= '0' && ch <= '9'\n      digits += 1\n    else if ch == '.' && !dot && !exp\n      dot = true\n    else if (ch == 'e' || ch == 'E') && !exp && digits > 0\n      exp = true\n      digits = 0\n    else if !((ch == '-' || ch == '+') && (i == 0 || s[i as int - 1] == 'e' || s[i as int - 1] == 'E'))\n      return false\n  return digits > 0\n\n## The option a flag names, in the command and then in the ones above it.\nfn cli_find(chain: array[CliCommand], flag: str): CliOption\?\n  var i = chain.len as int - 1\n  while i >= 0\n    for o in chain[i].options\n      if o.long == flag || (o.short.len > 0 && o.short == flag)\n        return o\n    i -= 1\n  return NULL\n\nfn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]\n  if o.kind == \"int\"\n    match value.parse_int()\n      | some(n) =>\n        if n < -2147483648 || n > 2147483647\n          return err(\"#{flag}: #{value} is out of range\")\n      | none =>\n        return err(\"#{flag} takes a whole number, not '#{value}'\")\n  if o.kind == \"float\" && !cli_is_number(value)\n    return err(\"#{flag} takes a number, not '#{value}'\")\n  if o.kind == \"bool\" && value != \"true\" && value != \"false\"\n    return err(\"#{flag} takes true or false, not '#{value}'\")\n  o.value = value\n  return ok(true)\n\n## Reads `argv` (the program name first) into the commands. `chain` gets the commands named, outermost first;\n## the result says whether help was asked for.\nfn cli_parse(argv: array[str], chain: array[CliCommand]): Result[bool, str]\n  var c = chain[0]\n  var words: array[str] = []\n  var ended = false\n  var i = 1\n  while i < argv.len as int\n    let a = argv[i]\n    i += 1\n    if ended || a.len < 2 || a[0] != '-'\n      var sub: CliCommand\? = NULL\n      if !ended && words.len == 0\n        for s in c.subs\n          if s.name == a || s.aliases.has(a)\n            sub = s\n      if sub != NULL\n        c = sub as CliCommand\n        chain.push(c)\n      else\n        words.push(a)\n      continue\n    if a == \"--\"\n      ended = true\n      continue\n    if a.starts_with(\"--\")\n      let eq = a.find(\"=\")\n      let flag = eq < 0 \? a : a.slice(0, eq)\n      var found = cli_find(chain, flag)\n      if found == NULL && flag == \"--help\"\n        return ok(true)\n      if found == NULL && flag.starts_with(\"--no-\")\n        let off = cli_find(chain, \"--\" + flag.tail(5))\n        if off != NULL && (off as CliOption).kind == \"bool\" && eq < 0\n          (off as CliOption).value = \"false\"\n          continue\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      var value = \"true\"\n      if eq >= 0\n        value = a.tail(eq + 1)\n      else if o.kind != \"bool\"\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      continue\n    # short flags: `-d`, `-dv`, `-p 2`, `-p2`\n    if cli_find(chain, a.slice(0, 2)) == NULL && a[1] >= '0' && a[1] <= '9'\n      words.push(a)                     # a negative number\n      continue\n    var k = 1\n    while k < a.len as int\n      let flag = \"-\" + a.slice(k, k + 1)\n      k += 1\n      let found = cli_find(chain, flag)\n      if found == NULL && flag == \"-h\"\n        return ok(true)\n      if found == NULL\n        return err(\"unknown option #{flag}\")\n      let o = found as CliOption\n      if o.kind == \"bool\"\n        o.value = \"true\"\n        continue\n      var value = a.tail(k)\n      if value.len == 0\n        if i >= argv.len as int\n          return err(\"#{flag} needs a value\")\n        value = argv[i]\n        i += 1\n      let _ = cli_set(o, flag, value)\?\n      break\n  if c.run.len == 0 && c.subs.len > 0\n    if words.len > 0\n      return err(\"unknown command '#{words[0]}'\")\n    return ok(true)\n  var w = 0\n  for n in 0..c.params.len\n    let p = c.params[n]\n    var needed = 0                      # words the required arguments after this one must still get\n    for m in (n + 1)..c.params.len\n      if c.params[m].required\n        needed += 1\n    if p.variadic\n      while w < words.len as int - needed\n        p.values.push(words[w])\n        w += 1\n    else if w < words.len as int && (p.required || words.len as int - w > needed)\n      p.values.push(words[w])\n      w += 1\n    if p.required && p.values.len == 0\n      return err(\"missing argument <#{p.key.replace(\"_\", \"-\")}>\")\n  if w < words.len as int\n    return err(\"unexpected argument '#{words[w]}'\")\n  return ok(false)\n\n## Parses the command line and runs the command it names. A mistake prints the usage and ends the program with status 2.\nfn cli_run(root: CliCommand, argv: array[str])\n  var chain: array[CliCommand] = [root]\n  let parsed = cli_parse(argv, chain)\n  var path = root.name\n  for i in 1..chain.len\n    path += \" \" + chain[i].name\n  let c = chain[chain.len - 1]\n  match parsed\n    | err(message) =>\n      cli_error(\"#{path}: #{message}\")\n      cli_error(cli_usage(path, c))\n      cli_error(\"Try '#{path} --help'.\")\n      exit(2)\n    | ok(wants_help) =>\n      if wants_help\n        print(cli_help(path, chain))\n        return\n      if c.run.len == 0\n        print(cli_help(path, chain))\n        return\n      for cmd in chain\n        for hook in cmd.before\n          hook()\n      for f in c.run\n        f()\n      for cmd in chain\n        for hook in cmd.after\n          hook()\n\n## See the module's documentation. The block is read here, when compiling.\nmacro cli(name, body)\n  var out: array[Ast] = []\n  var vars: array[Ast] = [ident(\"cli_c0\")]       # the commands, the root first; the lists below go with them\n  var specs: array[Ast] = [name]\n  var blocks: array[Ast] = [as_block(body)]\n  var parents: array[int] = [-1]\n  var names: array[str] = []                     # every value declared: its name, command and type\n  var owners: array[int] = []\n  var kinds: array[str] = []\n  var shell = false                             # `repl` puts `interactive_shell()` first in the block\n  let root = vars[0]\n  out.push(quote\n    let $root = cli_command($name)\n  )\n  var i = 0\n  while i < vars.len as int\n    let c = vars[i]\n    let spec = specs[i]\n    if spec.kind == \"Str\"\n      for word in spec.text.split(\" \")\n        if word.len > 2 && (word[0] == '<' || word[0] == '[')\n          var key = word.slice(1, word.len as int - 1)\n          var kind = \"str\"\n          if key.ends_with(\"...\")\n            key = key.slice(0, key.len as int - 3)\n            kind = \"list\"\n          names.push(key.replace(\"-\", \"_\"))\n          owners.push(i)\n          kinds.push(kind)\n    var hooks: array[Ast] = []                   # action, preRun and postRun calls, emitted once every value is known\n    for k in blocks[i].kids\n      var word = \"\"\n      if k.kind == \"Call\" && k.kids[0].kind == \"Name\"\n        word = k.kids[0].text\n      let n = k.kids.len as int - 1\n      var wrong = \"\"\n      match word\n        | \"desc\" if n == 1 =>\n          let text = k.kids[1]\n          out.push(quote\n            $c.about = $text\n          )\n        | \"alias\" if n == 1 =>\n          let other = k.kids[1]\n          out.push(quote\n            $c.aliases.push($other)\n          )\n        | \"command\" if n == 2 && k.kids[1].kind == \"Str\" =>\n          let next = ident(\"cli_c#{vars.len}\")\n          let sub_spec = k.kids[1]\n          out.push(quote\n            let $next = $c.command($sub_spec)\n          )\n          vars.push(next)\n          specs.push(sub_spec)\n          blocks.push(as_block(k.kids[2]))\n          parents.push(i)\n        | \"opt\" if (n == 5 || n == 6) && k.kids[1].kind == \"Name\" && k.kids[2].kind == \"Name\" =>\n          let id = k.kids[1].text\n          var kind = k.kids[2].text\n          let key = ast_str(id)\n          let short = k.kids[3]\n          let long = k.kids[4]\n          let help = k.kids[5]\n          names.push(id)\n          owners.push(i)\n          kinds.push(kind)\n          var call = quote\n            $c.opt_str($key, $short, $long, $help)\n          if kind == \"int\"\n            call = quote\n              $c.opt_int($key, $short, $long, $help)\n          else if kind == \"float\"\n            call = quote\n              $c.opt_float($key, $short, $long, $help)\n          else if kind == \"bool\"\n            call = quote\n              $c.opt_bool($key, $short, $long, $help)\n          else if kind != \"str\"\n            wrong = \"an option is a `str`, `int`, `float` or `bool`, not `#{kind}`\"\n          if n == 6\n            call.kids.push(k.kids[6])\n          out.push(call)\n        | \"action\", \"preRun\", \"postRun\" if n == 1 =>\n          hooks.push(k)\n        | \"interactive_shell\" if n == 0 && i == 0 =>\n          shell = true\n        | \"otherwise\" if n == 2 && shell && i == 0 && k.kids[1].kind == \"Name\" =>\n          hooks.push(k)\n        | _ =>\n          wrong = \"only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`\"\n      if wrong.len > 0\n        out.push(node(\"Call\", k.lo, k.hi, 0, \"\", \"\", \"\", [ident(\"compile_error\"), ast_str(wrong)]))\n    for h in hooks\n      var stmts: array[Ast] = []\n      var used: array[str] = []\n      var waits = false                          # the body says `await`, so std/task drives it\n      let block = h.kids[h.kids.len as int - 1]\n      var todo: array[Ast] = [block]\n      while todo.len > 0\n        let t = todo.pop()\n        if t.kind == \"Name\"\n          used.push(t.text)\n        if t.kind == \"Await\"\n          waits = true\n        for x in t.kids\n          todo.push(x)\n      var seen: array[str] = []\n      var j = names.len as int - 1               # the nearest declaration of a name wins\n      while j >= 0\n        var above = i\n        while above >= 0 && above != owners[j]\n          above = parents[above]\n        if above >= 0 && used.has(names[j]) && !seen.has(names[j])\n          seen.push(names[j])\n          let v = ident(names[j])\n          let key = ast_str(names[j])\n          let from = vars[owners[j]]\n          var get = quote\n            let $v = $from.str_value($key)\n          if kinds[j] == \"int\"\n            get = quote\n              let $v = $from.int_value($key)\n          else if kinds[j] == \"float\"\n            get = quote\n              let $v = $from.float_value($key)\n          else if kinds[j] == \"bool\"\n            get = quote\n              let $v = $from.bool_value($key)\n          else if kinds[j] == \"list\"\n            get = quote\n              let $v = $from.list_value($key)\n          stmts.push(get)\n        j -= 1\n      if h.kids[0].text == \"otherwise\"\n        let line = ident(h.kids[1].text)\n        stmts.push(quote\n          let $line = $root.typed\n        )\n      for s in as_block(block).kids\n        stmts.push(s)\n      var inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", stmts)\n      if waits\n        let plain = inner\n        let driven = quote\n          task_drive__(fn()\n            $plain\n          )\n        inner = node(\"Block\", h.lo, h.hi, 0, \"\", \"\", \"\", [driven])\n      let slot = ident(h.kids[0].text == \"action\" \? \"run\" : (h.kids[0].text == \"preRun\" \? \"before\" : \"after\"))\n      var add = quote\n        $c.run.push(fn()\n          $inner\n        )\n      if h.kids[0].text == \"otherwise\"\n        add = quote\n          $c.fallback.push(fn()\n            $inner\n          )\n      else if slot.text == \"before\"\n        add = quote\n          $c.before.push(fn()\n            $inner\n          )\n      else if slot.text == \"after\"\n        add = quote\n          $c.after.push(fn()\n            $inner\n          )\n      out.push(add)\n    i += 1\n  var last = quote\n    cli_run($root, args)\n  if shell\n    last = quote\n      repl_run($root, $name)\n  out.push(last)\n  return node(\"Block\", 0, 0, 0, \"\", \"\", \"\", out)\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t40;
   }
-  if (tx_str_eq(name, TX_STR("doc/html_page"))) {
-    s_Result__str__str tx_t41 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one HTML page. `import std/doc/html_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes a page that is complete without scripts: a sidebar with every public name, the module's text, then its\n## types, functions and constants, each in a `<section>` whose `id` is its anchor (the same anchors as `std/doc/md_page`: `geometry.Polygon.sides` is `#polygon-sides`). Signatures are\n## written with `kw`, `name` and `ty` spans, and a type of the module links to its section, so a stylesheet can colour them. Private items (a name that starts with `_`) are left out.\n##\n## The page asks for a stylesheet called `texel-doc.css`; `CSS` is one, and `texelc doc --format html -o DIR` writes both. The text of every doc comment is read by `std/markdown`\n## and written by `std/markdown/html`, so a `[name]` is a link and a code example is `<pre class=\"texel\">`.\nimport std/str\nimport std/doc\nimport std/doc/md_page\nimport std/markdown\nimport std/markdown/html\n\nconst _KEYWORDS = [\"fn\", \"enum\", \"struct\", \"class\", \"interface\", \"const\", \"var\", \"macro\"]\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n## A small stylesheet for the page: a sidebar and one column of text, readable in light and dark.\nconst CSS = \"\"\"\n:root { color-scheme: light dark; --kw: #8250df; --ty: #0a7d78; --name: #0b5cad; --line: #8884; }\nbody { margin: 0; font: 16px/1.5 system-ui, sans-serif; display: flex; }\n.tx-sidebar { width: 16rem; padding: 1rem; position: sticky; top: 0; height: 100vh; overflow: auto; box-sizing: border-box; border-right: 1px solid var(--line); }\n.tx-sidebar ul { list-style: none; padding: 0; margin: 0 0 1rem; }\n.tx-sidebar h2, .tx-sidebar h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }\nmain { max-width: 52rem; padding: 1rem 2rem; }\ncode, pre { font: 0.9em ui-monospace, monospace; }\npre { padding: 0.75rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }\n.kw { color: var(--kw); } .name { color: var(--name); } .ty { color: var(--ty); }\n.tx-item { margin: 2rem 0; padding-top: 0.5rem; border-top: 1px solid var(--line); }\n.tx-src { font-size: 0.8em; margin-left: 0.5rem; }\n.tx-badge { font-size: 0.75em; padding: 0 0.4em; border: 1px solid var(--line); border-radius: 3px; }\n.tx-deprecated > h3 code, li.tx-deprecated a { text-decoration: line-through; }\n.tx-note { border-left: 3px solid var(--line); padding-left: 0.75rem; }\n.tx-children dt { margin-top: 0.5rem; } .tx-children dd { margin-left: 1.5rem; }\n\"\"\"\n\nfn _is_word(c: u8): bool = is_alnum(c) || c == '_'\n\n# a signature as HTML: the leading keyword and the name after it, and the types (after a `:` and inside `[ ]`), which link to the module's own types\nfn _sig(sig: str, types: Map[str, str]): str\n  let sb = StringBuilder.new()\n  let n = sig.length()\n  var i = 0\n  var depth = 0\n  var in_ty = false\n  var plain_rest = false\n  var first = true\n  var after_kw = false\n  while i < n\n    let c = sig[i]\n    if _is_word(c) && !(c >= '0' && c <= '9')\n      var j = i\n      while j < n && _is_word(sig[j])\n        j += 1\n      let w = sig.slice(i, j)\n      if first && _KEYWORDS.index_of(w) >= 0\n        sb.add(\"<span class=\\\"kw\\\">\" + w + \"</span>\")\n        after_kw = true\n      else if after_kw\n        sb.add(\"<span class=\\\"name\\\">\" + w + \"</span>\")\n        after_kw = false\n      else if in_ty && !plain_rest\n        if types.has(w)\n          sb.add(\"<a class=\\\"ty\\\" href=\\\"#\" + md_page.anchor(types.at(w)) + \"\\\">\" + w + \"</a>\")\n        else\n          sb.add(\"<span class=\\\"ty\\\">\" + w + \"</span>\")\n      else\n        sb.add(w)\n      first = false\n      i = j\n      continue\n    first = false\n    if !plain_rest\n      if c == ':'\n        in_ty = true\n      else if c == '['\n        depth += 1\n      else if c == ']'\n        depth -= 1\n      else if (c == ',' || c == ')') && depth <= 0\n        in_ty = false\n      else if c == '='\n        plain_rest = true\n    sb.add(html.esc(char_str(c)))\n    i += 1\n  return sb.to_str()\n\n# a doc text as HTML blocks, its `[name]` resolved\nfn _blocks(text: str, d: doc.DocText): str\n  let tree = markdown.parse(text, refs: true)\n  md_page.resolve_links(tree, d)\n  var s = html.to_html(tree).trim_end()\n  s = s.replace(\"<pre><code class=\\\"language-texel\\\">\", \"<pre class=\\\"texel\\\"><code>\")\n  return s.replace(\"\\n</code></pre>\", \"</code></pre>\")\n\n# the same for a text that is one paragraph, without the `<p>`\nfn _inline(text: str, d: doc.DocText): str\n  let s = _blocks(text, d)\n  if s.starts_with(\"<p>\") && s.ends_with(\"</p>\") && s.find(\"<p>\", 3) < 0\n    return s.slice(3, s.length() - 4)\n  return s\n\nfn _public(kids: array[doc.Item], kind: str): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.kind == kind && k.vis == \"public\"\n      out.push(k)\n  return out\n\nfn _summary(it: doc.Item): str = it.has_doc \? _inline(it.doc.summary, it.doc) : \"\"\n\n# what the members of one kind of an item are: one `<dt>` and `<dd>` each\nfn _dl(entries: array[array[str]]): str\n  var lines: array[str] = [\"<dl class=\\\"tx-children\\\">\"]\n  for e in entries\n    lines.push(\"<dt id=\\\"\" + e[0] + \"\\\"><code>\" + e[1] + \"</code></dt><dd>\" + e[2] + \"</dd>\")\n  lines.push(\"</dl>\")\n  return lines.join(\"\\n\")\n\n# the doc comment: its first paragraph, the rest, then each section under a heading\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_blocks(d.summary, d))\n  if d.body != \"\"\n    parts.push(_blocks(d.body, d))\n  for sec in d.sections\n    if sec.title == \"Deprecated\"\n      continue\n    parts.push(\"<h4>\" + html.esc(sec.title) + \"</h4>\")\n    if sec.title == \"Params\"\n      var items = \"\"\n      for p in it.params\n        if p.doc != \"\"\n          items += \"<li><code>\" + html.esc(p.name) + \"</code>: \" + _inline(p.doc, d) + \"</li>\"\n      if items != \"\"\n        parts.push(\"<ul>\" + items + \"</ul>\")\n        continue\n    parts.push(_blocks(sec.body, d))\n  return parts\n\nfn _item(it: doc.Item, types: Map[str, str]): array[str]\n  var cls = \"tx-item tx-\" + it.kind\n  if it.deprecated != \"\"\n    cls += \" tx-deprecated\"\n  var head = \"<h3><code>\" + _sig(it.sig, types) + \"</code>\"\n  if it.deprecated != \"\"\n    head += \" <span class=\\\"tx-badge\\\">deprecated</span>\"\n  for t in it.tags\n    head += \" <span class=\\\"tx-badge\\\">\" + html.esc(t) + \"</span>\"\n  head += \" <a class=\\\"tx-src\\\" href=\\\"\" + html.esc(it.at.file) + \"#L#{it.at.line}\\\">source</a></h3>\"\n  var parts: array[str] = [\"<section class=\\\"\" + cls + \"\\\" id=\\\"\" + md_page.anchor(it.path) + \"\\\">\", head]\n  if it.deprecated != \"\"\n    let note = _blocks(it.deprecated, it.doc)\n    parts.push(note.starts_with(\"<p>\") \? \"<p class=\\\"tx-note\\\">\" + note.tail(3) : note)\n  for p in _doc_parts(it)\n    parts.push(p)\n  var groups: array[array[str]] = []        # heading, then the `<dl>`\n  var rows: array[array[str]] = []\n  for v in _public(it.children, \"variant\")\n    rows.push([md_page.anchor(v.path), _sig(v.sig, types), _summary(v)])\n  if rows.len > 0\n    groups.push([\"Variants\", _dl(rows)])\n  rows = []\n  for f in _public(it.children, \"field\")\n    rows.push([md_page.anchor(f.path), _sig(f.name + \": \" + f.type, types), _summary(f)])\n  if rows.len > 0\n    groups.push([\"Fields\", _dl(rows)])\n  rows = []\n  for m in _public(it.children, \"fn\")\n    rows.push([md_page.anchor(m.path), _sig(m.sig, types), _summary(m)])\n  if rows.len > 0\n    groups.push([\"Methods\", _dl(rows)])\n  for g in groups\n    if groups.len > 1\n      parts.push(\"<h4>\" + g[0] + \"</h4>\")\n    parts.push(g[1])\n  parts.push(\"</section>\")\n  return parts\n\n## The part of the page for one item that is not a module: its section, with no newline at the end. A type of the same module is not a link, since the module is not known here.\nfn render_item(it: doc.Item): str = _item(it, Map[str, str].new()).join(\"\\n\")\n\nfn _members(m: doc.Item, kinds: array[str]): array[doc.Item]\n  var out: array[doc.Item] = []\n  for c in m.children\n    if c.vis == \"public\" && kinds.index_of(c.kind) >= 0\n      out.push(c)\n  return out\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  let types = Map[str, str].new()\n  let groups = [[\"Types\", \"struct,class,enum,interface,alias\"], [\"Functions\", \"fn,macro\"], [\"Constants\", \"const,var\"]]\n  for c in _members(m, [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"])\n    types.set(c.name, c.path)\n  var out: array[str] = [\"<!DOCTYPE html>\", \"<html lang=\\\"en\\\">\", \"<head>\", \"<meta charset=\\\"utf-8\\\">\", \"<title>\" + html.esc(m.name) + \" - texel</title>\",\n                         \"<link rel=\\\"stylesheet\\\" href=\\\"texel-doc.css\\\">\", \"</head>\", \"<body>\", \"<nav class=\\\"tx-sidebar\\\">\", \"  <h2>\" + html.esc(m.name) + \"</h2>\"]\n  for g in groups\n    let items = _members(m, g[1].split(\",\"))\n    if items.len == 0\n      continue\n    var lis = \"\"\n    for c in items\n      lis += \"<li\" + (c.deprecated != \"\" \? \" class=\\\"tx-deprecated\\\"\" : \"\") + \"><a href=\\\"#\" + md_page.anchor(c.path) + \"\\\">\" + html.esc(c.name) + \"</a></li>\"\n    out.push(\"  <h3>\" + g[0] + \"</h3>\")\n    out.push(\"  <ul>\" + lis + \"</ul>\")\n  out.push(\"</nav>\")\n  out.push(\"<main>\")\n  out.push(\"<h1>Module <code>\" + html.esc(m.name) + \"</code></h1>\")\n  out.push(\"<p class=\\\"tx-source\\\"><a href=\\\"\" + html.esc(m.at.file) + \"\\\">\" + html.esc(m.at.file) + \"</a></p>\")\n  for p in _doc_parts(m)\n    out.push(p)\n  for g in groups\n    let items = _members(m, g[1].split(\",\"))\n    if items.len == 0\n      continue\n    out.push(\"\")\n    out.push(\"<h2>\" + g[0] + \"</h2>\")\n    for c in items\n      for l in _item(c, types)\n        out.push(l)\n  out.push(\"</main>\")\n  out.push(\"</body>\")\n  out.push(\"</html>\")\n  return out.join(\"\\n\") + \"\\n\"\n")) } });
+  if (tx_str_eq(name, TX_STR("term"))) {
+    s_Result__str__str tx_t41 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## Keys and raw mode, for line editors and terminal programs. `import std/term`.\n##\n## `raw_on` switches the terminal to raw mode (no echo, no line buffering, Ctrl-C arrives as a key), `read_key` waits for the next key,\n## `raw_off` puts the terminal back; a compiled program also does that when it exits (the interpreter\n## cannot, so call `raw_off` yourself). Unix terminals and the Windows 10+ console send the\n## same escape sequences, so `decode_key` reads both. (The design follows the input layer of vaporUI.)\n##\n## # Examples\n## ```texel\n## import std/term\n## fn main()\n##   let keys = term.decode_keys(\"a\\x1b[A\\x03\")\n##   for k in keys\n##     print(term.key_name(k))\n## # expect: a\n## # expect: Up\n## # expect: Ctrl-c\n## ```\nimport c \"stdio.h\" as tio\nimport c \"stdlib.h\" as tlib\n@posix\nimport c \"unistd.h\" as tun\n@posix\nimport c \"termios.h\" as tos\n@posix\nimport c \"poll.h\" as tpl\n@posix\nimport c \"sys/ioctl.h\" as tct\nimport std/str\n\nenum KeyCode\n  Char\n  Enter\n  Tab\n  Backspace\n  Delete\n  Escape\n  Up\n  Down\n  Left\n  Right\n  Home\n  End\n  PageUp\n  PageDown\n  Insert\n  Unknown\n\nstruct Key\n  code: KeyCode\n  text: str = \"\"          # for `Char`: the character, as UTF-8\n  ctrl: bool = false\n  alt: bool = false\n  shift: bool = false\n\n## `a`, `Ctrl-c`, `Alt-Left`, `Enter`...\nfn key_name(k: Key): str\n  let names = [\"\", \"Enter\", \"Tab\", \"Backspace\", \"Delete\", \"Escape\", \"Up\", \"Down\", \"Left\", \"Right\", \"Home\", \"End\", \"PageUp\", \"PageDown\", \"Insert\", \"Unknown\"]\n  var out = \"\"\n  if k.ctrl\n    out += \"Ctrl-\"\n  if k.alt\n    out += \"Alt-\"\n  if k.shift\n    out += \"Shift-\"\n  return out + (k.code == KeyCode.Char \? k.text : names[k.code as int])\n\nstruct Decoded\n  key: Key\n  used: int               # bytes of the input it took\n\nfn _byte(s: str, i: int): int = i < s.length() \? s[i] as int : -1\n\n## The key at the start of `s` (which is not empty), and how many bytes it takes. `none` when `s` ends inside a key: read more, or, if\n## nothing more comes, a lone ESC byte is the Escape key.\nfn decode_key(s: str): Option[Decoded]\n  let c = _byte(s, 0)\n  if c == 27\n    let n = _byte(s, 1)\n    if n < 0\n      return none\n    if n == '[' || n == 'O'\n      return _sequence(s)\n    match decode_key(s.slice(1, s.length()))        # Alt is sent as an ESC in front\n      | some(d) =>\n        var k = d.key\n        k.alt = true\n        return some(Decoded(key: k, used: d.used + 1))\n      | none =>\n        return none\n  if c == 13 || c == 10\n    return some(Decoded(key: Key(code: KeyCode.Enter), used: 1))\n  if c == 9\n    return some(Decoded(key: Key(code: KeyCode.Tab), used: 1))\n  if c == 127 || c == 8\n    return some(Decoded(key: Key(code: KeyCode.Backspace), used: 1))\n  if c >= 1 && c <= 26\n    return some(Decoded(key: Key(code: KeyCode.Char, text: char_str((c + 96) as u8), ctrl: true), used: 1))\n  if c < 32\n    return some(Decoded(key: Key(code: KeyCode.Unknown), used: 1))\n  let len = c < 0x80 \? 1 : c >= 0xf0 \? 4 : c >= 0xe0 \? 3 : c >= 0xc0 \? 2 : 1\n  if len > s.length()\n    return none\n  return some(Decoded(key: Key(code: KeyCode.Char, text: s.slice(0, len)), used: len))\n\n# `ESC [ params final` and `ESC O final`\nfn _sequence(s: str): Option[Decoded]\n  var i = 2\n  var params: array[int] = [0]\n  while i < s.length() && (is_digit(s[i]) || s[i] == ';')\n    if s[i] == ';'\n      params.push(0)\n    else if params[params.len - 1] < 100000            # input is not trusted: no overflow\n      params[params.len - 1] = params[params.len - 1] * 10 + ((s[i] - '0') as int)\n    i += 1\n  let f = _byte(s, i)\n  if f < 0\n    return none\n  var code = KeyCode.Unknown\n  match f\n    | 'A' =>\n      code = KeyCode.Up\n    | 'B' =>\n      code = KeyCode.Down\n    | 'C' =>\n      code = KeyCode.Right\n    | 'D' =>\n      code = KeyCode.Left\n    | 'H' =>\n      code = KeyCode.Home\n    | 'F' =>\n      code = KeyCode.End\n    | 'Z' =>\n      code = KeyCode.Tab\n    | '~' =>\n      let p = params[0]\n      match p\n        | 1, 7 =>\n          code = KeyCode.Home\n        | 4, 8 =>\n          code = KeyCode.End\n        | 2 =>\n          code = KeyCode.Insert\n        | 3 =>\n          code = KeyCode.Delete\n        | 5 =>\n          code = KeyCode.PageUp\n        | 6 =>\n          code = KeyCode.PageDown\n        | _ =>\n    | _ =>\n  var k = Key(code: code, shift: f == 'Z')\n  if params.len > 1 && params[1] > 1                    # `ESC [ 1 ; mod X`: mod is 1 + shift(1) alt(2) ctrl(4)\n    let m = params[1] - 1\n    k.shift = (m & 1) != 0\n    k.alt = (m & 2) != 0\n    k.ctrl = (m & 4) != 0\n  return some(Decoded(key: k, used: i + 1))\n\n## Every key in `s`; an unfinished one at the end is dropped, except a lone ESC.\nfn decode_keys(s: str): array[Key]\n  var out: array[Key] = []\n  var at = 0\n  while at < s.length()\n    match decode_key(s.slice(at, s.length()))\n      | some(d) =>\n        out.push(d.key)\n        at += d.used\n      | none =>\n        if s.length() - at == 1 && s[at] == 27\n          out.push(Key(code: KeyCode.Escape))\n        break\n  return out\n\n## Is standard input a terminal, and standard output too\?\n@posix\nfn is_tty(): bool\n  unsafe\n    return tun.isatty(0) != 0 && tun.isatty(1) != 0\n\n@windows\nfn is_tty(): bool\n  unsafe\n    return rt_call(i32, \"tx_win_con_isatty\") != 0\n\n## Writes `s` to standard output at once.\nfn write(s: str)\n  unsafe\n    for i in 0..s.len                    # not `fwrite(..., stdout)`: mingw's `stdout` is a function call, which cannot be named here\n      let _ = tio.putchar(s[i as int] as c.int)\n    let _ = tio.fflush(NULL)\n\n## Columns of the terminal; 80 when it cannot tell.\n@posix\nfn width(): int\n  unsafe\n    var ws: array[tct.winsize] = [zeroed(tct.winsize)]\n    if tct.ioctl(1, tct.TIOCGWINSZ, ws.ptr) == 0 && ws[0].ws_col > 0\n      return ws[0].ws_col as int\n  return 80\n\n@posix\nvar _saved: tos.termios* = NULL\n\n## Raw mode. False when standard input is not a terminal.\n@posix\nfn raw_on(): bool\n  unsafe\n    if _saved != NULL\n      return true\n    let old = alloc(tos.termios, 1)\n    if tos.tcgetattr(0, old) != 0\n      free(old)\n      return false\n    var t: array[tos.termios] = [*old]\n    t[0].c_iflag = t[0].c_iflag & ~((tos.IXON | tos.ICRNL | tos.INLCR) as tos.tcflag_t)\n    t[0].c_lflag = t[0].c_lflag & ~((tos.ECHO | tos.ICANON | tos.IEXTEN | tos.ISIG) as tos.tcflag_t)\n    t[0].c_cc[tos.VMIN] = 1\n    t[0].c_cc[tos.VTIME] = 0\n    if tos.tcsetattr(0, tos.TCSADRAIN, t.ptr) != 0\n      free(old)\n      return false\n    _saved = old\n    _at_exit()\n    return true\n\n@posix\nfn raw_off()\n  unsafe\n    if _saved != NULL\n      let _ = tos.tcsetattr(0, tos.TCSADRAIN, _saved)\n      free(_saved)\n      _saved = NULL\n\n# waits up to `ms` (-1: for ever) and appends what arrived; false at the end of input or when the time passed\n@posix\nfn _read(var buf: str, ms: int): bool\n  unsafe\n    var p: array[tpl.pollfd] = [zeroed(tpl.pollfd)]\n    p[0].fd = 0\n    p[0].events = tpl.POLLIN as i16\n    if tpl.poll(p.ptr, 1, ms) <= 0\n      return false\n    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n    let n = tun.read(0, bytes.ptr as c.void*, 16)\n    if n <= 0\n      return false\n    buf += str_from(bytes.ptr, n as usize)\n    return true\n\n@windows\nfn width(): int\n  unsafe\n    return rt_call(i32, \"tx_win_con_width\")\n\n@windows\nfn raw_on(): bool\n  unsafe\n    return rt_call(i32, \"tx_win_con_raw\", 1 as i32) != 0\n\n@windows\nfn raw_off()\n  unsafe\n    let _ = rt_call(i32, \"tx_win_con_raw\", 0 as i32)\n\n@windows\nfn _read(var buf: str, ms: int): bool\n  unsafe\n    var bytes: array[u8] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\n    let n = rt_call(i32, \"tx_win_con_read\", bytes.ptr as c.void*, 16 as i32, ms as i32)\n    if n <= 0\n      return false\n    buf += str_from(bytes.ptr, n as usize)\n    return true\n\n# The interpreter cannot call `atexit` (it has no symbol in the C library), so there a program that aborts leaves the terminal raw.\n@posix\nvar _hooked: bool = false\n\n@posix\nfn _restore()\n  raw_off()\n\n@compiled\n@posix\nfn _at_exit()\n  if !_hooked\n    _hooked = true\n    unsafe\n      let _ = tlib.atexit(_restore)\n\n@interp\n@posix\nfn _at_exit()\n  return\n\nvar _pending: str = \"\"          # bytes read and not yet decoded\n\n## The next key, waiting at most `ms` milliseconds (-1: for ever). `none` when the time passed or the input ended.\nfn read_key(ms: int = -1): Option[Key]\n  while true\n    if _pending.length() > 0\n      match decode_key(_pending)\n        | some(d) =>\n          _pending = _pending.slice(d.used, _pending.length())\n          return some(d.key)\n        | none =>\n          if !_read(_pending, 25)                   # nothing follows: a lone ESC is the Escape key\n            _pending = \"\"\n            return some(Key(code: KeyCode.Escape))\n          continue\n    if !_read(_pending, ms)\n      return none\n  return none\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t41;
   }
-  if (tx_str_eq(name, TX_STR("doc/man_page"))) {
-    s_Result__str__str tx_t42 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one manual page, section 3 (library). `import std/doc/man_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes the page: NAME, SYNOPSIS (the import line and every public signature, in one block), DESCRIPTION (the module's text),\n## TYPES, FUNCTIONS and CONSTANTS (each item a subsection with its text, its parameters and what it holds) and FILES. The text of every comment goes through `std/markdown/man`, so it uses only the\n## macros every `man` has, and the page reads the same with groff, mandoc and the BSD tools. A `[name]` is set in bold. Private items (a name that starts with `_`) are left out.\n##\n## The title line has no date, so the same source always gives the same page. FILES names the source and SEE ALSO points to `texel(1)`.\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/man\n\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n# text in roff: a backslash and a hyphen written so they come out as themselves\nfn _r(s: str): str = s.replace(\"\\\\\", \"\\\\e\").replace(\"-\", \"\\\\-\")\n\nfn _quoted(s: str): str = \"\\\"\" + _r(s).replace(\"\\\"\", \"\\\\(dq\") + \"\\\"\"\n\n# a one-line description for NAME: the summary without its last full stop, starting in lower case unless it starts with an acronym\nfn _name_line(summary: str): str\n  var s = summary.replace(\"\\n\", \" \").trim()\n  if s.ends_with(\".\")\n    s = s.slice(0, s.length() - 1)\n  if s.length() > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')\n    s = char_str(s[0] + 32) + s.tail(1)\n  return _r(s)\n\n# a doc text as the body of a page; a first `.PP` is dropped, since what comes before it is a heading or an item\nfn _body(text: str, d: doc.DocText): str\n  let refs = Map[str, str].new()\n  for l in d.links\n    if l.to != \"\"\n      refs.set(l.text, l.to)\n  let t = man.to_man_with(markdown.parse(text, refs: true), man.Opts.new(base: 1, refs: refs)).trim_end()\n  return t.starts_with(\".PP\\n\") \? t.tail(4) : t\n\nfn _public(kids: array[doc.Item], kinds: array[str]): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.vis == \"public\" && kinds.index_of(k.kind) >= 0\n      out.push(k)\n  return out\n\n# `fn area(s: Shape): f64` with the keyword and the name in bold\nfn _synopsis_line(sig: str): str\n  let words = sig.split(\" \")\n  if words.len < 2\n    return _r(sig)\n  var name_end = words[0].length() + 1\n  while name_end < sig.length() && (is_alnum(sig[name_end]) || sig[name_end] == '_')\n    name_end += 1\n  return \"\\\\fB\" + _r(sig.slice(0, name_end)) + \"\\\\fR\" + _r(sig.tail(name_end))\n\n# the doc comment of an item: its text, then every section other than Params and Deprecated under a bold title\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_body(d.summary, d))\n  if d.body != \"\"\n    parts.push(\".PP\\n\" + _body(d.body, d))\n  for p in it.params\n    if p.doc != \"\"\n      parts.push(\".TP\\n.B \" + _r(p.name) + \"\\n\" + _body(p.doc, d))\n  for s in d.sections\n    if s.title == \"Params\" || s.title == \"Deprecated\"\n      continue\n    parts.push(\".PP\\n.B \" + _r(s.title) + \"\\n\" + _body(s.body, d))\n  return parts\n\nfn _members(it: doc.Item, kinds: array[str], label: fn(doc.Item): str): array[str]\n  var parts: array[str] = []\n  for c in _public(it.children, kinds)\n    parts.push(\".TP\\n.B \" + _r(label(c)))\n    if c.has_doc && c.doc.summary != \"\"\n      parts.push(_body(c.doc.summary, c.doc))\n  return parts\n\nfn _label_sig(c: doc.Item): str = c.sig\nfn _label_field(c: doc.Item): str = c.name + \": \" + c.type\n\nfn _item(it: doc.Item): array[str]\n  var parts: array[str] = [\".SS \" + _quoted(it.sig)]\n  if it.deprecated != \"\"\n    parts.push(\".B Deprecated.\\n\" + _body(it.deprecated, it.doc))\n  var platforms: array[str] = []\n  for t in it.tags\n    if _PLATFORMS.index_of(t) >= 0\n      platforms.push(t)\n  if platforms.len > 0\n    parts.push(\"Only on: \" + platforms.join(\", \") + \".\")\n  let lead = parts.len > 1                   # something (a note) comes before the text: it needs a paragraph break\n  var first = true\n  for p in _doc_parts(it)\n    parts.push(first && lead \? \".PP\\n\" + p : p)\n    first = false\n  for p in _members(it, [\"variant\"], _label_sig)\n    parts.push(p)\n  for p in _members(it, [\"field\"], _label_field)\n    parts.push(p)\n  for p in _members(it, [\"fn\"], _label_sig)\n    parts.push(p)\n  return parts\n\n## The part of the page for one item that is not a module: its subsection, with no newline at the end.\nfn render_item(it: doc.Item): str = _item(it).join(\"\\n\")\n\nfn _group(m: doc.Item, title: str, kinds: array[str]): array[str]\n  var parts: array[str] = []\n  for c in _public(m.children, kinds)\n    if parts.len == 0\n      parts.push(\".SH \" + title)\n    for p in _item(c)\n      parts.push(p)\n  return parts\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  let types = _public(m.children, [\"struct\", \"class\", \"enum\", \"interface\"])\n  let funcs = _public(m.children, [\"fn\", \"macro\"])\n  let consts = _public(m.children, [\"const\", \"var\"])\n  var parts: array[str] = [\".\\\\\\\" generated by `texelc doc --format man`\", \".TH \" + to_upper(_r(m.name)) + \" 3texel \\\"\\\" \\\"texel\\\" \\\"texel library\\\"\", \".SH NAME\"]\n  parts.push(_r(m.name) + \" \\\\- \" + (m.has_doc \? _name_line(m.doc.summary) : \"a texel module\"))\n  parts.push(\".SH SYNOPSIS\\n.nf\\n\\\\fBimport\\\\fR \" + _r(m.name))\n  var type_lines: array[str] = []\n  for c in types\n    type_lines.push(_synopsis_line(c.sig))\n  var code_lines: array[str] = []\n  for c in funcs\n    code_lines.push(_synopsis_line(c.sig))\n  for c in consts\n    code_lines.push(_synopsis_line(c.sig))\n  for lines in [type_lines, code_lines]\n    if lines.len > 0\n      parts.push(\".sp\\n\" + lines.join(\"\\n\"))\n  parts.push(\".fi\")\n  parts.push(\".SH DESCRIPTION\")\n  if m.has_doc\n    let d = m.doc\n    if d.summary != \"\"\n      parts.push(_body(d.summary, d))\n    if d.body != \"\"\n      parts.push(\".PP\\n\" + _body(d.body, d))\n    for s in d.sections\n      parts.push(\".SS \" + _quoted(s.title) + \"\\n\" + _body(s.body, d))\n  for g in [_group(m, \"TYPES\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"]), _group(m, \"FUNCTIONS\", [\"fn\", \"macro\"]), _group(m, \"CONSTANTS\", [\"const\", \"var\"])]\n    for p in g\n      parts.push(p)\n  parts.push(\".SH FILES\\n.I \" + _r(m.at.file))\n  parts.push(\".SH SEE ALSO\\n.BR texel (1)\")\n  return parts.join(\"\\n\") + \"\\n\"\n")) } });
+  if (tx_str_eq(name, TX_STR("doc/md_page"))) {
+    s_Result__str__str tx_t42 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one Markdown page. `import std/doc/md_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes what a reader of a repository or a static site wants: the module's text, then its types, functions and\n## constants, each with a heading that carries an anchor, its doc comment, a table of what it holds (variants, fields, methods) and a link to its source line. Private items (a name that\n## starts with `_`) are left out.\n##\n## A `[name]` in a doc comment becomes a link to the heading of what it names, written as code (`[area]` gives [`area`](#area)); a name that\n## is not in scope is shown as code without a link. The text of every comment is read and written again by `std/markdown/md`, so it comes out in that one style.\n##\n## The anchor of an item is its path without the module name, in lower case, with `-` for the dots: `geometry.Polygon.sides` is `#polygon-sides`.\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/md\n\n# the tags that say where code is available, as opposed to what it is (`nogc`, `export`...)\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n## The anchor of a path.\nfn anchor(path: str): str\n  let i = path.find(\".\")\n  let rest = i < 0 \? path : path.tail(i + 1)\n  return to_lower(rest).replace(\".\", \"-\")\n\nfn _target(d: doc.DocText, name: str): str\n  for l in d.links\n    if l.text == name\n      return l.to\n  return \"\"\n\n## Turns every `[name]` of a parsed doc comment (`markdown.parse(text, refs: true)`) into a link to the heading it names, written as code, or into plain code when nothing of that name is in scope. `d` is the comment's `DocText`, which knows what each name means.\nfn resolve_links(n: markdown.Node, d: doc.DocText)\n  for k in n.kids\n    resolve_links(k, d)\n  if n.kind == markdown.Kind.Link && n.ref != \"\"\n    let to = _target(d, n.ref)\n    let name = n.ref\n    if to != \"\"\n      n.dest = \"#\" + anchor(to)\n      n.ref = \"\"\n      n.kids = [markdown.Node.new(kind: markdown.Kind.Code, text: name)]\n    else\n      n.kind = markdown.Kind.Code\n      n.text = name\n      n.ref = \"\"\n      n.kids = []\n\n# a piece of doc text, links resolved, written as Markdown\nfn _text(text: str, d: doc.DocText): str\n  let tree = markdown.parse(text, refs: true)\n  resolve_links(tree, d)\n  return md.to_md(tree).trim_end()\n\n# the same for a table cell: one line, pipes escaped\nfn _cell(text: str, d: doc.DocText): str\n  return _text(text, d).replace(\"\\n\", \" \").replace(\"|\", \"\\\\|\")\n\nfn _code(s: str): str = \"`\" + s.replace(\"|\", \"\\\\|\") + \"`\"\n\nfn _table(head: str, rows: array[array[str]]): str\n  var lines: array[str] = [\"| \" + head + \" | |\", \"|---|---|\"]\n  for r in rows\n    lines.push(\"| \" + r[0] + \" | \" + r[1] + \" |\")\n  return lines.join(\"\\n\")\n\nfn _public(kids: array[doc.Item], kind: str): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.kind == kind && k.vis == \"public\"\n      out.push(k)\n  return out\n\nfn _summary(it: doc.Item): str = it.has_doc \? _cell(it.doc.summary, it.doc) : \"\"\n\n# the doc comment: its first paragraph, the rest, then each section under a heading\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_text(d.summary, d))\n  if d.body != \"\"\n    parts.push(_text(d.body, d))\n  for s in d.sections\n    if s.title == \"Deprecated\"\n      continue\n    parts.push(\"#### \" + s.title)\n    if s.title == \"Params\"\n      var lines: array[str] = []\n      for p in it.params\n        if p.doc != \"\"\n          lines.push(\"- `\" + p.name + \"`: \" + _text(p.doc, d))\n      if lines.len > 0\n        parts.push(lines.join(\"\\n\"))\n        continue\n    parts.push(_text(s.body, d))\n  return parts\n\nfn _item(it: doc.Item): array[str]\n  var parts: array[str] = [\"### `\" + it.sig + \"` {#\" + anchor(it.path) + \"}\"]\n  if it.deprecated != \"\"\n    parts.push(\"> **Deprecated.** \" + _text(it.deprecated, it.doc))\n  var platforms: array[str] = []\n  var other: array[str] = []\n  for t in it.tags\n    if _PLATFORMS.index_of(t) >= 0\n      platforms.push(t)\n    else\n      other.push(t)\n  if platforms.len > 0\n    parts.push(\"*Only on: \" + platforms.join(\", \") + \".*\")\n  if other.len > 0\n    parts.push(\"*Tags: \" + other.join(\", \") + \".*\")\n  for p in _doc_parts(it)\n    parts.push(p)\n  var rows: array[array[str]] = []\n  for v in _public(it.children, \"variant\")\n    rows.push([_code(v.sig), _summary(v)])\n  if rows.len > 0\n    parts.push(_table(\"Variant\", rows))\n  rows = []\n  for f in _public(it.children, \"field\")\n    rows.push([_code(f.name + \": \" + f.type), _summary(f)])\n  if rows.len > 0\n    parts.push(_table(\"Field\", rows))\n  rows = []\n  for m in _public(it.children, \"fn\")\n    rows.push([_code(m.sig), _summary(m)])\n  if rows.len > 0\n    parts.push(_table(\"Method\", rows))\n  parts.push(\"[source](\" + it.at.file + \"#L\" + \"#{it.at.line})\")\n  return parts\n\nfn _group(m: doc.Item, title: str, kinds: array[str]): array[str]\n  var parts: array[str] = []\n  for c in m.children\n    if c.vis == \"public\" && kinds.index_of(c.kind) >= 0\n      if parts.len == 0\n        parts.push(\"## \" + title)\n      for p in _item(c)\n        parts.push(p)\n  return parts\n\n## The part of the page for one item that is not a module: its heading, text, tables and source link, with no newline at the end.\nfn render_item(it: doc.Item): str = _item(it).join(\"\\n\\n\")\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  var parts: array[str] = [\"# Module `\" + m.name + \"`\", \"*Source: [\" + m.at.file + \"](\" + m.at.file + \")*\"]\n  for p in _doc_parts(m)\n    parts.push(p)\n  for g in [_group(m, \"Types\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"]), _group(m, \"Functions\", [\"fn\", \"macro\"]), _group(m, \"Constants\", [\"const\", \"var\"])]\n    for p in g\n      parts.push(p)\n  return parts.join(\"\\n\\n\") + \"\\n\"\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t42;
   }
-  if (tx_str_eq(name, TX_STR("doc/term"))) {
-    s_Result__str__str tx_t43 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module or of one item as text for a terminal. `import std/doc/term`. It is what `doc.gen(x)` prints in the REPL.\n##\n## `render(item)` writes the head (the declaration, then the file and line), the doc comment reflowed to 80 columns, each section under its title, and what the item holds\n## (types, functions and constants of a module; variants, fields and methods of a type), one line each with its summary. A `[name]` is shown as the name, a code span keeps\n## its backticks. A deprecated item has a `DEPRECATED:` line, and the tags of an item (`[posix]`) and `[private]` follow its summary in a table. Private items (a name that\n## starts with `_`) are left out unless `private: true`.\n##\n## # Examples\n## ```texel\n## import std/doc\n## import std/doc/term\n## fn main()\n##   let it = doc.Item.new(kind: \"fn\", name: \"add\", sig: \"fn add(a: int): int\", at: doc.Span(file: \"m.texel\", line: 3))\n##   print(term.render(it))\n## # expect: fn add(a: int): int\n## # expect:   m.texel:3\n## ```\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/text\n\nfn _wrap(src: str, indent: int, code_indent: int): str\n  let tree = markdown.parse(src, refs: true)\n  return text.to_text_with(tree, text.Opts.new(width: 80, indent: indent, code_indent: code_indent)).trim_end()\n\n# a doc text on one line: for a summary in a table\nfn _one(src: str): str\n  let tree = markdown.parse(src, refs: true)\n  return text.to_text_with(tree, text.Opts.new(width: 100000)).trim()\n\n# rows of two columns, the second one starting 3 columns after the widest first one; every line is indented by `pad`\nfn _rows(rows: array[array[str]], pad: int): str\n  var wide = 0\n  for r in rows\n    if r[0].length() > wide\n      wide = r[0].length()\n  var lines: array[str] = []\n  for r in rows\n    lines.push(\" \".repeat(pad) + (r[1] == \"\" \? r[0] : r[0] + \" \".repeat(wide + 3 - r[0].length()) + r[1]))\n  return lines.join(\"\\n\")\n\nfn _flags(it: doc.Item): str\n  var parts: array[str] = []\n  for t in it.tags\n    parts.push(\"[\" + t + \"]\")\n  if it.vis == \"private\"\n    parts.push(\"[private]\")\n  return parts.join(\" \")\n\n# the line a child has in a table: its head and its first paragraph\nfn _row(c: doc.Item, head: str): array[str]\n  var summary = \"\"\n  if c.has_doc\n    summary = _one(c.doc.summary)\n  if c.deprecated != \"\"\n    summary = \"Deprecated. \" + summary\n  let f = _flags(c)\n  if f != \"\"\n    summary = summary == \"\" \? f : summary + \"  \" + f\n  return [head, summary]\n\nfn _kids(it: doc.Item, kind: str, private: bool): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in it.children\n    if k.kind == kind && (private || k.vis == \"public\")\n      out.push(k)\n  return out\n\n# a titled table of children: \"Fields\" and the lines of their heads and summaries\nfn _section(title: str, rows: array[array[str]]): str\n  return \"  \" + title + \"\\n\" + _rows(rows, 4)\n\nfn _children(it: doc.Item, private: bool): array[str]\n  var parts: array[str] = []\n  var rows: array[array[str]] = []\n  for v in _kids(it, \"variant\", private)\n    rows.push(_row(v, v.sig))\n  if rows.len > 0\n    parts.push(_section(\"Variants\", rows))\n  rows = []\n  for f in _kids(it, \"field\", private)\n    rows.push(_row(f, f.name + \": \" + f.type))\n  if rows.len > 0\n    parts.push(_section(\"Fields\", rows))\n  rows = []\n  for m in _kids(it, \"fn\", private)\n    rows.push(_row(m, m.sig))\n  if rows.len > 0\n    parts.push(_section(\"Methods\", rows))\n  return parts\n\n# what a module holds, in three groups\nfn _group(m: doc.Item, title: str, kinds: array[str], private: bool): array[str]\n  var rows: array[array[str]] = []\n  for c in m.children\n    if kinds.index_of(c.kind) >= 0 && (private || c.vis == \"public\")\n      rows.push(_row(c, c.sig))\n  if rows.len == 0\n    return []\n  return [_section(title, rows)]\n\n# the doc comment: first paragraph, the rest, then each section under its title\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if it.deprecated != \"\"\n    parts.push(\"  DEPRECATED: \" + _one(it.deprecated))\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_wrap(d.summary, 2, 2))\n  if d.body != \"\"\n    parts.push(_wrap(d.body, 2, 2))\n  for s in d.sections\n    if s.title == \"Deprecated\"\n      continue\n    var body = \"\"\n    if s.title == \"Params\"\n      var rows: array[array[str]] = []\n      for p in it.params\n        if p.doc != \"\"\n          rows.push([p.name, _one(p.doc)])\n      if rows.len > 0\n        body = _rows(rows, 4)\n    if body == \"\"\n      body = _wrap(s.body, 4, 0)\n    parts.push(\"  \" + s.title + \"\\n\" + body)\n  return parts\n\n## The text for a module item or one item of it. `private: true` also shows the private children.\nfn render(it: doc.Item, private: bool = false): str\n  var parts: array[str] = []\n  if it.kind == \"module\"\n    parts.push(\"module \" + it.name + \"\\n  \" + it.at.file)\n  else\n    parts.push(it.sig + \"\\n  \" + it.at.file + \":\" + \"#{it.at.line}\")\n  for p in _doc_parts(it)\n    parts.push(p)\n  if it.kind == \"module\"\n    for g in [_group(it, \"Types\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"], private), _group(it, \"Functions\", [\"fn\", \"macro\"], private), _group(it, \"Constants\", [\"const\", \"var\"], private)]\n      for p in g\n        parts.push(p)\n  else\n    for p in _children(it, private)\n      parts.push(p)\n  return parts.join(\"\\n\\n\")\n")) } });
+  if (tx_str_eq(name, TX_STR("doc/html_page"))) {
+    s_Result__str__str tx_t43 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one HTML page. `import std/doc/html_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes a page that is complete without scripts: a sidebar with every public name, the module's text, then its\n## types, functions and constants, each in a `<section>` whose `id` is its anchor (the same anchors as `std/doc/md_page`: `geometry.Polygon.sides` is `#polygon-sides`). Signatures are\n## written with `kw`, `name` and `ty` spans, and a type of the module links to its section, so a stylesheet can colour them. Private items (a name that starts with `_`) are left out.\n##\n## The page asks for a stylesheet called `texel-doc.css`; `CSS` is one, and `texelc doc --format html -o DIR` writes both. The text of every doc comment is read by `std/markdown`\n## and written by `std/markdown/html`, so a `[name]` is a link and a code example is `<pre class=\"texel\">`.\nimport std/str\nimport std/doc\nimport std/doc/md_page\nimport std/markdown\nimport std/markdown/html\n\nconst _KEYWORDS = [\"fn\", \"enum\", \"struct\", \"class\", \"interface\", \"const\", \"var\", \"macro\"]\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n## A small stylesheet for the page: a sidebar and one column of text, readable in light and dark.\nconst CSS = \"\"\"\n:root { color-scheme: light dark; --kw: #8250df; --ty: #0a7d78; --name: #0b5cad; --line: #8884; }\nbody { margin: 0; font: 16px/1.5 system-ui, sans-serif; display: flex; }\n.tx-sidebar { width: 16rem; padding: 1rem; position: sticky; top: 0; height: 100vh; overflow: auto; box-sizing: border-box; border-right: 1px solid var(--line); }\n.tx-sidebar ul { list-style: none; padding: 0; margin: 0 0 1rem; }\n.tx-sidebar h2, .tx-sidebar h3 { margin: 0.5rem 0 0.25rem; font-size: 1rem; }\nmain { max-width: 52rem; padding: 1rem 2rem; }\ncode, pre { font: 0.9em ui-monospace, monospace; }\npre { padding: 0.75rem; overflow: auto; border: 1px solid var(--line); border-radius: 4px; }\n.kw { color: var(--kw); } .name { color: var(--name); } .ty { color: var(--ty); }\n.tx-item { margin: 2rem 0; padding-top: 0.5rem; border-top: 1px solid var(--line); }\n.tx-src { font-size: 0.8em; margin-left: 0.5rem; }\n.tx-badge { font-size: 0.75em; padding: 0 0.4em; border: 1px solid var(--line); border-radius: 3px; }\n.tx-deprecated > h3 code, li.tx-deprecated a { text-decoration: line-through; }\n.tx-note { border-left: 3px solid var(--line); padding-left: 0.75rem; }\n.tx-children dt { margin-top: 0.5rem; } .tx-children dd { margin-left: 1.5rem; }\n\"\"\"\n\nfn _is_word(c: u8): bool = is_alnum(c) || c == '_'\n\n# a signature as HTML: the leading keyword and the name after it, and the types (after a `:` and inside `[ ]`), which link to the module's own types\nfn _sig(sig: str, types: Map[str, str]): str\n  let sb = StringBuilder.new()\n  let n = sig.length()\n  var i = 0\n  var depth = 0\n  var in_ty = false\n  var plain_rest = false\n  var first = true\n  var after_kw = false\n  while i < n\n    let c = sig[i]\n    if _is_word(c) && !(c >= '0' && c <= '9')\n      var j = i\n      while j < n && _is_word(sig[j])\n        j += 1\n      let w = sig.slice(i, j)\n      if first && _KEYWORDS.index_of(w) >= 0\n        sb.add(\"<span class=\\\"kw\\\">\" + w + \"</span>\")\n        after_kw = true\n      else if after_kw\n        sb.add(\"<span class=\\\"name\\\">\" + w + \"</span>\")\n        after_kw = false\n      else if in_ty && !plain_rest\n        if types.has(w)\n          sb.add(\"<a class=\\\"ty\\\" href=\\\"#\" + md_page.anchor(types.at(w)) + \"\\\">\" + w + \"</a>\")\n        else\n          sb.add(\"<span class=\\\"ty\\\">\" + w + \"</span>\")\n      else\n        sb.add(w)\n      first = false\n      i = j\n      continue\n    first = false\n    if !plain_rest\n      if c == ':'\n        in_ty = true\n      else if c == '['\n        depth += 1\n      else if c == ']'\n        depth -= 1\n      else if (c == ',' || c == ')') && depth <= 0\n        in_ty = false\n      else if c == '='\n        plain_rest = true\n    sb.add(html.esc(char_str(c)))\n    i += 1\n  return sb.to_str()\n\n# a doc text as HTML blocks, its `[name]` resolved\nfn _blocks(text: str, d: doc.DocText): str\n  let tree = markdown.parse(text, refs: true)\n  md_page.resolve_links(tree, d)\n  var s = html.to_html(tree).trim_end()\n  s = s.replace(\"<pre><code class=\\\"language-texel\\\">\", \"<pre class=\\\"texel\\\"><code>\")\n  return s.replace(\"\\n</code></pre>\", \"</code></pre>\")\n\n# the same for a text that is one paragraph, without the `<p>`\nfn _inline(text: str, d: doc.DocText): str\n  let s = _blocks(text, d)\n  if s.starts_with(\"<p>\") && s.ends_with(\"</p>\") && s.find(\"<p>\", 3) < 0\n    return s.slice(3, s.length() - 4)\n  return s\n\nfn _public(kids: array[doc.Item], kind: str): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.kind == kind && k.vis == \"public\"\n      out.push(k)\n  return out\n\nfn _summary(it: doc.Item): str = it.has_doc \? _inline(it.doc.summary, it.doc) : \"\"\n\n# what the members of one kind of an item are: one `<dt>` and `<dd>` each\nfn _dl(entries: array[array[str]]): str\n  var lines: array[str] = [\"<dl class=\\\"tx-children\\\">\"]\n  for e in entries\n    lines.push(\"<dt id=\\\"\" + e[0] + \"\\\"><code>\" + e[1] + \"</code></dt><dd>\" + e[2] + \"</dd>\")\n  lines.push(\"</dl>\")\n  return lines.join(\"\\n\")\n\n# the doc comment: its first paragraph, the rest, then each section under a heading\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_blocks(d.summary, d))\n  if d.body != \"\"\n    parts.push(_blocks(d.body, d))\n  for sec in d.sections\n    if sec.title == \"Deprecated\"\n      continue\n    parts.push(\"<h4>\" + html.esc(sec.title) + \"</h4>\")\n    if sec.title == \"Params\"\n      var items = \"\"\n      for p in it.params\n        if p.doc != \"\"\n          items += \"<li><code>\" + html.esc(p.name) + \"</code>: \" + _inline(p.doc, d) + \"</li>\"\n      if items != \"\"\n        parts.push(\"<ul>\" + items + \"</ul>\")\n        continue\n    parts.push(_blocks(sec.body, d))\n  return parts\n\nfn _item(it: doc.Item, types: Map[str, str]): array[str]\n  var cls = \"tx-item tx-\" + it.kind\n  if it.deprecated != \"\"\n    cls += \" tx-deprecated\"\n  var head = \"<h3><code>\" + _sig(it.sig, types) + \"</code>\"\n  if it.deprecated != \"\"\n    head += \" <span class=\\\"tx-badge\\\">deprecated</span>\"\n  for t in it.tags\n    head += \" <span class=\\\"tx-badge\\\">\" + html.esc(t) + \"</span>\"\n  head += \" <a class=\\\"tx-src\\\" href=\\\"\" + html.esc(it.at.file) + \"#L#{it.at.line}\\\">source</a></h3>\"\n  var parts: array[str] = [\"<section class=\\\"\" + cls + \"\\\" id=\\\"\" + md_page.anchor(it.path) + \"\\\">\", head]\n  if it.deprecated != \"\"\n    let note = _blocks(it.deprecated, it.doc)\n    parts.push(note.starts_with(\"<p>\") \? \"<p class=\\\"tx-note\\\">\" + note.tail(3) : note)\n  for p in _doc_parts(it)\n    parts.push(p)\n  var groups: array[array[str]] = []        # heading, then the `<dl>`\n  var rows: array[array[str]] = []\n  for v in _public(it.children, \"variant\")\n    rows.push([md_page.anchor(v.path), _sig(v.sig, types), _summary(v)])\n  if rows.len > 0\n    groups.push([\"Variants\", _dl(rows)])\n  rows = []\n  for f in _public(it.children, \"field\")\n    rows.push([md_page.anchor(f.path), _sig(f.name + \": \" + f.type, types), _summary(f)])\n  if rows.len > 0\n    groups.push([\"Fields\", _dl(rows)])\n  rows = []\n  for m in _public(it.children, \"fn\")\n    rows.push([md_page.anchor(m.path), _sig(m.sig, types), _summary(m)])\n  if rows.len > 0\n    groups.push([\"Methods\", _dl(rows)])\n  for g in groups\n    if groups.len > 1\n      parts.push(\"<h4>\" + g[0] + \"</h4>\")\n    parts.push(g[1])\n  parts.push(\"</section>\")\n  return parts\n\n## The part of the page for one item that is not a module: its section, with no newline at the end. A type of the same module is not a link, since the module is not known here.\nfn render_item(it: doc.Item): str = _item(it, Map[str, str].new()).join(\"\\n\")\n\nfn _members(m: doc.Item, kinds: array[str]): array[doc.Item]\n  var out: array[doc.Item] = []\n  for c in m.children\n    if c.vis == \"public\" && kinds.index_of(c.kind) >= 0\n      out.push(c)\n  return out\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  let types = Map[str, str].new()\n  let groups = [[\"Types\", \"struct,class,enum,interface,alias\"], [\"Functions\", \"fn,macro\"], [\"Constants\", \"const,var\"]]\n  for c in _members(m, [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"])\n    types.set(c.name, c.path)\n  var out: array[str] = [\"<!DOCTYPE html>\", \"<html lang=\\\"en\\\">\", \"<head>\", \"<meta charset=\\\"utf-8\\\">\", \"<title>\" + html.esc(m.name) + \" - texel</title>\",\n                         \"<link rel=\\\"stylesheet\\\" href=\\\"texel-doc.css\\\">\", \"</head>\", \"<body>\", \"<nav class=\\\"tx-sidebar\\\">\", \"  <h2>\" + html.esc(m.name) + \"</h2>\"]\n  for g in groups\n    let items = _members(m, g[1].split(\",\"))\n    if items.len == 0\n      continue\n    var lis = \"\"\n    for c in items\n      lis += \"<li\" + (c.deprecated != \"\" \? \" class=\\\"tx-deprecated\\\"\" : \"\") + \"><a href=\\\"#\" + md_page.anchor(c.path) + \"\\\">\" + html.esc(c.name) + \"</a></li>\"\n    out.push(\"  <h3>\" + g[0] + \"</h3>\")\n    out.push(\"  <ul>\" + lis + \"</ul>\")\n  out.push(\"</nav>\")\n  out.push(\"<main>\")\n  out.push(\"<h1>Module <code>\" + html.esc(m.name) + \"</code></h1>\")\n  out.push(\"<p class=\\\"tx-source\\\"><a href=\\\"\" + html.esc(m.at.file) + \"\\\">\" + html.esc(m.at.file) + \"</a></p>\")\n  for p in _doc_parts(m)\n    out.push(p)\n  for g in groups\n    let items = _members(m, g[1].split(\",\"))\n    if items.len == 0\n      continue\n    out.push(\"\")\n    out.push(\"<h2>\" + g[0] + \"</h2>\")\n    for c in items\n      for l in _item(c, types)\n        out.push(l)\n  out.push(\"</main>\")\n  out.push(\"</body>\")\n  out.push(\"</html>\")\n  return out.join(\"\\n\") + \"\\n\"\n")) } });
     tx_release_str(dir);
     tx_release_s_Option__str(tx_t2);
     tx_release_str(tx_t1);
     return tx_t43;
   }
-  s_Result__str__str tx_t44 = ((s_Result__str__str){ .tag = s_Result__str__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("no standard library module `")), tx_write_str(name), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:173")) } });
+  if (tx_str_eq(name, TX_STR("doc/man_page"))) {
+    s_Result__str__str tx_t44 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module as one manual page, section 3 (library). `import std/doc/man_page`.\n##\n## `render(module)` takes the module item that `texelc doc` builds and writes the page: NAME, SYNOPSIS (the import line and every public signature, in one block), DESCRIPTION (the module's text),\n## TYPES, FUNCTIONS and CONSTANTS (each item a subsection with its text, its parameters and what it holds) and FILES. The text of every comment goes through `std/markdown/man`, so it uses only the\n## macros every `man` has, and the page reads the same with groff, mandoc and the BSD tools. A `[name]` is set in bold. Private items (a name that starts with `_`) are left out.\n##\n## The title line has no date, so the same source always gives the same page. FILES names the source and SEE ALSO points to `texel(1)`.\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/man\n\nconst _PLATFORMS = [\"posix\", \"windows\", \"linux\", \"macos\", \"bsd\", \"android\", \"ios\", \"wasm\", \"embedded\"]\n\n# text in roff: a backslash and a hyphen written so they come out as themselves\nfn _r(s: str): str = s.replace(\"\\\\\", \"\\\\e\").replace(\"-\", \"\\\\-\")\n\nfn _quoted(s: str): str = \"\\\"\" + _r(s).replace(\"\\\"\", \"\\\\(dq\") + \"\\\"\"\n\n# a one-line description for NAME: the summary without its last full stop, starting in lower case unless it starts with an acronym\nfn _name_line(summary: str): str\n  var s = summary.replace(\"\\n\", \" \").trim()\n  if s.ends_with(\".\")\n    s = s.slice(0, s.length() - 1)\n  if s.length() > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')\n    s = char_str(s[0] + 32) + s.tail(1)\n  return _r(s)\n\n# a doc text as the body of a page; a first `.PP` is dropped, since what comes before it is a heading or an item\nfn _body(text: str, d: doc.DocText): str\n  let refs = Map[str, str].new()\n  for l in d.links\n    if l.to != \"\"\n      refs.set(l.text, l.to)\n  let t = man.to_man_with(markdown.parse(text, refs: true), man.Opts.new(base: 1, refs: refs)).trim_end()\n  return t.starts_with(\".PP\\n\") \? t.tail(4) : t\n\nfn _public(kids: array[doc.Item], kinds: array[str]): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in kids\n    if k.vis == \"public\" && kinds.index_of(k.kind) >= 0\n      out.push(k)\n  return out\n\n# `fn area(s: Shape): f64` with the keyword and the name in bold\nfn _synopsis_line(sig: str): str\n  let words = sig.split(\" \")\n  if words.len < 2\n    return _r(sig)\n  var name_end = words[0].length() + 1\n  while name_end < sig.length() && (is_alnum(sig[name_end]) || sig[name_end] == '_')\n    name_end += 1\n  return \"\\\\fB\" + _r(sig.slice(0, name_end)) + \"\\\\fR\" + _r(sig.tail(name_end))\n\n# the doc comment of an item: its text, then every section other than Params and Deprecated under a bold title\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_body(d.summary, d))\n  if d.body != \"\"\n    parts.push(\".PP\\n\" + _body(d.body, d))\n  for p in it.params\n    if p.doc != \"\"\n      parts.push(\".TP\\n.B \" + _r(p.name) + \"\\n\" + _body(p.doc, d))\n  for s in d.sections\n    if s.title == \"Params\" || s.title == \"Deprecated\"\n      continue\n    parts.push(\".PP\\n.B \" + _r(s.title) + \"\\n\" + _body(s.body, d))\n  return parts\n\nfn _members(it: doc.Item, kinds: array[str], label: fn(doc.Item): str): array[str]\n  var parts: array[str] = []\n  for c in _public(it.children, kinds)\n    parts.push(\".TP\\n.B \" + _r(label(c)))\n    if c.has_doc && c.doc.summary != \"\"\n      parts.push(_body(c.doc.summary, c.doc))\n  return parts\n\nfn _label_sig(c: doc.Item): str = c.sig\nfn _label_field(c: doc.Item): str = c.name + \": \" + c.type\n\nfn _item(it: doc.Item): array[str]\n  var parts: array[str] = [\".SS \" + _quoted(it.sig)]\n  if it.deprecated != \"\"\n    parts.push(\".B Deprecated.\\n\" + _body(it.deprecated, it.doc))\n  var platforms: array[str] = []\n  for t in it.tags\n    if _PLATFORMS.index_of(t) >= 0\n      platforms.push(t)\n  if platforms.len > 0\n    parts.push(\"Only on: \" + platforms.join(\", \") + \".\")\n  let lead = parts.len > 1                   # something (a note) comes before the text: it needs a paragraph break\n  var first = true\n  for p in _doc_parts(it)\n    parts.push(first && lead \? \".PP\\n\" + p : p)\n    first = false\n  for p in _members(it, [\"variant\"], _label_sig)\n    parts.push(p)\n  for p in _members(it, [\"field\"], _label_field)\n    parts.push(p)\n  for p in _members(it, [\"fn\"], _label_sig)\n    parts.push(p)\n  return parts\n\n## The part of the page for one item that is not a module: its subsection, with no newline at the end.\nfn render_item(it: doc.Item): str = _item(it).join(\"\\n\")\n\nfn _group(m: doc.Item, title: str, kinds: array[str]): array[str]\n  var parts: array[str] = []\n  for c in _public(m.children, kinds)\n    if parts.len == 0\n      parts.push(\".SH \" + title)\n    for p in _item(c)\n      parts.push(p)\n  return parts\n\n## The page for a module item, ending with a newline.\nfn render(m: doc.Item): str\n  let types = _public(m.children, [\"struct\", \"class\", \"enum\", \"interface\"])\n  let funcs = _public(m.children, [\"fn\", \"macro\"])\n  let consts = _public(m.children, [\"const\", \"var\"])\n  var parts: array[str] = [\".\\\\\\\" generated by `texelc doc --format man`\", \".TH \" + to_upper(_r(m.name)) + \" 3texel \\\"\\\" \\\"texel\\\" \\\"texel library\\\"\", \".SH NAME\"]\n  parts.push(_r(m.name) + \" \\\\- \" + (m.has_doc \? _name_line(m.doc.summary) : \"a texel module\"))\n  parts.push(\".SH SYNOPSIS\\n.nf\\n\\\\fBimport\\\\fR \" + _r(m.name))\n  var type_lines: array[str] = []\n  for c in types\n    type_lines.push(_synopsis_line(c.sig))\n  var code_lines: array[str] = []\n  for c in funcs\n    code_lines.push(_synopsis_line(c.sig))\n  for c in consts\n    code_lines.push(_synopsis_line(c.sig))\n  for lines in [type_lines, code_lines]\n    if lines.len > 0\n      parts.push(\".sp\\n\" + lines.join(\"\\n\"))\n  parts.push(\".fi\")\n  parts.push(\".SH DESCRIPTION\")\n  if m.has_doc\n    let d = m.doc\n    if d.summary != \"\"\n      parts.push(_body(d.summary, d))\n    if d.body != \"\"\n      parts.push(\".PP\\n\" + _body(d.body, d))\n    for s in d.sections\n      parts.push(\".SS \" + _quoted(s.title) + \"\\n\" + _body(s.body, d))\n  for g in [_group(m, \"TYPES\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"]), _group(m, \"FUNCTIONS\", [\"fn\", \"macro\"]), _group(m, \"CONSTANTS\", [\"const\", \"var\"])]\n    for p in g\n      parts.push(p)\n  parts.push(\".SH FILES\\n.I \" + _r(m.at.file))\n  parts.push(\".SH SEE ALSO\\n.BR texel (1)\")\n  return parts.join(\"\\n\") + \"\\n\"\n")) } });
+    tx_release_str(dir);
+    tx_release_s_Option__str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t44;
+  }
+  if (tx_str_eq(name, TX_STR("doc/term"))) {
+    s_Result__str__str tx_t45 = ((s_Result__str__str){ .tag = s_Result__str__str_ok, .u.v_ok = { tx_retain_str(TX_STR("## The documentation of a module or of one item as text for a terminal. `import std/doc/term`. It is what `doc.gen(x)` prints in the REPL.\n##\n## `render(item)` writes the head (the declaration, then the file and line), the doc comment reflowed to 80 columns, each section under its title, and what the item holds\n## (types, functions and constants of a module; variants, fields and methods of a type), one line each with its summary. A `[name]` is shown as the name, a code span keeps\n## its backticks. A deprecated item has a `DEPRECATED:` line, and the tags of an item (`[posix]`) and `[private]` follow its summary in a table. Private items (a name that\n## starts with `_`) are left out unless `private: true`.\n##\n## # Examples\n## ```texel\n## import std/doc\n## import std/doc/term\n## fn main()\n##   let it = doc.Item.new(kind: \"fn\", name: \"add\", sig: \"fn add(a: int): int\", at: doc.Span(file: \"m.texel\", line: 3))\n##   print(term.render(it))\n## # expect: fn add(a: int): int\n## # expect:   m.texel:3\n## ```\nimport std/str\nimport std/doc\nimport std/markdown\nimport std/markdown/text\n\nfn _wrap(src: str, indent: int, code_indent: int): str\n  let tree = markdown.parse(src, refs: true)\n  return text.to_text_with(tree, text.Opts.new(width: 80, indent: indent, code_indent: code_indent)).trim_end()\n\n# a doc text on one line: for a summary in a table\nfn _one(src: str): str\n  let tree = markdown.parse(src, refs: true)\n  return text.to_text_with(tree, text.Opts.new(width: 100000)).trim()\n\n# rows of two columns, the second one starting 3 columns after the widest first one; every line is indented by `pad`\nfn _rows(rows: array[array[str]], pad: int): str\n  var wide = 0\n  for r in rows\n    if r[0].length() > wide\n      wide = r[0].length()\n  var lines: array[str] = []\n  for r in rows\n    lines.push(\" \".repeat(pad) + (r[1] == \"\" \? r[0] : r[0] + \" \".repeat(wide + 3 - r[0].length()) + r[1]))\n  return lines.join(\"\\n\")\n\nfn _flags(it: doc.Item): str\n  var parts: array[str] = []\n  for t in it.tags\n    parts.push(\"[\" + t + \"]\")\n  if it.vis == \"private\"\n    parts.push(\"[private]\")\n  return parts.join(\" \")\n\n# the line a child has in a table: its head and its first paragraph\nfn _row(c: doc.Item, head: str): array[str]\n  var summary = \"\"\n  if c.has_doc\n    summary = _one(c.doc.summary)\n  if c.deprecated != \"\"\n    summary = \"Deprecated. \" + summary\n  let f = _flags(c)\n  if f != \"\"\n    summary = summary == \"\" \? f : summary + \"  \" + f\n  return [head, summary]\n\nfn _kids(it: doc.Item, kind: str, private: bool): array[doc.Item]\n  var out: array[doc.Item] = []\n  for k in it.children\n    if k.kind == kind && (private || k.vis == \"public\")\n      out.push(k)\n  return out\n\n# a titled table of children: \"Fields\" and the lines of their heads and summaries\nfn _section(title: str, rows: array[array[str]]): str\n  return \"  \" + title + \"\\n\" + _rows(rows, 4)\n\nfn _children(it: doc.Item, private: bool): array[str]\n  var parts: array[str] = []\n  var rows: array[array[str]] = []\n  for v in _kids(it, \"variant\", private)\n    rows.push(_row(v, v.sig))\n  if rows.len > 0\n    parts.push(_section(\"Variants\", rows))\n  rows = []\n  for f in _kids(it, \"field\", private)\n    rows.push(_row(f, f.name + \": \" + f.type))\n  if rows.len > 0\n    parts.push(_section(\"Fields\", rows))\n  rows = []\n  for m in _kids(it, \"fn\", private)\n    rows.push(_row(m, m.sig))\n  if rows.len > 0\n    parts.push(_section(\"Methods\", rows))\n  return parts\n\n# what a module holds, in three groups\nfn _group(m: doc.Item, title: str, kinds: array[str], private: bool): array[str]\n  var rows: array[array[str]] = []\n  for c in m.children\n    if kinds.index_of(c.kind) >= 0 && (private || c.vis == \"public\")\n      rows.push(_row(c, c.sig))\n  if rows.len == 0\n    return []\n  return [_section(title, rows)]\n\n# the doc comment: first paragraph, the rest, then each section under its title\nfn _doc_parts(it: doc.Item): array[str]\n  var parts: array[str] = []\n  if it.deprecated != \"\"\n    parts.push(\"  DEPRECATED: \" + _one(it.deprecated))\n  if !it.has_doc\n    return parts\n  let d = it.doc\n  if d.summary != \"\"\n    parts.push(_wrap(d.summary, 2, 2))\n  if d.body != \"\"\n    parts.push(_wrap(d.body, 2, 2))\n  for s in d.sections\n    if s.title == \"Deprecated\"\n      continue\n    var body = \"\"\n    if s.title == \"Params\"\n      var rows: array[array[str]] = []\n      for p in it.params\n        if p.doc != \"\"\n          rows.push([p.name, _one(p.doc)])\n      if rows.len > 0\n        body = _rows(rows, 4)\n    if body == \"\"\n      body = _wrap(s.body, 4, 0)\n    parts.push(\"  \" + s.title + \"\\n\" + body)\n  return parts\n\n## The text for a module item or one item of it. `private: true` also shows the private children.\nfn render(it: doc.Item, private: bool = false): str\n  var parts: array[str] = []\n  if it.kind == \"module\"\n    parts.push(\"module \" + it.name + \"\\n  \" + it.at.file)\n  else\n    parts.push(it.sig + \"\\n  \" + it.at.file + \":\" + \"#{it.at.line}\")\n  for p in _doc_parts(it)\n    parts.push(p)\n  if it.kind == \"module\"\n    for g in [_group(it, \"Types\", [\"struct\", \"class\", \"enum\", \"interface\", \"alias\"], private), _group(it, \"Functions\", [\"fn\", \"macro\"], private), _group(it, \"Constants\", [\"const\", \"var\"], private)]\n      for p in g\n        parts.push(p)\n  else\n    for p in _children(it, private)\n      parts.push(p)\n  return parts.join(\"\\n\\n\")\n")) } });
+    tx_release_str(dir);
+    tx_release_s_Option__str(tx_t2);
+    tx_release_str(tx_t1);
+    return tx_t45;
+  }
+  s_Result__str__str tx_t46 = ((s_Result__str__str){ .tag = s_Result__str__str_err, .u.v_err = { (tx_sink_push(), tx_write_str(TX_STR("no standard library module `")), tx_write_str(name), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:177")) } });
   tx_release_str(dir);
   tx_release_s_Option__str(tx_t2);
   tx_release_str(tx_t1);
-  return tx_t44;
+  return tx_t46;
 }
 
 int32_t u_edit_distance(tx_str a, tx_str b) {
-  s_arr_int32_t* prev = tx_arr_new_int32_t(0, "modules.texel:176");
+  s_arr_int32_t* prev = tx_arr_new_int32_t(0, "modules.texel:180");
   {
     const int32_t tx_lo = INT32_C(0);
-    const int32_t tx_hi = tx_add_i32(u_length(b), INT32_C(1), "modules.texel:177");
+    const int32_t tx_hi = tx_add_i32(u_length(b), INT32_C(1), "modules.texel:181");
     for (int32_t j = tx_lo; j < tx_hi; j++) {
-      tx_arr_push_int32_t(prev, j, "modules.texel:178");
+      tx_arr_push_int32_t(prev, j, "modules.texel:182");
     }
   }
   {
     const int32_t tx_lo = INT32_C(1);
-    const int32_t tx_hi = tx_add_i32(u_length(a), INT32_C(1), "modules.texel:179");
+    const int32_t tx_hi = tx_add_i32(u_length(a), INT32_C(1), "modules.texel:183");
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      s_arr_int32_t* cur = tx_arr_lit_int32_t(1, (int32_t[]){ i }, "modules.texel:180");
+      s_arr_int32_t* cur = tx_arr_lit_int32_t(1, (int32_t[]){ i }, "modules.texel:184");
       {
         const int32_t tx_lo = INT32_C(1);
-        const int32_t tx_hi = tx_add_i32(u_length(b), INT32_C(1), "modules.texel:181");
+        const int32_t tx_hi = tx_add_i32(u_length(b), INT32_C(1), "modules.texel:185");
         for (int32_t j = tx_lo; j < tx_hi; j++) {
-          int32_t best = tx_add_i32((*tx_arr_at_int32_t(prev, ((int64_t)j), "modules.texel:182")), INT32_C(1), "modules.texel:182");
-          if (tx_add_i32((*tx_arr_at_int32_t(cur, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:183")), "modules.texel:183")), INT32_C(1), "modules.texel:183") < best) {
-            best = tx_add_i32((*tx_arr_at_int32_t(cur, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:184")), "modules.texel:184")), INT32_C(1), "modules.texel:184");
+          int32_t best = tx_add_i32((*tx_arr_at_int32_t(prev, ((int64_t)j), "modules.texel:186")), INT32_C(1), "modules.texel:186");
+          if (tx_add_i32((*tx_arr_at_int32_t(cur, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:187")), "modules.texel:187")), INT32_C(1), "modules.texel:187") < best) {
+            best = tx_add_i32((*tx_arr_at_int32_t(cur, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:188")), "modules.texel:188")), INT32_C(1), "modules.texel:188");
           }
-          int32_t tx_t3 = (*tx_arr_at_int32_t(prev, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:185")), "modules.texel:185"));
-          uint8_t tx_t2 = tx_str_at(a, ((int64_t)tx_sub_i32(i, INT32_C(1), "modules.texel:185")), "modules.texel:185");
-          uint8_t tx_t1 = tx_str_at(b, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:185")), "modules.texel:185");
-          int32_t sub_cost = tx_add_i32(tx_t3, ((tx_t2 == tx_t1) ? INT32_C(0) : INT32_C(1)), "modules.texel:185");
+          int32_t tx_t3 = (*tx_arr_at_int32_t(prev, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:189")), "modules.texel:189"));
+          uint8_t tx_t2 = tx_str_at(a, ((int64_t)tx_sub_i32(i, INT32_C(1), "modules.texel:189")), "modules.texel:189");
+          uint8_t tx_t1 = tx_str_at(b, ((int64_t)tx_sub_i32(j, INT32_C(1), "modules.texel:189")), "modules.texel:189");
+          int32_t sub_cost = tx_add_i32(tx_t3, ((tx_t2 == tx_t1) ? INT32_C(0) : INT32_C(1)), "modules.texel:189");
           if (sub_cost < best) {
             best = sub_cost;
           }
-          tx_arr_push_int32_t(cur, best, "modules.texel:188");
+          tx_arr_push_int32_t(cur, best, "modules.texel:192");
         }
       }
       s_arr_int32_t* tx_t4 = ((s_arr_int32_t*)tx_retain_(cur));
@@ -46169,7 +46183,7 @@ int32_t u_edit_distance(tx_str a, tx_str b) {
       tx_release_(cur);
     }
   }
-  int32_t tx_t6 = (*tx_arr_at_int32_t(prev, ((int64_t)u_length(b)), "modules.texel:190"));
+  int32_t tx_t6 = (*tx_arr_at_int32_t(prev, ((int64_t)u_length(b)), "modules.texel:194"));
   tx_release_(prev);
   return tx_t6;
 }
@@ -46178,19 +46192,19 @@ tx_str u_modules__join_path(tx_str dir, tx_str name) {
   if (u_length(dir) == INT32_C(0)) {
     return tx_retain_str(name);
   }
-  tx_str tx_t1 = tx_str_cat(dir, TX_STR("/"), "modules.texel:197");
-  tx_str tx_t2 = tx_str_cat(tx_t1, name, "modules.texel:197");
+  tx_str tx_t1 = tx_str_cat(dir, TX_STR("/"), "modules.texel:201");
+  tx_str tx_t2 = tx_str_cat(tx_t1, name, "modules.texel:201");
   tx_release_str(tx_t1);
   return tx_t2;
 }
 
 int32_t u_last_slash(tx_str p) {
-  int32_t i = tx_sub_i32(u_length(p), INT32_C(1), "modules.texel:200");
+  int32_t i = tx_sub_i32(u_length(p), INT32_C(1), "modules.texel:204");
   while (i >= INT32_C(0)) {
-    if (tx_str_at(p, ((int64_t)i), "modules.texel:202") == UINT8_C(47)) {
+    if (tx_str_at(p, ((int64_t)i), "modules.texel:206") == UINT8_C(47)) {
       return i;
     }
-    i = tx_sub_i32(i, INT32_C(1), "modules.texel:204");
+    i = tx_sub_i32(i, INT32_C(1), "modules.texel:208");
   }
   return INT32_C(-1);
 }
@@ -46206,21 +46220,21 @@ tx_str u_modules__parent_dir(tx_str p) {
 
 tx_str u_modules__file_stem(tx_str p) {
   tx_str b = u_base_name(p);
-  int32_t i = tx_sub_i32(u_length(b), INT32_C(1), "modules.texel:216");
+  int32_t i = tx_sub_i32(u_length(b), INT32_C(1), "modules.texel:220");
   while (i > INT32_C(0)) {
-    if (tx_str_at(b, ((int64_t)i), "modules.texel:218") == UINT8_C(46)) {
+    if (tx_str_at(b, ((int64_t)i), "modules.texel:222") == UINT8_C(46)) {
       tx_str tx_t1 = u_slice(b, INT32_C(0), i);
       tx_str tx_t2 = tx_t1;
       tx_release_str(b);
       return tx_t2;
     }
-    i = tx_sub_i32(i, INT32_C(1), "modules.texel:220");
+    i = tx_sub_i32(i, INT32_C(1), "modules.texel:224");
   }
   return b;
 }
 
 tx_str u_normalize_path(tx_str p) {
-  s_arr_tx_str* parts = tx_arr_new_tx_str(0, "modules.texel:225");
+  s_arr_tx_str* parts = tx_arr_new_tx_str(0, "modules.texel:229");
   tx_str tx_t1 = tx_retain_str(TX_STR("/"));
   s_arr_tx_str* tx_t2 = u_split(p, tx_t1);
   s_arr_tx_str* tx_t3 = ((s_arr_tx_str*)tx_retain_(tx_t2));
@@ -46228,19 +46242,19 @@ tx_str u_normalize_path(tx_str p) {
   size_t tx_t5 = (tx_t3)->len;
   while (((tx_t3)->len != tx_t5) || (tx_t4 < (tx_t3)->len)) {
     if ((tx_t3)->len != tx_t5) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:226");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:230");
     }
     size_t tx_t6 = tx_t4;
     tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
-    tx_str seg = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:226")));
+    tx_str seg = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:230")));
     if (tx_str_eq(seg, TX_STR("")) || tx_str_eq(seg, TX_STR("."))) {
       tx_release_str(seg);
       continue;
     }
-    if ((tx_str_eq(seg, TX_STR("..")) && ((parts)->len > ((size_t)UINT64_C(0)))) && (!tx_str_eq((*tx_arr_at_tx_str(parts, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((parts)->len), INT32_MAX, "modules.texel:229")), INT32_C(1), "modules.texel:229")), "modules.texel:229")), TX_STR("..")))) {
-      tx_release_str(tx_arr_pop_tx_str(parts, "modules.texel:230"));
+    if ((tx_str_eq(seg, TX_STR("..")) && ((parts)->len > ((size_t)UINT64_C(0)))) && (!tx_str_eq((*tx_arr_at_tx_str(parts, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((parts)->len), INT32_MAX, "modules.texel:233")), INT32_C(1), "modules.texel:233")), "modules.texel:233")), TX_STR("..")))) {
+      tx_release_str(tx_arr_pop_tx_str(parts, "modules.texel:234"));
     } else {
-      tx_arr_push_tx_str(parts, tx_retain_str(seg), "modules.texel:232");
+      tx_arr_push_tx_str(parts, tx_retain_str(seg), "modules.texel:236");
     }
     tx_release_str(seg);
   }
@@ -46250,7 +46264,7 @@ tx_str u_normalize_path(tx_str p) {
   tx_str lead = tx_retain_str((tx_t8 ? TX_STR("/") : TX_STR("")));
   tx_str tx_t9 = tx_retain_str(TX_STR("/"));
   tx_str tx_t10 = u_join(parts, tx_t9);
-  tx_str tx_t11 = tx_str_cat(lead, tx_t10, "modules.texel:234");
+  tx_str tx_t11 = tx_str_cat(lead, tx_t10, "modules.texel:238");
   tx_release_str(tx_t10);
   tx_release_str(tx_t9);
   tx_release_str(lead);
@@ -46265,18 +46279,18 @@ void u_shift(s_ast__Node* n, int32_t by) {
   if (by == INT32_C(0)) {
     return;
   }
-  n->lo = tx_add_i32(n->lo, by, "modules.texel:239");
-  n->hi = tx_add_i32(n->hi, by, "modules.texel:240");
+  n->lo = tx_add_i32(n->lo, by, "modules.texel:243");
+  n->hi = tx_add_i32(n->hi, by, "modules.texel:244");
   s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
   size_t tx_t2 = ((size_t)UINT64_C(0));
   size_t tx_t3 = (tx_t1)->len;
   while (((tx_t1)->len != tx_t3) || (tx_t2 < (tx_t1)->len)) {
     if ((tx_t1)->len != tx_t3) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:241");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:245");
     }
     size_t tx_t4 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:241"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:245"))));
     u_shift(k, by);
     tx_release_c_(k);
   }
@@ -46289,13 +46303,13 @@ tx_str u_modules__decl_name(s_ast__Node* n) {
   }
   if ((n->kind == s_NodeKind_Const) || (n->kind == s_NodeKind_Var)) {
     s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    tx_str tx_t2 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)INT32_C(0)), "modules.texel:248"))->text);
+    tx_str tx_t2 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)INT32_C(0)), "modules.texel:252"))->text);
     tx_release_c_(tx_t1);
     return tx_t2;
   }
   if (n->kind == s_NodeKind_Annotated) {
     s_arr_s_ast__NodeP* tx_t3 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    s_ast__Node* tx_t4 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:250")), INT32_C(1), "modules.texel:250")), "modules.texel:250"))));
+    s_ast__Node* tx_t4 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:254")), INT32_C(1), "modules.texel:254")), "modules.texel:254"))));
     tx_str tx_t5 = u_modules__decl_name(tx_t4);
     tx_release_c_(tx_t4);
     tx_release_c_(tx_t3);
@@ -46316,11 +46330,11 @@ void u_rename_in(s_ast__Node* n, tx_str from0, tx_str to) {
   size_t tx_t5 = (tx_t3)->len;
   while (((tx_t3)->len != tx_t5) || (tx_t4 < (tx_t3)->len)) {
     if ((tx_t3)->len != tx_t5) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:256");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:260");
     }
     size_t tx_t6 = tx_t4;
     tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)tx_t6), "modules.texel:256"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)tx_t6), "modules.texel:260"))));
     u_rename_in(k, from0, to);
     tx_release_c_(k);
   }
@@ -46338,11 +46352,11 @@ void u_pattern_bound(s_ast__Node* n, s_Map__str__bool* into) {
   size_t tx_t4 = (tx_t2)->len;
   while (((tx_t2)->len != tx_t4) || (tx_t3 < (tx_t2)->len)) {
     if ((tx_t2)->len != tx_t4) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:264");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:268");
     }
     size_t tx_t5 = tx_t3;
     tx_t3 = ((size_t)(tx_t3 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)tx_t5), "modules.texel:264"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)tx_t5), "modules.texel:268"))));
     u_pattern_bound(k, into);
     tx_release_c_(k);
   }
@@ -46360,14 +46374,14 @@ void u_bound_names(s_ast__Node* n, s_Map__str__bool* into) {
   }
   if ((n->kind == s_NodeKind_Arm) && ((n->kids)->len > ((size_t)UINT64_C(0)))) {
     s_arr_s_ast__NodeP* tx_t2 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    s_ast__Node* tx_t3 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)INT32_C(0)), "modules.texel:274"))));
+    s_ast__Node* tx_t3 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)INT32_C(0)), "modules.texel:278"))));
     u_pattern_bound(tx_t3, into);
     tx_release_c_(tx_t3);
     tx_release_c_(tx_t2);
   }
   if ((((n->kind == s_NodeKind_Let) || (n->kind == s_NodeKind_Var)) || (n->kind == s_NodeKind_For)) && ((n->kids)->len > ((size_t)UINT64_C(0)))) {
     s_arr_s_ast__NodeP* tx_t4 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    s_ast__Node* pat = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:276"))));
+    s_ast__Node* pat = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:280"))));
     if (pat->kind == s_NodeKind_Name) {
       tx_str tx_t5 = tx_retain_str(pat->text);
       u_Map__str__bool__set(((s_Map__str__bool *)into), tx_t5, true);
@@ -46378,11 +46392,11 @@ void u_bound_names(s_ast__Node* n, s_Map__str__bool* into) {
       size_t tx_t8 = (tx_t6)->len;
       while (((tx_t6)->len != tx_t8) || (tx_t7 < (tx_t6)->len)) {
         if ((tx_t6)->len != tx_t8) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:280");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:284");
         }
         size_t tx_t9 = tx_t7;
         tx_t7 = ((size_t)(tx_t7 + ((size_t)UINT64_C(1))));
-        s_ast__Node* p = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t6, ((int64_t)tx_t9), "modules.texel:280"))));
+        s_ast__Node* p = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t6, ((int64_t)tx_t9), "modules.texel:284"))));
         if (p->kind == s_NodeKind_Name) {
           tx_str tx_t10 = tx_retain_str(p->text);
           u_Map__str__bool__set(((s_Map__str__bool *)into), tx_t10, true);
@@ -46400,11 +46414,11 @@ void u_bound_names(s_ast__Node* n, s_Map__str__bool* into) {
   size_t tx_t13 = (tx_t11)->len;
   while (((tx_t11)->len != tx_t13) || (tx_t12 < (tx_t11)->len)) {
     if ((tx_t11)->len != tx_t13) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:283");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:287");
     }
     size_t tx_t14 = tx_t12;
     tx_t12 = ((size_t)(tx_t12 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t11, ((int64_t)tx_t14), "modules.texel:283"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t11, ((int64_t)tx_t14), "modules.texel:287"))));
     u_bound_names(k, into);
     tx_release_c_(k);
   }
@@ -46430,7 +46444,7 @@ void u_variable_names(s_ast__Node* n, bool object_of_field, s_Map__str__bool* in
     const size_t tx_hi = (n->kids)->len;
     for (size_t i = tx_lo; i < tx_hi; i++) {
       s_arr_s_ast__NodeP* tx_t3 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)i), "modules.texel:294"))));
+      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t3, ((int64_t)i), "modules.texel:298"))));
       if (((i == ((size_t)UINT64_C(0))) && (n->kind == s_NodeKind_Call)) && (k->kind == s_NodeKind_Name)) {
         tx_release_c_(k);
         tx_release_c_(tx_t3);
@@ -46454,16 +46468,16 @@ s_Result__bool__TexelError u_Loader__name_holds(s_Loader* self, tx_str name, s_a
     size_t tx_t7 = (tx_t5)->len;
     while (((tx_t5)->len != tx_t7) || (tx_t6 < (tx_t5)->len)) {
       if ((tx_t5)->len != tx_t7) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:326");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:330");
       }
       size_t tx_t8 = tx_t6;
       tx_t6 = ((size_t)(tx_t6 + ((size_t)UINT64_C(1))));
-      tx_str b = tx_retain_str((*tx_arr_at_tx_str(tx_t5, ((int64_t)tx_t8), "modules.texel:326")));
+      tx_str b = tx_retain_str((*tx_arr_at_tx_str(tx_t5, ((int64_t)tx_t8), "modules.texel:330")));
       if (((!tx_str_eq(name, b)) && (u_length(name) > INT32_C(2))) && (u_edit_distance(name, b) <= INT32_C(1))) {
-        tx_str tx_t9 = (tx_sink_push(), tx_write_str(TX_STR("unknown tag `")), tx_write_str(name), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:328"));
+        tx_str tx_t9 = (tx_sink_push(), tx_write_str(TX_STR("unknown tag `")), tx_write_str(name), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:332"));
         int32_t tx_t12 = at->lo;
         int32_t tx_t11 = at->hi;
-        tx_str tx_t10 = (tx_sink_push(), tx_write_str(TX_STR("did you mean `")), tx_write_str(b), tx_write_str(TX_STR("`\? (a tag of your own is switched on with --tag ")), tx_write_str(name), tx_write_str(TX_STR(")")), tx_sink_pop("modules.texel:329"));
+        tx_str tx_t10 = (tx_sink_push(), tx_write_str(TX_STR("did you mean `")), tx_write_str(b), tx_write_str(TX_STR("`\? (a tag of your own is switched on with --tag ")), tx_write_str(name), tx_write_str(TX_STR(")")), tx_sink_pop("modules.texel:333"));
         s_Result__bool__TexelError tx_t13 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t9, tx_t12, tx_t11, tx_t10) } });
         tx_release_str(tx_t10);
         tx_release_str(tx_t9);
@@ -46504,7 +46518,7 @@ s_Result__bool__TexelError u_Loader__test_tag(s_Loader* self, s_ast__Node* a) {
       return tx_t7;
     }
     s_arr_s_ast__NodeP* tx_t8 = ((s_arr_s_ast__NodeP*)tx_retain_(a->kids));
-    s_ast__Node* tx_t9 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t8, ((int64_t)INT32_C(0)), "modules.texel:338"))));
+    s_ast__Node* tx_t9 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t8, ((int64_t)INT32_C(0)), "modules.texel:342"))));
     s_Result__bool__TexelError tx_t10 = u_Loader__test_tag(((s_Loader *)self), tx_t9);
     if ((tx_t10).tag == INT32_C(1)) {
       s_Result__bool__TexelError tx_t11 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t10).u.v_err.error) } });
@@ -46538,11 +46552,11 @@ s_Result__bool__TexelError u_Loader__tag_holds(s_Loader* self, s_ast__Node* n) {
     size_t tx_t3 = (tx_t1)->len;
     while (((tx_t1)->len != tx_t3) || (tx_t2 < (tx_t1)->len)) {
       if ((tx_t1)->len != tx_t3) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:345");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:349");
       }
       size_t tx_t4 = tx_t2;
       tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:345"))));
+      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:349"))));
       s_Result__bool__TexelError tx_t5 = u_Loader__test_tag(((s_Loader *)self), k);
       if ((tx_t5).tag == INT32_C(1)) {
         s_Result__bool__TexelError tx_t6 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t5).u.v_err.error) } });
@@ -46572,11 +46586,11 @@ s_Result__bool__TexelError u_Loader__tag_holds(s_Loader* self, s_ast__Node* n) {
     size_t tx_t12 = (tx_t10)->len;
     while (((tx_t10)->len != tx_t12) || (tx_t11 < (tx_t10)->len)) {
       if ((tx_t10)->len != tx_t12) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:350");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:354");
       }
       size_t tx_t13 = tx_t11;
       tx_t11 = ((size_t)(tx_t11 + ((size_t)UINT64_C(1))));
-      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t10, ((int64_t)tx_t13), "modules.texel:350"))));
+      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t10, ((int64_t)tx_t13), "modules.texel:354"))));
       s_Result__bool__TexelError tx_t14 = u_Loader__test_tag(((s_Loader *)self), k);
       if ((tx_t14).tag == INT32_C(1)) {
         s_Result__bool__TexelError tx_t15 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t14).u.v_err.error) } });
@@ -46602,7 +46616,7 @@ s_Result__bool__TexelError u_Loader__tag_holds(s_Loader* self, s_ast__Node* n) {
     return ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
   }
   if ((n->kids)->len > ((size_t)UINT64_C(0))) {
-    tx_str tx_t20 = (tx_sink_push(), tx_write_str(TX_STR("tag `@")), tx_write_str(n->text), tx_write_str(TX_STR("` takes no arguments")), tx_sink_pop("modules.texel:355"));
+    tx_str tx_t20 = (tx_sink_push(), tx_write_str(TX_STR("tag `@")), tx_write_str(n->text), tx_write_str(TX_STR("` takes no arguments")), tx_sink_pop("modules.texel:359"));
     int32_t tx_t23 = n->lo;
     int32_t tx_t22 = n->hi;
     tx_str tx_t21 = tx_retain_str(TX_STR("use `@any(a, b)` or `@all(a, b)` to combine tags"));
@@ -46646,33 +46660,33 @@ s_Result__bool__TexelError u_Loader__tag_holds(s_Loader* self, s_ast__Node* n) {
 }
 
 s_Result__bool__TexelError u_Loader__filter_tags(s_Loader* self, s_ast__Node* n) {
-  s_arr_s_ast__NodeP* keep = tx_arr_new_s_ast__NodeP(0, "modules.texel:364");
+  s_arr_s_ast__NodeP* keep = tx_arr_new_s_ast__NodeP(0, "modules.texel:368");
   s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
   size_t tx_t2 = ((size_t)UINT64_C(0));
   size_t tx_t3 = (tx_t1)->len;
   while (((tx_t1)->len != tx_t3) || (tx_t2 < (tx_t1)->len)) {
     if ((tx_t1)->len != tx_t3) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:365");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:369");
     }
     size_t tx_t4 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:365"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:369"))));
     if (k->kind == s_NodeKind_Annotated) {
       bool holds = true;
-      s_arr_s_ast__NodeP* real = tx_arr_new_s_ast__NodeP(0, "modules.texel:368");
-      int32_t last = tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((k->kids)->len), INT32_MAX, "modules.texel:369")), INT32_C(1), "modules.texel:369");
+      s_arr_s_ast__NodeP* real = tx_arr_new_s_ast__NodeP(0, "modules.texel:372");
+      int32_t last = tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((k->kids)->len), INT32_MAX, "modules.texel:373")), INT32_C(1), "modules.texel:373");
       {
         const int32_t tx_lo = INT32_C(0);
         const int32_t tx_hi = last;
         for (int32_t i = tx_lo; i < tx_hi; i++) {
           s_arr_s_ast__NodeP* tx_t5 = ((s_arr_s_ast__NodeP*)tx_retain_(k->kids));
-          s_ast__Node* a = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t5, ((int64_t)i), "modules.texel:371"))));
+          s_ast__Node* a = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t5, ((int64_t)i), "modules.texel:375"))));
           s_arr_tx_str* tx_t6 = u_real_attrs();
           s_arr_tx_str* tx_t7 = ((s_arr_tx_str*)tx_retain_(tx_t6));
           tx_str tx_t8 = tx_retain_str(a->text);
           bool tx_t9 = u_has__str(tx_t7, tx_t8);
           if (tx_t9) {
-            tx_arr_push_s_ast__NodeP(real, ((s_ast__Node*)tx_retain_(a)), "modules.texel:373");
+            tx_arr_push_s_ast__NodeP(real, ((s_ast__Node*)tx_retain_(a)), "modules.texel:377");
           } else {
             s_Result__bool__TexelError tx_t10 = u_Loader__tag_holds(((s_Loader *)self), a);
             if ((tx_t10).tag == INT32_C(1)) {
@@ -46711,21 +46725,21 @@ s_Result__bool__TexelError u_Loader__filter_tags(s_Loader* self, s_ast__Node* n)
       }
       if ((real)->len == ((size_t)UINT64_C(0))) {
         s_arr_s_ast__NodeP* tx_t15 = ((s_arr_s_ast__NodeP*)tx_retain_(k->kids));
-        tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t15, ((int64_t)last), "modules.texel:379")))), "modules.texel:379");
+        tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t15, ((int64_t)last), "modules.texel:383")))), "modules.texel:383");
         tx_release_c_(tx_t15);
       } else {
         s_arr_s_ast__NodeP* tx_t16 = ((s_arr_s_ast__NodeP*)tx_retain_(k->kids));
-        tx_arr_push_s_ast__NodeP(real, ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t16, ((int64_t)last), "modules.texel:381")))), "modules.texel:381");
+        tx_arr_push_s_ast__NodeP(real, ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t16, ((int64_t)last), "modules.texel:385")))), "modules.texel:385");
         s_arr_s_ast__NodeP* tx_t17 = ((s_arr_s_ast__NodeP*)tx_retain_(real));
         s_arr_s_ast__NodeP* tx_t18 = k->kids;
         k->kids = tx_t17;
         tx_release_c_(tx_t18);
-        tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(k)), "modules.texel:383");
+        tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(k)), "modules.texel:387");
         tx_release_c_(tx_t16);
       }
       tx_release_c_(real);
     } else {
-      tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(k)), "modules.texel:385");
+      tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(k)), "modules.texel:389");
     }
     tx_release_c_(k);
   }
@@ -46739,11 +46753,11 @@ s_Result__bool__TexelError u_Loader__filter_tags(s_Loader* self, s_ast__Node* n)
   size_t tx_t23 = (tx_t21)->len;
   while (((tx_t21)->len != tx_t23) || (tx_t22 < (tx_t21)->len)) {
     if ((tx_t21)->len != tx_t23) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:387");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:391");
     }
     size_t tx_t24 = tx_t22;
     tx_t22 = ((size_t)(tx_t22 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t21, ((int64_t)tx_t24), "modules.texel:387"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t21, ((int64_t)tx_t24), "modules.texel:391"))));
     s_Result__bool__TexelError tx_t25 = u_Loader__filter_tags(((s_Loader *)self), k);
     if ((tx_t25).tag == INT32_C(1)) {
       s_Result__bool__TexelError tx_t26 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t25).u.v_err.error) } });
@@ -46783,8 +46797,8 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   if ((tx_t9).tag == INT32_C(1)) {
     s_TexelError e = tx_retain_s_TexelError((tx_t9).u.v_err.error);
     tx_str tx_t10 = tx_retain_str(e.msg);
-    int32_t tx_t13 = tx_add_i32(e.lo, base, "modules.texel:402");
-    int32_t tx_t12 = tx_add_i32(e.hi, base, "modules.texel:402");
+    int32_t tx_t13 = tx_add_i32(e.lo, base, "modules.texel:406");
+    int32_t tx_t12 = tx_add_i32(e.hi, base, "modules.texel:406");
     tx_str tx_t11 = tx_retain_str(e.hint);
     s_Result__bool__TexelError tx_t14 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t10, tx_t13, tx_t12, tx_t11) } });
     tx_release_str(tx_t11);
@@ -46824,7 +46838,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   s_ast__Node* spawning = u_first_spawn(tree);
   if ((spawning != ((s_ast__Node*)NULL)) && (!tx_str_eq(key, TX_STR("std:task")))) {
     if (tx_str_eq(shown, TX_STR("<repl>"))) {
-      s_ast__Node* at = ((s_ast__Node*)tx_retain_(((s_ast__Node*)tx_nn(spawning, "modules.texel:411"))));
+      s_ast__Node* at = ((s_ast__Node*)tx_retain_(((s_ast__Node*)tx_nn(spawning, "modules.texel:415"))));
       tx_str tx_t20 = tx_retain_str(TX_STR("tasks (`spawn`) are not in the REPL yet"));
       int32_t tx_t23 = at->lo;
       int32_t tx_t22 = at->hi;
@@ -46850,10 +46864,10 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
     int32_t tx_t28 = s_NodeKind_Name;
     tx_str tx_t26 = tx_retain_str(TX_STR("tx_task"));
     s_arr_s_ast__NodeP* tx_t27 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-    s_arr_s_ast__NodeP* tx_t29 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t28, INT32_C(0), INT32_C(0), tx_t26, tx_t27) }, "modules.texel:414");
+    s_arr_s_ast__NodeP* tx_t29 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t28, INT32_C(0), INT32_C(0), tx_t26, tx_t27) }, "modules.texel:418");
     s_ast__Node* tx_t32 = u_new_node(tx_t30, INT32_C(0), INT32_C(0), tx_t25, tx_t29);
     s_arr_s_ast__NodeP* tx_t31 = ((s_arr_s_ast__NodeP*)tx_retain_(tree->kids));
-    tx_arr_push_s_ast__NodeP(tx_t31, tx_t32, "modules.texel:414");
+    tx_arr_push_s_ast__NodeP(tx_t31, tx_t32, "modules.texel:418");
     tx_release_c_(tx_t31);
     tx_release_c_(tx_t29);
     tx_release_c_(tx_t27);
@@ -46862,28 +46876,28 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   }
   tx_str tx_t34 = tx_retain_str(key);
   s_arr_tx_str* tx_t33 = ((s_arr_tx_str*)tx_retain_(self->active));
-  tx_arr_push_tx_str(tx_t33, tx_t34, "modules.texel:415");
+  tx_arr_push_tx_str(tx_t33, tx_t34, "modules.texel:419");
   s_Map__str__str* tx_t35 = ((s_Map__str__str*)tx_retain_(self->shown_as));
   u_Map__str__str__set(((s_Map__str__str *)tx_t35), key, name);
-  s_Map__str__str* aliases = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:417");
-  s_Map__str__bool* c_aliases = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:418");
+  s_Map__str__str* aliases = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:421");
+  s_Map__str__bool* c_aliases = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:422");
   s_arr_s_ast__NodeP* tx_t36 = ((s_arr_s_ast__NodeP*)tx_retain_(tree->kids));
   size_t tx_t37 = ((size_t)UINT64_C(0));
   size_t tx_t38 = (tx_t36)->len;
   while (((tx_t36)->len != tx_t38) || (tx_t37 < (tx_t36)->len)) {
     if ((tx_t36)->len != tx_t38) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:419");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:423");
     }
     size_t tx_t39 = tx_t37;
     tx_t37 = ((size_t)(tx_t37 + ((size_t)UINT64_C(1))));
-    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t36, ((int64_t)tx_t39), "modules.texel:419"))));
+    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t36, ((int64_t)tx_t39), "modules.texel:423"))));
     if (n->kind == s_NodeKind_ImportC) {
       s_arr_s_ast__NodeP* tx_t40 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      bool tx_t41 = ((*tx_arr_at_s_ast__NodeP(tx_t40, ((int64_t)INT32_C(0)), "modules.texel:421"))->kind == s_NodeKind_Name);
+      bool tx_t41 = ((*tx_arr_at_s_ast__NodeP(tx_t40, ((int64_t)INT32_C(0)), "modules.texel:425"))->kind == s_NodeKind_Name);
       tx_str tx_t44; memset(&tx_t44, 0, sizeof tx_t44);
       if (tx_t41) {
         s_arr_s_ast__NodeP* tx_t42 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-        tx_t44 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t42, ((int64_t)INT32_C(0)), "modules.texel:421"))->text);
+        tx_t44 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t42, ((int64_t)INT32_C(0)), "modules.texel:425"))->text);
         tx_release_c_(tx_t42);
       } else {
         tx_str tx_t43 = tx_retain_str(n->text);
@@ -46903,11 +46917,11 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   size_t tx_t48 = (tx_t46)->len;
   while (((tx_t46)->len != tx_t48) || (tx_t47 < (tx_t46)->len)) {
     if ((tx_t46)->len != tx_t48) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:422");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:426");
     }
     size_t tx_t49 = tx_t47;
     tx_t47 = ((size_t)(tx_t47 + ((size_t)UINT64_C(1))));
-    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t46, ((int64_t)tx_t49), "modules.texel:422"))));
+    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t46, ((int64_t)tx_t49), "modules.texel:426"))));
     if (n->kind != s_NodeKind_Import) {
       tx_release_c_(n);
       continue;
@@ -46929,28 +46943,28 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       bool tx_t57 = u_has__str(tx_t56, m);
       bool tx_t58 = (!tx_t57);
       if (tx_t58) {
-        s_arr_tx_str* all = tx_arr_new_tx_str(0, "modules.texel:433");
+        s_arr_tx_str* all = tx_arr_new_tx_str(0, "modules.texel:437");
         s_arr_tx_str* tx_t59 = u_std_names();
         s_arr_tx_str* tx_t60 = ((s_arr_tx_str*)tx_retain_(tx_t59));
         size_t tx_t61 = ((size_t)UINT64_C(0));
         size_t tx_t62 = (tx_t60)->len;
         while (((tx_t60)->len != tx_t62) || (tx_t61 < (tx_t60)->len)) {
           if ((tx_t60)->len != tx_t62) {
-            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:434");
+            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:438");
           }
           size_t tx_t63 = tx_t61;
           tx_t61 = ((size_t)(tx_t61 + ((size_t)UINT64_C(1))));
-          tx_str s = tx_retain_str((*tx_arr_at_tx_str(tx_t60, ((int64_t)tx_t63), "modules.texel:434")));
-          tx_arr_push_tx_str(all, (tx_sink_push(), tx_write_str(TX_STR("std/")), tx_write_str(s), tx_sink_pop("modules.texel:435")), "modules.texel:435");
+          tx_str s = tx_retain_str((*tx_arr_at_tx_str(tx_t60, ((int64_t)tx_t63), "modules.texel:438")));
+          tx_arr_push_tx_str(all, (tx_sink_push(), tx_write_str(TX_STR("std/")), tx_write_str(s), tx_sink_pop("modules.texel:439")), "modules.texel:439");
           tx_release_str(s);
         }
         tx_release_(tx_t60);
-        tx_str tx_t64 = (tx_sink_push(), tx_write_str(TX_STR("there is no module `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:436"));
+        tx_str tx_t64 = (tx_sink_push(), tx_write_str(TX_STR("there is no module `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:440"));
         int32_t tx_t69 = n->lo;
         int32_t tx_t68 = n->hi;
         tx_str tx_t65 = tx_retain_str(TX_STR(", "));
         tx_str tx_t66 = u_join(all, tx_t65);
-        tx_str tx_t67 = (tx_sink_push(), tx_write_str(TX_STR("available: ")), tx_write_str(tx_t66), tx_sink_pop("modules.texel:436"));
+        tx_str tx_t67 = (tx_sink_push(), tx_write_str(TX_STR("available: ")), tx_write_str(tx_t66), tx_sink_pop("modules.texel:440"));
         s_Result__bool__TexelError tx_t70 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t64, tx_t69, tx_t68, tx_t67) } });
         tx_release_str(tx_t67);
         tx_release_str(tx_t66);
@@ -46987,11 +47001,11 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
         tx_release_(tx_t1);
         return tx_t70;
       }
-      tx_str tx_t71 = (tx_sink_push(), tx_write_str(TX_STR("std:")), tx_write_str(m), tx_sink_pop("modules.texel:437"));
+      tx_str tx_t71 = (tx_sink_push(), tx_write_str(TX_STR("std:")), tx_write_str(m), tx_sink_pop("modules.texel:441"));
       tx_str tx_t72 = k2;
       k2 = tx_t71;
       tx_release_str(tx_t72);
-      tx_str tx_t73 = (tx_sink_push(), tx_write_str(TX_STR("std/")), tx_write_str(m), tx_write_str(TX_STR(".texel")), tx_sink_pop("modules.texel:438"));
+      tx_str tx_t73 = (tx_sink_push(), tx_write_str(TX_STR("std/")), tx_write_str(m), tx_write_str(TX_STR(".texel")), tx_sink_pop("modules.texel:442"));
       tx_str tx_t74 = name2;
       name2 = tx_t73;
       tx_release_str(tx_t74);
@@ -47052,13 +47066,13 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       tx_release_str(tx_t54);
       tx_release_str(tx_t53);
     } else {
-      tx_str tx_t84 = tx_str_cat(n->text, TX_STR(".texel"), "modules.texel:446");
+      tx_str tx_t84 = tx_str_cat(n->text, TX_STR(".texel"), "modules.texel:450");
       tx_str path = u_modules__join_path(dir, tx_t84);
       if (!u_file_exists(path)) {
-        tx_str tx_t85 = (tx_sink_push(), tx_write_str(TX_STR("cannot find module `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:448"));
+        tx_str tx_t85 = (tx_sink_push(), tx_write_str(TX_STR("cannot find module `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:452"));
         int32_t tx_t88 = n->lo;
         int32_t tx_t87 = n->hi;
-        tx_str tx_t86 = (tx_sink_push(), tx_write_str(TX_STR("looked for ")), tx_write_str(path), tx_sink_pop("modules.texel:448"));
+        tx_str tx_t86 = (tx_sink_push(), tx_write_str(TX_STR("looked for ")), tx_write_str(path), tx_sink_pop("modules.texel:452"));
         s_Result__bool__TexelError tx_t89 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t85, tx_t88, tx_t87, tx_t86) } });
         tx_release_str(tx_t86);
         tx_release_str(tx_t85);
@@ -47092,7 +47106,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       tx_str tx_t91 = k2;
       k2 = tx_t90;
       tx_release_str(tx_t91);
-      tx_str tx_t92 = tx_str_cat(n->text, TX_STR(".texel"), "modules.texel:450");
+      tx_str tx_t92 = tx_str_cat(n->text, TX_STR(".texel"), "modules.texel:454");
       tx_str tx_t93 = name2;
       name2 = tx_t92;
       tx_release_str(tx_t93);
@@ -47154,7 +47168,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
     s_arr_tx_str* tx_t105 = ((s_arr_tx_str*)tx_retain_(self->active));
     bool tx_t106 = u_has__str(tx_t105, k2);
     if (tx_t106) {
-      tx_str tx_t107 = (tx_sink_push(), tx_write_str(TX_STR("modules import each other in a circle (through `")), tx_write_str(n->text), tx_write_str(TX_STR("`)")), tx_sink_pop("modules.texel:459"));
+      tx_str tx_t107 = (tx_sink_push(), tx_write_str(TX_STR("modules import each other in a circle (through `")), tx_write_str(n->text), tx_write_str(TX_STR("`)")), tx_sink_pop("modules.texel:463"));
       int32_t tx_t110 = n->lo;
       int32_t tx_t109 = n->hi;
       tx_str tx_t108 = tx_retain_str(TX_STR(""));
@@ -47219,10 +47233,10 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
     tx_str tx_t115 = tx_retain_str(n->text);
     tx_str alias = u_base_name(tx_t115);
     s_arr_s_ast__NodeP* tx_t116 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t117 = ((*tx_arr_at_s_ast__NodeP(tx_t116, ((int64_t)INT32_C(0)), "modules.texel:462"))->kind == s_NodeKind_Name);
+    bool tx_t117 = ((*tx_arr_at_s_ast__NodeP(tx_t116, ((int64_t)INT32_C(0)), "modules.texel:466"))->kind == s_NodeKind_Name);
     if (tx_t117) {
       s_arr_s_ast__NodeP* tx_t118 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      tx_str tx_t119 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t118, ((int64_t)INT32_C(0)), "modules.texel:463"))->text);
+      tx_str tx_t119 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t118, ((int64_t)INT32_C(0)), "modules.texel:467"))->text);
       tx_str tx_t120 = alias;
       alias = tx_t119;
       tx_release_str(tx_t120);
@@ -47236,7 +47250,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       tx_release_str(tx_t121);
     }
     if (tx_t123) {
-      tx_str tx_t124 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(alias), tx_write_str(TX_STR("` names two different modules here")), tx_sink_pop("modules.texel:465"));
+      tx_str tx_t124 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(alias), tx_write_str(TX_STR("` names two different modules here")), tx_sink_pop("modules.texel:469"));
       int32_t tx_t127 = n->lo;
       int32_t tx_t126 = n->hi;
       tx_str tx_t125 = tx_retain_str(TX_STR("use `import ... as other`"));
@@ -47273,7 +47287,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       return tx_t128;
     }
     if (u_Map__str__bool__has(((s_Map__str__bool *)c_aliases), alias)) {
-      tx_str tx_t129 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(alias), tx_write_str(TX_STR("` is also the name of a C import in this file")), tx_sink_pop("modules.texel:467"));
+      tx_str tx_t129 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(alias), tx_write_str(TX_STR("` is also the name of a C import in this file")), tx_sink_pop("modules.texel:471"));
       int32_t tx_t132 = n->lo;
       int32_t tx_t131 = n->hi;
       tx_str tx_t130 = tx_retain_str(TX_STR("use `import ... as other`"));
@@ -47326,21 +47340,21 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   }
   tx_release_c_(tx_t46);
   s_arr_tx_str* tx_t134 = ((s_arr_tx_str*)tx_retain_(self->active));
-  tx_release_str(tx_arr_pop_tx_str(tx_t134, "modules.texel:469"));
+  tx_release_str(tx_arr_pop_tx_str(tx_t134, "modules.texel:473"));
   s_Map__str__bool* tx_t135 = ((s_Map__str__bool*)tx_retain_(self->seen));
   u_Map__str__bool__set(((s_Map__str__bool *)tx_t135), key, true);
   bool is_prelude = tx_str_eq(key, TX_STR("std:prelude"));
-  s_Map__str__bool* mine = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:472");
+  s_Map__str__bool* mine = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:476");
   s_arr_s_ast__NodeP* tx_t136 = ((s_arr_s_ast__NodeP*)tx_retain_(tree->kids));
   size_t tx_t137 = ((size_t)UINT64_C(0));
   size_t tx_t138 = (tx_t136)->len;
   while (((tx_t136)->len != tx_t138) || (tx_t137 < (tx_t136)->len)) {
     if ((tx_t136)->len != tx_t138) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:473");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:477");
     }
     size_t tx_t139 = tx_t137;
     tx_t137 = ((size_t)(tx_t137 + ((size_t)UINT64_C(1))));
-    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t136, ((int64_t)tx_t139), "modules.texel:473"))));
+    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t136, ((int64_t)tx_t139), "modules.texel:477"))));
     tx_str dn = u_modules__decl_name(n);
     if (u_length(dn) > INT32_C(0)) {
       u_Map__str__bool__set(((s_Map__str__bool *)mine), dn, true);
@@ -47351,37 +47365,37 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
   tx_release_c_(tx_t136);
   s_Map__str__Map__str__bool* tx_t140 = ((s_Map__str__Map__str__bool*)tx_retain_(self->declared));
   u_Map__str__Map__str__bool__set(((s_Map__str__Map__str__bool *)tx_t140), key, mine);
-  s_Mod* tx_t142 = tx_new_s_Mod(tx_retain_str(key), ((s_ast__Node*)tx_retain_(tree)), ((s_Map__str__str*)tx_retain_(aliases)), "modules.texel:478");
+  s_Mod* tx_t142 = tx_new_s_Mod(tx_retain_str(key), ((s_ast__Node*)tx_retain_(tree)), ((s_Map__str__str*)tx_retain_(aliases)), "modules.texel:482");
   s_arr_s_ModP* tx_t141 = ((s_arr_s_ModP*)tx_retain_(self->mods));
-  tx_arr_push_s_ModP(tx_t141, tx_t142, "modules.texel:478");
+  tx_arr_push_s_ModP(tx_t141, tx_t142, "modules.texel:482");
   s_arr_s_ast__NodeP* tx_t143 = ((s_arr_s_ast__NodeP*)tx_retain_(tree->kids));
   size_t tx_t144 = ((size_t)UINT64_C(0));
   size_t tx_t145 = (tx_t143)->len;
   while (((tx_t143)->len != tx_t145) || (tx_t144 < (tx_t143)->len)) {
     if ((tx_t143)->len != tx_t145) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:479");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:483");
     }
     size_t tx_t146 = tx_t144;
     tx_t144 = ((size_t)(tx_t144 + ((size_t)UINT64_C(1))));
-    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t143, ((int64_t)tx_t146), "modules.texel:479"))));
+    s_ast__Node* n = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t143, ((int64_t)tx_t146), "modules.texel:483"))));
     if (n->kind == s_NodeKind_Import) {
       tx_release_c_(n);
       continue;
     }
     if (n->kind == s_NodeKind_ImportC) {
-      tx_str tx_t147 = tx_str_cat(n->text, TX_STR(" as "), "modules.texel:483");
+      tx_str tx_t147 = tx_str_cat(n->text, TX_STR(" as "), "modules.texel:487");
       s_arr_s_ast__NodeP* tx_t148 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      bool tx_t149 = ((*tx_arr_at_s_ast__NodeP(tx_t148, ((int64_t)INT32_C(0)), "modules.texel:483"))->kind == s_NodeKind_Name);
+      bool tx_t149 = ((*tx_arr_at_s_ast__NodeP(tx_t148, ((int64_t)INT32_C(0)), "modules.texel:487"))->kind == s_NodeKind_Name);
       tx_str tx_t151; memset(&tx_t151, 0, sizeof tx_t151);
       if (tx_t149) {
         s_arr_s_ast__NodeP* tx_t150 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-        tx_t151 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t150, ((int64_t)INT32_C(0)), "modules.texel:483"))->text);
+        tx_t151 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t150, ((int64_t)INT32_C(0)), "modules.texel:487"))->text);
         tx_release_c_(tx_t150);
       } else {
         tx_t151 = tx_retain_str(TX_STR(""));
       }
       tx_str tx_t152 = tx_t151;
-      tx_str id = tx_str_cat(tx_t147, tx_t152, "modules.texel:483");
+      tx_str id = tx_str_cat(tx_t147, tx_t152, "modules.texel:487");
       s_Map__str__ast__Node* tx_t153 = ((s_Map__str__ast__Node*)tx_retain_(self->c_imports));
       bool tx_t154 = u_Map__str__ast__Node__has(((s_Map__str__ast__Node *)tx_t153), id);
       if (tx_t154) {
@@ -47389,12 +47403,12 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
         s_ast__Node* first = u_Map__str__ast__Node__at(((s_Map__str__ast__Node *)tx_t155), id);
         {
           const int32_t tx_lo = INT32_C(1);
-          const int32_t tx_hi = ((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:486"));
+          const int32_t tx_hi = ((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:490"));
           for (int32_t i = tx_lo; i < tx_hi; i++) {
             s_arr_s_ast__NodeP* tx_t156 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-            s_ast__Node* tx_t158 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t156, ((int64_t)i), "modules.texel:487"))));
+            s_ast__Node* tx_t158 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t156, ((int64_t)i), "modules.texel:491"))));
             s_arr_s_ast__NodeP* tx_t157 = ((s_arr_s_ast__NodeP*)tx_retain_(first->kids));
-            tx_arr_push_s_ast__NodeP(tx_t157, tx_t158, "modules.texel:487");
+            tx_arr_push_s_ast__NodeP(tx_t157, tx_t158, "modules.texel:491");
             tx_release_c_(tx_t157);
             tx_release_c_(tx_t156);
           }
@@ -47432,21 +47446,21 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       bool tx_t165 = tx_str_eq(tx_t164, TX_STR("std:prelude"));
       bool tx_t166 = (tx_t165 && (!is_prelude));
       if (tx_t166) {
-        s_arr_s_ast__NodeP* keep = tx_arr_new_s_ast__NodeP(0, "modules.texel:493");
+        s_arr_s_ast__NodeP* keep = tx_arr_new_s_ast__NodeP(0, "modules.texel:497");
         s_arr_s_ast__NodeP* tx_t167 = ((s_arr_s_ast__NodeP*)tx_retain_(self->decls));
         size_t tx_t168 = ((size_t)UINT64_C(0));
         size_t tx_t169 = (tx_t167)->len;
         while (((tx_t167)->len != tx_t169) || (tx_t168 < (tx_t167)->len)) {
           if ((tx_t167)->len != tx_t169) {
-            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:494");
+            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:498");
           }
           size_t tx_t170 = tx_t168;
           tx_t168 = ((size_t)(tx_t168 + ((size_t)UINT64_C(1))));
-          s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t167, ((int64_t)tx_t170), "modules.texel:494"))));
+          s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t167, ((int64_t)tx_t170), "modules.texel:498"))));
           tx_str tx_t171 = u_modules__decl_name(d);
           bool tx_t172 = (!tx_str_eq(tx_t171, nm));
           if (tx_t172) {
-            tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(d)), "modules.texel:496");
+            tx_arr_push_s_ast__NodeP(keep, ((s_ast__Node*)tx_retain_(d)), "modules.texel:500");
           }
           tx_release_str(tx_t171);
           tx_release_c_(d);
@@ -47467,7 +47481,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       bool tx_t177 = (!tx_t176);
       if (tx_t177) {
         s_Map__str__array_of_str_* tx_t178 = ((s_Map__str__array_of_str_*)tx_retain_(self->dups));
-        s_arr_tx_str* tx_t179 = tx_arr_new_tx_str(0, "modules.texel:500");
+        s_arr_tx_str* tx_t179 = tx_arr_new_tx_str(0, "modules.texel:504");
         u_Map__str__array_of_str___set(((s_Map__str__array_of_str_ *)tx_t178), nm, tx_t179);
         tx_release_(tx_t179);
         tx_release_(tx_t178);
@@ -47475,7 +47489,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
       s_Map__str__array_of_str_* tx_t180 = ((s_Map__str__array_of_str_*)tx_retain_(self->dups));
       s_arr_tx_str* lst = u_Map__str__array_of_str___at(((s_Map__str__array_of_str_ *)tx_t180), nm);
       if (!u_has__str(lst, key)) {
-        tx_arr_push_tx_str(lst, tx_retain_str(key), "modules.texel:503");
+        tx_arr_push_tx_str(lst, tx_retain_str(key), "modules.texel:507");
       }
       s_Map__str__str* tx_t181 = ((s_Map__str__str*)tx_retain_(self->owner));
       u_Map__str__str__set(((s_Map__str__str *)tx_t181), nm, key);
@@ -47486,7 +47500,7 @@ s_Result__bool__TexelError u_Loader__visit(s_Loader* self, tx_str key, tx_str na
     }
     s_ast__Node* tx_t183 = ((s_ast__Node*)tx_retain_(n));
     s_arr_s_ast__NodeP* tx_t182 = ((s_arr_s_ast__NodeP*)tx_retain_(self->decls));
-    tx_arr_push_s_ast__NodeP(tx_t182, tx_t183, "modules.texel:505");
+    tx_arr_push_s_ast__NodeP(tx_t182, tx_t183, "modules.texel:509");
     tx_release_c_(tx_t182);
     tx_release_str(nm);
     tx_release_c_(n);
@@ -47523,9 +47537,9 @@ tx_str u_Loader__stem_of(s_Loader* self, tx_str key) {
     const int32_t tx_lo = INT32_C(0);
     const int32_t tx_hi = u_length(s);
     for (int32_t i = tx_lo; i < tx_hi; i++) {
-      uint8_t ch = tx_str_at(s, ((int64_t)i), "modules.texel:513");
+      uint8_t ch = tx_str_at(s, ((int64_t)i), "modules.texel:517");
       tx_str tx_t3 = u_char_str(((u_is_alnum(ch) || (ch == UINT8_C(95))) ? ch : UINT8_C(95)));
-      tx_str tx_t4 = tx_str_cat(out, tx_t3, "modules.texel:514");
+      tx_str tx_t4 = tx_str_cat(out, tx_t3, "modules.texel:518");
       tx_str tx_t5 = out;
       out = tx_t4;
       tx_release_str(tx_t5);
@@ -47565,17 +47579,17 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
   bool private = false;
   {
     const int32_t tx_lo = INT32_C(1);
-    const int32_t tx_hi = ((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:531"));
+    const int32_t tx_hi = ((int32_t)tx_cvt_u((uint64_t)((n->kids)->len), INT32_MAX, "modules.texel:535"));
     for (int32_t i = tx_lo; i < tx_hi; i++) {
       s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      s_ast__Node* a = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)i), "modules.texel:532"))));
+      s_ast__Node* a = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)i), "modules.texel:536"))));
       if ((a->kind == s_NodeKind_NamedArg) && tx_str_eq(a->text, TX_STR("private"))) {
         s_arr_s_ast__NodeP* tx_t2 = ((s_arr_s_ast__NodeP*)tx_retain_(a->kids));
-        bool tx_t3 = ((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)INT32_C(0)), "modules.texel:534"))->kind == s_NodeKind_Bool);
+        bool tx_t3 = ((*tx_arr_at_s_ast__NodeP(tx_t2, ((int64_t)INT32_C(0)), "modules.texel:538"))->kind == s_NodeKind_Bool);
         bool tx_t6 = tx_t3;
         if (tx_t6) {
           s_arr_s_ast__NodeP* tx_t4 = ((s_arr_s_ast__NodeP*)tx_retain_(a->kids));
-          bool tx_t5 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:534"))->text, TX_STR("true"));
+          bool tx_t5 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:538"))->text, TX_STR("true"));
           tx_t6 = tx_t5;
           tx_release_c_(tx_t4);
         }
@@ -47583,7 +47597,7 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
         tx_release_c_(tx_t2);
       } else if ((a->kind == s_NodeKind_NamedArg) && tx_str_eq(a->text, TX_STR("format"))) {
         s_arr_s_ast__NodeP* tx_t7 = ((s_arr_s_ast__NodeP*)tx_retain_(a->kids));
-        bool tx_t8 = ((*tx_arr_at_s_ast__NodeP(tx_t7, ((int64_t)INT32_C(0)), "modules.texel:536"))->kind != s_NodeKind_Str);
+        bool tx_t8 = ((*tx_arr_at_s_ast__NodeP(tx_t7, ((int64_t)INT32_C(0)), "modules.texel:540"))->kind != s_NodeKind_Str);
         if (tx_t8) {
           tx_str tx_t9 = tx_retain_str(TX_STR("`format` is a string: \"text\", \"md\" or \"json\""));
           int32_t tx_t12 = a->lo;
@@ -47600,14 +47614,14 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
           return tx_t13;
         }
         s_arr_s_ast__NodeP* tx_t14 = ((s_arr_s_ast__NodeP*)tx_retain_(a->kids));
-        tx_str tx_t15 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t14, ((int64_t)INT32_C(0)), "modules.texel:538"))->text);
+        tx_str tx_t15 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t14, ((int64_t)INT32_C(0)), "modules.texel:542"))->text);
         tx_str tx_t16 = format;
         format = tx_t15;
         tx_release_str(tx_t16);
         tx_release_c_(tx_t14);
         tx_release_c_(tx_t7);
       } else if (a->kind == s_NodeKind_NamedArg) {
-        tx_str tx_t17 = (tx_sink_push(), tx_write_str(TX_STR("`doc.gen` has no option `")), tx_write_str(a->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:540"));
+        tx_str tx_t17 = (tx_sink_push(), tx_write_str(TX_STR("`doc.gen` has no option `")), tx_write_str(a->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:544"));
         int32_t tx_t20 = a->lo;
         int32_t tx_t19 = a->hi;
         tx_str tx_t18 = tx_retain_str(TX_STR("the options are `private: true` and `format: \"md\"`"));
@@ -47654,14 +47668,14 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
     tx_release_c_(target);
     return tx_t33;
   }
-  s_ast__Node* arg = ((s_ast__Node*)tx_retain_(((s_ast__Node*)tx_nn(target, "modules.texel:547"))));
-  s_arr_tx_str* chain = tx_arr_new_tx_str(0, "modules.texel:548");
+  s_ast__Node* arg = ((s_ast__Node*)tx_retain_(((s_ast__Node*)tx_nn(target, "modules.texel:551"))));
+  s_arr_tx_str* chain = tx_arr_new_tx_str(0, "modules.texel:552");
   s_ast__Node* cur = ((s_ast__Node*)tx_retain_(arg));
   while ((cur->kind == s_NodeKind_Field) && ((cur->kids)->len == ((size_t)UINT64_C(1)))) {
     tx_str tx_t34 = tx_retain_str(cur->text);
     u_insert_at__str(chain, INT32_C(0), tx_t34);
     s_arr_s_ast__NodeP* tx_t35 = ((s_arr_s_ast__NodeP*)tx_retain_(cur->kids));
-    s_ast__Node* tx_t36 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)INT32_C(0)), "modules.texel:552"))));
+    s_ast__Node* tx_t36 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)INT32_C(0)), "modules.texel:556"))));
     s_ast__Node* tx_t37 = cur;
     cur = tx_t36;
     tx_release_c_(tx_t37);
@@ -47687,15 +47701,15 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
   u_insert_at__str(chain, INT32_C(0), tx_t43);
   tx_str mod_key = tx_retain_str(key);
   s_arr_tx_str* rest = ((s_arr_tx_str*)tx_retain_(chain));
-  tx_str tx_t44 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:558")));
+  tx_str tx_t44 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:562")));
   bool tx_t45 = u_Map__str__str__has(((s_Map__str__str *)aliases), tx_t44);
   if (tx_t45) {
-    tx_str tx_t46 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:559")));
+    tx_str tx_t46 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:563")));
     tx_str tx_t47 = u_Map__str__str__at(((s_Map__str__str *)aliases), tx_t46);
     tx_str tx_t48 = mod_key;
     mod_key = tx_t47;
     tx_release_str(tx_t48);
-    s_arr_tx_str* tx_t49 = u_sub__str(chain, INT32_C(1), ((int32_t)tx_cvt_u((uint64_t)((chain)->len), INT32_MAX, "modules.texel:560")));
+    s_arr_tx_str* tx_t49 = u_sub__str(chain, INT32_C(1), ((int32_t)tx_cvt_u((uint64_t)((chain)->len), INT32_MAX, "modules.texel:564")));
     s_arr_tx_str* tx_t50 = ((s_arr_tx_str*)tx_retain_(tx_t49));
     s_arr_tx_str* tx_t51 = rest;
     rest = tx_t50;
@@ -47705,11 +47719,11 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
   } else {
     s_Map__str__Map__str__bool* tx_t52 = ((s_Map__str__Map__str__bool*)tx_retain_(self->declared));
     s_Map__str__bool* tx_t53 = u_Map__str__Map__str__bool__at(((s_Map__str__Map__str__bool *)tx_t52), key);
-    tx_str tx_t54 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:561")));
+    tx_str tx_t54 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:565")));
     bool tx_t55 = u_Map__str__bool__has(((s_Map__str__bool *)tx_t53), tx_t54);
     bool tx_t56 = (!tx_t55);
     if (tx_t56) {
-      tx_str tx_t57 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:562"))), tx_write_str(TX_STR("` is not a module imported here or a name of this module")), tx_sink_pop("modules.texel:562"));
+      tx_str tx_t57 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:566"))), tx_write_str(TX_STR("` is not a module imported here or a name of this module")), tx_sink_pop("modules.texel:566"));
       int32_t tx_t60 = cur->lo;
       int32_t tx_t59 = cur->hi;
       tx_str tx_t58 = tx_retain_str(TX_STR("import the module first: `import std/doc` or `import path/to/module`"));
@@ -47790,13 +47804,13 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
   size_t tx_t79 = (tx_t77)->len;
   while (((tx_t77)->len != tx_t79) || (tx_t78 < (tx_t77)->len)) {
     if ((tx_t77)->len != tx_t79) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:569");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:573");
     }
     size_t tx_t80 = tx_t78;
     tx_t78 = ((size_t)(tx_t78 + ((size_t)UINT64_C(1))));
-    tx_str seg = tx_retain_str((*tx_arr_at_tx_str(tx_t77, ((int64_t)tx_t80), "modules.texel:569")));
-    tx_str tx_t81 = tx_str_cat(TX_STR("."), seg, "modules.texel:570");
-    tx_str tx_t82 = tx_str_cat(path, tx_t81, "modules.texel:570");
+    tx_str seg = tx_retain_str((*tx_arr_at_tx_str(tx_t77, ((int64_t)tx_t80), "modules.texel:573")));
+    tx_str tx_t81 = tx_str_cat(TX_STR("."), seg, "modules.texel:574");
+    tx_str tx_t82 = tx_str_cat(path, tx_t81, "modules.texel:574");
     tx_str tx_t83 = path;
     path = tx_t82;
     tx_release_str(tx_t83);
@@ -47808,22 +47822,22 @@ s_Result__str__TexelError u_Loader__doc_gen(s_Loader* self, tx_str key, s_Map__s
   if ((tx_t84).tag == INT32_C(1)) {
     tx_str tx_t90; memset(&tx_t90, 0, sizeof tx_t90);
     if ((rest)->len > ((size_t)UINT64_C(1))) {
-      tx_str tx_t89 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:573")));
-      s_arr_tx_str* tx_t85 = u_sub__str(rest, INT32_C(0), tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((rest)->len), INT32_MAX, "modules.texel:573")), INT32_C(1), "modules.texel:573"));
+      tx_str tx_t89 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:577")));
+      s_arr_tx_str* tx_t85 = u_sub__str(rest, INT32_C(0), tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((rest)->len), INT32_MAX, "modules.texel:577")), INT32_C(1), "modules.texel:577"));
       s_arr_tx_str* tx_t86 = ((s_arr_tx_str*)tx_retain_(tx_t85));
       tx_str tx_t87 = tx_retain_str(TX_STR("."));
       tx_str tx_t88 = u_join(tx_t86, tx_t87);
-      tx_t90 = (tx_sink_push(), tx_write_str(tx_t89), tx_write_str(TX_STR(".")), tx_write_str(tx_t88), tx_sink_pop("modules.texel:573"));
+      tx_t90 = (tx_sink_push(), tx_write_str(tx_t89), tx_write_str(TX_STR(".")), tx_write_str(tx_t88), tx_sink_pop("modules.texel:577"));
       tx_release_str(tx_t89);
       tx_release_str(tx_t88);
       tx_release_str(tx_t87);
       tx_release_(tx_t86);
       tx_release_(tx_t85);
     } else {
-      tx_t90 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:573")));
+      tx_t90 = tx_retain_str((*tx_arr_at_tx_str(chain, ((int64_t)INT32_C(0)), "modules.texel:577")));
     }
     tx_str owner = tx_t90;
-    tx_str tx_t91 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(owner), tx_write_str(TX_STR("` has no `")), tx_write_str((*tx_arr_at_tx_str(chain, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((chain)->len), INT32_MAX, "modules.texel:574")), INT32_C(1), "modules.texel:574")), "modules.texel:574"))), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:574"));
+    tx_str tx_t91 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(owner), tx_write_str(TX_STR("` has no `")), tx_write_str((*tx_arr_at_tx_str(chain, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((chain)->len), INT32_MAX, "modules.texel:578")), INT32_C(1), "modules.texel:578")), "modules.texel:578"))), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:578"));
     int32_t tx_t94 = arg->lo;
     int32_t tx_t93 = arg->hi;
     tx_str tx_t92 = tx_retain_str(TX_STR("a documented thing: a module, type, function, method, field, variant or constant"));
@@ -48138,27 +48152,27 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   s_Map__str__bool* mine = u_Map__str__Map__str__bool__at(((s_Map__str__Map__str__bool *)tx_t1), key);
   if ((n->kind == s_NodeKind_Fn) || (n->kind == s_NodeKind_Lambda)) {
     s_Map__str__bool* outer = ((s_Map__str__bool*)tx_retain_(self->local_names));
-    s_Map__str__bool* inner = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:587");
+    s_Map__str__bool* inner = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:591");
     int32_t ver__map2 = outer->changes;
     s_arr_tx_str* tx_t3 = ((s_arr_tx_str*)tx_retain_(outer->keys));
     size_t tx_t4 = ((size_t)UINT64_C(0));
     size_t tx_t5 = (tx_t3)->len;
     while (((tx_t3)->len != tx_t5) || (tx_t4 < (tx_t3)->len)) {
       if ((tx_t3)->len != tx_t5) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:588");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:592");
       }
       size_t tx_t6 = tx_t4;
       tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
       size_t i__map = tx_t6;
-      tx_str name = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:588")));
+      tx_str name = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:592")));
       if (outer->changes != ver__map2) {
-        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:588");
+        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:592");
       }
       s_arr_bool* tx_t7 = ((s_arr_bool*)tx_retain_(outer->alive));
-      bool tx_t8 = (*tx_arr_at_bool(tx_t7, ((int64_t)i__map), "modules.texel:588"));
+      bool tx_t8 = (*tx_arr_at_bool(tx_t7, ((int64_t)i__map), "modules.texel:592"));
       if (tx_t8) {
         s_arr_bool* tx_t9 = ((s_arr_bool*)tx_retain_(outer->vals));
-        (void)((*tx_arr_at_bool(tx_t9, ((int64_t)i__map), "modules.texel:588")));
+        (void)((*tx_arr_at_bool(tx_t9, ((int64_t)i__map), "modules.texel:592")));
         u_Map__str__bool__set(((s_Map__str__bool *)inner), name, true);
         tx_release_(tx_t9);
       }
@@ -48176,11 +48190,11 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
     size_t tx_t14 = (tx_t12)->len;
     while (((tx_t12)->len != tx_t14) || (tx_t13 < (tx_t12)->len)) {
       if ((tx_t12)->len != tx_t14) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:592");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:596");
       }
       size_t tx_t15 = tx_t13;
       tx_t13 = ((size_t)(tx_t13 + ((size_t)UINT64_C(1))));
-      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t12, ((int64_t)tx_t15), "modules.texel:592"))));
+      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t12, ((int64_t)tx_t15), "modules.texel:596"))));
       s_Result__bool__TexelError tx_t16 = u_Loader__walk_names(((s_Loader *)self), key, aliases, imported, private_owner, clash, fields, k);
       if ((tx_t16).tag == INT32_C(1)) {
         s_Result__bool__TexelError tx_t17 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t16).u.v_err.error) } });
@@ -48212,29 +48226,29 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   bool tx_t24 = (n->kind == s_NodeKind_Call);
   if (tx_t24) {
     s_arr_s_ast__NodeP* tx_t22 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t23 = ((*tx_arr_at_s_ast__NodeP(tx_t22, ((int64_t)INT32_C(0)), "modules.texel:596"))->kind == s_NodeKind_Field);
+    bool tx_t23 = ((*tx_arr_at_s_ast__NodeP(tx_t22, ((int64_t)INT32_C(0)), "modules.texel:600"))->kind == s_NodeKind_Field);
     tx_t24 = tx_t23;
     tx_release_c_(tx_t22);
   }
   bool tx_t27 = tx_t24;
   if (tx_t27) {
     s_arr_s_ast__NodeP* tx_t25 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t26 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t25, ((int64_t)INT32_C(0)), "modules.texel:596"))->text, TX_STR("gen"));
+    bool tx_t26 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t25, ((int64_t)INT32_C(0)), "modules.texel:600"))->text, TX_STR("gen"));
     tx_t27 = tx_t26;
     tx_release_c_(tx_t25);
   }
   bool tx_t30 = tx_t27;
   if (tx_t30) {
     s_arr_s_ast__NodeP* tx_t28 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t29 = (((*tx_arr_at_s_ast__NodeP(tx_t28, ((int64_t)INT32_C(0)), "modules.texel:596"))->kids)->len == ((size_t)UINT64_C(1)));
+    bool tx_t29 = (((*tx_arr_at_s_ast__NodeP(tx_t28, ((int64_t)INT32_C(0)), "modules.texel:600"))->kids)->len == ((size_t)UINT64_C(1)));
     tx_t30 = tx_t29;
     tx_release_c_(tx_t28);
   }
   bool tx_t34 = tx_t30;
   if (tx_t34) {
     s_arr_s_ast__NodeP* tx_t31 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    s_arr_s_ast__NodeP* tx_t32 = ((s_arr_s_ast__NodeP*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t31, ((int64_t)INT32_C(0)), "modules.texel:596"))->kids));
-    bool tx_t33 = ((*tx_arr_at_s_ast__NodeP(tx_t32, ((int64_t)INT32_C(0)), "modules.texel:596"))->kind == s_NodeKind_Name);
+    s_arr_s_ast__NodeP* tx_t32 = ((s_arr_s_ast__NodeP*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t31, ((int64_t)INT32_C(0)), "modules.texel:600"))->kids));
+    bool tx_t33 = ((*tx_arr_at_s_ast__NodeP(tx_t32, ((int64_t)INT32_C(0)), "modules.texel:600"))->kind == s_NodeKind_Name);
     tx_t34 = tx_t33;
     tx_release_c_(tx_t32);
     tx_release_c_(tx_t31);
@@ -48242,8 +48256,8 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   bool tx_t39 = tx_t34;
   if (tx_t39) {
     s_arr_s_ast__NodeP* tx_t35 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    s_arr_s_ast__NodeP* tx_t36 = ((s_arr_s_ast__NodeP*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)INT32_C(0)), "modules.texel:596"))->kids));
-    tx_str tx_t37 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t36, ((int64_t)INT32_C(0)), "modules.texel:596"))->text);
+    s_arr_s_ast__NodeP* tx_t36 = ((s_arr_s_ast__NodeP*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)INT32_C(0)), "modules.texel:600"))->kids));
+    tx_str tx_t37 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t36, ((int64_t)INT32_C(0)), "modules.texel:600"))->text);
     bool tx_t38 = u_Loader__is_doc_form(((s_Loader *)self), tx_t37, imported, mine);
     tx_t39 = tx_t38;
     tx_release_str(tx_t37);
@@ -48266,7 +48280,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
     tx_str tx_t44 = n->text;
     n->text = tx_t43;
     tx_release_str(tx_t44);
-    s_arr_s_ast__NodeP* tx_t45 = tx_arr_new_s_ast__NodeP(0, "modules.texel:600");
+    s_arr_s_ast__NodeP* tx_t45 = tx_arr_new_s_ast__NodeP(0, "modules.texel:604");
     s_arr_s_ast__NodeP* tx_t46 = n->kids;
     n->kids = tx_t45;
     tx_release_c_(tx_t46);
@@ -48302,20 +48316,20 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
     size_t tx_t59 = (tx_t57)->len;
     while (((tx_t57)->len != tx_t59) || (tx_t58 < (tx_t57)->len)) {
       if ((tx_t57)->len != tx_t59) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:603");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:607");
       }
       size_t tx_t60 = tx_t58;
       tx_t58 = ((size_t)(tx_t58 + ((size_t)UINT64_C(1))));
       size_t i__map = tx_t60;
-      tx_str other = tx_retain_str((*tx_arr_at_tx_str(tx_t57, ((int64_t)tx_t60), "modules.texel:603")));
+      tx_str other = tx_retain_str((*tx_arr_at_tx_str(tx_t57, ((int64_t)tx_t60), "modules.texel:607")));
       if (fields->changes != ver__map56) {
-        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:603");
+        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:607");
       }
       s_arr_bool* tx_t61 = ((s_arr_bool*)tx_retain_(fields->alive));
-      bool tx_t62 = (*tx_arr_at_bool(tx_t61, ((int64_t)i__map), "modules.texel:603"));
+      bool tx_t62 = (*tx_arr_at_bool(tx_t61, ((int64_t)i__map), "modules.texel:607"));
       if (tx_t62) {
         s_arr_s_Map__str__boolP* tx_t63 = ((s_arr_s_Map__str__boolP*)tx_retain_(fields->vals));
-        s_Map__str__bool* names = ((s_Map__str__bool*)tx_retain_((*tx_arr_at_s_Map__str__boolP(tx_t63, ((int64_t)i__map), "modules.texel:603"))));
+        s_Map__str__bool* names = ((s_Map__str__bool*)tx_retain_((*tx_arr_at_s_Map__str__boolP(tx_t63, ((int64_t)i__map), "modules.texel:607"))));
         bool tx_t66 = (!tx_str_eq(other, key));
         if (tx_t66) {
           tx_str tx_t64 = tx_retain_str(n->text);
@@ -48327,7 +48341,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
           tx_str tx_t69 = tx_retain_str(n->text);
           s_Map__str__str* tx_t67 = ((s_Map__str__str*)tx_retain_(self->shown_as));
           tx_str tx_t68 = u_Map__str__str__at(((s_Map__str__str *)tx_t67), other);
-          tx_str tx_t70 = (tx_sink_push(), tx_write_str(TX_STR("field `")), tx_write_str(tx_t69), tx_write_str(TX_STR("` is private to module `")), tx_write_str(tx_t68), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:605"));
+          tx_str tx_t70 = (tx_sink_push(), tx_write_str(TX_STR("field `")), tx_write_str(tx_t69), tx_write_str(TX_STR("` is private to module `")), tx_write_str(tx_t68), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:609"));
           int32_t tx_t73 = n->lo;
           int32_t tx_t72 = n->hi;
           tx_str tx_t71 = tx_retain_str(TX_STR("fields starting with `_` can only be used in the file that defines them"));
@@ -48357,14 +48371,14 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   bool tx_t77 = ((n->kind == s_NodeKind_Field) && ((n->kids)->len == ((size_t)UINT64_C(1))));
   if (tx_t77) {
     s_arr_s_ast__NodeP* tx_t75 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t76 = ((*tx_arr_at_s_ast__NodeP(tx_t75, ((int64_t)INT32_C(0)), "modules.texel:607"))->kind == s_NodeKind_Name);
+    bool tx_t76 = ((*tx_arr_at_s_ast__NodeP(tx_t75, ((int64_t)INT32_C(0)), "modules.texel:611"))->kind == s_NodeKind_Name);
     tx_t77 = tx_t76;
     tx_release_c_(tx_t75);
   }
   bool tx_t81 = tx_t77;
   if (tx_t81) {
     s_arr_s_ast__NodeP* tx_t78 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    tx_str tx_t79 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t78, ((int64_t)INT32_C(0)), "modules.texel:607"))->text);
+    tx_str tx_t79 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t78, ((int64_t)INT32_C(0)), "modules.texel:611"))->text);
     bool tx_t80 = u_Map__str__str__has(((s_Map__str__str *)aliases), tx_t79);
     tx_t81 = tx_t80;
     tx_release_str(tx_t79);
@@ -48372,7 +48386,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   }
   if (tx_t81) {
     s_arr_s_ast__NodeP* tx_t82 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    tx_str tx_t83 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t82, ((int64_t)INT32_C(0)), "modules.texel:608"))->text);
+    tx_str tx_t83 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t82, ((int64_t)INT32_C(0)), "modules.texel:612"))->text);
     tx_str target = u_Map__str__str__at(((s_Map__str__str *)aliases), tx_t83);
     s_Map__str__Map__str__bool* tx_t84 = ((s_Map__str__Map__str__bool*)tx_retain_(self->declared));
     s_Map__str__bool* tx_t85 = u_Map__str__Map__str__bool__at(((s_Map__str__Map__str__bool *)tx_t84), target);
@@ -48382,7 +48396,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
     if (tx_t88) {
       s_Map__str__str* tx_t89 = ((s_Map__str__str*)tx_retain_(self->shown_as));
       tx_str tx_t90 = u_Map__str__str__at(((s_Map__str__str *)tx_t89), target);
-      tx_str tx_t91 = (tx_sink_push(), tx_write_str(TX_STR("module `")), tx_write_str(tx_t90), tx_write_str(TX_STR("` has no `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:610"));
+      tx_str tx_t91 = (tx_sink_push(), tx_write_str(TX_STR("module `")), tx_write_str(tx_t90), tx_write_str(TX_STR("` has no `")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:614"));
       int32_t tx_t94 = n->lo;
       int32_t tx_t93 = n->hi;
       tx_str tx_t92 = tx_retain_str(TX_STR(""));
@@ -48402,7 +48416,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
       return tx_t95;
     }
     n->kind = s_NodeKind_Name;
-    s_arr_s_ast__NodeP* tx_t96 = tx_arr_new_s_ast__NodeP(0, "modules.texel:612");
+    s_arr_s_ast__NodeP* tx_t96 = tx_arr_new_s_ast__NodeP(0, "modules.texel:616");
     s_arr_s_ast__NodeP* tx_t97 = n->kids;
     n->kids = tx_t96;
     tx_release_c_(tx_t97);
@@ -48462,33 +48476,33 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
       tx_release_(tx_t116);
     }
     if (tx_t120) {
-      s_arr_tx_str* from0 = tx_arr_new_tx_str(0, "modules.texel:617");
+      s_arr_tx_str* from0 = tx_arr_new_tx_str(0, "modules.texel:621");
       int32_t ver__map121 = imported->changes;
       s_arr_tx_str* tx_t122 = ((s_arr_tx_str*)tx_retain_(imported->keys));
       size_t tx_t123 = ((size_t)UINT64_C(0));
       size_t tx_t124 = (tx_t122)->len;
       while (((tx_t122)->len != tx_t124) || (tx_t123 < (tx_t122)->len)) {
         if ((tx_t122)->len != tx_t124) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:618");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:622");
         }
         size_t tx_t125 = tx_t123;
         tx_t123 = ((size_t)(tx_t123 + ((size_t)UINT64_C(1))));
         size_t i__map = tx_t125;
-        tx_str a = tx_retain_str((*tx_arr_at_tx_str(tx_t122, ((int64_t)tx_t125), "modules.texel:618")));
+        tx_str a = tx_retain_str((*tx_arr_at_tx_str(tx_t122, ((int64_t)tx_t125), "modules.texel:622")));
         if (imported->changes != ver__map121) {
-          tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:618");
+          tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:622");
         }
         s_arr_bool* tx_t126 = ((s_arr_bool*)tx_retain_(imported->alive));
-        bool tx_t127 = (*tx_arr_at_bool(tx_t126, ((int64_t)i__map), "modules.texel:618"));
+        bool tx_t127 = (*tx_arr_at_bool(tx_t126, ((int64_t)i__map), "modules.texel:622"));
         if (tx_t127) {
           s_arr_tx_str* tx_t128 = ((s_arr_tx_str*)tx_retain_(imported->vals));
-          tx_str target = tx_retain_str((*tx_arr_at_tx_str(tx_t128, ((int64_t)i__map), "modules.texel:618")));
+          tx_str target = tx_retain_str((*tx_arr_at_tx_str(tx_t128, ((int64_t)i__map), "modules.texel:622")));
           tx_str tx_t129 = tx_retain_str(n->text);
           s_Map__str__str* tx_t130 = u_Map__str__Map__str__str__at(((s_Map__str__Map__str__str *)clash), tx_t129);
           bool tx_t131 = u_Map__str__str__has(((s_Map__str__str *)tx_t130), target);
           bool tx_t132 = (tx_t131 && (!u_has__str(from0, target)));
           if (tx_t132) {
-            tx_arr_push_tx_str(from0, tx_retain_str(target), "modules.texel:620");
+            tx_arr_push_tx_str(from0, tx_retain_str(target), "modules.texel:624");
           }
           tx_release_(tx_t130);
           tx_release_str(tx_t129);
@@ -48502,7 +48516,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
       if ((from0)->len == ((size_t)UINT64_C(1))) {
         tx_str tx_t133 = tx_retain_str(n->text);
         s_Map__str__str* tx_t134 = u_Map__str__Map__str__str__at(((s_Map__str__Map__str__str *)clash), tx_t133);
-        tx_str tx_t135 = tx_retain_str((*tx_arr_at_tx_str(from0, ((int64_t)INT32_C(0)), "modules.texel:622")));
+        tx_str tx_t135 = tx_retain_str((*tx_arr_at_tx_str(from0, ((int64_t)INT32_C(0)), "modules.texel:626")));
         tx_str tx_t136 = u_Map__str__str__at(((s_Map__str__str *)tx_t134), tx_t135);
         tx_str tx_t137 = n->text;
         n->text = tx_t136;
@@ -48511,33 +48525,33 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
         tx_release_(tx_t134);
         tx_release_str(tx_t133);
       } else if ((from0)->len > ((size_t)UINT64_C(1))) {
-        s_arr_tx_str* shown = tx_arr_new_tx_str(0, "modules.texel:624");
+        s_arr_tx_str* shown = tx_arr_new_tx_str(0, "modules.texel:628");
         s_arr_tx_str* tx_t138 = ((s_arr_tx_str*)tx_retain_(from0));
         size_t tx_t139 = ((size_t)UINT64_C(0));
         size_t tx_t140 = (tx_t138)->len;
         while (((tx_t138)->len != tx_t140) || (tx_t139 < (tx_t138)->len)) {
           if ((tx_t138)->len != tx_t140) {
-            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:625");
+            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:629");
           }
           size_t tx_t141 = tx_t139;
           tx_t139 = ((size_t)(tx_t139 + ((size_t)UINT64_C(1))));
-          tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t138, ((int64_t)tx_t141), "modules.texel:625")));
+          tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t138, ((int64_t)tx_t141), "modules.texel:629")));
           s_Map__str__str* tx_t142 = ((s_Map__str__str*)tx_retain_(self->shown_as));
           tx_str tx_t143 = u_Map__str__str__at(((s_Map__str__str *)tx_t142), t);
           tx_str tx_t144 = u_modules__file_stem(tx_t143);
-          tx_arr_push_tx_str(shown, (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t144), tx_write_str(TX_STR(".")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:626")), "modules.texel:626");
+          tx_arr_push_tx_str(shown, (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t144), tx_write_str(TX_STR(".")), tx_write_str(n->text), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:630")), "modules.texel:630");
           tx_release_str(tx_t144);
           tx_release_str(tx_t143);
           tx_release_(tx_t142);
           tx_release_str(t);
         }
         tx_release_(tx_t138);
-        tx_str tx_t145 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` is defined in ")), tx_write_u64((from0)->len), tx_write_str(TX_STR(" of the modules imported here")), tx_sink_pop("modules.texel:627"));
+        tx_str tx_t145 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(n->text), tx_write_str(TX_STR("` is defined in ")), tx_write_u64((from0)->len), tx_write_str(TX_STR(" of the modules imported here")), tx_sink_pop("modules.texel:631"));
         int32_t tx_t150 = n->lo;
         int32_t tx_t149 = n->hi;
         tx_str tx_t146 = tx_retain_str(TX_STR(" or "));
         tx_str tx_t147 = u_join(shown, tx_t146);
-        tx_str tx_t148 = (tx_sink_push(), tx_write_str(TX_STR("write ")), tx_write_str(tx_t147), tx_sink_pop("modules.texel:627"));
+        tx_str tx_t148 = (tx_sink_push(), tx_write_str(TX_STR("write ")), tx_write_str(tx_t147), tx_sink_pop("modules.texel:631"));
         s_Result__bool__TexelError tx_t151 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { u_new_err(tx_t145, tx_t150, tx_t149, tx_t148) } });
         tx_release_str(tx_t148);
         tx_release_str(tx_t147);
@@ -48592,7 +48606,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
     tx_str tx_t169 = tx_retain_str(n->text);
     tx_str tx_t170 = u_Map__str__str__at(((s_Map__str__str *)private_owner), tx_t169);
     tx_str tx_t171 = u_Map__str__str__at(((s_Map__str__str *)tx_t168), tx_t170);
-    tx_str tx_t173 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t172), tx_write_str(TX_STR("` is private to module `")), tx_write_str(tx_t171), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:629"));
+    tx_str tx_t173 = (tx_sink_push(), tx_write_str(TX_STR("`")), tx_write_str(tx_t172), tx_write_str(TX_STR("` is private to module `")), tx_write_str(tx_t171), tx_write_str(TX_STR("`")), tx_sink_pop("modules.texel:633"));
     int32_t tx_t176 = n->lo;
     int32_t tx_t175 = n->hi;
     tx_str tx_t174 = tx_retain_str(TX_STR("names starting with `_` can only be used in the file that defines them"));
@@ -48613,11 +48627,11 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
   size_t tx_t180 = (tx_t178)->len;
   while (((tx_t178)->len != tx_t180) || (tx_t179 < (tx_t178)->len)) {
     if ((tx_t178)->len != tx_t180) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:631");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:635");
     }
     size_t tx_t181 = tx_t179;
     tx_t179 = ((size_t)(tx_t179 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t178, ((int64_t)tx_t181), "modules.texel:631"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t178, ((int64_t)tx_t181), "modules.texel:635"))));
     s_Result__bool__TexelError tx_t182 = u_Loader__walk_names(((s_Loader *)self), key, aliases, imported, private_owner, clash, fields, k);
     if ((tx_t182).tag == INT32_C(1)) {
       s_Result__bool__TexelError tx_t183 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t182).u.v_err.error) } });
@@ -48640,7 +48654,7 @@ s_Result__bool__TexelError u_Loader__walk_names(s_Loader* self, tx_str key, s_Ma
 }
 
 s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
-  s_Map__str__Map__str__str* clash = tx_new_s_Map__str__Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__strP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:638");
+  s_Map__str__Map__str__str* clash = tx_new_s_Map__str__Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__strP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:642");
   s_Map__str__array_of_str_* tx_t1 = ((s_Map__str__array_of_str_*)tx_retain_(self->dups));
   int32_t ver__map2 = tx_t1->changes;
   s_arr_tx_str* tx_t3 = ((s_arr_tx_str*)tx_retain_(tx_t1->keys));
@@ -48648,33 +48662,33 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
   size_t tx_t5 = (tx_t3)->len;
   while (((tx_t3)->len != tx_t5) || (tx_t4 < (tx_t3)->len)) {
     if ((tx_t3)->len != tx_t5) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:639");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:643");
     }
     size_t tx_t6 = tx_t4;
     tx_t4 = ((size_t)(tx_t4 + ((size_t)UINT64_C(1))));
     size_t i__map = tx_t6;
-    tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:639")));
+    tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t3, ((int64_t)tx_t6), "modules.texel:643")));
     if (tx_t1->changes != ver__map2) {
-      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:639");
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:643");
     }
     s_arr_bool* tx_t7 = ((s_arr_bool*)tx_retain_(tx_t1->alive));
-    bool tx_t8 = (*tx_arr_at_bool(tx_t7, ((int64_t)i__map), "modules.texel:639"));
+    bool tx_t8 = (*tx_arr_at_bool(tx_t7, ((int64_t)i__map), "modules.texel:643"));
     if (tx_t8) {
       s_arr_s_arr_tx_strP* tx_t9 = ((s_arr_s_arr_tx_strP*)tx_retain_(tx_t1->vals));
-      s_arr_tx_str* keys = ((s_arr_tx_str*)tx_retain_((*tx_arr_at_s_arr_tx_strP(tx_t9, ((int64_t)i__map), "modules.texel:639"))));
-      s_arr_tx_str* real = tx_arr_new_tx_str(0, "modules.texel:640");
+      s_arr_tx_str* keys = ((s_arr_tx_str*)tx_retain_((*tx_arr_at_s_arr_tx_strP(tx_t9, ((int64_t)i__map), "modules.texel:643"))));
+      s_arr_tx_str* real = tx_arr_new_tx_str(0, "modules.texel:644");
       s_arr_tx_str* tx_t10 = ((s_arr_tx_str*)tx_retain_(keys));
       size_t tx_t11 = ((size_t)UINT64_C(0));
       size_t tx_t12 = (tx_t10)->len;
       while (((tx_t10)->len != tx_t12) || (tx_t11 < (tx_t10)->len)) {
         if ((tx_t10)->len != tx_t12) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:641");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:645");
         }
         size_t tx_t13 = tx_t11;
         tx_t11 = ((size_t)(tx_t11 + ((size_t)UINT64_C(1))));
-        tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t10, ((int64_t)tx_t13), "modules.texel:641")));
+        tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t10, ((int64_t)tx_t13), "modules.texel:645")));
         if (!tx_str_eq(k, TX_STR("std:prelude"))) {
-          tx_arr_push_tx_str(real, tx_retain_str(k), "modules.texel:643");
+          tx_arr_push_tx_str(real, tx_retain_str(k), "modules.texel:647");
         }
         tx_release_str(k);
       }
@@ -48687,20 +48701,20 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
         tx_release_str(nm);
         continue;
       }
-      s_Map__str__str* by_mod = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:646");
+      s_Map__str__str* by_mod = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:650");
       s_arr_tx_str* tx_t14 = ((s_arr_tx_str*)tx_retain_(real));
       size_t tx_t15 = ((size_t)UINT64_C(0));
       size_t tx_t16 = (tx_t14)->len;
       while (((tx_t14)->len != tx_t16) || (tx_t15 < (tx_t14)->len)) {
         if ((tx_t14)->len != tx_t16) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:647");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:651");
         }
         size_t tx_t17 = tx_t15;
         tx_t15 = ((size_t)(tx_t15 + ((size_t)UINT64_C(1))));
-        tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t14, ((int64_t)tx_t17), "modules.texel:647")));
+        tx_str k = tx_retain_str((*tx_arr_at_tx_str(tx_t14, ((int64_t)tx_t17), "modules.texel:651")));
         tx_str tx_t18 = u_Loader__stem_of(((s_Loader *)self), k);
-        tx_str tx_t19 = tx_str_cat(tx_t18, TX_STR("__"), "modules.texel:648");
-        tx_str tx_t20 = tx_str_cat(tx_t19, nm, "modules.texel:648");
+        tx_str tx_t19 = tx_str_cat(tx_t18, TX_STR("__"), "modules.texel:652");
+        tx_str tx_t20 = tx_str_cat(tx_t19, nm, "modules.texel:652");
         u_Map__str__str__set(((s_Map__str__str *)by_mod), k, tx_t20);
         tx_release_str(tx_t20);
         tx_release_str(tx_t19);
@@ -48724,31 +48738,31 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
   size_t tx_t23 = (tx_t21)->len;
   while (((tx_t21)->len != tx_t23) || (tx_t22 < (tx_t21)->len)) {
     if ((tx_t21)->len != tx_t23) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:651");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:655");
     }
     size_t tx_t24 = tx_t22;
     tx_t22 = ((size_t)(tx_t22 + ((size_t)UINT64_C(1))));
-    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t21, ((int64_t)tx_t24), "modules.texel:651"))));
+    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t21, ((int64_t)tx_t24), "modules.texel:655"))));
     int32_t ver__map25 = clash->changes;
     s_arr_tx_str* tx_t26 = ((s_arr_tx_str*)tx_retain_(clash->keys));
     size_t tx_t27 = ((size_t)UINT64_C(0));
     size_t tx_t28 = (tx_t26)->len;
     while (((tx_t26)->len != tx_t28) || (tx_t27 < (tx_t26)->len)) {
       if ((tx_t26)->len != tx_t28) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:652");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:656");
       }
       size_t tx_t29 = tx_t27;
       tx_t27 = ((size_t)(tx_t27 + ((size_t)UINT64_C(1))));
       size_t i__map = tx_t29;
-      tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t26, ((int64_t)tx_t29), "modules.texel:652")));
+      tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t26, ((int64_t)tx_t29), "modules.texel:656")));
       if (clash->changes != ver__map25) {
-        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:652");
+        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:656");
       }
       s_arr_bool* tx_t30 = ((s_arr_bool*)tx_retain_(clash->alive));
-      bool tx_t31 = (*tx_arr_at_bool(tx_t30, ((int64_t)i__map), "modules.texel:652"));
+      bool tx_t31 = (*tx_arr_at_bool(tx_t30, ((int64_t)i__map), "modules.texel:656"));
       if (tx_t31) {
         s_arr_s_Map__str__strP* tx_t32 = ((s_arr_s_Map__str__strP*)tx_retain_(clash->vals));
-        s_Map__str__str* by_mod = ((s_Map__str__str*)tx_retain_((*tx_arr_at_s_Map__str__strP(tx_t32, ((int64_t)i__map), "modules.texel:652"))));
+        s_Map__str__str* by_mod = ((s_Map__str__str*)tx_retain_((*tx_arr_at_s_Map__str__strP(tx_t32, ((int64_t)i__map), "modules.texel:656"))));
         tx_str tx_t33 = tx_retain_str(m->key);
         bool tx_t34 = u_Map__str__str__has(((s_Map__str__str *)by_mod), tx_t33);
         if (tx_t34) {
@@ -48757,15 +48771,15 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
           size_t tx_t37 = (tx_t35)->len;
           while (((tx_t35)->len != tx_t37) || (tx_t36 < (tx_t35)->len)) {
             if ((tx_t35)->len != tx_t37) {
-              tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:654");
+              tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:658");
             }
             size_t tx_t38 = tx_t36;
             tx_t36 = ((size_t)(tx_t36 + ((size_t)UINT64_C(1))));
-            s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)tx_t38), "modules.texel:654"))));
+            s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t35, ((int64_t)tx_t38), "modules.texel:658"))));
             s_ast__Node* dd = ((s_ast__Node*)tx_retain_(d));
             if (dd->kind == s_NodeKind_Annotated) {
               s_arr_s_ast__NodeP* tx_t39 = ((s_arr_s_ast__NodeP*)tx_retain_(dd->kids));
-              s_ast__Node* tx_t40 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t39, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((dd->kids)->len), INT32_MAX, "modules.texel:657")), INT32_C(1), "modules.texel:657")), "modules.texel:657"))));
+              s_ast__Node* tx_t40 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t39, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((dd->kids)->len), INT32_MAX, "modules.texel:661")), INT32_C(1), "modules.texel:661")), "modules.texel:661"))));
               s_ast__Node* tx_t41 = dd;
               dd = tx_t40;
               tx_release_c_(tx_t41);
@@ -48783,9 +48797,9 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
               s_arr_s_ast__NodeP* tx_t44 = ((s_arr_s_ast__NodeP*)tx_retain_(dd->kids));
               tx_str tx_t45 = tx_retain_str(m->key);
               tx_str tx_t46 = u_Map__str__str__at(((s_Map__str__str *)by_mod), tx_t45);
-              tx_str* tx_t48 = (&(*tx_arr_at_s_ast__NodeP(tx_t44, ((int64_t)INT32_C(0)), "modules.texel:661"))->text);
-              tx_str tx_t47 = (*((tx_str*)tx_nn(tx_t48, "modules.texel:661")));
-              (*((tx_str*)tx_nn(tx_t48, "modules.texel:661"))) = tx_t46;
+              tx_str* tx_t48 = (&(*tx_arr_at_s_ast__NodeP(tx_t44, ((int64_t)INT32_C(0)), "modules.texel:665"))->text);
+              tx_str tx_t47 = (*((tx_str*)tx_nn(tx_t48, "modules.texel:665")));
+              (*((tx_str*)tx_nn(tx_t48, "modules.texel:665"))) = tx_t46;
               tx_release_str(tx_t47);
               tx_release_str(tx_t45);
               tx_release_c_(tx_t44);
@@ -48821,7 +48835,7 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
     tx_release_(m);
   }
   tx_release_(tx_t21);
-  s_Map__str__str* private_owner = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:665");
+  s_Map__str__str* private_owner = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:669");
   s_Map__str__Map__str__bool* tx_t55 = ((s_Map__str__Map__str__bool*)tx_retain_(self->declared));
   int32_t ver__map56 = tx_t55->changes;
   s_arr_tx_str* tx_t57 = ((s_arr_tx_str*)tx_retain_(tx_t55->keys));
@@ -48829,20 +48843,20 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
   size_t tx_t59 = (tx_t57)->len;
   while (((tx_t57)->len != tx_t59) || (tx_t58 < (tx_t57)->len)) {
     if ((tx_t57)->len != tx_t59) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:666");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:670");
     }
     size_t tx_t60 = tx_t58;
     tx_t58 = ((size_t)(tx_t58 + ((size_t)UINT64_C(1))));
     size_t i__map = tx_t60;
-    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t57, ((int64_t)tx_t60), "modules.texel:666")));
+    tx_str key = tx_retain_str((*tx_arr_at_tx_str(tx_t57, ((int64_t)tx_t60), "modules.texel:670")));
     if (tx_t55->changes != ver__map56) {
-      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:666");
+      tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:670");
     }
     s_arr_bool* tx_t61 = ((s_arr_bool*)tx_retain_(tx_t55->alive));
-    bool tx_t62 = (*tx_arr_at_bool(tx_t61, ((int64_t)i__map), "modules.texel:666"));
+    bool tx_t62 = (*tx_arr_at_bool(tx_t61, ((int64_t)i__map), "modules.texel:670"));
     if (tx_t62) {
       s_arr_s_Map__str__boolP* tx_t63 = ((s_arr_s_Map__str__boolP*)tx_retain_(tx_t55->vals));
-      s_Map__str__bool* names = ((s_Map__str__bool*)tx_retain_((*tx_arr_at_s_Map__str__boolP(tx_t63, ((int64_t)i__map), "modules.texel:666"))));
+      s_Map__str__bool* names = ((s_Map__str__bool*)tx_retain_((*tx_arr_at_s_Map__str__boolP(tx_t63, ((int64_t)i__map), "modules.texel:670"))));
       if (tx_str_eq(key, TX_STR("std:prelude"))) {
         tx_release_(names);
         tx_release_(tx_t63);
@@ -48856,20 +48870,20 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
       size_t tx_t67 = (tx_t65)->len;
       while (((tx_t65)->len != tx_t67) || (tx_t66 < (tx_t65)->len)) {
         if ((tx_t65)->len != tx_t67) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:669");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:673");
         }
         size_t tx_t68 = tx_t66;
         tx_t66 = ((size_t)(tx_t66 + ((size_t)UINT64_C(1))));
         size_t i__map = tx_t68;
-        tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t65, ((int64_t)tx_t68), "modules.texel:669")));
+        tx_str nm = tx_retain_str((*tx_arr_at_tx_str(tx_t65, ((int64_t)tx_t68), "modules.texel:673")));
         if (names->changes != ver__map64) {
-          tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:669");
+          tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:673");
         }
         s_arr_bool* tx_t69 = ((s_arr_bool*)tx_retain_(names->alive));
-        bool tx_t70 = (*tx_arr_at_bool(tx_t69, ((int64_t)i__map), "modules.texel:669"));
+        bool tx_t70 = (*tx_arr_at_bool(tx_t69, ((int64_t)i__map), "modules.texel:673"));
         if (tx_t70) {
           s_arr_bool* tx_t71 = ((s_arr_bool*)tx_retain_(names->vals));
-          bool _flag = (*tx_arr_at_bool(tx_t71, ((int64_t)i__map), "modules.texel:669"));
+          bool _flag = (*tx_arr_at_bool(tx_t71, ((int64_t)i__map), "modules.texel:673"));
           tx_str tx_t72 = tx_retain_str(TX_STR("_"));
           bool tx_t73 = u_starts_with(nm, tx_t72);
           bool tx_t74 = (tx_t73 && (!u_Map__str__Map__str__str__has(((s_Map__str__Map__str__str *)clash), nm)));
@@ -48891,29 +48905,29 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
   }
   tx_release_(tx_t57);
   tx_release_(tx_t55);
-  s_Map__str__Map__str__bool* fields = tx_new_s_Map__str__Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__boolP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:672");
+  s_Map__str__Map__str__bool* fields = tx_new_s_Map__str__Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__boolP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:676");
   s_arr_s_ModP* tx_t75 = ((s_arr_s_ModP*)tx_retain_(self->mods));
   size_t tx_t76 = ((size_t)UINT64_C(0));
   size_t tx_t77 = (tx_t75)->len;
   while (((tx_t75)->len != tx_t77) || (tx_t76 < (tx_t75)->len)) {
     if ((tx_t75)->len != tx_t77) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:673");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:677");
     }
     size_t tx_t78 = tx_t76;
     tx_t76 = ((size_t)(tx_t76 + ((size_t)UINT64_C(1))));
-    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t75, ((int64_t)tx_t78), "modules.texel:673"))));
-    s_Map__str__bool* mine = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:674");
+    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t75, ((int64_t)tx_t78), "modules.texel:677"))));
+    s_Map__str__bool* mine = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:678");
     if (!tx_str_eq(m->key, TX_STR("std:prelude"))) {
       s_arr_s_ast__NodeP* tx_t79 = ((s_arr_s_ast__NodeP*)tx_retain_(m->tree->kids));
       size_t tx_t80 = ((size_t)UINT64_C(0));
       size_t tx_t81 = (tx_t79)->len;
       while (((tx_t79)->len != tx_t81) || (tx_t80 < (tx_t79)->len)) {
         if ((tx_t79)->len != tx_t81) {
-          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:676");
+          tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:680");
         }
         size_t tx_t82 = tx_t80;
         tx_t80 = ((size_t)(tx_t80 + ((size_t)UINT64_C(1))));
-        s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t79, ((int64_t)tx_t82), "modules.texel:676"))));
+        s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t79, ((int64_t)tx_t82), "modules.texel:680"))));
         u_collect_private_fields(d, mine);
         tx_release_c_(d);
       }
@@ -48931,16 +48945,16 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
   size_t tx_t86 = (tx_t84)->len;
   while (((tx_t84)->len != tx_t86) || (tx_t85 < (tx_t84)->len)) {
     if ((tx_t84)->len != tx_t86) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:679");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:683");
     }
     size_t tx_t87 = tx_t85;
     tx_t85 = ((size_t)(tx_t85 + ((size_t)UINT64_C(1))));
-    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t84, ((int64_t)tx_t87), "modules.texel:679"))));
-    s_Map__str__str* aliases = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:680");
-    s_Map__str__bool* vars = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:681");
+    s_Mod* m = ((s_Mod*)tx_retain_((*tx_arr_at_s_ModP(tx_t84, ((int64_t)tx_t87), "modules.texel:683"))));
+    s_Map__str__str* aliases = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:684");
+    s_Map__str__bool* vars = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:685");
     s_ast__Node* tx_t88 = ((s_ast__Node*)tx_retain_(m->tree));
     u_variable_names(tx_t88, false, vars);
-    s_Map__str__bool* bound = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:683");
+    s_Map__str__bool* bound = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:687");
     s_ast__Node* tx_t89 = ((s_ast__Node*)tx_retain_(m->tree));
     u_bound_names(tx_t89, bound);
     s_Map__str__str* tx_t90 = ((s_Map__str__str*)tx_retain_(m->aliases));
@@ -48950,20 +48964,20 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
     size_t tx_t94 = (tx_t92)->len;
     while (((tx_t92)->len != tx_t94) || (tx_t93 < (tx_t92)->len)) {
       if ((tx_t92)->len != tx_t94) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:685");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:689");
       }
       size_t tx_t95 = tx_t93;
       tx_t93 = ((size_t)(tx_t93 + ((size_t)UINT64_C(1))));
       size_t i__map = tx_t95;
-      tx_str a = tx_retain_str((*tx_arr_at_tx_str(tx_t92, ((int64_t)tx_t95), "modules.texel:685")));
+      tx_str a = tx_retain_str((*tx_arr_at_tx_str(tx_t92, ((int64_t)tx_t95), "modules.texel:689")));
       if (tx_t90->changes != ver__map91) {
-        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:685");
+        tx_panic("a map was changed (key added or removed) while this loop was walking it; collect the keys first and change the map after the loop", "modules.texel:689");
       }
       s_arr_bool* tx_t96 = ((s_arr_bool*)tx_retain_(tx_t90->alive));
-      bool tx_t97 = (*tx_arr_at_bool(tx_t96, ((int64_t)i__map), "modules.texel:685"));
+      bool tx_t97 = (*tx_arr_at_bool(tx_t96, ((int64_t)i__map), "modules.texel:689"));
       if (tx_t97) {
         s_arr_tx_str* tx_t98 = ((s_arr_tx_str*)tx_retain_(tx_t90->vals));
-        tx_str target = tx_retain_str((*tx_arr_at_tx_str(tx_t98, ((int64_t)i__map), "modules.texel:685")));
+        tx_str target = tx_retain_str((*tx_arr_at_tx_str(tx_t98, ((int64_t)i__map), "modules.texel:689")));
         if (!u_Map__str__bool__has(((s_Map__str__bool *)vars), a)) {
           u_Map__str__str__set(((s_Map__str__str *)aliases), a, target);
         }
@@ -49022,14 +49036,14 @@ s_Result__bool__TexelError u_Loader__resolve_names(s_Loader* self) {
 }
 
 bool u_is_private_field(tx_str name) {
-  return (((u_length(name) > INT32_C(1)) && (tx_str_at(name, ((int64_t)INT32_C(0)), "modules.texel:694") == UINT8_C(95))) && (!((tx_str_at(name, ((int64_t)INT32_C(1)), "modules.texel:694") >= UINT8_C(48)) && (tx_str_at(name, ((int64_t)INT32_C(1)), "modules.texel:694") <= UINT8_C(57)))));
+  return (((u_length(name) > INT32_C(1)) && (tx_str_at(name, ((int64_t)INT32_C(0)), "modules.texel:698") == UINT8_C(95))) && (!((tx_str_at(name, ((int64_t)INT32_C(1)), "modules.texel:698") >= UINT8_C(48)) && (tx_str_at(name, ((int64_t)INT32_C(1)), "modules.texel:698") <= UINT8_C(57)))));
 }
 
 void u_collect_private_fields(s_ast__Node* d, s_Map__str__bool* out) {
   s_ast__Node* dd = ((s_ast__Node*)tx_retain_(d));
   if (dd->kind == s_NodeKind_Annotated) {
     s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(dd->kids));
-    s_ast__Node* tx_t2 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((dd->kids)->len), INT32_MAX, "modules.texel:699")), INT32_C(1), "modules.texel:699")), "modules.texel:699"))));
+    s_ast__Node* tx_t2 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((dd->kids)->len), INT32_MAX, "modules.texel:703")), INT32_C(1), "modules.texel:703")), "modules.texel:703"))));
     s_ast__Node* tx_t3 = dd;
     dd = tx_t2;
     tx_release_c_(tx_t3);
@@ -49041,11 +49055,11 @@ void u_collect_private_fields(s_ast__Node* d, s_Map__str__bool* out) {
     size_t tx_t6 = (tx_t4)->len;
     while (((tx_t4)->len != tx_t6) || (tx_t5 < (tx_t4)->len)) {
       if ((tx_t4)->len != tx_t6) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:701");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:705");
       }
       size_t tx_t7 = tx_t5;
       tx_t5 = ((size_t)(tx_t5 + ((size_t)UINT64_C(1))));
-      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)tx_t7), "modules.texel:701"))));
+      s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)tx_t7), "modules.texel:705"))));
       bool tx_t10 = (k->kind == s_NodeKind_FieldDecl);
       if (tx_t10) {
         tx_str tx_t8 = tx_retain_str(k->text);
@@ -49069,18 +49083,18 @@ s_ast__Node* u_first_spawn(s_ast__Node* n) {
   bool tx_t3 = (n->kind == s_NodeKind_Call);
   if (tx_t3) {
     s_arr_s_ast__NodeP* tx_t1 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t2 = ((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)INT32_C(0)), "modules.texel:708"))->kind == s_NodeKind_Name);
+    bool tx_t2 = ((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)INT32_C(0)), "modules.texel:712"))->kind == s_NodeKind_Name);
     tx_t3 = tx_t2;
     tx_release_c_(tx_t1);
   }
   bool tx_t12 = tx_t3;
   if (tx_t12) {
     s_arr_s_ast__NodeP* tx_t4 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    bool tx_t5 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:708"))->text, TX_STR("spawn__"));
+    bool tx_t5 = tx_str_eq((*tx_arr_at_s_ast__NodeP(tx_t4, ((int64_t)INT32_C(0)), "modules.texel:712"))->text, TX_STR("spawn__"));
     bool tx_t10 = tx_t5;
     if (!tx_t10) {
       s_arr_s_ast__NodeP* tx_t6 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-      tx_str tx_t7 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t6, ((int64_t)INT32_C(0)), "modules.texel:708"))->text);
+      tx_str tx_t7 = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t6, ((int64_t)INT32_C(0)), "modules.texel:712"))->text);
       tx_str tx_t8 = tx_retain_str(TX_STR("tasks"));
       bool tx_t9 = u_starts_with(tx_t7, tx_t8);
       tx_t10 = tx_t9;
@@ -49094,7 +49108,7 @@ s_ast__Node* u_first_spawn(s_ast__Node* n) {
   }
   if (tx_t12) {
     s_arr_s_ast__NodeP* tx_t13 = ((s_arr_s_ast__NodeP*)tx_retain_(n->kids));
-    tx_str name = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t13, ((int64_t)INT32_C(0)), "modules.texel:709"))->text);
+    tx_str name = tx_retain_str((*tx_arr_at_s_ast__NodeP(tx_t13, ((int64_t)INT32_C(0)), "modules.texel:713"))->text);
     if ((tx_str_eq(name, TX_STR("spawn__")) || tx_str_eq(name, TX_STR("tasks__"))) || tx_str_eq(name, TX_STR("tasks\?__"))) {
       s_ast__Node* tx_t14 = ((s_ast__Node*)tx_retain_(n));
       tx_release_str(name);
@@ -49109,11 +49123,11 @@ s_ast__Node* u_first_spawn(s_ast__Node* n) {
   size_t tx_t17 = (tx_t15)->len;
   while (((tx_t15)->len != tx_t17) || (tx_t16 < (tx_t15)->len)) {
     if ((tx_t15)->len != tx_t17) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:712");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:716");
     }
     size_t tx_t18 = tx_t16;
     tx_t16 = ((size_t)(tx_t16 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t15, ((int64_t)tx_t18), "modules.texel:712"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t15, ((int64_t)tx_t18), "modules.texel:716"))));
     s_ast__Node* found = u_first_spawn(k);
     if (found != ((s_ast__Node*)NULL)) {
       s_ast__Node* tx_t19 = found;
@@ -49134,11 +49148,11 @@ void u_wait_for_tasks(s_ast__Node* f) {
   size_t tx_t3 = (tx_t1)->len;
   while (((tx_t1)->len != tx_t3) || (tx_t2 < (tx_t1)->len)) {
     if ((tx_t1)->len != tx_t3) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:720");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:724");
     }
     size_t tx_t4 = tx_t2;
     tx_t2 = ((size_t)(tx_t2 + ((size_t)UINT64_C(1))));
-    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:720"))));
+    s_ast__Node* k = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t1, ((int64_t)tx_t4), "modules.texel:724"))));
     if (k->kind == s_NodeKind_Block) {
       int32_t tx_t14 = s_NodeKind_Call;
       int32_t tx_t13 = f->lo;
@@ -49149,13 +49163,13 @@ void u_wait_for_tasks(s_ast__Node* f) {
       int32_t tx_t8 = f->lo;
       tx_str tx_t6 = tx_retain_str(TX_STR("task_finish__"));
       s_arr_s_ast__NodeP* tx_t7 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-      s_arr_s_ast__NodeP* tx_t11 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t10, tx_t9, tx_t8, tx_t6, tx_t7) }, "modules.texel:722");
+      s_arr_s_ast__NodeP* tx_t11 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t10, tx_t9, tx_t8, tx_t6, tx_t7) }, "modules.texel:726");
       s_ast__Node* call = u_new_node(tx_t14, tx_t13, tx_t12, tx_t5, tx_t11);
       int32_t tx_t19 = s_NodeKind_Defer;
       int32_t tx_t18 = f->lo;
       int32_t tx_t17 = f->lo;
       tx_str tx_t15 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t16 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(call)) }, "modules.texel:723");
+      s_arr_s_ast__NodeP* tx_t16 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(call)) }, "modules.texel:727");
       s_ast__Node* d = u_new_node(tx_t19, tx_t18, tx_t17, tx_t15, tx_t16);
       s_arr_s_ast__NodeP* tx_t20 = ((s_arr_s_ast__NodeP*)tx_retain_(k->kids));
       u_insert_at__ast__Node(tx_t20, INT32_C(0), d);
@@ -49179,32 +49193,32 @@ void u_wait_for_tasks(s_ast__Node* f) {
 
 s_Result__ast__Node__TexelError u_load_program(s_SourceMap* sm, tx_str path, tx_str text, s_arr_tx_str* tags) {
   s_SourceMap* tx_t15 = ((s_SourceMap*)tx_retain_(sm));
-  s_Map__str__bool* tx_t14 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:728");
-  s_Map__str__bool* tx_t13 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:305");
-  s_arr_s_ast__NodeP* tx_t12 = tx_arr_new_s_ast__NodeP(0, "modules.texel:308");
-  s_Map__str__str* tx_t11 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:309");
-  s_Map__str__array_of_str_* tx_t10 = tx_new_s_Map__str__array_of_str_(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_arr_tx_strP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:310");
-  s_Map__str__str* tx_t9 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:311");
-  s_Map__str__bool* tx_t8 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:312");
-  s_arr_tx_str* tx_t7 = tx_arr_new_tx_str(0, "modules.texel:313");
-  s_Map__str__ast__Node* tx_t6 = tx_new_s_Map__str__ast__Node(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_ast__NodeP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:314");
-  s_arr_s_ModP* tx_t5 = tx_arr_new_s_ModP(0, "modules.texel:315");
-  s_Map__str__Map__str__bool* tx_t4 = tx_new_s_Map__str__Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__boolP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:316");
-  s_Map__str__str* tx_t3 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:317");
-  s_Map__str__doc__Item* tx_t2 = tx_new_s_Map__str__doc__Item(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_doc__ItemP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:318");
-  s_Map__str__bool* tx_t1 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:320");
-  s_Loader* l = tx_new_s_Loader(tx_t13, tx_t15, tx_t14, tx_t12, tx_t11, tx_t10, tx_t9, tx_t8, tx_t7, tx_t6, tx_t5, tx_t4, tx_t3, tx_t2, false, tx_t1, "modules.texel:728");
+  s_Map__str__bool* tx_t14 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:732");
+  s_Map__str__bool* tx_t13 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:309");
+  s_arr_s_ast__NodeP* tx_t12 = tx_arr_new_s_ast__NodeP(0, "modules.texel:312");
+  s_Map__str__str* tx_t11 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:313");
+  s_Map__str__array_of_str_* tx_t10 = tx_new_s_Map__str__array_of_str_(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_arr_tx_strP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:314");
+  s_Map__str__str* tx_t9 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:315");
+  s_Map__str__bool* tx_t8 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:316");
+  s_arr_tx_str* tx_t7 = tx_arr_new_tx_str(0, "modules.texel:317");
+  s_Map__str__ast__Node* tx_t6 = tx_new_s_Map__str__ast__Node(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_ast__NodeP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:318");
+  s_arr_s_ModP* tx_t5 = tx_arr_new_s_ModP(0, "modules.texel:319");
+  s_Map__str__Map__str__bool* tx_t4 = tx_new_s_Map__str__Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_Map__str__boolP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:320");
+  s_Map__str__str* tx_t3 = tx_new_s_Map__str__str(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_tx_str(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:321");
+  s_Map__str__doc__Item* tx_t2 = tx_new_s_Map__str__doc__Item(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_s_doc__ItemP(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:322");
+  s_Map__str__bool* tx_t1 = tx_new_s_Map__str__bool(tx_arr_new_tx_str(0, "std/prelude.texel:261"), tx_arr_new_bool(0, "std/prelude.texel:262"), tx_arr_new_bool(0, "std/prelude.texel:263"), tx_arr_new_int32_t(0, "std/prelude.texel:264"), INT32_C(0), INT32_C(0), "modules.texel:324");
+  s_Loader* l = tx_new_s_Loader(tx_t13, tx_t15, tx_t14, tx_t12, tx_t11, tx_t10, tx_t9, tx_t8, tx_t7, tx_t6, tx_t5, tx_t4, tx_t3, tx_t2, false, tx_t1, "modules.texel:732");
   s_arr_tx_str* tx_t16 = u_host_tags(host_interp);
   s_arr_tx_str* tx_t17 = ((s_arr_tx_str*)tx_retain_(tx_t16));
   size_t tx_t18 = ((size_t)UINT64_C(0));
   size_t tx_t19 = (tx_t17)->len;
   while (((tx_t17)->len != tx_t19) || (tx_t18 < (tx_t17)->len)) {
     if ((tx_t17)->len != tx_t19) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:729");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:733");
     }
     size_t tx_t20 = tx_t18;
     tx_t18 = ((size_t)(tx_t18 + ((size_t)UINT64_C(1))));
-    tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t17, ((int64_t)tx_t20), "modules.texel:729")));
+    tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t17, ((int64_t)tx_t20), "modules.texel:733")));
     s_Map__str__bool* tx_t21 = ((s_Map__str__bool*)tx_retain_(l->tags));
     u_Map__str__bool__set(((s_Map__str__bool *)tx_t21), t, true);
     tx_release_(tx_t21);
@@ -49216,11 +49230,11 @@ s_Result__ast__Node__TexelError u_load_program(s_SourceMap* sm, tx_str path, tx_
   size_t tx_t24 = (tx_t22)->len;
   while (((tx_t22)->len != tx_t24) || (tx_t23 < (tx_t22)->len)) {
     if ((tx_t22)->len != tx_t24) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:731");
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:735");
     }
     size_t tx_t25 = tx_t23;
     tx_t23 = ((size_t)(tx_t23 + ((size_t)UINT64_C(1))));
-    tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t22, ((int64_t)tx_t25), "modules.texel:731")));
+    tx_str t = tx_retain_str((*tx_arr_at_tx_str(tx_t22, ((int64_t)tx_t25), "modules.texel:735")));
     s_Map__str__bool* tx_t26 = ((s_Map__str__bool*)tx_retain_(l->tags));
     u_Map__str__bool__set(((s_Map__str__bool *)tx_t26), t, true);
     tx_release_(tx_t26);
@@ -49354,11 +49368,11 @@ s_Result__ast__Node__TexelError u_load_program(s_SourceMap* sm, tx_str path, tx_
     size_t tx_t56 = (tx_t54)->len;
     while (((tx_t54)->len != tx_t56) || (tx_t55 < (tx_t54)->len)) {
       if ((tx_t54)->len != tx_t56) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:750");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "modules.texel:754");
       }
       size_t tx_t57 = tx_t55;
       tx_t55 = ((size_t)(tx_t55 + ((size_t)UINT64_C(1))));
-      s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t54, ((int64_t)tx_t57), "modules.texel:750"))));
+      s_ast__Node* d = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t54, ((int64_t)tx_t57), "modules.texel:754"))));
       bool tx_t60 = (d->kind == s_NodeKind_Fn);
       if (tx_t60) {
         tx_str tx_t58 = u_modules__decl_name(d);
@@ -127680,7 +127694,7 @@ s_Input u_Editor__read(s_Editor* self, tx_str prompt) {
 tx_str u_repl_runner(tx_str driver, tx_str what) {
   s_SourceMap* sm = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:75"), "repl.texel:55");
   tx_str tx_t1 = tx_retain_str(TX_STR("<macro>"));
-  s_arr_tx_str* tx_t2 = tx_arr_new_tx_str(0, "modules.texel:727");
+  s_arr_tx_str* tx_t2 = tx_arr_new_tx_str(0, "modules.texel:731");
   s_Result__ast__Node__TexelError tx_t3 = u_load_program(sm, tx_t1, driver, tx_t2);
   if ((tx_t3).tag == INT32_C(1)) {
     s_TexelError e = tx_retain_s_TexelError((tx_t3).u.v_err.error);
@@ -128046,7 +128060,7 @@ int32_t u_attempt(s_Repl* r, s_arr_s_ast__NodeP* new_decls, s_arr_s_ast__NodeP* 
   macro_failed = tx_t15;
   tx_release_str(tx_t16);
   tx_str tx_t17 = tx_retain_str(TX_STR("<repl>"));
-  s_arr_tx_str* tx_t18 = tx_arr_new_tx_str(0, "modules.texel:727");
+  s_arr_tx_str* tx_t18 = tx_arr_new_tx_str(0, "modules.texel:731");
   s_Result__ast__Node__TexelError tx_t19 = u_load_program(sm, tx_t17, src, tx_t18);
   if ((tx_t19).tag == INT32_C(1)) {
     s_TexelError e = tx_retain_s_TexelError((tx_t19).u.v_err.error);
@@ -128330,7 +128344,7 @@ void u_show_c(s_Repl* r, tx_str name) {
   s_SourceMap* sm = tx_new_s_SourceMap(tx_arr_new_s_SourceFile(0, "diag.texel:75"), "repl.texel:192");
   tx_str failure = tx_retain_str(TX_STR(""));
   tx_str tx_t3 = tx_retain_str(TX_STR("<repl>"));
-  s_arr_tx_str* tx_t4 = tx_arr_new_tx_str(0, "modules.texel:727");
+  s_arr_tx_str* tx_t4 = tx_arr_new_tx_str(0, "modules.texel:731");
   s_Result__ast__Node__TexelError tx_t5 = u_load_program(sm, tx_t3, src, tx_t4);
   if ((tx_t5).tag == INT32_C(1)) {
     s_TexelError e = tx_retain_s_TexelError((tx_t5).u.v_err.error);

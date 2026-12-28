@@ -1,4 +1,4 @@
-# Streams (design, not built)
+# Streams (`std/stream`)
 
 ## What people like and dislike elsewhere
 
@@ -19,21 +19,16 @@ cleans up everything; explicit chunk batching for speed (James Snell's critique 
 
 ## Design
 
-- **Source:** `next(): Result[Option[T], str]` and `close()`. `for await x in s?` already takes it.
-- **Sink:** `write(v): Result[Unit, str]` and `close(): Result[Unit, str]` (flushes, so a failed flush is seen).
-- **Stage:** a function from a source to a source (`lines`, `map`, `filter`, `take`). No Transform class.
-- **End:** `pipe(source, sink)`, `collect(source)`, or a loop. All close every stage, on success, error,
-  cancellation or `break`.
-- **Queues:** none, except `buffer(n)`, which reads ahead in a task with a size you choose.
-- **Sources:** connections, child processes, files, stdin, arrays, channels.
+- **Source:** `next(): Result[Option[T], str]`. **Sink:** `write(v)` and `finish()` (flushes, so a failed flush is seen).
+- **Stage:** a method of `Stream[T]` (`map`, `try_map`, `filter`, `take`), each giving a new stream. No Transform class.
+  Methods rather than free functions: `map`, `filter`, `take` and `lines` are already array and string functions, and
+  there is no overloading.
+- **End:** `pipe(sink)`, `collect()`, or a `for await` loop.
+- **No `close()`** (changed while building): a stage holds its source, and reference counting closes the connection, file
+  or program when the last reference goes. Closing in `pipe` would have killed a child process used as a sink.
+- **Not built:** `buffer(n)` (read ahead in a task), standard input, batching.
 
-## Measured (prototype built from closures)
+## Measured
 
-3,000,000 items through four stages: 154 ms compiled (about 50 ns an item; a hand loop 3 ms). Interpreted it is about
-50 us an item, against 0.3 us for a loop turn: fine per chunk, slow per line. The cause is not profiled.
-
-## Compiler work found
-
-- `conn |> lines()?` is read as `?` on the last call; in a `for await` it has to belong to the loop.
-- No generic methods, so `conn.lines().map(f)` cannot be written yet.
-- No generic interfaces, so your own class cannot be declared a `Source[T]`; it would be wrapped in a closure.
+3,000,000 items through three stages: 0.11 s compiled (about 37 ns an item). Interpreted: 100,000 items in 3.7 s, about
+37 us an item: fine per chunk, slow per line. The cause is not profiled.

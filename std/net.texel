@@ -24,6 +24,7 @@
 ## # expect: hello
 ## ```
 import std/task
+import std/stream
 import c "stdio.h" as netio
 @posix
 import c "unistd.h" as netun
@@ -126,7 +127,7 @@ fn why__(what: str): str
   return said
 
 ## One end of a connection. It is closed by `close`, or when the last reference to it goes.
-class Conn
+class Conn < stream.Source[str], stream.Sink[str]
   fd: i64 = -1            # the system's socket, for C calls; -1 once closed
 
   fn drop(self)

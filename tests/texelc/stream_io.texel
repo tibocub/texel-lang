@@ -1,0 +1,92 @@
+# needs: tasks posix
+# std/stream with a socket, a program, a channel and files: pipes, lines, errors, cancellation, and closing by itself
+# expect: server got HELLO|WORLD|
+# expect: sorted a b c
+# expect: from channel 1 2 3
+# expect: file 2 ab cd
+# expect: no such file: true
+# expect: cancelled: true
+# expect: peer saw the end
+import std/stream
+import std/stream/files
+import std/net
+import std/process
+import std/task
+import std/str
+import std/fs
+
+fn shout(conn: net.Conn): Result[Unit, str]
+  for await line in stream.by_line(conn)?
+    await conn.write(line.to_upper() + "\n")?
+  return ok(Unit())
+
+fn talk(port: int): Result[str, str]
+  let conn = await net.connect("127.0.0.1", port)?
+  await conn.write("hello\nworld\n")?
+  var out = ""
+  for await line in stream.by_line(conn).take(2)?
+    out += line + "|"
+  return ok(out)
+
+fn feed(ch: task.Chan[int])
+  for i in 1..4
+    ch.send(i)
+  ch.close()
+
+fn forever(conn: net.Conn): Result[Unit, str]
+  for await _chunk in conn?
+    continue
+  return ok(Unit())
+
+## The connection made here is nowhere else: it closes when the pipeline that holds it goes away.
+fn greet(port: int): Result[Unit, str]
+  await stream.items(["bye\n"]).pipe(await net.connect("127.0.0.1", port)?)?
+  return ok(Unit())
+
+fn run(): Result[Unit, str]
+  let server = net.listen(0)?
+  let port = server.port()
+  let serving = spawn server.serve(shout)
+  print("server got #{await talk(port)?}")
+  serving.cancel()
+  let _ = await serving.wait()
+
+  let sorter = process.start(["sort"])?
+  await stream.items(["c\n", "a\n", "b\n"]).pipe(sorter)?
+  let sorted = await stream.by_line(sorter).collect()?
+  print("sorted #{sorted.join(" ")}")
+
+  let ch = task.Chan[int].new()
+  let feeding = spawn feed(ch)
+  let got = await stream.from_channel(ch).map(fn(n) "#{n}").collect()?
+  await feeding.wait()
+  print("from channel #{got.join(" ")}")
+
+  let path = "/tmp/texel_stream_#{port}.txt"
+  await stream.items(["ab\n", "cd"]).pipe(files.to_file(path)?)?
+  let lines = await files.open_lines(path)?.collect()?
+  print("file #{lines.len} #{lines.join(" ")}")
+  let _ = fs.remove_file(path)
+  print("no such file: #{files.open_lines(path).is_err()}")
+
+  let quiet = net.listen(0)?
+  let other = await net.connect("127.0.0.1", quiet.port())?
+  let held = await quiet.accept()?
+  let waiting = spawn forever(held)
+  let _ = await task.sleep(5)
+  waiting.cancel()
+  print("cancelled: #{(await waiting.wait()).is_err()}")
+
+  let ears = net.listen(0)?
+  let greeting = spawn greet(ears.port())
+  let caller = await ears.accept()?
+  let _ = await greeting.wait()
+  let heard = await stream.from(caller).collect()?
+  if heard.join("") == "bye\n"
+    print("peer saw the end")
+  return ok(Unit())
+
+fn main()
+  match await run()
+    | ok(_done) =>
+    | err(why) => print("failed: #{why}")

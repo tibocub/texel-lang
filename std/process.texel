@@ -18,6 +18,7 @@
 import std/net
 import std/task
 import std/str
+import std/stream
 
 ## What a finished program left: its exit code (a signal is 128 + its number), its output and its error output.
 struct Output
@@ -25,7 +26,7 @@ struct Output
   out: str
   errors: str
 
-class Child
+class Child < stream.Source[str], stream.Sink[str]
   handle: i64 = -1
   input: i64 = -1
   output: i64 = -1
@@ -55,6 +56,11 @@ class Child
     let fd = self.input
     self.input = -1
     _close(fd)
+
+  ## As a `stream.Sink`: no more input for the program.
+  fn finish(self): Result[Unit, str]
+    self.close_input()
+    return ok(Unit())
 
   ## Asks the program to stop (on Windows it is stopped at once).
   fn kill(self)

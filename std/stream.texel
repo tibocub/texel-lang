@@ -1,0 +1,153 @@
+## Streams: values that arrive one at a time, such as the bytes of a connection, the lines of a file, or anything of your own.
+##
+## ```
+## import std/stream
+## import std/net
+## import std/str
+##
+## fn count_errors(conn: net.Conn): Result[int, str]
+##   var n = 0
+##   for await line in stream.by_line(conn).filter(fn(l) l.starts_with("error"))?
+##     n += 1
+##   return ok(n)
+## ```
+##
+## Nothing is read until it is asked for, so a slow reader slows the writer down and no queue grows. A failure travels down the
+## pipeline and ends it: the loop's `?` returns it. There is nothing to close: a stage holds its source, and a connection, file
+## or program is closed when the last reference to it goes away. Files are in `std/stream/files`.
+import std/task
+import std/str
+
+## Anything that gives values one at a time: `none` is the normal end, `err` a failure. List it to make your own class a stream.
+interface Source[T]
+  fn await next(self): Result[Option[T], str]
+
+## Anything that takes values one at a time.
+interface Sink[T]
+  fn await write(self, v: T): Result[Unit, str]
+
+  ## Says there is no more: flushes, or tells the other side. Fails if something written earlier could not be delivered.
+  fn await finish(self): Result[Unit, str]
+    return ok(Unit())
+
+## A source with the pipeline methods. `from`, `items`, `by_line` and `from_channel` make one.
+class Stream[T] < Source[T]
+  pull: fn await(): Result[Option[T], str]
+
+  fn next(self): Result[Option[T], str]
+    return await self.pull()
+
+  ## Each value put through `f`.
+  fn map[U](self, f: fn await(T): U): Stream[U]
+    let src = self
+    return Stream[U].new(pull: fn()
+      match await src.next()?
+        | some(x) => return ok(some(await f(x)))
+        | none => return ok(none)
+    )
+
+  ## Like `map`, for a step that can fail: the first `err` ends the stream.
+  fn try_map[U](self, f: fn await(T): Result[U, str]): Stream[U]
+    let src = self
+    return Stream[U].new(pull: fn()
+      match await src.next()?
+        | some(x) => return ok(some(await f(x)?))
+        | none => return ok(none)
+    )
+
+  ## Only the values `keep` says yes to.
+  fn filter(self, keep: fn await(T): bool): Stream[T]
+    let src = self
+    return Stream[T].new(pull: fn()
+      while true
+        match await src.next()?
+          | some(x) =>
+            if await keep(x)
+              return ok(some(x))
+          | none => break
+      return ok(none)
+    )
+
+  ## The first `n` values; nothing after them is read.
+  fn take(self, n: int): Stream[T]
+    let src = self
+    let left = Count.new(n: n)
+    return Stream[T].new(pull: fn()
+      if left.n <= 0
+        return ok(none)
+      left.n -= 1
+      return await src.next()
+    )
+
+  ## Every value, in an array.
+  fn collect(self): Result[array[T], str]
+    var out: array[T] = []
+    for await x in self?
+      out.push(x)
+    return ok(out)
+
+  ## Writes every value to `sink`, one at a time, then finishes it.
+  fn pipe(self, sink: Sink[T]): Result[Unit, str]
+    for await x in self?
+      await sink.write(x)?
+    return await sink.finish()
+
+## `s` as a `Stream`, to put stages on it.
+fn from(s: Source[T]): Stream[T]
+  return Stream[T].new(pull: fn() await s.next())
+
+## The elements of an array, as a stream.
+fn items(a: array[T]): Stream[T]
+  let at = Count.new()
+  return Stream[T].new(pull: fn()
+    if at.n >= (a.len as int)
+      return ok(none)
+    at.n += 1
+    return ok(some(a[at.n - 1]))
+  )
+
+## What is received from a channel, until it is closed and empty (or the task is cancelled, which ends it the same way).
+fn from_channel(ch: task.Chan[T]): Stream[T]
+  return Stream[T].new(pull: fn() ok(await ch.recv()))
+
+## Cuts chunks of text into lines, without their `\n` or `\r\n`. A line longer than `limit` bytes is an error, not an end.
+fn by_line(chunks: Source[str], limit: int = 1048576): Stream[str]
+  let cut = Cutter.new()
+  return Stream[str].new(pull: fn()
+    while true
+      let end = cut.buf.find("\n", cut.at)
+      if end >= 0
+        let line = cut.line(end)
+        cut.at = end + 1
+        return ok(some(line))
+      if cut.buf.length() - cut.at > limit
+        return err("a line is longer than #{limit} bytes")
+      if cut.ended
+        break
+      match await chunks.next()?
+        | some(more) =>
+          cut.buf = cut.buf.slice(cut.at, cut.buf.length()) + more
+          cut.at = 0
+        | none => cut.ended = true
+    if cut.at >= cut.buf.length()
+      return ok(none)
+    let last = cut.line(cut.buf.length())        # the last line needs no newline
+    cut.at = cut.buf.length()
+    return ok(some(last))
+  )
+
+# ------------------------------------------------------------------------------------------------------------------- helpers
+class Count
+  n: int = 0
+
+class Cutter
+  buf: str = ""
+  at: int = 0
+  ended: bool = false
+
+  ## The line from `at` up to `end`, without a `\r` at its end.
+  fn line(self, end: int): str
+    var stop = end
+    if stop > self.at && self.buf[stop - 1] == '\r'
+      stop -= 1
+    return self.buf.slice(self.at, stop)

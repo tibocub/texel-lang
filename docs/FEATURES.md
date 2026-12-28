@@ -386,6 +386,23 @@ fn drain(s: Source[T]) ...      # T is inferred from whatever class is passed in
 
 `o.f(x)` calls the function in field `f`. A method named `f` wins over the field, and the field wins over a free function `f(o, x)`.
 
+## Streams (`import std/stream`)
+
+```
+for await line in stream.by_line(conn).filter(fn(l) l.starts_with("error"))?
+  print(line)
+
+await stream.items(["b\n", "a\n"]).pipe(sorter)?                 # sorter = process.start(["sort"])?
+let sorted = await stream.by_line(sorter).collect()?
+```
+
+- **Start:** `stream.from(source)`, `stream.items(array)`, `stream.from_channel(ch)`, `stream.by_line(chunks)`; `files.open_lines(path)` in `std/stream/files`.
+- **Stages:** `map`, `try_map` (the first `err` ends the stream), `filter`, `take`. **End:** `for await`, `collect()`, `pipe(sink)`.
+- **Your own:** list `stream.Source[T]` (a `next(): Result[Option[T], str]`) or `stream.Sink[T]` (`write`, and `finish` if it must flush).
+- A `net.Conn` and a `process.Child` are both a source and a sink of `str`.
+- Nothing is read until asked for. Nothing needs closing: a connection, file or program closes when the last reference goes away.
+- A stage is slow in the interpreter (tens of microseconds per value): pass chunks or lines, not single bytes.
+
 ## `for await`
 
 `for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,

@@ -1,0 +1,40 @@
+## Files as streams: the lines of a file as a `stream.Stream`, and a file as a `stream.Sink`.
+import std/stream
+import std/fs
+
+## The lines of a file, read as they are asked for.
+fn open_lines(path: str): Result[stream.Stream[str], str]
+  return ok(stream.by_line(FileSource.new(file: opened(path, "r")?)))
+
+## A sink that writes each value to a file as it is (add the `\n` yourself). `mode`: "w" replaces the file, "a" appends.
+fn to_file(path: str, mode: str = "w"): Result[stream.Sink[str], str]
+  return ok(FileSink.new(file: opened(path, mode)?))
+
+fn opened(path: str, mode: str): Result[fs.File, str]
+  match fs.open(path, mode)
+    | ok(f) => return ok(f)
+    | err(e) => return err(fs.message(e))
+
+class FileSource < stream.Source[str]
+  file: fs.File
+
+  fn next(self): Result[Option[str], str]
+    match self.file.read(65536)
+      | ok(chunk) =>
+        if chunk.length() == 0
+          return ok(none)
+        return ok(some(chunk))
+      | err(e) => return err(fs.message(e))
+
+class FileSink < stream.Sink[str]
+  file: fs.File
+
+  fn write(self, v: str): Result[Unit, str]
+    match self.file.write(v)
+      | ok(_done) => return ok(Unit())
+      | err(e) => return err(fs.message(e))
+
+  fn finish(self): Result[Unit, str]
+    match self.file.close()
+      | ok(_done) => return ok(Unit())
+      | err(e) => return err(fs.message(e))

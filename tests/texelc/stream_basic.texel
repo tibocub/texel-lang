@@ -1,0 +1,61 @@
+# std/stream: stages over arrays and your own sources, a step that fails, `take` reading no further, lines cut across chunks
+# expect: n2 n4 n6
+# expect: 3 asked 3
+# expect: stopped: bad 3
+# expect: [one][two][three][][last]
+# expect: a line is longer than 4 bytes
+# expect: written x|y|z|
+# expect: 6
+import std/stream
+
+class Chunks < stream.Source[str]
+  left: array[str] = []
+  asked: int = 0
+
+  fn next(self): Result[Option[str], str]
+    self.asked += 1
+    if self.left.len == 0
+      return ok(none)
+    return ok(some(self.left.remove_at(0)))
+
+class Memory < stream.Sink[str]
+  got: str = ""
+
+  fn write(self, v: str): Result[Unit, str]
+    self.got += v + "|"
+    return ok(Unit())
+
+fn check(n: int): Result[int, str]
+  if n == 3
+    return err("bad 3")
+  return ok(n)
+
+fn run(): Result[Unit, str]
+  let evens = await stream.items([1, 2, 3, 4, 5, 6]).filter(fn(x) x % 2 == 0).map(fn(x) "n#{x}").collect()?
+  print(evens.join(" "))
+  let src = Chunks.new(left: ["a", "b", "c", "d", "e"])
+  let three = await stream.from(src).take(3).collect()?
+  print("#{three.len} asked #{src.asked}")
+  match await stream.items([1, 2, 3, 4]).try_map(check).collect()
+    | ok(_all) => print("no error")
+    | err(why) => print("stopped: #{why}")
+  var out = ""
+  for await line in stream.by_line(Chunks.new(left: ["on", "e\r\ntw", "o\nthree\n", "\nla", "st"]))?
+    out += "[#{line}]"
+  print(out)
+  match await stream.by_line(Chunks.new(left: ["abc", "def", "g\n"]), limit: 4).collect()
+    | ok(_all) => print("no error")
+    | err(why) => print(why)
+  let memory = Memory.new()
+  await stream.items(["x", "y", "z"]).pipe(memory)?
+  print("written #{memory.got}")
+  var total = 0
+  for await x in stream.items([1, 2, 3])?
+    total += x
+  print(total)
+  return ok(Unit())
+
+fn main()
+  match await run()
+    | ok(_done) =>
+    | err(why) => print("failed: #{why}")
