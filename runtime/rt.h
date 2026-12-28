@@ -150,8 +150,12 @@ typedef struct tx_fib {
   char *mem, *aux;
   void *asan, *tsan;
   unsigned valgrind;
+  void *measured;                          /* -DTX_MEASURE: this task's open functions */
 } tx_fib;
 static TX_TLS tx_fib *tx_fib_cur;
+static inline void tx_fib_forget(tx_fib *f) {           /* -DTX_MEASURE keeps a task's open frames beside its stack */
+  if (f->measured) { free(*(void **)f->measured); free(f->measured); f->measured = NULL; }
+}
 static TX_TLS tx_fib *tx_fib_kept;
 static TX_TLS int tx_fib_nkept;
 static void tx_fib_run(void) {
@@ -421,11 +425,11 @@ static inline uint64_t tx_fib_new(void (*entry)(void), int32_t kib) {
 static inline void tx_fib_free(uint64_t h) {
   tx_fib *f = (tx_fib *)(uintptr_t)h;
   if (tx_fib_nkept < TX_FIB_KEPT) { f->next = tx_fib_kept; tx_fib_kept = f; tx_fib_nkept++; return; }
-  tx_fib_destroy(f); free(f);
+  tx_fib_destroy(f); tx_fib_forget(f); free(f);
 }
 /* A thread that ends gives back what it kept. */
 static inline void tx_fib_drain(void) {
-  while (tx_fib_kept) { tx_fib *f = tx_fib_kept; tx_fib_kept = f->next; tx_fib_destroy(f); free(f); }
+  while (tx_fib_kept) { tx_fib *f = tx_fib_kept; tx_fib_kept = f->next; tx_fib_destroy(f); tx_fib_forget(f); free(f); }
   tx_fib_nkept = 0;
 }
 
@@ -438,6 +442,175 @@ static inline char *tx_c_str(tx_str s, const char *loc) {
   if (s.n && TX_UNLIKELY(memchr(s.p, 0, s.n) != NULL)) tx_panic("c_str: the text holds a NUL byte, so C would see only part of it", loc);
   return (char *)s.p;
 }
+
+/* ---- -DTX_MEASURE (texelc run --measure): time and memory per function and per `@measure` mark. Nothing of this exists without it.
+ * Each open function or mark is a frame on its task's own stack, so tasks that take turns do not mix; time a task spends suspended,
+ * and time the scheduler spends running others, is `waited`, not time of the functions above. The per-place totals are plain
+ * integers: with threads they are approximate. ---- */
+#ifdef TX_MEASURE
+#include <time.h>
+#ifdef _WIN32
+#  include <windows.h>
+#endif
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#  include <sys/resource.h>
+#endif
+#define TX_M_PLACES 8192
+typedef struct { const char *name; int len; uint64_t calls, total, self, waited, allocs, bytes; } tx_mplace;
+typedef struct { int32_t id; uint64_t start, child, waited, allocs, bytes; } tx_mframe;
+typedef struct { tx_mframe *f; int n, cap; uint64_t left_at; } tx_mstack;
+static tx_mplace tx_mplaces[TX_M_PLACES];
+static TX_TLS tx_mstack tx_mmain;
+static TX_TLS tx_mstack *tx_mcur;
+static uint64_t tx_m_started;
+static inline uint64_t tx_m_now(void) {
+#if defined(_WIN32)
+  static LARGE_INTEGER hz; LARGE_INTEGER t;
+  if (!hz.QuadPart) QueryPerformanceFrequency(&hz);
+  QueryPerformanceCounter(&t);
+  return (uint64_t)((double)t.QuadPart * 1e9 / (double)hz.QuadPart);
+#else
+  struct timespec t;
+#  if defined(CLOCK_MONOTONIC)
+  clock_gettime(CLOCK_MONOTONIC, &t);
+#  else
+  timespec_get(&t, TIME_UTC);
+#  endif
+  return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
+#endif
+}
+static inline tx_mstack *tx_m_stack(void) { return tx_mcur ? tx_mcur : &tx_mmain; }
+static inline void tx_m_alloc(size_t bytes) {
+  tx_mstack *s = tx_m_stack();
+  if (s->n) { s->f[s->n - 1].allocs++; s->f[s->n - 1].bytes += bytes; }
+}
+/* closes the frames from the top down to `depth`: more than one when a mark was left by `break` or the program ended inside it */
+static void tx_m_close(tx_mstack *s, int depth, uint64_t now) {
+  while (s->n > depth) {
+    tx_mframe *f = &s->f[--s->n];
+    tx_mplace *p = &tx_mplaces[f->id];
+    uint64_t total = now - f->start > f->waited ? now - f->start - f->waited : 0;
+    int inner = 0;                         /* a recursive call's time is already in the outer call's total */
+    for (int i = 0; i < s->n && i < 256 && !inner; i++) inner = s->f[i].id == f->id;
+    p->calls++;
+    p->self += total > f->child ? total - f->child : 0;
+    if (!inner) { p->total += total; p->waited += f->waited; }
+    p->allocs += f->allocs; p->bytes += f->bytes;
+    if (s->n) { s->f[s->n - 1].child += total; s->f[s->n - 1].waited += f->waited; }
+  }
+}
+static inline int32_t tx_m_enter(int32_t id, tx_str name) {
+  tx_mstack *s = tx_m_stack();
+  if (id >= TX_M_PLACES) id = TX_M_PLACES - 1;
+  if (!tx_mplaces[id].name) { tx_mplaces[id].name = name.p; tx_mplaces[id].len = (int)name.n; }
+  if (s->n == s->cap) {
+    int cap = s->cap ? s->cap * 2 : 64;
+    tx_mframe *f = (tx_mframe *)realloc(s->f, (size_t)cap * sizeof *f);
+    if (!f) abort();
+    s->f = f; s->cap = cap;
+  }
+  memset(&s->f[s->n], 0, sizeof s->f[0]);
+  s->f[s->n].id = id;
+  s->f[s->n].start = tx_m_now();
+  return s->n++;
+}
+static inline int32_t tx_m_leave(int32_t depth) { tx_m_close(tx_m_stack(), depth, tx_m_now()); return 0; }
+
+static void tx_m_report(void) {
+  static int done;
+  if (done++) return;
+  uint64_t now = tx_m_now(), wall = now - tx_m_started, peak = 0, rd = 0, wr = 0;
+  double cpu = (double)clock() / CLOCKS_PER_SEC;
+  static tx_mplace *order[TX_M_PLACES];
+  int n = 0;
+  tx_m_close(tx_m_stack(), 0, now);
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+  { struct rusage u;
+    if (getrusage(RUSAGE_SELF, &u) == 0) {
+#  ifdef __APPLE__
+      peak = (uint64_t)u.ru_maxrss;
+#  else
+      peak = (uint64_t)u.ru_maxrss * 1024u;
+#  endif
+    }
+    FILE *io = fopen("/proc/self/io", "r");              /* Linux: bytes this program's reads and writes moved */
+    if (io) {
+      char line[128]; unsigned long long v;
+      while (fgets(line, sizeof line, io)) {
+        if (sscanf(line, "rchar: %llu", &v) == 1) rd = v;
+        if (sscanf(line, "wchar: %llu", &v) == 1) wr = v;
+      }
+      fclose(io);
+    } }
+#endif
+  for (int i = 0; i < TX_M_PLACES; i++) {                /* by time in itself, most first */
+    if (!tx_mplaces[i].name) continue;
+    int j = n++;
+    while (j > 0 && order[j - 1]->self < tx_mplaces[i].self) { order[j] = order[j - 1]; j--; }
+    order[j] = &tx_mplaces[i];
+  }
+  free(tx_mmain.f); tx_mmain.f = NULL; tx_mmain.cap = 0;
+  fflush(stdout);
+  fprintf(stderr, "\n%10s %10s %10s %10s %10s %10s  %s\n", "calls", "self ms", "total ms", "waited ms", "allocs", "KB", "where");
+  for (int i = 0; i < n && i < 30; i++) {
+    tx_mplace *p = order[i];
+    fprintf(stderr, "%10llu %10.3f %10.3f %10.3f %10llu %10.1f  %.*s\n", (unsigned long long)p->calls, (double)p->self / 1e6, (double)p->total / 1e6,
+            (double)p->waited / 1e6, (unsigned long long)p->allocs, (double)p->bytes / 1024, p->len, p->name);
+  }
+  if (n > 30) fprintf(stderr, "(%d more in the saved file)\n", n - 30);
+  fprintf(stderr, "wall %.3f ms, cpu %.3f ms, peak memory %.1f MB, read %.1f KB, written %.1f KB\n", (double)wall / 1e6, cpu * 1e3,
+          (double)peak / 1048576, (double)rd / 1024, (double)wr / 1024);
+  const char *path = getenv("TEXEL_MEASURE_OUT");
+  FILE *f = path && *path ? fopen(path, "w") : NULL;
+  if (!f) return;
+  fprintf(f, "{\"wall_ns\":%llu,\"cpu_ns\":%llu,\"peak_bytes\":%llu,\"read_bytes\":%llu,\"written_bytes\":%llu,\"places\":[",
+          (unsigned long long)wall, (unsigned long long)(cpu * 1e9), (unsigned long long)peak, (unsigned long long)rd, (unsigned long long)wr);
+  for (int i = 0; i < n; i++) {
+    tx_mplace *p = order[i];
+    fputs(i ? ",\n{\"name\":\"" : "\n{\"name\":\"", f);
+    for (int k = 0; k < p->len; k++) {
+      unsigned char c = (unsigned char)p->name[k];
+      if (c == '"' || c == '\\') fputc('\\', f);
+      if (c >= 32) fputc(c, f);
+    }
+    fprintf(f, "\",\"calls\":%llu,\"self_ns\":%llu,\"total_ns\":%llu,\"waited_ns\":%llu,\"allocs\":%llu,\"bytes\":%llu}", (unsigned long long)p->calls,
+            (unsigned long long)p->self, (unsigned long long)p->total, (unsigned long long)p->waited, (unsigned long long)p->allocs, (unsigned long long)p->bytes);
+  }
+  fputs("\n]}\n", f);
+  fclose(f);
+}
+static inline void tx_m_begin(void) { tx_m_started = tx_m_now(); atexit(tx_m_report); }
+#ifdef TX_TASKS
+/* resuming a task switches to its frames; what ran until it suspends again is waiting, for both sides */
+static inline void tx_fib_resume_measured(uint64_t h) {
+  tx_fib *f = (tx_fib *)(uintptr_t)h;
+  if (!f->measured && !(f->measured = calloc(1, sizeof(tx_mstack)))) abort();
+  tx_mstack *back = tx_mcur, *mine = (tx_mstack *)f->measured;
+  uint64_t from = tx_m_now();
+  if (mine->n && mine->left_at) mine->f[mine->n - 1].waited += from - mine->left_at;
+  tx_mcur = mine;
+  tx_fib_resume(h);
+  tx_mcur = back;
+  uint64_t to = tx_m_now();
+  mine->left_at = to;
+  tx_mstack *s = tx_m_stack();
+  if (s->n) s->f[s->n - 1].waited += to - from;
+}
+#define tx_fib_resume(h) tx_fib_resume_measured(h)
+static inline void tx_fib_idle_measured(int32_t ms) {     /* nothing to run: the scheduler sleeps */
+  uint64_t from = tx_m_now();
+  tx_fib_idle(ms);
+  tx_mstack *s = tx_m_stack();
+  if (s->n) s->f[s->n - 1].waited += tx_m_now() - from;
+}
+#define tx_fib_idle(ms) tx_fib_idle_measured(ms)
+#endif
+#define TX_M_ALLOC(bytes) tx_m_alloc(bytes)
+#define TX_M_THREAD_END() (free(tx_mmain.f), tx_mmain.f = NULL, tx_mmain.n = tx_mmain.cap = 0)
+#else
+#define TX_M_ALLOC(bytes) ((void)0)
+#define TX_M_THREAD_END() ((void)0)
+#endif
 
 /* ---- -DTX_STATS (texelc run --stats): count what the program makes the runtime do, print it at exit. Free when off.
  * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
@@ -469,6 +642,7 @@ __attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_r
 static inline void *tx_alloc(size_t n, size_t size, const char *loc) {
   void *p = calloc(n ? n : 1, size ? size : 1);
   TX_STAT(TXS_ALLOC);
+  TX_M_ALLOC(n * size);
   if (!p) tx_panic("out of memory", loc);
   return p;
 }
@@ -796,9 +970,9 @@ typedef struct { void (*fn)(void *); void *arg;
 #  endif
 } tx_thr;
 #  ifdef _WIN32
-static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); return 0; }
+static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return 0; }
 #  else
-static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); return NULL; }
+static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return NULL; }
 #  endif
 static inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {
   tx_thr *t = (tx_thr *)malloc(sizeof *t);
@@ -961,6 +1135,7 @@ static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *lo
   tx_live++;
   tx_lk_add(o, loc);
   TX_STAT(TXS_OBJ);
+  TX_M_ALLOC(size);
   TX_STAT_ADD(TXS_BYTES, size);
   return o;
 }
@@ -1218,6 +1393,7 @@ static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
   size_t ncap = cap ? cap * 2 : 4;
   TX_STAT(TXS_GROW);
   if (ncap < cap || ncap > SIZE_MAX / elem) tx_panic("array too large", loc);
+  TX_M_ALLOC(ncap * elem);
   return ncap;
 }
 

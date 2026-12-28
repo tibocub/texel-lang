@@ -4896,8 +4896,12 @@ class Checker
     if k == NodeKind.Contract
       return err(bad(n, "`#{n.text}` lines go at the start of a function"))
     if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "measure__"
-      for s in n.kids[2].kids                 # in this scope: a tag never makes one
+      # leaving early (`return`, `break`, `?`) closes the mark as a `defer` would; it makes no scope
+      let at = measure_on ? self.measure_open(n, "@" + n.kids[1].text)? : -1
+      for s in n.kids[2].kids
         self.stmt(s)?
+      if at >= 0
+        self.measure_close(at)
       return ok(true)
     if k == NodeKind.Defer
       # runs when the enclosing scope ends, on every way out (end, return, break, continue)
@@ -5798,6 +5802,33 @@ class Checker
     let text = new_node(NodeKind.Str, n.lo, n.hi, " (called from #{file}:#{line})")
     return self.stmt(new_node(NodeKind.Assign, n.lo, n.hi, "=", [new_node(NodeKind.Name, n.lo, n.hi, "tx_caller"), text]))
 
+  ## `--measure`: opens a frame named `what` here, and puts its closing among what the scope does on every way out.
+  ## Returns the place of that in the scope's list.
+  fn measure_open(self, n: Node, what: str): Result[int, TexelError]
+    let m = new_node(NodeKind.Name, n.lo, n.hi, "measure#{measure_places}__")
+    let ret = new_node(NodeKind.Name, n.lo, n.hi, "i32")
+    let text = new_node(NodeKind.Str, n.lo, n.hi, what)
+    let id = new_node(NodeKind.Int, n.lo, n.hi, "#{measure_places}")
+    measure_places += 1
+    let enter = new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "rt_call"), ret, new_node(NodeKind.Str, n.lo, n.hi, "tx_m_enter"), id, text])
+    let leave = new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "rt_call"), ret, new_node(NodeKind.Str, n.lo, n.hi, "tx_m_leave"), m])
+    self.unsafe_depth += 1
+    self.stmt(new_node(NodeKind.Let, n.lo, n.hi, "", [m, new_node(NodeKind.Empty, n.lo, n.hi), enter]))?
+    let saved = self.begin()
+    self.stmt(leave)?
+    let code = self.finish(saved)
+    self.unsafe_depth -= 1
+    let top = (self.frames.len as int) - 1
+    self.frames[top].push(FrameItem(name: "", ty: NULL, code: code))
+    return ok((self.frames[top].len as int) - 1)
+
+  ## The mark's ordinary end: emit its closing here, and no longer on the ways out of the scope.
+  fn measure_close(self, at: int)
+    let top = (self.frames.len as int) - 1
+    let item = remove_at(self.frames[top], at)
+    for st in item.code
+      self.emit(st)
+
   fn lower_fn(self, item: Item): Result[IFunc, TexelError]
     let n = item.node
     let sig = self.funcs.at(item.key)
@@ -5834,6 +5865,10 @@ class Checker
         self.scopes[self.scopes.len as int - 1].set(v.name, VarInfo.new(ty: v.ty, mut: v.mut, loop_depth: 0))
         self.repl_seeded.set(v.name, true)
     let saved = self.begin()
+    if measure_on && !is_repl && sig.gen_elem == NULL
+      let (file, _line) = self.sm.line_at(n.lo)
+      if !file.starts_with("std/")                  # std's time counts for the function of yours that called it
+        let _ = self.measure_open(n, item.key.replace("__", "."))?
     var body = n.kids[2]
     if self.tp.count > 0
       body = self.prune(body)
@@ -6533,6 +6568,8 @@ fn method_node(obj: Node, meth: str, args: array[Node], at: Node): Node
 fn map_fld(nm: Node, it: Node, f: str): Node = new_node(NodeKind.Field, it.lo, it.hi, f, [nm])
 
 var target_llp64: bool = false        # set by the driver when the C compiler is a Windows one: C's `long` is 32 bits there (so `c.long` is too)
+var measure_on: bool = false        # set by the driver for `--measure`: functions and marks open and close frames
+var measure_places: int = 0
 
 fn new_checker(sm: SourceMap, file: str): Checker
   let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64, llp64: target_llp64))

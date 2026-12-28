@@ -7,6 +7,7 @@
 ## $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
 import std/str
 import std/os
+import std/json
 import diag
 import ast
 import modules
@@ -57,6 +58,7 @@ class Opts
   optimize: bool = false   # --opt: run the IR optimizer (opt.texel); off by default while the language is young
   runner: str = ""
   debug_info: bool = false
+  measure: bool = false
   opt: str = "1"           # the C compiler's -O level: 1 to run quickly, 2 for `build` (the binary you ship) unless -O says otherwise
   opt_set: bool = false
   output: str = ""
@@ -174,6 +176,9 @@ fn parse_opts(first: int): Opts
       o.jit = true
     else if a == "--time"
       o.time = true                        # how long each phase of the compiler took, on stderr
+    else if a == "--measure"
+      o.measure = true                     # time and memory per function and `@measure` mark, printed and saved at exit
+      o.defines.push("TX_MEASURE")
     else if a == "--stats"
       o.stats = true                       # compiled and jit: -DTX_STATS (counters printed at exit); interp: the profile (set below)
       o.defines.push("TX_STATS")
@@ -344,6 +349,75 @@ fn run_driver(driver: str, what: str): str
   driver_what = ""
   return out
 
+## `texelc measure A.json [B.json]`: what a saved `--measure` run holds, or what changed from A to B.
+fn load_measure(path: str): Json
+  var text = ""
+  match read_file(path)
+    | err(e) => die("cannot read #{path}: #{e}")
+    | ok(t) => text = t
+  var out = Json.Null
+  match parse(text)
+    | err(e) => die("#{path} is not a saved measurement: #{e}")
+    | ok(j) => out = j
+  return out
+
+fn num_of(j: Json, key: str): f64
+  match j.get(key)
+    | some(v) => return v.as_num().value_or(0.0)
+    | none => return 0.0
+
+fn places_of(j: Json): Map[str, Json]
+  let out = Map[str, Json].new()
+  match j.get("places")
+    | some(list) =>
+      var i = 0
+      while true
+        match list.at(i)
+          | some(p) =>
+            match p.get("name")
+              | some(n) => out.set(n.as_str().value_or("?"), p)
+              | none => i += 0
+          | none => break
+        i += 1
+    | none => return out
+  return out
+
+## `12.5` for one value; `12.5 -> 8.0 (-36%)` for two.
+fn change(a: f64, b: f64, scale: f64, two: bool): str
+  let x = a / scale
+  let y = b / scale
+  if !two
+    return "#{((x * 1000.0) as% i64) as f64 / 1000.0}"
+  let was = ((x * 1000.0) as% i64) as f64 / 1000.0
+  let now = ((y * 1000.0) as% i64) as f64 / 1000.0
+  if a == b
+    return "#{now}"
+  let pct = a > 0.0 ? " (#{b > a ? "+" : ""}#{((b - a) * 100.0 / a) as% i64}%)" : ""
+  return "#{was} -> #{now}#{pct}"
+
+fn measure_main(files: array[str]): int
+  if files.len < 1 || files.len > 2
+    die("usage: texelc measure RUN.json [NEWER.json]")
+  let two = files.len == 2
+  let a = load_measure(files[0])
+  let b = two ? load_measure(files[1]) : a
+  print("wall ms: #{change(num_of(a, "wall_ns"), num_of(b, "wall_ns"), 1000000.0, two)}")
+  print("cpu ms: #{change(num_of(a, "cpu_ns"), num_of(b, "cpu_ns"), 1000000.0, two)}")
+  print("peak memory MB: #{change(num_of(a, "peak_bytes"), num_of(b, "peak_bytes"), 1048576.0, two)}")
+  let old = places_of(a)
+  let new_ = places_of(b)
+  for name, p in new_
+    if !old.has(name)
+      print("#{name}: new")
+    let q = old.has(name) ? old.at(name) : p
+    if num_of(p, "self_ns") < 100000.0 && num_of(q, "self_ns") < 100000.0 && num_of(p, "allocs") == num_of(q, "allocs") && num_of(p, "calls") == num_of(q, "calls")
+      continue                                        # under 0.1 ms and the same work: only noise
+    print("#{name}: self ms #{change(num_of(q, "self_ns"), num_of(p, "self_ns"), 1000000.0, two)}, calls #{change(num_of(q, "calls"), num_of(p, "calls"), 1.0, two)}, allocs #{change(num_of(q, "allocs"), num_of(p, "allocs"), 1.0, two)}")
+  for name, _ in old
+    if !new_.has(name)
+      print("#{name}: gone")
+  return 0
+
 ## The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
 fn runtime_header(): str
   let home = getenv("TEXEL_RUNTIME") ?? ""
@@ -392,6 +466,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
       lf += " -sASYNCIFY -sASYNCIFY_STACK_SIZE=32768 -sALLOW_MEMORY_GROWTH"     # each task takes 96 KB of it
     else
       cf += " -fcf-protection=none"     # the task switch does not exchange x86 shadow stacks: do not claim to fit them
+  if o.measure && o.cc.contains("emcc")
+    lf += " -sEXIT_RUNTIME=1"                  # or the report, printed at exit, never runs
   if csrc.contains("#define TX_NET") && (o.cc.contains("mingw") || o.cc.ends_with(".exe"))
     lf += " -lws2_32"
   if csrc.contains("#define TX_THREADS")
@@ -662,7 +738,7 @@ fn main()
   if arg_count() >= 2 && arg(1) == "jit-available"       # exit status 0 when libtcc is there (`run --jit` works), 1 when it is not
     exit(jit_available() ? 0 : 1)
   if arg_count() < 2
-    die("usage: texelc run|build|check|fmt|doc|test|emit-c|ir|tokens|ast|expand|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc lsp   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --deny-warnings  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
+    die("usage: texelc run|build|check|measure|fmt|doc|test|emit-c|ir|tokens|ast|expand|same|dbg|debug|prof|layout-check FILE [options]   or   texelc repl   or   texelc lsp   or   texelc jit-available\n  options: -o OUT  -O N  -l LIB  -L DIR  -I DIR  -D NAME  --cc CC  --interp  --jit  --stats  --time  --opt  --doc  --verify  --safe  --no-cycles  --unsafe-report  --sanitize  --werror  --deny-warnings  --lib  --tag NAME  --runner CMD  --keep-c  --no-line")
   var cmd = arg(1)
   if cmd == "repl"
     repl_main()
@@ -690,6 +766,9 @@ fn main()
   host_jit = o.jit
   host_cc = o.cc
   target_llp64 = o.cc.contains("mingw")
+  measure_on = o.measure
+  if o.measure && (o.interp || o.jit)
+    die("error: --measure works on compiled programs: drop --#{o.interp ? "interp" : "jit"}")
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]
@@ -697,6 +776,8 @@ fn main()
     if !o.doc_tests
       die("usage: texelc test --doc FILE...   (runs the examples written in the doc comments)")
     exit(doctest_main(o.rest, arg(0)))
+  if cmd == "measure"
+    exit(measure_main(o.rest))
   if cmd == "same"
     exit(same_main(path))
   if cmd == "fmt"
@@ -896,7 +977,15 @@ fn main()
     run_cmd += quote_shell(exe)
     for i in 1..(o.rest.len as int)
       run_cmd += " " + quote_shell(o.rest[i])
+    let saved = "#{stem}.measure.json"
+    if o.measure
+      if file_exists(saved)
+        let _ = run("mv -f " + quote_shell(saved) + " " + quote_shell("#{stem}.measure.prev.json"))
+      run_cmd = "TEXEL_MEASURE_OUT=" + quote_shell(saved) + " " + run_cmd
     let code = run(run_cmd)
+    if o.measure && file_exists(saved)
+      let prev = "#{stem}.measure.prev.json"
+      eprint("saved #{saved}" + (file_exists(prev) ? "; compare with the run before: texelc measure #{prev} #{saved}" : ""))
     let _ = run("rm -rf " + quote_shell(run_dir))
     if o.safe && code == 0
       eprint(safe_summary(o, "ran clean"))

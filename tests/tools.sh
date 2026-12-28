@@ -213,4 +213,10 @@ $TEXELC check "$T/w.texel" > "$T/out" 2>&1
 got=$(grep -oE ':[0-9]+:[0-9]+: warning:.*\[[a-z-]+\]' "$T/out" | sed -E 's/^:([0-9]+):.*\[([a-z-]+)\]$/\1 \2/' | tr '\n' ',')
 if [ "$got" = "4 distinct-math,5 distinct-math,5 distinct-math," ]; then ok "warnings: distinct times distinct"; else bad "distinct-math: $got"; fi
 
+# --measure: calls, allocations and marks per function, saved, and two saved runs compared
+printf '%s\n' 'fn make(n: int): str = "item #{n}"' 'fn main()' '  var t = 0' '  @measure "loop"' '    for i in 0..300' '      if i == 200' '        break' '      t += make(i).len as int' '  print(t)' > "$T/m.texel"
+tx=$(realpath "$TEXELC")
+(cd "$T" && "$tx" run --measure m.texel > out 2>&1 && "$tx" run --measure m.texel > /dev/null 2>&1 && "$tx" measure m.measure.prev.json m.measure.json > cmp 2>&1)
+if grep -qE '^ +200 .* 200 +[0-9.]+  make$' "$T/out" && grep -q '@loop$' "$T/out" && grep -q '^wall ms: ' "$T/cmp"; then ok "run --measure counts, and measure compares"; else bad "run --measure"; fi
+
 exit $fail

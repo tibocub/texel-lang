@@ -712,7 +712,7 @@ fn ex_builtin(e: IExpr): str
       uses_tasks = true
     else if e.sval.starts_with("tx_net_")
       uses_net = true
-    else if e.sval != "tx_collect_now" && e.sval != "tx_errno" && e.sval != "tx_clear_errno" && !e.sval.starts_with("tx_win_")          # the others are the thread library's
+    else if !e.sval.starts_with("tx_m_") && e.sval != "tx_collect_now" && e.sval != "tx_errno" && e.sval != "tx_clear_errno" && !e.sval.starts_with("tx_win_")          # the others are the thread library's
       uses_threads = true
     if e.sval.starts_with("tx_win_con_")
       uses_console = true
@@ -1411,11 +1411,13 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   result.add(vc_bodies.to_str())
   for f in prog.funcs
     if f.name == "main" && !lib
-      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n  tx_crash_guard();\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
+      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n  tx_crash_guard();\n#ifdef TX_MEASURE\n  tx_m_begin();\n#endif\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
+      # wasm built for tasks never reaches the exit handlers: `--measure` reports here there
+      let report = "#if defined(TX_MEASURE) && defined(__EMSCRIPTEN__)\n  tx_m_report();\n#endif\n"
       if f.ret.kind == TyKind.Void
-        result.add("  " + c_fn("main") + "();\n  return 0;\n")
+        result.add("  " + c_fn("main") + "();\n" + report + "  return 0;\n")
       else
-        result.add("  return " + c_fn("main") + "();\n")
+        result.add("  int code = " + c_fn("main") + "();\n" + report + "  return code;\n")
       result.add("}\n")
   if layout_checks
     result.add("\n" + layout_check_text(prog))

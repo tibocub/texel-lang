@@ -63,6 +63,29 @@ Numbers first, then the tool that says where: see `BENCHMARKS.md` for what thing
   graphs need `kernel.perf_event_paranoid` lowered. `--keep-c` keeps `perf.data` for `perf annotate`.
 - `texelc build --time FILE` prints how long each phase of the compiler took (read and parse, macros, type check, optimize with `--opt`, emit C, the C compiler).
 
+## Measuring time and memory (`--measure`)
+
+`texelc run --measure app.texel` counts, for each of your functions: calls, time in itself and in total, time waiting (a task
+suspended, the scheduler asleep), and what it allocated. It also gives wall and CPU time, peak memory and bytes read and
+written. Nothing of this is in a program built without the flag.
+
+Mark a part of a function with `@measure "name"`, over one statement or a group. It makes no scope, and `return`, `break`
+and `?` close it:
+
+```
+@measure "read" let text = fs.read_file(path)
+@measure "parse"
+  check(parse(text))
+```
+
+Each run is saved as `app.measure.json`, and the one before as `app.measure.prev.json`; `texelc measure OLD NEW` shows what
+changed. Calls and allocations are exact. Times vary from run to run, often by 20% for short ones.
+
+- Timing adds tens of nanoseconds per call, so tiny, much-called functions look slower than they are: use `prof` there.
+- std's functions and lambdas count as part of the function that calls them; generators are not measured.
+- Compiled programs only (not `--interp` or `--jit`). Memory and bytes read show 0 on Windows and WebAssembly, and a
+  WebAssembly run prints its table without saving it. Network traffic is not counted separately.
+
 ## What does not work (yet)
 
 - Stepping through *macro-generated* code shows the line of the macro use.

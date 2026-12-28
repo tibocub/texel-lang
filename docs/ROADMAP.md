@@ -3,7 +3,7 @@
 Kept so nothing is forgotten; the order is not fixed.
 
 ## Next
-- **Resource measurement** (`--measure`): time and memory per function and per marked region, saved so two runs compare.
+- **Resource measurement:** `--measure` is built. To add: network bytes, the interpreter and JIT, lambdas.
 
 ## Later
 - **Struct-side OOP** ("better than C"): interfaces for structs resolved at compile time, embedding, cleanup at scope end.
