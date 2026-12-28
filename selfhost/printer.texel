@@ -437,7 +437,8 @@ fn p_stmt(w: W, n: Node)
         w.put(" as " + n.kids[0].text)
       w.ind += 2
       for i in 1..(n.kids.len as int)
-        let shape = n.kids[i]
+        let closed = n.kids[i].kind == NodeKind.Binary      # `fn fopen(path, mode) closed by fclose`
+        let shape = closed ? n.kids[i].kids[0] : n.kids[i]
         w.nl()
         w.put("fn " + shape.text + "(")
         for j in 1..(shape.kids.len as int)

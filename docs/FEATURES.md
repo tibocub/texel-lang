@@ -188,8 +188,9 @@ C expands to the same blocks, statements and expressions; only how they are writ
   `continue`, `panic`, or a `match` whose arms all leave) and `escaping-local` (returning `&x` of a local) and `c-result-ignored` (a C function that reports failure in its result, such as `fclose` or `remove`, called for its effect), `shadowed-variable` (an inner name hides a
   variable of the function; not when the new one is made from the old, as in `let x = x + 1` or `if let some(v) = v`), `unused-parameter` (plain
   functions only: not methods, `@export`s, lambdas or functions passed as values) and `float-equality` (`==` or `!=` between two floats when neither
-  is a literal), `distinct-math` (`*` or `/` between two values of a distinct type) and `not-freed` (memory from `alloc` that the function only
-  reads and writes: not freed, returned, stored or passed on; it does not follow paths, so an early `return` before the `free` is not seen). The program is still accepted;
+  is a literal), `distinct-math` (`*` or `/` between two values of a distinct type) and `not-freed` (memory from `alloc`, or a C
+  resource, that the function only uses: not freed, returned, stored or passed to a texel function; it does not follow paths, so an early
+  `return` before the `free` is not seen). The program is still accepted;
   `--deny-warnings` refuses it, `@allow(unused_variable)` on a function or type silences one, and `std/` is never reported. The editor shows them.
 - **Crashes C leaves to the system.** Reading through a NULL raw pointer is checked and stops like any runtime error. Recursion past the end of the
   stack prints `texel: stack overflow` (compiled programs on Linux, macOS and BSD, main thread; not on Windows or in other threads).
@@ -539,6 +540,9 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   bytes; a typed pointer takes an array of that type, and the length counts elements. Constants may be listed (`fn fwrite(data, 1, data.len, f)`),
   and any other raw pointer the caller passes still needs `unsafe`. Like `@trusted`, a shape is a promise the compiler cannot check: that C
   stays within the length and does not keep the pointer after the call. `check --unsafe-report` lists every one.
+- **What closes what.** `fn thing_new(n) closed by thing_free` under an import makes `not-freed` warn when a result of `thing_new` is never
+  given to `thing_free`. libc's `malloc`, `calloc`, `strdup`, `strndup`, `fopen`, `tmpfile`, `popen` and `opendir` are known without it.
+  On its own the line changes nothing about the call: it still needs `unsafe` unless it also has a `.len`.
 - `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
   libffi call, so the three backends agree. Read it before calling anything else.
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.

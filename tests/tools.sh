@@ -221,6 +221,47 @@ fn main()
 TX
 $TEXELC check "$T/nf.texel" > "$T/out" 2>&1; rc=$?
 if [ $rc = 0 ] && grep -q 'nf.texel:6:9: warning: `a` is never freed \[not-freed\]' "$T/out" && [ "$(grep -c 'warning:' "$T/out")" = 1 ]; then ok "not-freed warning"; else bad "not-freed: rc=$rc $(cat "$T/out")"; fi
+# the same for what C gives back: libc by name, other libraries with `closed by`; using it through C is not giving it back
+cat > "$T/cr.texel" <<'TX'
+import c "stdio.h" as io
+  fn tmpfile() closed by fclose
+import c "stdlib.h" as lib
+  fn getenv(name) closed by abs
+
+class Keep
+  f: c.void* = NULL
+
+fn lost()
+  unsafe
+    let a = io.tmpfile()               # warns
+    if a != NULL
+      io.fputs("x", a)
+    let b = io.fopen("/dev/null", "r") # warns: libc pair
+    if b != NULL
+      io.fgetc(b)
+    let m = lib.malloc(8)              # warns
+
+fn kept(k: Keep)
+  unsafe
+    let c = io.tmpfile()
+    if c != NULL
+      defer io.fclose(c)
+      io.fputs("x", c)
+    let d = lib.malloc(8)
+    lib.free(d)
+    let e = lib.malloc(8)
+    let g = lib.realloc(e, 16)
+    k.f = g
+
+fn main()
+  lost()
+  let k = Keep.new()
+  kept(k)
+  unsafe
+    lib.free(k.f)
+TX
+$TEXELC check "$T/cr.texel" > "$T/out" 2>&1; rc=$?
+if [ $rc = 0 ] && grep -q '`a` is never given to `fclose` \[not-freed\]' "$T/out" && grep -q '`b` is never given to `fclose`' "$T/out" && grep -q '`m` is never given to `free`' "$T/out" && [ "$(grep -c 'not-freed' "$T/out")" = 3 ]; then ok "not-freed: C resources"; else bad "not-freed C: rc=$rc $(cat "$T/out")"; fi
 # recursion past the end of the stack says so (POSIX), and a C result that reports failure is not dropped in silence
 printf '%s\n' 'fn f(n: int): int' '  var pad: array[int] = [n]' '  let r = f(n + 1)' '  return r + pad[0]' 'fn main()' '  print("#{f(0)}")' > "$T/so.texel"
 $TEXELC run "$T/so.texel" > "$T/out" 2>&1; rc=$?

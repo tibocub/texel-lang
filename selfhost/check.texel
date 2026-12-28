@@ -1368,7 +1368,17 @@ class Checker
     return ok(c_call(callee.text, ft.ret as Ty, as_opt, l, ft.variadic ? (nparams as i64) : -1))
 
   ## Checks a declared call shape against the header's prototype and keeps it.
-  fn add_c_shape(self, alias: str, h: Header, node: Node): Result[bool, TexelError]
+  fn add_c_shape(self, alias: str, h: Header, decl: Node): Result[bool, TexelError]
+    var node = decl
+    if decl.kind == NodeKind.Binary             # `... closed by f`: the warning reads it from the tree; here `f` only has to exist
+      node = decl.kids[0]
+      let closer = decl.kids[1]
+      match member(h, closer.text)
+        | err(e) =>
+          return err(shape_error(closer, e, "name a function of the header"))
+        | ok(m) =>
+          if m.kind != MemberKind.Func
+            return err(shape_error(closer, "`#{closer.text}` is not a C function", "name a function of the header"))
     let name = node.text
     var found: CMember = CMember.new(kind: MemberKind.Type)
     match member(h, name)
@@ -1387,6 +1397,7 @@ class Checker
     let shape = CShape.new(node: node)
     var seen = Map[str, bool].new()
     var lengths = Map[str, bool].new()
+    var seen_lengths = 0
     for i in 0..given
       let item = node.kids[i + 1]
       let want = ft.params[i]
@@ -1405,6 +1416,7 @@ class Checker
       if !seen.has(p)
         return err(shape_error(node, "`#{p}.len` is passed, but `#{p}` is not", "list `#{p}` where C takes its pointer"))
       shape.buffers.set(p, true)
+      seen_lengths += 1
     for i in 0..given
       let item = node.kids[i + 1]
       let buffer = item.kind == NodeKind.Name && shape.buffers.has(item.text)
@@ -1423,7 +1435,9 @@ class Checker
     let key = "#{alias}.#{name}"
     if self.c_shapes.has(key) && !same_tree(self.c_shapes.at(key).node, node)
       return err(shape_error(node, "`#{name}` is declared twice with different arguments", "keep one declaration"))
-    self.c_shapes.set(key, shape)
+    # without a buffer, a `closed by` line says only what closes the result: the call stays an ordinary, `unsafe` C call
+    if decl.kind == NodeKind.Call || seen_lengths > 0
+      self.c_shapes.set(key, shape)
     return ok(true)
 
   ## A call through a declared shape. It becomes the C call one would write by hand, with the pointer and the length taken from the same value,
@@ -6393,27 +6407,67 @@ fn declare_name(d: Node, from: array[Node], scopes: array[Map[str, bool]], out: 
         break
   scopes[(scopes.len as int) - 1].set(name, true)
 
-## Does the code do anything with the pointer `name` besides reading and writing through it or comparing it? Freeing it, returning,
-## storing and passing it all count.
-fn lets_go(n: Node, name: str): bool
+## What C functions give back that must be returned to another one: from libc by name, from other libraries by `closed by`.
+class Closers
+  by: Map[str, str] = Map[str, str].new()       # "alias.function" -> the function that takes its result back
+  aliases: Map[str, bool] = Map[str, bool].new()
+
+fn find_closers(n: Node, out: Closers)
+  if n.kind == NodeKind.ImportC
+    var alias = ""
+    if n.kids[0].kind == NodeKind.Name
+      alias = n.kids[0].text
+    else
+      let parts = n.text.split("/")
+      alias = parts[(parts.len as int) - 1].split(".")[0]
+    out.aliases.set(alias, true)
+    for i in 1..(n.kids.len as int)
+      if n.kids[i].kind == NodeKind.Binary
+        out.by.set("#{alias}.#{n.kids[i].kids[0].text}", n.kids[i].kids[1].text)
+  for k in n.kids
+    find_closers(k, out)
+
+fn closer_of(v: Node, c: Closers): str
+  if v.kind != NodeKind.Call
+    return ""
+  if same_name_as(v.kids[0], "alloc")
+    return "free"
+  let f = v.kids[0]
+  if f.kind != NodeKind.Field || f.kids[0].kind != NodeKind.Name || !c.aliases.has(f.kids[0].text)
+    return ""
+  if c.by.has("#{f.kids[0].text}.#{f.text}")
+    return c.by.at("#{f.kids[0].text}.#{f.text}")
+  match f.text
+    | "malloc", "calloc", "strdup", "strndup" => return "free"
+    | "fopen", "tmpfile" => return "fclose"
+    | "popen" => return "pclose"
+    | "opendir" => return "closedir"
+    | _ => return ""
+
+## Does the code do anything with the pointer `name` besides using what it points at or comparing it? `closer`, returning, storing and
+## passing it to a texel function all count; passing it to some other C function is a use of it.
+fn lets_go(n: Node, name: str, closer: str, c: Closers): bool
   if n.kind == NodeKind.Name
     return n.text == name
-  if (n.kind == NodeKind.Unary && n.text == "&") || (n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Field)
+  let callee = n.kind == NodeKind.Call ? n.kids[0] : n
+  let into_c = n.kind == NodeKind.Call && callee.kind == NodeKind.Field && callee.kids[0].kind == NodeKind.Name && c.aliases.has(callee.kids[0].text)
+  if (n.kind == NodeKind.Unary && n.text == "&") || (n.kind == NodeKind.Call && callee.kind == NodeKind.Field && !into_c)
     return mentions(n, name)                  # an address inside it is kept, or it is the `self` of a method
+  let uses = into_c && callee.text != closer && callee.text != "realloc" && callee.text != "freopen"
   var from = 0
   if (n.kind == NodeKind.Field || (n.kind == NodeKind.Index && n.kids[1].kind != NodeKind.Range) || (n.kind == NodeKind.Unary && n.text == "*")) && same_name_as(n.kids[0], name)
     from = 1
   let compares = n.kind == NodeKind.Binary && (n.text == "==" || n.text == "!=")
   for i in from..(n.kids.len as int)
-    if !(compares && same_name_as(n.kids[i], name)) && lets_go(n.kids[i], name)
+    if !((compares || uses) && same_name_as(n.kids[i], name)) && lets_go(n.kids[i], name, closer, c)
       return true
   return false
 
 fn same_name_as(n: Node, name: str): bool = n.kind == NodeKind.Name && n.text == name
 
-## `alloc` memory that a function keeps to itself and never frees.
+## `alloc` memory or a C resource that a function keeps to itself and never gives back.
 ## shortcut: by the syntax, not by the paths: a `return` between the `alloc` and the `free` is not seen.
-fn lint_freed(n: Node, inside: bool, out: array[TexelError])
+fn lint_freed(n: Node, inside: bool, c: Closers, out: array[TexelError])
   if n.kind == NodeKind.Quote
     return
   if inside && n.kind == NodeKind.Block
@@ -6424,17 +6478,20 @@ fn lint_freed(n: Node, inside: bool, out: array[TexelError])
       var v = s.kids[(s.kids.len as int) - 1]
       while v.kind == NodeKind.Unsafe || v.kind == NodeKind.Cast
         v = v.kids[0]
-      if v.kind != NodeKind.Call || !same_name_as(v.kids[0], "alloc")
+      let closer = closer_of(v, c)
+      if closer.len == 0
         continue
       let name = s.kids[0].text
       var gone = false
       for j in i + 1..(n.kids.len as int)
-        if lets_go(n.kids[j], name)
+        if lets_go(n.kids[j], name, closer, c)
           gone = true
       if !gone
-        out.push(warning(s.kids[0], "not-freed", "`#{name}` is never freed", "add `defer free(#{name})`, or return or store it"))
+        let alloced = same_name_as(v.kids[0], "alloc")
+        let what = alloced ? "`#{name}` is never freed" : "`#{name}` is never given to `#{closer}`"
+        out.push(warning(s.kids[0], "not-freed", what, "add `defer #{alloced ? "" : v.kids[0].kids[0].text + "."}#{closer}(#{name})`, or return or store it"))
   for k in n.kids
-    lint_freed(k, inside || n.kind == NodeKind.Fn || n.kind == NodeKind.Lambda, out)
+    lint_freed(k, inside || n.kind == NodeKind.Fn || n.kind == NodeKind.Lambda, c, out)
 
 ## Shadowed variables and unused parameters. `imposed`: inside a type or an `@export`, where the signature is not the author's to shorten.
 fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], imposed: bool, out: array[TexelError])
@@ -6523,7 +6580,9 @@ fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: 
     if d.kind == NodeKind.Fn && d.text == "alloc"
       own_alloc = true
   if !own_alloc
-    lint_freed(tree, false, found)
+    let closers = Closers.new()
+    find_closers(tree, closers)
+    lint_freed(tree, false, closers, found)
   let values = Map[str, bool].new()
   used_as_value(tree, values)
   var scopes: array[Map[str, bool]] = []

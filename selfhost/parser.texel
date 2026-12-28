@@ -1181,7 +1181,15 @@ class Parser
     node.hi = self.prev_hi()
     # the indented `fn name(...)` lines under `import c`: how C functions that take a pointer and a length are called
     while node.kind == NodeKind.ImportC && self.tk().first_on_line && self.tk().col > kw.indent && self.tk().is_kw("fn")
-      node.kids.push(self.parse_c_shape()?)
+      var shape = self.parse_c_shape()?
+      if !self.tk().first_on_line && self.tk().kind == TokKind.Ident && self.tk().text == "closed"
+        self.advance()
+        if self.tk().text != "by"
+          return err(fail_at(self.tk(), "expected `by` after `closed`", "write `fn fopen(path, mode) closed by fclose`"))
+        self.advance()
+        let closer = self.expect_ident("the C function that closes the result")?
+        shape = self.mk(NodeKind.Binary, shape.lo, "closed by", [shape, new_node(NodeKind.Name, closer.lo, closer.hi, closer.text)])
+      node.kids.push(shape)
       node.hi = self.prev_hi()
     return ok(node)
 

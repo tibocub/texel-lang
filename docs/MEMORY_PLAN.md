@@ -1,6 +1,6 @@
 # Memory: what was agreed, and the order to build it (2026-12-28)
 
-Nothing below is built. `MEMORY_MODEL.md` is the study that came before; where they differ, this file holds.
+Of the order of work, the first step and the `closed by` half of the second are built. `MEMORY_MODEL.md` is the study that came before; where they differ, this file holds.
 
 ## The levels
 1. **Counted, with a cycle collector** (today): classes, arrays, `str`. Files, sockets and child processes close themselves.
@@ -23,7 +23,7 @@ import c "stdio.h" as io
 ```
 
 Quiet when it is freed (`free`, `defer`), returned, stored, or passed to a function: fewer false alarms, at the price of missing a
-function that only reads it. std declares the common libc pairs.
+function that only reads it. The common libc pairs are known to the checker.
 
 **2. Write errors lost.** A file that was written to and is dropped without `close` still closes, but a failure at that last step
 goes unreported:

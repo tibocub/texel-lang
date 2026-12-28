@@ -18,6 +18,8 @@ fn main()
     let f = io.fopen(c"/no/such/dir/file.txt", c"rb")
     if f == NULL
       print("open failed: #{errno()}")
+    else
+      let _ = io.fclose(f)
     let r = st.mkdir(c"/dev/null/x", 0755)
     if r != 0
       print("not a directory: #{errno()}")
