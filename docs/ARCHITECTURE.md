@@ -39,6 +39,26 @@ of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{`
 - The checker lowers a `match` with guards in two phases (`match_select`, then the usual chain on the arm number held in a temporary): see `match_expr` in `check.texel`.
 - Names and field privacy are one pass over the merged tree (`modules.texel`, `walk_names`): the same rule for a `_name` and a `_field`.
 
+## The runtime in one file or as its own object
+
+`runtime/rt.h` is written once and has three forms, chosen by what the including file defines first (the comment at its top says the same):
+
+| defined | what the file is |
+|---|---|
+| nothing | the default: the generated C and the whole runtime in one file, everything `static` |
+| `TX_RT_SPLIT` | a unit of a program built in pieces: types, macros, `static inline` functions and *declarations*; no state, no function bodies |
+| `TX_RT_IMPL` | the runtime's own unit (`#define TX_RT_IMPL 1`, `#include "rt.h"`): the state and the functions that are not `static inline` |
+
+Inside rt.h a function that is not `static inline` is a `TX_RT_API` declaration followed by its body under `#if TX_RT_BODIES`, and a variable is
+`TX_RT_VAR(decl)` or `TX_RT_VARI(decl, init)`. Hot helpers stay `static inline` in every unit; only state and slow paths are shared, so there is one cycle
+collector, one leak counter and one string-buffer stack however many units a program has (a program split without this had a copy of each per unit, and the
+collector crashed on objects another unit had registered).
+
+`texelc build --split-rt` writes the program as one C file for `TX_RT_SPLIT` and links it with the runtime object, which is built once per set of
+flags (compiler, `-O`, sanitizers, `-D`s, the features the program uses: tasks, net, threads, console) and kept in `$TEXEL_CACHE`, else `~/.cache/texel`, as
+`rt-<hash>.o`; the hash covers rt.h's text, so a new runtime never meets an old object. Speed: no difference measured on 7 benchmarks at `-O2` (fib, sort,
+hashmap, strings, binary_trees, lexer, dispatch). `tests/programs.texel` runs every test program in this form too (`--only=split`).
+
 ## Names in the generated C are stable
 
 Editing one function may change the C of that function and of nothing else; this is what a split build needs (`txpm/design/incremental.md`), so no generated

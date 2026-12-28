@@ -124,6 +124,8 @@ fn main()
   # the same with the IR optimizer on (--opt, off by default): a wrong elision shows up as a leak or a use-after-free
   configs.push(Config.new(name: "gcc -O0 +ubsan/asan +leakcheck +opt", kind: "gcc", mode: "cc", cc: "gcc", flags: ["-O", "0", "--sanitize", "--werror", "-D", "TX_LEAKCHECK", "--opt"]))
   configs.push(Config.new(name: "gcc -O2 portable +leakcheck", kind: "gcc", mode: "cc", cc: "gcc", flags: ["-O", "2", "-D", "TX_PORTABLE", "--werror", "-D", "TX_LEAKCHECK"]))
+  # the runtime as its own object (rt.h's TX_RT_SPLIT form, the one a program built in pieces uses): the same programs must behave the same
+  configs.push(Config.new(name: "gcc -O1 split runtime +ubsan/asan +leakcheck", kind: "split", mode: "cc", cc: "gcc", flags: ["-O", "1", "--split-rt", "--sanitize", "--werror", "-D", "TX_LEAKCHECK"]))
   # Windows: cross-compile with mingw and run under wine (the first wine start can take minutes): opt in with TEXEL_WINDOWS=1
   let mingw = "x86_64-w64-mingw32-gcc"
   if (getenv("TEXEL_WINDOWS") ?? "") == "1" && on_path(mingw) && on_path("wine")

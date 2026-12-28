@@ -1,5 +1,5 @@
 ## The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
-## program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --werror, --keep-c, --no-line,
+## program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --split-rt, --werror, --keep-c, --no-line,
 ## --lib (a shared library plus its header, see tests/export.sh), --stats (counters; with --interp a per-function profile), `prof` (perf), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
 ##
 ## shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
@@ -8,6 +8,7 @@
 import std/str
 import std/os
 import std/json
+import std/xxhash
 import diag
 import ast
 import modules
@@ -50,6 +51,7 @@ class Opts
   all_files: bool = false       # ... including the ones in std/
   safe_note: str = ""           # what --safe had to leave out for this target
   lib: bool = false
+  split_rt: bool = false        # --split-rt: the runtime is its own object, built once per set of flags and kept (rt.h `TX_RT_SPLIT`), not part of every program's C file
   interp: bool = false
   jit: bool = false
   stats: bool = false
@@ -152,6 +154,8 @@ fn parse_opts(first: int): Opts
           o.output = v
     else if a == "--sanitize"
       o.sanitize = true
+    else if a == "--split-rt"
+      o.split_rt = true
     else if a == "--deny-warnings"
       o.deny_warnings = true
     else if a == "--werror"
@@ -457,6 +461,35 @@ fn absolute_dir(d: str): str
       return d
   return d
 
+## Where built runtime objects are kept between runs: $TEXEL_CACHE, else $XDG_CACHE_HOME/texel, else ~/.cache/texel.
+fn cache_dir(): str
+  let c = getenv("TEXEL_CACHE") ?? ""
+  if c.len > 0
+    return c
+  let x = getenv("XDG_CACHE_HOME") ?? ""
+  if x.len > 0
+    return x + "/texel"
+  return (getenv("HOME") ?? "/tmp") + "/.cache/texel"
+
+## The runtime as one object file, for a program whose C file was written for `TX_RT_SPLIT`: built from rt.h with `TX_RT_IMPL` and the flags the program is
+## built with, and kept under a name made of all of them, so the next program built the same way does not build it again. `cf` is the compile flags without
+## any `-I`, `feat` the `-DTX_...` options that change what rt.h holds. Returns the path of the object.
+fn runtime_object(rt: str, o: Opts, cf: str, feat: str, dir: str): str
+  let cache = cache_dir()
+  let _ = run("mkdir -p " + quote_shell(cache))
+  let key = hex64(xxh3_64(rt + "\n" + o.cc + "\n" + cf + "\n" + feat))
+  let obj = "#{cache}/rt-#{key}.o"
+  if run("test -f " + quote_shell(obj)) == 0
+    return obj
+  write_or_die("#{dir}/rt.c", "#define TX_RT_IMPL 1\n#include \"rt.h\"\n")
+  let tmp = "#{obj}.#{hex64(xxh3_64(dir))}"          # the temp dir is new every run: two builds at once do not write the same file
+  let code = run("cd " + quote_shell(dir) + " && " + quote_shell(o.cc) + cf + feat + " -I . -c rt.c -o " + quote_shell(tmp))
+  if code != 0
+    die("the runtime did not compile (exit #{code})")
+  if run("mv -f " + quote_shell(tmp) + " " + quote_shell(obj)) != 0
+    die("cannot keep the runtime object in #{cache}")
+  return obj
+
 ## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
 fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   let made = capture("mktemp -d")
@@ -503,6 +536,16 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     cf += " -Wno-format"        # some MinGW GCCs reject C99's %zu in a format they declare they accept; texel checks formats itself
   if o.werror
     cf += " -Werror"
+  var rt_obj = ""
+  if o.split_rt && !o.lib
+    var feat = ""
+    for name in ["TX_WIN_CONSOLE", "TX_TASKS", "TX_NET", "TX_THREADS"]
+      if csrc.contains("#define " + name)
+        feat += " -D" + name + "=1"
+    for d in o.defines
+      feat += " -D" + quote_shell(d)
+    rt_obj = " " + quote_shell(runtime_object(runtime_header(), o, cf.replace(" -I " + (cached ? "." : quote_shell(dir)), ""), feat, dir))
+    cf += " -DTX_RT_SPLIT=1"
   for d in o.inc_dirs
     cf += " -I " + quote_shell(cached ? absolute_dir(d) : d)       # the cached compile runs inside the temp dir, so a relative folder must be made absolute here
   for d in o.lib_dirs
@@ -518,9 +561,9 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     let obj = "#{dir}/#{stem}.o"
     code = run("cd " + quote_shell(dir) + " && ccache " + quote_shell(o.cc) + cf + " -c " + quote_shell("#{stem}.c") + " -o " + quote_shell("#{stem}.o"))
     if code == 0
-      code = run(quote_shell(o.cc) + " " + quote_shell(obj) + " -o " + quote_shell(exe) + lf)
+      code = run(quote_shell(o.cc) + " " + quote_shell(obj) + rt_obj + " -o " + quote_shell(exe) + lf)
   else
-    code = run(quote_shell(o.cc) + cf + " " + quote_shell(cfile) + " -o " + quote_shell(exe) + lf)
+    code = run(quote_shell(o.cc) + cf + " " + quote_shell(cfile) + rt_obj + " -o " + quote_shell(exe) + lf)
   if o.keep_c
     print("texelc: generated C kept in #{cfile}")
   else

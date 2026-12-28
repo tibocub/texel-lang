@@ -42,6 +42,42 @@ typedef _Atomic long tx_counter;
 typedef long tx_counter;
 #endif
 
+/* The runtime comes in three forms, chosen by what a translation unit defines before it includes this file:
+ *   (nothing)          one file: the generated C and the whole runtime in it, everything `static`. This is what `texelc build` writes by default.
+ *   TX_RT_SPLIT        a unit of a program built in pieces: the types, macros, inline functions and declarations of the runtime, and no more. The state
+ *                      and the functions that are not `static inline` are in another unit, so there is one collector, one leak counter and one stack of
+ *                      string buffers for the whole program however many units it has.
+ *   TX_RT_IMPL         that other unit: `#define TX_RT_IMPL` and include this file, nothing else, and it holds the definitions.
+ * The same -D flags (TX_THREADS, TX_NET, TX_TASKS, TX_LEAKCHECK, ...) must reach every unit and the runtime unit alike: they change what is in here.
+ * How an item is written: a function that is not `static inline` is declared with TX_RT_API and defined, under `#if TX_RT_BODIES`, with TX_RT_DEF; a
+ * variable is written TX_RT_VAR(declaration) or TX_RT_VARI(declaration, initial value). `static inline` functions are in every unit that includes this. */
+#ifdef TX_RT_IMPL
+#  ifndef TX_RT_SPLIT
+#    define TX_RT_SPLIT 1
+#  endif
+#  define TX_RT_DEF
+#else
+#  define TX_RT_DEF static
+#endif
+#ifdef TX_RT_SPLIT
+#  define TX_RT_API extern
+#else
+#  define TX_RT_API static
+#endif
+#if defined(TX_RT_SPLIT) && !defined(TX_RT_IMPL)
+#  define TX_RT_BODIES 0
+#  define TX_RT_VAR(decl) extern decl
+#  define TX_RT_VARI(decl, ...) extern decl
+#elif defined(TX_RT_IMPL)
+#  define TX_RT_BODIES 1
+#  define TX_RT_VAR(decl) extern decl; decl
+#  define TX_RT_VARI(decl, ...) extern decl; decl = __VA_ARGS__
+#else
+#  define TX_RT_BODIES 1
+#  define TX_RT_VAR(decl) static decl
+#  define TX_RT_VARI(decl, ...) static decl = __VA_ARGS__
+#endif
+
 /* Branch hints: a check that fails is rare, and what it calls never returns, so keep it out of the way of the code that runs. */
 #if defined(__GNUC__) || defined(__clang__)
 #  define TX_UNLIKELY(x) __builtin_expect(!!(x), 0)
@@ -58,22 +94,28 @@ struct tx_obj;
 typedef struct { const char *p; size_t n; struct tx_obj *own; } tx_str;
 #define TX_STR(lit) ((tx_str){ (lit), sizeof(lit) - 1, NULL })
 static inline void tx_no_copy(void) { fputs("texel: internal error: an own value was copied\n", stderr); abort(); }
-static int tx_argc;
-static char **tx_argv;
+TX_RT_VAR(int tx_argc);
+TX_RT_VAR(char **tx_argv);
 
-static TX_TLS int tx_panicking = 0;
-static TX_COLD _Noreturn void tx_panic(const char *what, const char *loc) {
+TX_RT_VARI(TX_TLS int tx_panicking, 0);
+TX_RT_API TX_COLD _Noreturn void tx_panic(const char *what, const char *loc);
+#if TX_RT_BODIES
+TX_RT_DEF TX_COLD _Noreturn void tx_panic(const char *what, const char *loc) {
   tx_panicking = 1;
   fflush(stdout);
   fprintf(stderr, "texel: %s at %s\n", what, loc);
   exit(101);
 }
-static TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
+#endif
+TX_RT_API TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc);
+#if TX_RT_BODIES
+TX_RT_DEF TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
   tx_panicking = 1;
   fflush(stdout);
   fprintf(stderr, "texel: %.*s at %s\n", (int)what.n, what.p, loc);
   exit(101);
 }
+#endif
 
 /* A crash that C leaves to the system (recursion past the end of the stack, a NULL pointer in `unsafe` code) says what happened before the
  * process ends. It runs on its own stack, since the program's is the one that is full. Only a message: nothing relies on the fault happening.
@@ -90,12 +132,15 @@ static TX_COLD _Noreturn void tx_panic_str(tx_str what, const char *loc) {
 #if defined(SA_ONSTACK) && defined(SA_SIGINFO)
 #  include <sys/resource.h>
 #  include <unistd.h>
-static uintptr_t tx_stack_top, tx_stack_size;
+TX_RT_VAR(uintptr_t tx_stack_top);
+TX_RT_VAR(uintptr_t tx_stack_size);
 #ifdef TX_TASKS
 #define TX_FIB_GUARD (64 * 1024)           /* never usable, below each stack: a frame larger than a page must not jump over it */
-static TX_TLS uintptr_t tx_fib_guard;       /* the guard below the running task's stack */
+TX_RT_VAR(TX_TLS uintptr_t tx_fib_guard); /* the guard below the running task's stack */
 #endif
-static void tx_on_fault(int sig, siginfo_t *si, void *ctx) {
+TX_RT_API void tx_on_fault(int sig, siginfo_t *si, void *ctx);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_on_fault(int sig, siginfo_t *si, void *ctx) {
   uintptr_t at = (uintptr_t)si->si_addr;
   const char *msg = NULL;
   (void)ctx;
@@ -107,6 +152,7 @@ static void tx_on_fault(int sig, siginfo_t *si, void *ctx) {
   if (msg && si->si_code > 0) { if (write(2, msg, strlen(msg)) < 0) {} _exit(101); }
   signal(sig, SIG_DFL);                 /* returning faults again, now with the default action */
 }
+#endif
 static inline void tx_crash_guard(void) {
   static char stack[65536];
   char here;
@@ -155,13 +201,15 @@ typedef struct tx_fib {
   unsigned valgrind;
   void *measured;                          /* -DTX_MEASURE: this task's open functions */
 } tx_fib;
-static TX_TLS tx_fib *tx_fib_cur;
+TX_RT_VAR(TX_TLS tx_fib *tx_fib_cur);
 static inline void tx_fib_forget(tx_fib *f) {           /* -DTX_MEASURE keeps a task's open frames beside its stack */
   if (f->measured) { free(*(void **)f->measured); free(f->measured); f->measured = NULL; }
 }
-static TX_TLS tx_fib *tx_fib_kept;
-static TX_TLS int tx_fib_nkept;
-static void tx_fib_run(void) {
+TX_RT_VAR(TX_TLS tx_fib *tx_fib_kept);
+TX_RT_VAR(TX_TLS int tx_fib_nkept);
+TX_RT_API void tx_fib_run(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_fib_run(void) {
   tx_fib *f = tx_fib_cur;
   for (;;) {
     f->entry();
@@ -169,11 +217,15 @@ static void tx_fib_run(void) {
     f->dead = 0;                           /* resumed again: it has a new entry */
   }
 }
+#endif
 
 #if defined(_WIN32)
 #  include <windows.h>
-static TX_TLS void *tx_hub;
-static void CALLBACK tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+TX_RT_VAR(TX_TLS void *tx_hub);
+TX_RT_API void CALLBACK tx_fib_start(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void CALLBACK tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+#endif
 static inline void tx_fib_make(tx_fib *f) {
   if (!tx_hub) tx_hub = ConvertThreadToFiber(NULL);
   f->os = CreateFiberEx(4096, f->len, 0, tx_fib_start, NULL);
@@ -187,10 +239,13 @@ static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; Switc
 #  include <emscripten/fiber.h>
 #define TX_FIB_C (64 * 1024)
 #define TX_FIB_A (32 * 1024)
-static TX_TLS emscripten_fiber_t tx_hub;
-static TX_TLS char tx_hub_a[TX_FIB_A];
-static TX_TLS int tx_hub_ready;
-static void tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+TX_RT_VAR(TX_TLS emscripten_fiber_t tx_hub);
+TX_RT_VAR(TX_TLS char tx_hub_a[TX_FIB_A]);
+TX_RT_VAR(TX_TLS int tx_hub_ready);
+TX_RT_API void tx_fib_start(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_fib_start(void *p) { (void)p; tx_fib_run(); }
+#endif
 static inline void tx_fib_make(tx_fib *f) {
   if (!tx_hub_ready) { emscripten_fiber_init_from_current_context(&tx_hub, tx_hub_a, sizeof tx_hub_a); tx_hub_ready = 1; }
   if (!(f->os = malloc(sizeof(emscripten_fiber_t))) || !(f->mem = (char *)aligned_alloc(16, TX_FIB_C)) || !(f->aux = (char *)malloc(TX_FIB_A)))
@@ -222,7 +277,7 @@ static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; emscr
 #  endif
 #  ifdef TX_FIB_TSAN
 #    include <sanitizer/tsan_interface.h>
-static TX_TLS void *tx_hub_tsan;
+TX_RT_VAR(TX_TLS void *tx_hub_tsan);
 #  endif
 #  ifdef __has_include
 #    if __has_include(<valgrind/valgrind.h>)
@@ -243,19 +298,24 @@ static TX_TLS void *tx_hub_tsan;
 #  if !defined(TX_FIB_UCONTEXT) && defined(__x86_64__)
 #    define TX_FIB_WORDS 8
 #    define TX_FIB_PC 6
+#if TX_RT_BODIES
 __asm__(".text\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " pushq %rbp\n pushq %rbx\n pushq %r12\n pushq %r13\n pushq %r14\n pushq %r15\n"
         " movq %rsp,(%rdi)\n movq %rsi,%rsp\n"
         " popq %r15\n popq %r14\n popq %r13\n popq %r12\n popq %rbx\n popq %rbp\n ret\n");
+#endif
 #  elif !defined(TX_FIB_UCONTEXT) && defined(__i386__)
 #    define TX_FIB_WORDS 6
 #    define TX_FIB_PC 4
+#if TX_RT_BODIES
 __asm__(".text\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " movl 4(%esp),%eax\n movl 8(%esp),%edx\n pushl %ebp\n pushl %ebx\n pushl %esi\n pushl %edi\n"
         " movl %esp,(%eax)\n movl %edx,%esp\n popl %edi\n popl %esi\n popl %ebx\n popl %ebp\n ret\n");
+#endif
 #  elif !defined(TX_FIB_UCONTEXT) && defined(__aarch64__)
 #    define TX_FIB_WORDS 20
 #    define TX_FIB_PC 11                    /* x30 */
+#if TX_RT_BODIES
 __asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " sub sp,sp,#160\n"
         " stp x19,x20,[sp]\n stp x21,x22,[sp,#16]\n stp x23,x24,[sp,#32]\n stp x25,x26,[sp,#48]\n stp x27,x28,[sp,#64]\n stp x29,x30,[sp,#80]\n"
@@ -264,6 +324,7 @@ __asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " ldp x19,x20,[sp]\n ldp x21,x22,[sp,#16]\n ldp x23,x24,[sp,#32]\n ldp x25,x26,[sp,#48]\n ldp x27,x28,[sp,#64]\n ldp x29,x30,[sp,#80]\n"
         " ldp d8,d9,[sp,#96]\n ldp d10,d11,[sp,#112]\n ldp d12,d13,[sp,#128]\n ldp d14,d15,[sp,#144]\n"
         " add sp,sp,#160\n ret\n");
+#endif
 #  elif !defined(TX_FIB_UCONTEXT) && defined(__arm__) && (!defined(__ARM_ARCH_PROFILE) || __ARM_ARCH_PROFILE != 'M')
 #    ifdef __ARM_FP
 #      define TX_FIB_WORDS 26               /* d8-d15, r3-r11, lr */
@@ -276,8 +337,10 @@ __asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
 #      define TX_FIB_VPUSH ""
 #      define TX_FIB_VPOP ""
 #    endif
+#if TX_RT_BODIES
 __asm__(".text\n.arm\n.p2align 2\n.globl " TX_SYM "\n.type " TX_SYM ",%function\n" TX_SYM ":\n"
         " push {r3-r11,lr}\n" TX_FIB_VPUSH " mov r2,sp\n str r2,[r0]\n mov sp,r1\n" TX_FIB_VPOP " pop {r3-r11,lr}\n bx lr\n");
+#endif
 #  elif !defined(TX_FIB_UCONTEXT) && defined(__riscv) && __riscv_xlen == 64
 #    define TX_FIB_WORDS 26
 #    define TX_FIB_PC 0                     /* ra */
@@ -289,8 +352,10 @@ __asm__(".text\n.arm\n.p2align 2\n.globl " TX_SYM "\n.type " TX_SYM ",%function\
 #    else
 #      define TX_RV_F(op) ""
 #    endif
+#if TX_RT_BODIES
 __asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
         " addi sp,sp,-208\n" TX_RV_S("sd", 0) TX_RV_F("fsd") " sd sp,0(a0)\n mv sp,a1\n" TX_RV_S("ld", 0) TX_RV_F("fld") " addi sp,sp,208\n ret\n");
+#endif
 #  else
 #    ifndef TX_FIB_UCONTEXT
 #      define TX_FIB_UCONTEXT 1            /* any other Unix: slower (it saves the signal mask at each switch), but it runs */
@@ -300,21 +365,24 @@ __asm__(".text\n.p2align 2\n.globl " TX_SYM "\n" TX_SYM ":\n"
 
 #  ifndef TX_FIB_UCONTEXT
 void tx_fib_swi(void **from, void *to);
-static TX_TLS void *tx_hub_sp;
+TX_RT_VAR(TX_TLS void *tx_hub_sp);
 #  else
-static TX_TLS ucontext_t tx_hub_uc;
+TX_RT_VAR(TX_TLS ucontext_t tx_hub_uc);
 #  endif
 #  ifdef TX_FIB_ASAN
-static TX_TLS const void *tx_hub_low;
-static TX_TLS size_t tx_hub_len;
-static TX_TLS void *tx_hub_fake;
+TX_RT_VAR(TX_TLS const void *tx_hub_low);
+TX_RT_VAR(TX_TLS size_t tx_hub_len);
+TX_RT_VAR(TX_TLS void *tx_hub_fake);
 #  endif
-static void tx_fib_start(void) {
+TX_RT_API void tx_fib_start(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_fib_start(void) {
 #  ifdef TX_FIB_ASAN
   __sanitizer_finish_switch_fiber(NULL, &tx_hub_low, &tx_hub_len);
 #  endif
   tx_fib_run();
 }
+#endif
 static inline void tx_fib_make(tx_fib *f) {
   f->mem = (char *)mmap(NULL, f->len + TX_FIB_GUARD, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
   if (f->mem == (char *)MAP_FAILED || mprotect(f->mem, TX_FIB_GUARD, PROT_NONE) != 0) tx_panic("out of memory for a task's stack", "spawn");
@@ -468,11 +536,12 @@ static inline char *tx_c_str(tx_str s, const char *loc) {
 typedef struct { const char *name; int len; uint64_t calls, total, self, waited, allocs, bytes; } tx_mplace;
 typedef struct { int32_t id; uint64_t start, child, waited, allocs, bytes; } tx_mframe;
 typedef struct { tx_mframe *f; int n, cap; uint64_t left_at; } tx_mstack;
-static tx_mplace tx_mplaces[TX_M_PLACES];
-static TX_TLS tx_mstack tx_mmain;
-static TX_TLS tx_mstack *tx_mcur;
-static uint64_t tx_m_started;
-static uint64_t tx_m_sent, tx_m_received;              /* bytes over std/net's sockets */
+TX_RT_VAR(tx_mplace tx_mplaces[TX_M_PLACES]);
+TX_RT_VAR(TX_TLS tx_mstack tx_mmain);
+TX_RT_VAR(TX_TLS tx_mstack *tx_mcur);
+TX_RT_VAR(uint64_t tx_m_started);
+TX_RT_VAR(uint64_t tx_m_sent);
+TX_RT_VAR(uint64_t tx_m_received); /* bytes over std/net's sockets */
 static inline uint64_t tx_m_now(void) {
 #if defined(_WIN32)
   static LARGE_INTEGER hz; LARGE_INTEGER t;
@@ -495,7 +564,9 @@ static inline void tx_m_alloc(size_t bytes) {
   if (s->n) { s->f[s->n - 1].allocs++; s->f[s->n - 1].bytes += bytes; }
 }
 /* closes the frames from the top down to `depth`: more than one when a mark was left by `break` or the program ended inside it */
-static void tx_m_close(tx_mstack *s, int depth, uint64_t now) {
+TX_RT_API void tx_m_close(tx_mstack *s, int depth, uint64_t now);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_m_close(tx_mstack *s, int depth, uint64_t now) {
   while (s->n > depth) {
     tx_mframe *f = &s->f[--s->n];
     tx_mplace *p = &tx_mplaces[f->id];
@@ -509,6 +580,7 @@ static void tx_m_close(tx_mstack *s, int depth, uint64_t now) {
     if (s->n) { s->f[s->n - 1].child += total; s->f[s->n - 1].waited += f->waited; }
   }
 }
+#endif
 static inline int32_t tx_m_enter(int32_t id, tx_str name) {
   tx_mstack *s = tx_m_stack();
   if (id >= TX_M_PLACES) id = TX_M_PLACES - 1;
@@ -526,7 +598,9 @@ static inline int32_t tx_m_enter(int32_t id, tx_str name) {
 }
 static inline int32_t tx_m_leave(int32_t depth) { tx_m_close(tx_m_stack(), depth, tx_m_now()); return 0; }
 
-static void tx_m_report(void) {
+TX_RT_API void tx_m_report(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_m_report(void) {
   static int done;
   if (done++) return;
   uint64_t now = tx_m_now(), wall = now - tx_m_started;
@@ -606,6 +680,7 @@ static void tx_m_report(void) {
                         " require('fs').writeFileSync(process.env.TEXEL_MEASURE_OUT, FS.readFile('/tmp/texel-measure.json'));");
 #endif
 }
+#endif
 static inline void tx_m_begin(void) { tx_m_started = tx_m_now(); atexit(tx_m_report); }
 #ifdef TX_TASKS
 /* resuming a task switches to its frames; what ran until it suspends again is waiting, for both sides */
@@ -643,10 +718,12 @@ static inline void tx_fib_idle_measured(int32_t ms) {     /* nothing to run: the
  * The counters are plain longs, not atomic: with threads the totals are approximate. ---- */
 #ifdef TX_STATS
 enum { TXS_OBJ, TXS_STR, TXS_BYTES, TXS_RETAIN, TXS_RELEASE, TXS_FREE, TXS_ALLOC, TXS_GROW, TXS_ARITH, TXS_BOUNDS, TXS_CAND, TXS_COLLECT, TXS_VISIT, TXS_N };
-static long tx_st[TXS_N];
+TX_RT_VAR(long tx_st[TXS_N]);
 #define TX_STAT(i) (tx_st[i]++)
 #define TX_STAT_ADD(i, n) (tx_st[i] += (long)(n))
-static void tx_stats_report(void) {
+TX_RT_API void tx_stats_report(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_stats_report(void) {
   fflush(stdout);
   fprintf(stderr, "texel stats:\n");
   fprintf(stderr, "  objects made      %12ld   (strings %ld, %ld bytes)\n", tx_st[TXS_OBJ], tx_st[TXS_STR], tx_st[TXS_BYTES]);
@@ -655,7 +732,10 @@ static void tx_stats_report(void) {
   fprintf(stderr, "  cycle candidates  %12ld\n  collections       %12ld\n  nodes walked      %12ld   (by the cycle collector)\n", tx_st[TXS_CAND], tx_st[TXS_COLLECT], tx_st[TXS_VISIT]);
   fprintf(stderr, "  checked arithmetic %11ld   (+ - * with an overflow check)\n  bounds checks     %12ld   (array and string indexing)\n", tx_st[TXS_ARITH], tx_st[TXS_BOUNDS]);
 }
-__attribute__((constructor)) static void tx_stats_init(void) { atexit(tx_stats_report); }
+#endif
+#if TX_RT_BODIES
+__attribute__((constructor)) TX_RT_DEF void tx_stats_init(void) { atexit(tx_stats_report); }
+#endif
 #else
 #define TX_STAT(i) ((void)0)
 #define TX_STAT_ADD(i, n) ((void)0)
@@ -865,8 +945,9 @@ static inline uint64_t tx_f2i_u64(double x, const char *loc) {
 /* ---- output ---- */
 /* Output goes to stdout, or into the innermost string being built by an interpolation. */
 typedef struct { char *p; size_t n, cap; } tx_buf;
-static TX_TLS tx_buf *tx_sinks = NULL;
-static TX_TLS size_t tx_nsinks = 0, tx_capsinks = 0;
+TX_RT_VARI(TX_TLS tx_buf *tx_sinks, NULL);
+TX_RT_VARI(TX_TLS size_t tx_nsinks, 0);
+TX_RT_VARI(TX_TLS size_t tx_capsinks, 0);
 static inline void tx_put(const char *p, size_t n) {
   if (!tx_nsinks) { fwrite(p, 1, n, stdout); return; }
   tx_buf *b = &tx_sinks[tx_nsinks - 1];
@@ -921,24 +1002,35 @@ typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t 
 #define TX_F_WHITE 0x04000000
 #define TX_F_COLOR (TX_F_GRAY | TX_F_WHITE)
 
-static tx_counter tx_live = 0;           /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */
-static TX_TLS void **tx_pending = NULL;
-static TX_TLS size_t tx_npending = 0, tx_cappending = 0;
-static TX_TLS int tx_in_drop = 0;
+TX_RT_VARI(tx_counter tx_live, 0); /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */
+TX_RT_VARI(TX_TLS void **tx_pending, NULL);
+TX_RT_VARI(TX_TLS size_t tx_npending, 0);
+TX_RT_VARI(TX_TLS size_t tx_cappending, 0);
+TX_RT_VARI(TX_TLS int tx_in_drop, 0);
 /* the cycle collector's per-thread state (see tx_collect) */
-static TX_TLS tx_obj **tx_cand = NULL;
-static TX_TLS size_t tx_ncand = 0, tx_capcand = 0;
+TX_RT_VARI(TX_TLS tx_obj **tx_cand, NULL);
+TX_RT_VARI(TX_TLS size_t tx_ncand, 0);
+TX_RT_VARI(TX_TLS size_t tx_capcand, 0);
 #ifndef TX_GCLIMIT
 #  define TX_GCLIMIT 1024
 #endif
 #define TX_GCMAX ((size_t)1 << 22)      /* the most candidates to wait for, however little the last collections found */
-static TX_TLS size_t tx_cand_limit = TX_GCLIMIT;
-static TX_TLS int tx_collecting = 0;
-static TX_TLS tx_obj **tx_gs = NULL, **tx_gb = NULL, **tx_gw = NULL;      /* work stacks: scan, black; the white list */
-static TX_TLS size_t tx_gsn = 0, tx_gscap = 0, tx_gbn = 0, tx_gbcap = 0, tx_gwn = 0, tx_gwcap = 0;
+TX_RT_VARI(TX_TLS size_t tx_cand_limit, TX_GCLIMIT);
+TX_RT_VARI(TX_TLS int tx_collecting, 0);
+TX_RT_VARI(TX_TLS tx_obj **tx_gs, NULL);
+TX_RT_VARI(TX_TLS tx_obj **tx_gb, NULL);
+TX_RT_VARI(TX_TLS tx_obj **tx_gw, NULL); /* work stacks: scan, black; the white list */
+TX_RT_VARI(TX_TLS size_t tx_gsn, 0);
+TX_RT_VARI(TX_TLS size_t tx_gscap, 0);
+TX_RT_VARI(TX_TLS size_t tx_gbn, 0);
+TX_RT_VARI(TX_TLS size_t tx_gbcap, 0);
+TX_RT_VARI(TX_TLS size_t tx_gwn, 0);
+TX_RT_VARI(TX_TLS size_t tx_gwcap, 0);
 /* An object that dies while in the candidate list is taken out of it again, so its memory is freed at once: it knows its place (`ci`), so this
  * costs nothing however long the list is (searching for it made a tree-building program three times slower). A removed entry leaves a NULL. */
-static int tx_cand_remove(void *o) {
+TX_RT_API int tx_cand_remove(void *o);
+#if TX_RT_BODIES
+TX_RT_DEF int tx_cand_remove(void *o) {
   size_t i = (size_t)((tx_obj *)o)->ci;
   if (i < tx_ncand && tx_cand[i] == o) {
     tx_cand[i] = NULL;
@@ -947,17 +1039,21 @@ static int tx_cand_remove(void *o) {
   }
   return 0;
 }
+#endif
 
 /* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it
  * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */
 #ifdef TX_THREADS
-static void tx_thread_free(void) {
+TX_RT_API void tx_thread_free(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_thread_free(void) {
   free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;
   free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;
   free(tx_cand); tx_cand = NULL; tx_ncand = tx_capcand = 0;
   free(tx_gs); free(tx_gb); free(tx_gw); tx_gs = tx_gb = tx_gw = NULL; tx_gsn = tx_gscap = tx_gbn = tx_gbcap = tx_gwn = tx_gwcap = 0;
 }
-static TX_TLS int tx_thread_registered;
+#endif
+TX_RT_VAR(TX_TLS int tx_thread_registered);
 #  ifdef _WIN32
 #    ifndef WIN32_LEAN_AND_MEAN
 #      define WIN32_LEAN_AND_MEAN
@@ -966,10 +1062,16 @@ static TX_TLS int tx_thread_registered;
 #      define NOMINMAX
 #    endif
 #    include <windows.h>
-static DWORD tx_fls = FLS_OUT_OF_INDEXES;
-static INIT_ONCE tx_fls_once = INIT_ONCE_STATIC_INIT;
-static VOID NTAPI tx_fls_callback(PVOID p) { (void)p; tx_thread_free(); }
-static BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }
+TX_RT_VARI(DWORD tx_fls, FLS_OUT_OF_INDEXES);
+TX_RT_VARI(INIT_ONCE tx_fls_once, INIT_ONCE_STATIC_INIT);
+TX_RT_API VOID NTAPI tx_fls_callback(PVOID p);
+#if TX_RT_BODIES
+TX_RT_DEF VOID NTAPI tx_fls_callback(PVOID p) { (void)p; tx_thread_free(); }
+#endif
+TX_RT_API BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c);
+#if TX_RT_BODIES
+TX_RT_DEF BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }
+#endif
 static inline void tx_thread_register(void) {
   if (tx_thread_registered) return;
   InitOnceExecuteOnce(&tx_fls_once, tx_fls_init, NULL, NULL);
@@ -978,10 +1080,16 @@ static inline void tx_thread_register(void) {
 }
 #  else
 #    include <pthread.h>
-static pthread_key_t tx_tkey;
-static pthread_once_t tx_tonce = PTHREAD_ONCE_INIT;
-static void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }
-static void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }
+TX_RT_VAR(pthread_key_t tx_tkey);
+TX_RT_VARI(pthread_once_t tx_tonce, PTHREAD_ONCE_INIT);
+TX_RT_API void tx_tkey_destroy(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }
+#endif
+TX_RT_API void tx_tkey_init(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }
+#endif
 static inline void tx_thread_register(void) {
   if (tx_thread_registered) return;
   pthread_once(&tx_tonce, tx_tkey_init);
@@ -1009,9 +1117,15 @@ typedef struct { void (*fn)(void *); void *arg;
 #  endif
 } tx_thr;
 #  ifdef _WIN32
-static DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return 0; }
+TX_RT_API DWORD WINAPI tx_thr_main(LPVOID p);
+#if TX_RT_BODIES
+TX_RT_DEF DWORD WINAPI tx_thr_main(LPVOID p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return 0; }
+#endif
 #  else
-static void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return NULL; }
+TX_RT_API void *tx_thr_main(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void *tx_thr_main(void *p) { tx_thr *t = (tx_thr *)p; t->fn(t->arg); TX_FIB_DRAIN(); TX_M_THREAD_END(); return NULL; }
+#endif
 #  endif
 static inline void *tx_thread_start(void (*fn)(void *), void *arg, const char *loc) {
   tx_thr *t = (tx_thr *)malloc(sizeof *t);
@@ -1136,9 +1250,9 @@ static inline void tx_mbox_close(void *h) {
 /* With -DTX_LEAKCHECK every live object is remembered with the place that allocated it, so the exit report can say where the leaked ones came
    from (a cycle shows up as a few allocation sites that never go away). A side table keyed by address: the object header does not change. */
 typedef struct tx_lk { void *p; const char *loc; struct tx_lk *next; } tx_lk;
-static tx_lk *tx_lk_tab[4096];
+TX_RT_VAR(tx_lk *tx_lk_tab[4096]);
 #  ifdef TX_THREADS
-static atomic_flag tx_lk_flag = ATOMIC_FLAG_INIT;
+TX_RT_VARI(atomic_flag tx_lk_flag, ATOMIC_FLAG_INIT);
 #    define TX_LK_LOCK() while (atomic_flag_test_and_set(&tx_lk_flag)) { }
 #    define TX_LK_UNLOCK() atomic_flag_clear(&tx_lk_flag)
 #  else
@@ -1146,7 +1260,9 @@ static atomic_flag tx_lk_flag = ATOMIC_FLAG_INIT;
 #    define TX_LK_UNLOCK() ((void)0)
 #  endif
 #  define TX_LK_SLOT(p) (((uintptr_t)(p) >> 4) & 4095)
-static void tx_lk_add(void *p, const char *loc) {
+TX_RT_API void tx_lk_add(void *p, const char *loc);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_lk_add(void *p, const char *loc) {
   tx_lk *e = (tx_lk *)malloc(sizeof(tx_lk));
   if (!e) return;
   e->p = p; e->loc = loc;
@@ -1154,12 +1270,16 @@ static void tx_lk_add(void *p, const char *loc) {
   e->next = tx_lk_tab[TX_LK_SLOT(p)]; tx_lk_tab[TX_LK_SLOT(p)] = e;
   TX_LK_UNLOCK();
 }
-static void tx_lk_del(void *p) {
+#endif
+TX_RT_API void tx_lk_del(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_lk_del(void *p) {
   TX_LK_LOCK();
   for (tx_lk **q = &tx_lk_tab[TX_LK_SLOT(p)]; *q; q = &(*q)->next)
     if ((*q)->p == p) { tx_lk *e = *q; *q = e->next; free(e); break; }
   TX_LK_UNLOCK();
 }
+#endif
 #else
 #  define tx_lk_add(p, loc) ((void)0)
 #  define tx_lk_del(p) ((void)0)
@@ -1196,7 +1316,9 @@ static inline void tx_run_drop(void *p) {
 }
 static inline void *tx_retain_(void *p) { if (p) { ((tx_obj *)p)->rc++; TX_STAT(TXS_RETAIN); } return p; }
 /* the count reached zero: run the destructor (and, one level at a time, the destructors of what it held) */
-static TX_NOINLINE void tx_release_slow(void *p) {
+TX_RT_API TX_NOINLINE void tx_release_slow(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF TX_NOINLINE void tx_release_slow(void *p) {
   if (((tx_obj *)p)->weak & TX_F_DYING) return;     /* garbage the collector is dropping: it frees it itself */
   if (tx_in_drop) {
     if (tx_npending == tx_cappending) {
@@ -1213,6 +1335,7 @@ static TX_NOINLINE void tx_release_slow(void *p) {
   while (tx_npending) tx_run_drop(tx_pending[--tx_npending]);
   tx_in_drop = 0;
 }
+#endif
 static inline void tx_release_(void *p) {
   if (!p) return;
   TX_STAT(TXS_RELEASE);
@@ -1236,32 +1359,43 @@ static inline void *tx_weak_get(void *p) {
  * graph (mark gray), keep what still has a reference from outside (scan, black), and what is left (white) can only be reached from itself.
  * The generated drop function of such a type has a second mode: when tx_trace is set it calls tx_trace on each counted field and returns,
  * so the collector needs no per-type table. Everything uses explicit stacks: a list of a million nodes must not overflow the C stack. */
-static TX_TLS void (*tx_trace)(void *) = NULL;
-static TX_TLS size_t tx_gc_seen = 0;
-static void tx_collect(void);
+TX_RT_VARI(TX_TLS void (*tx_trace)(void *), NULL);
+TX_RT_VARI(TX_TLS size_t tx_gc_seen, 0);
+TX_RT_API void tx_collect(void);
 
 #define TX_GPUSH(arr, n, cap, o) do { \
     if ((n) == (cap)) { (cap) = (cap) ? (cap) * 2 : 256; (arr) = (tx_obj **)realloc((arr), (cap) * sizeof(tx_obj *)); \
       if (!(arr)) { fputs("texel: out of memory\n", stderr); exit(101); } } \
     (arr)[(n)++] = (o); } while (0)
 
-static void tx_v_gray(void *p) {
+TX_RT_API void tx_v_gray(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_v_gray(void *p) {
   tx_obj *c = (tx_obj *)p;
   if (!c) return;
   c->rc--;
   if (!(c->weak & TX_F_GRAY)) { c->weak |= TX_F_GRAY; TX_GPUSH(tx_gs, tx_gsn, tx_gscap, c); tx_gc_seen++; }
 }
-static void tx_v_scan(void *p) {
+#endif
+TX_RT_API void tx_v_scan(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_v_scan(void *p) {
   tx_obj *c = (tx_obj *)p;
   if (c && (c->weak & TX_F_GRAY)) TX_GPUSH(tx_gs, tx_gsn, tx_gscap, c);
 }
-static void tx_v_black(void *p) {
+#endif
+TX_RT_API void tx_v_black(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_v_black(void *p) {
   tx_obj *c = (tx_obj *)p;
   if (!c) return;
   c->rc++;
   if (c->weak & TX_F_COLOR) { c->weak &= ~TX_F_COLOR; TX_GPUSH(tx_gb, tx_gbn, tx_gbcap, c); }
 }
-static void tx_v_white(void *p) {
+#endif
+TX_RT_API void tx_v_white(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_v_white(void *p) {
   tx_obj *c = (tx_obj *)p;
   if (c && (c->weak & TX_F_WHITE)) {
     c->weak = (c->weak & ~TX_F_WHITE) | TX_F_DYING;
@@ -1269,14 +1403,23 @@ static void tx_v_white(void *p) {
     TX_GPUSH(tx_gw, tx_gwn, tx_gwcap, c);
   }
 }
-static void tx_v_inc(void *p) { if (p) ((tx_obj *)p)->rc++; }
+#endif
+TX_RT_API void tx_v_inc(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_v_inc(void *p) { if (p) ((tx_obj *)p)->rc++; }
+#endif
 static inline void tx_trace_node(tx_obj *n, void (*v)(void *)) { tx_trace = v; n->drop(n); tx_trace = NULL; }
-static void tx_scan_black(tx_obj *n) {
+TX_RT_API void tx_scan_black(tx_obj *n);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_scan_black(tx_obj *n) {
   n->weak &= ~TX_F_COLOR;
   TX_GPUSH(tx_gb, tx_gbn, tx_gbcap, n);
   while (tx_gbn) { tx_obj *m = tx_gb[--tx_gbn]; tx_trace_node(m, tx_v_black); }
 }
-static void tx_collect(void) {
+#endif
+TX_RT_API void tx_collect(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_collect(void) {
   if (tx_collecting || tx_in_drop || tx_ncand == 0) return;
   tx_collecting = 1;
   TX_STAT(TXS_COLLECT);
@@ -1336,7 +1479,10 @@ static void tx_collect(void) {
   else tx_cand_limit = base;
   tx_collecting = 0;
 }
-static TX_NOINLINE void tx_gc_buffer(tx_obj *o) {
+#endif
+TX_RT_API TX_NOINLINE void tx_gc_buffer(tx_obj *o);
+#if TX_RT_BODIES
+TX_RT_DEF TX_NOINLINE void tx_gc_buffer(tx_obj *o) {
   TX_STAT(TXS_CAND);
   o->weak |= TX_F_BUF;
   if (tx_ncand == tx_capcand) {
@@ -1349,6 +1495,7 @@ static TX_NOINLINE void tx_gc_buffer(tx_obj *o) {
   tx_cand[tx_ncand++] = o;
   if (tx_ncand >= tx_cand_limit) tx_collect();
 }
+#endif
 /* the release of a value whose type can be part of a cycle */
 static inline void tx_release_c_(void *p) {
   if (!p) return;
@@ -1375,17 +1522,23 @@ TX_UNUSED static inline int32_t tx_win_error(void) { return (int32_t)GetLastErro
 /* std/term: the console, in the mode where it sends and reads the same escape sequences as a Unix terminal (Windows 10 and later) */
 #include <windows.h>
 #include <io.h>
-static DWORD tx_con_in, tx_con_out;
-static int tx_con_raw;
+TX_RT_VAR(DWORD tx_con_in);
+TX_RT_VAR(DWORD tx_con_out);
+TX_RT_VAR(int tx_con_raw);
 TX_UNUSED static inline int32_t tx_win_con_isatty(void) { return _isatty(0) && _isatty(1); }
 TX_UNUSED static inline int32_t tx_win_con_width(void) {
   CONSOLE_SCREEN_BUFFER_INFO i;
   return GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &i) ? i.srWindow.Right - i.srWindow.Left + 1 : 80;
 }
-static void tx_win_con_restore(void) {
+TX_RT_API void tx_win_con_restore(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_win_con_restore(void) {
   if (tx_con_raw) { SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), tx_con_in); SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE), tx_con_out); tx_con_raw = 0; }
 }
-TX_UNUSED static int32_t tx_win_con_raw(int32_t on) {
+#endif
+TX_UNUSED TX_RT_API int32_t tx_win_con_raw(int32_t on);
+#if TX_RT_BODIES
+TX_UNUSED TX_RT_DEF int32_t tx_win_con_raw(int32_t on) {
   static int hooked;
   if (!on) { tx_win_con_restore(); return 1; }
   if (tx_con_raw) return 1;
@@ -1397,6 +1550,7 @@ TX_UNUSED static int32_t tx_win_con_raw(int32_t on) {
   if (!hooked) { hooked = 1; atexit(tx_win_con_restore); }
   return 1;
 }
+#endif
 /* up to n bytes, waiting at most ms (negative: for ever); 0 when none came */
 TX_UNUSED static inline int32_t tx_win_con_read(void *buf, int32_t n, int32_t ms) {
   HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
@@ -1441,7 +1595,10 @@ static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
 typedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;
 
 /* ---- strings: counted buffers behind a tx_str ---- */
-static void tx_drop_plain(void *p) { (void)p; }
+TX_RT_API void tx_drop_plain(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_drop_plain(void *p) { (void)p; }
+#endif
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
 static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
 static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
@@ -1607,7 +1764,9 @@ static inline void *tx_nn(void *p, const char *loc) {
   return p;
 }
 #ifdef TX_LEAKCHECK
-static void tx_leakcheck(void) {
+TX_RT_API void tx_leakcheck(void);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_leakcheck(void) {
   tx_collect();                          /* a cycle nobody can reach is not a leak the program could have avoided */
   if (tx_live != 0 && !tx_panicking) {
     fflush(stdout);
@@ -1631,6 +1790,7 @@ static void tx_leakcheck(void) {
   }
 }
 #endif
+#endif
 
 /* ---- Sockets (std/net). Every socket is non-blocking: -1 from accept, recv and send means "not now, wait with tx_net_poll". An error
  * is -2, and tx_net_why gives its text. A socket is an int64_t for texel. */
@@ -1638,7 +1798,7 @@ static void tx_leakcheck(void) {
 #ifndef TX_TLS_NET
 #  define TX_TLS_NET TX_TLS
 #endif
-static TX_TLS_NET char tx_net_msg[256];
+TX_RT_VAR(TX_TLS_NET char tx_net_msg[256]);
 #if defined(__EMSCRIPTEN__)
 static inline int64_t tx_net_none(void) { snprintf(tx_net_msg, sizeof tx_net_msg, "sockets are not available in WebAssembly"); return -2; }
 static inline int64_t tx_net_dial(const void *h, int32_t p, int32_t n) { (void)h; (void)p; if (n > 0) return -1; return tx_net_none(); }
