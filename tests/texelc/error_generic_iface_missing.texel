@@ -1,0 +1,9 @@
+# expect-error: does not implement S[i32]
+interface S[T]
+  fn get(self): T
+
+class C < S[int]
+  x: int = 0
+
+fn main()
+  return

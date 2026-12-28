@@ -310,9 +310,9 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
         let sup = n.kids[0]
         if sup.kind == NodeKind.Tuple
           for b in sup.kids
-            it.implements.push(b.text)
+            it.implements.push(print_node(b))
         else if sup.kind != NodeKind.Empty
-          it.implements.push(sup.text)
+          it.implements.push(print_node(sup))
       it.children = member_items(c, n, name + "." + n.text + ".", n.text)
       m.children.push(it)
   return ok(m)

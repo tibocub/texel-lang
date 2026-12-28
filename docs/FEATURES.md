@@ -353,6 +353,35 @@ let label = Box[int].new(v: 5).to(fn(x) "n#{x}")
 - A subclass inherits them but cannot override them, and an interface cannot hold one.
 - Like generic functions, they take no `var`/`ref` parameters, defaults or named arguments.
 
+## Generic interfaces
+
+An interface may have type parameters, written like a generic class's. Classes and generic classes list it with the types filled in:
+
+```
+interface Source[T]
+  fn next(self): Option[T]
+
+class Words < Source[str]
+  left: array[str] = []
+
+  fn next(self): Option[str]
+    if self.left.len == 0
+      return none
+    return some(self.left.remove_at(0))
+
+class Mapped[T, U] < Source[U]
+  from_: Source[T]
+  f: fn(T): U
+  ...
+
+fn drain(s: Source[T]) ...      # T is inferred from whatever class is passed in
+```
+
+- `Source[str]` is a type: a variable, field or `array` can hold any class that lists it.
+- An interface may extend another (`interface Named[T] < Source[T]`) and give default methods.
+- A generic class may list interfaces, but still cannot have a base class.
+- With UFCS, a generic function over `Source[T]` also reads as a method: `words.drain()`.
+
 ## `for await`
 
 `for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,

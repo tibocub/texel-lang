@@ -1003,8 +1003,10 @@ class Parser
       self.advance()
       var bases: array[Node] = []
       while true
-        let s = self.expect_ident("a base class or interface")?
-        bases.push(new_node(NodeKind.Name, s.lo, s.hi, s.text))
+        let s = self.parse_type()?              # `Base` or `Source[str]`
+        if s.kind != NodeKind.Name && s.kind != NodeKind.TyGeneric
+          return err(fail_at(self.tk(), "expected a base class or interface"))
+        bases.push(s)
         if self.tk().is_op(",")
           self.advance()
         else

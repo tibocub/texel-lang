@@ -1,0 +1,9 @@
+# expect-error: does not implement S
+interface S[T]
+  fn get(self): T
+
+class C[T] < S[T]
+  x: int = 0
+
+fn main()
+  let _ = C[int].new()

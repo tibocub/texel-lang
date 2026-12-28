@@ -1,0 +1,77 @@
+# generic interfaces: implemented by classes and generic classes, held as values, extended, with default methods, and matched
+# by a `Source[T]` parameter so that T is inferred
+# expect: a b 3
+# expect: 10 20 30
+# expect: #1 #2 #3
+# expect: hello from int
+# expect: 2 4
+# expect: waited 7
+import std/task
+
+interface Source[T]
+  fn next(self): Option[T]
+
+interface Named[T] < Source[T]
+  fn label(self): str
+  fn hello(self): str = "hello from #{self.label()}"
+
+class Words < Source[str]
+  left: array[str] = []
+
+  fn next(self): Option[str]
+    if self.left.len == 0
+      return none
+    return some(self.left.remove_at(0))
+
+class Count < Named[int]
+  i: int = 0
+  to: int = 3
+
+  fn label(self): str = "int"
+
+  fn next(self): Option[int]
+    if self.i == self.to
+      return none
+    self.i += 1
+    return some(self.i)
+
+class Mapped[T, U] < Source[U]
+  from_: Source[T]
+  f: fn(T): U
+
+  fn next(self): Option[U]
+    match self.from_.next()
+      | some(x) =>
+        let f = self.f
+        return some(f(x))
+      | none => return none
+
+fn mapped(s: Source[T], f: fn(T): U): Source[U] = Mapped[T, U].new(from_: s, f: f)
+
+fn drain(s: Source[T]): str
+  var out: array[str] = []
+  while true
+    match s.next()
+      | some(x) => out.push("#{x}")
+      | none => break
+  return out.join(" ")
+
+interface Later[T]
+  fn await get(self): T
+
+class Slow < Later[int]
+  fn get(self): int
+    let _ = await task.sleep(1)
+    return 7
+
+fn main()
+  let w = Words.new(left: ["a", "b"])
+  print("#{drain(w)} #{Words.new(left: ["x", "y", "z"]).left.len}")
+  print(drain(Count.new().mapped(fn(x) x * 10)))
+  print(Count.new().mapped(fn(x) "#" + "#{x}").drain())
+  let n: Named[int] = Count.new()
+  print(n.hello())
+  let all: array[Source[int]] = [Count.new(to: 0), Count.new(to: 2).mapped(fn(x) x * 2)]
+  print("#{drain(all[0])}#{drain(all[1])}")
+  let later: Later[int] = Slow.new()
+  print("waited #{await later.get()}")

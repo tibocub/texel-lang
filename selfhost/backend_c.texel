@@ -1233,13 +1233,14 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   for f in prog.funcs
     if !f.abstract
       continue
-    let sep = f.name.find("__")
-    let iname = f.name.slice(0, sep)
-    let m = f.name.tail(sep + 2)
+    # by prefix, not by splitting at `__`: a generic interface's name (`Source__str`) holds one
+    var iname = ""
     var ifc: Ty? = NULL
     for i in iface_tys
-      if i.sname == iname
+      if i.sname.length() > iname.length() && f.name.starts_with(i.sname + "__")
+        iname = i.sname
         ifc = i
+    let m = f.name.tail(iname.length() + 2)
     var ps: array[str] = ["tx_obj *self"]
     var rest: array[str] = []
     for i in 1..(f.params.len as int)

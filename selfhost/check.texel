@@ -625,7 +625,9 @@ class Checker
       kind = TyKind.Class
     else if decl.kind == NodeKind.Enum
       kind = TyKind.Enum
-    let ty = Ty.new(kind: kind, sname: mangled, shown: "#{gname}[#{names.join(", ")}]", gname: gname, targs: args)
+    if decl.kind == NodeKind.Interface
+      kind = TyKind.Class
+    let ty = Ty.new(kind: kind, sname: mangled, shown: "#{gname}[#{names.join(", ")}]", gname: gname, targs: args, iface: decl.kind == NodeKind.Interface)
     self.structs.set(mangled, ty)
     let saved = self.tp
     let binding = Map[str, Ty].new()
@@ -639,7 +641,12 @@ class Checker
         if m.kind == NodeKind.Fn
           self.register_fn(m, mangled + "__" + m.text, ty)?
     self.tp = saved
-    self.out_structs.push(ty)
+    if decl.kind == NodeKind.Interface
+      self.out_ifaces.push(ty)
+    else
+      self.out_structs.push(ty)
+      if decl.kind == NodeKind.Class
+        self.check_implements(decl, ty)?
     return ok(ty)
 
   ## Match a declared type (`decl`, mentioning type parameters `tps`) against a real type, recording what each parameter must be.
@@ -655,10 +662,17 @@ class Checker
       if base == "array"
         if ty.kind == TyKind.Array
           self.unify(decl.kids[1], ty.elem as Ty, binding, tps)
-      else if ty.gname == base || (base == "slice" && ty.gname == "Slice")
-        for i in 1..(decl.kids.len as int)
-          if i - 1 < (ty.targs.len as int)
-            self.unify(decl.kids[i], ty.targs[i - 1], binding, tps)
+      else
+        var found: Ty? = ty.gname == base || (base == "slice" && ty.gname == "Slice") ? ty : NULL
+        if found == NULL && ty.kind == TyKind.Class             # `s: Source[T]` given a class that lists `Source[str]`
+          for p in iface_closure(ty)
+            if p.gname == base
+              found = p
+        if found != NULL
+          let f = found as Ty
+          for i in 1..(decl.kids.len as int)
+            if i - 1 < (f.targs.len as int)
+              self.unify(decl.kids[i], f.targs[i - 1], binding, tps)
     else if k == NodeKind.TyFn
       if (ty.kind == TyKind.Closure && decl.text != "fnptr") || (ty.kind == TyKind.Fn && decl.text == "fnptr")
         var i = 0
@@ -779,14 +793,21 @@ class Checker
       else
         bases = [n.kids[0]]
       for b in bases
-        let sn = b.text
+        var sn = listed_name(b)
         if self.generics.has(sn)
-          return err(unsupported(b, "inheriting from a generic class"))
+          if self.generics.at(sn).kind != NodeKind.Interface
+            return err(unsupported(b, "inheriting from a generic class"))
+          if b.kind != NodeKind.TyGeneric
+            return err(bad(b, "`#{sn}` needs type arguments", "write #{sn}[#{self.generics.at(sn).tparams.join(", ")}]"))
+          sn = self.type_of(b)?.sname
+        else if b.kind == NodeKind.TyGeneric
+          return err(bad(b, "`#{sn}` takes no type arguments"))
         if !self.structs.has(sn) || self.structs.at(sn).kind != TyKind.Class
           return err(bad(b, "`#{sn}` is not a class or an interface", "after `<` write a base class and/or interfaces"))
-        if self.visiting.has(sn) || sn == n.text
+        if self.visiting.has(sn) || sn == n.text || sn == st.sname
           return err(bad(b, "`#{n.text}` inherits from itself", "an inheritance chain must end at a class with no base"))
-        self.ensure_resolved(sn)?
+        if self.structs.at(sn).gname.length() == 0
+          self.ensure_resolved(sn)?
         if n.kind == NodeKind.Interface && !self.structs.at(sn).iface
           return err(bad(b, "`#{sn}` is a class: an interface can only extend interfaces", "a class lists its base class and interfaces; an interface lists interfaces"))
         if self.structs.at(sn).iface
@@ -795,6 +816,8 @@ class Checker
               return err(bad(b, "`#{sn}` is listed twice"))
           st.ifaces.push(self.structs.at(sn))
         else
+          if n.tparams.len > 0
+            return err(unsupported(b, "a base class for a generic class (it can list interfaces)"))
           if st.super != NULL
             return err(bad(b, "a class can inherit from only one class", "`#{(st.super as Ty).sname}` is already its base; the rest must be interfaces"))
           st.super = self.structs.at(sn)
@@ -3003,6 +3026,32 @@ class Checker
     return ok(r)
 
   ## Key of the method `name` of the struct `t`; "" if none.
+  fn iface_node(self, i: Ty): Node = i.gname.length() > 0 ? self.generics.at(i.gname) : self.struct_nodes.at(i.sname)
+
+  ## Every method of every interface the class lists must be there, with the same signature.
+  @discardable
+  fn check_implements(self, n: Node, ct: Ty): Result[bool, TexelError]
+    for ifc in iface_closure(ct)
+      let iname = ifc.gname.length() > 0 ? ifc.shown : ifc.sname
+      let inode = self.iface_node(ifc)
+      for i in 1..(inode.kids.len as int)
+        let m = inode.kids[i].text
+        let want = self.funcs.at(ifc.sname + "__" + m)
+        var hint = "fn #{m}(self"
+        var pi = 1
+        while pi < (want.params.len as int)
+          hint += ", #{want.params[pi].name}: #{ty_name(want.params[pi].ty)}"
+          pi += 1
+        hint += ")" + (want.ret.kind == TyKind.Void ? "" : ": " + ty_name(want.ret))
+        let key = self.find_method(ct, m)
+        if key.length() == 0
+          return err(bad(n, "class #{n.text} does not implement #{iname}.#{m}", "add `#{hint}` to the class"))
+        if self.waiting.has(key) && !self.waiting.has(ifc.sname + "__" + m)
+          return err(bad(n, "`#{m}` in class #{n.text} waits, and #{iname}.#{m} does not allow that", "write `fn await #{m}(...)` in the interface"))
+        if !self.same_sig(self.funcs.at(key), want)
+          return err(bad(n, "`#{m}` in class #{n.text} does not match #{iname}.#{m}", "the interface asks for `#{hint}`"))
+    return ok(true)
+
   ## Key of the method `name` of struct or class `t`, looking in its base classes too; "" if none.
   fn find_method(self, t: Ty, name: str): str
     var cur: Ty? = plain_class(t)
@@ -5105,40 +5154,21 @@ class Checker
         if !self.same_sig(mine, theirs)
           return err(bad(m, "`#{m.text}` overrides #{up.replace("__", ".")} with a different signature", "an override must take the same parameter types and return the same type; rename it if it is a different method"))
     for n in tree.kids
-      if n.kind != NodeKind.Interface
+      if n.kind != NodeKind.Interface || n.tparams.len > 0
         continue
       let owner = Map[str, str].new()
       for i in 1..(n.kids.len as int)
         owner.set(n.kids[i].text, n.text)
       for p in iface_closure(self.structs.at(n.text))
-        let pn = self.struct_nodes.at(p.sname)
+        let pn = self.iface_node(p)
         for i in 1..(pn.kids.len as int)
           let mn = pn.kids[i]
           if owner.has(mn.text)
             return err(bad(n, "`#{mn.text}` is in both #{owner.at(mn.text)} and #{p.sname}", "an interface that extends others cannot repeat a method or take the same name from two parents"))
           owner.set(mn.text, p.sname)
     for n in tree.kids
-      if n.kind != NodeKind.Class || n.tparams.len > 0
-        continue
-      let ct = self.structs.at(n.text)
-      for ifc in iface_closure(ct)
-        let inode = self.struct_nodes.at(ifc.sname)
-        for i in 1..(inode.kids.len as int)
-          let m = inode.kids[i].text
-          let want = self.funcs.at(ifc.sname + "__" + m)
-          var hint = "fn #{m}(self"
-          var pi = 1
-          while pi < (want.params.len as int)
-            hint += ", #{want.params[pi].name}: #{ty_name(want.params[pi].ty)}"
-            pi += 1
-          hint += ")" + (want.ret.kind == TyKind.Void ? "" : ": " + ty_name(want.ret))
-          let key = self.find_method(ct, m)
-          if key.length() == 0
-            return err(bad(n, "class #{n.text} does not implement #{ifc.sname}.#{m}", "add `#{hint}` to the class"))
-          if self.waiting.has(key) && !self.waiting.has(ifc.sname + "__" + m)
-            return err(bad(n, "`#{m}` in class #{n.text} waits, and #{ifc.sname}.#{m} does not allow that", "write `fn await #{m}(...)` in the interface"))
-          if !self.same_sig(self.funcs.at(key), want)
-            return err(bad(n, "`#{m}` in class #{n.text} does not match #{ifc.sname}.#{m}", "the interface asks for `#{hint}`"))
+      if n.kind == NodeKind.Class && n.tparams.len == 0
+        self.check_implements(n, self.structs.at(n.text))?
     return ok(true)
 
   ## `fn +(a: A, b: B): R`: an ordinary function under a name made from the operator and the operand types, so several can
@@ -6423,17 +6453,49 @@ fn bases_of(n: Node): array[str]
     return out
   if n.kids[0].kind == NodeKind.Tuple
     for k in n.kids[0].kids
-      out.push(k.text)
+      out.push(listed_name(k))
   else
-    out.push(n.kids[0].text)
+    out.push(listed_name(n.kids[0]))
   return out
 
-fn iface_names(name: str, ifaces: Map[str, Node], acc: array[str])
+fn listed_name(b: Node): str = b.kind == NodeKind.TyGeneric ? b.kids[0].text : b.text
+
+fn base_nodes(n: Node): array[Node]
+  if n.kids[0].kind == NodeKind.Empty
+    let none_: array[Node] = []
+    return none_
+  if n.kids[0].kind == NodeKind.Tuple
+    return n.kids[0].kids
+  return [n.kids[0]]
+
+## `T` written as `int` in a copy of a generic interface's default method, for a class that lists `Source[int]`.
+fn substitute(n: Node, types: Map[str, Node])
+  if n.kind == NodeKind.Name && types.has(n.text)
+    let to = clone_node(types.at(n.text))
+    n.kind = to.kind
+    n.text = to.text
+    n.kids = to.kids
+    return
+  for k in n.kids
+    substitute(k, types)
+
+## The interfaces a base stands for, itself and what it extends, each with what its type parameters are written as here.
+fn iface_names(base: Node, ifaces: Map[str, Node], acc: array[str], types: Map[str, Map[str, Node]])
+  let name = listed_name(base)
   if !ifaces.has(name) || acc.has(name)
     return
   acc.push(name)
-  for b in bases_of(ifaces.at(name))
-    iface_names(b, ifaces, acc)
+  let decl = ifaces.at(name)
+  let mine = Map[str, Node].new()
+  if base.kind == NodeKind.TyGeneric
+    for i in 0..(decl.tparams.len as int)
+      if i + 1 < (base.kids.len as int)
+        mine.set(decl.tparams[i], base.kids[i + 1])
+  types.set(name, mine)
+  for b in base_nodes(decl)
+    let above = clone_node(b)
+    substitute(above, mine)
+    iface_names(above, ifaces, acc, types)
 
 fn class_has_method(cn: str, m: str, classes: Map[str, Node]): bool
   var cur = cn
@@ -6464,8 +6526,9 @@ fn fill_defaults(name: str, classes: Map[str, Node], ifaces: Map[str, Node], don
     if classes.has(b)
       fill_defaults(b, classes, ifaces, done)?       # a base class first: it may already have the default
   var ifs: array[str] = []
-  for b in bases_of(n)
-    iface_names(b, ifaces, ifs)
+  let types = Map[str, Map[str, Node]].new()
+  for b in base_nodes(n)
+    iface_names(b, ifaces, ifs, types)
   let given = Map[str, str].new()
   for iname in ifs
     let ic = ifaces.at(iname)
@@ -6480,7 +6543,9 @@ fn fill_defaults(name: str, classes: Map[str, Node], ifaces: Map[str, Node], don
       if class_has_method(name, m.text, classes)
         continue
       given.set(m.text, iname)
-      n.kids.push(clone_node(m))
+      let copy_ = clone_node(m)
+      substitute(copy_, types.at(iname))
+      n.kids.push(copy_)
   return ok(true)
 
 ## An interface method written with a body is a default: every class that lists the interface (directly, or through an
@@ -6491,7 +6556,7 @@ fn add_interface_defaults(tree: Node): Result[bool, TexelError]
   let classes = Map[str, Node].new()
   let ifaces = Map[str, Node].new()
   for n in tree.kids
-    if n.kind == NodeKind.Class && n.tparams.len == 0
+    if n.kind == NodeKind.Class
       classes.set(n.text, n)
     else if n.kind == NodeKind.Interface
       ifaces.set(n.text, n)
@@ -6798,11 +6863,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
         return err(bad(n, "the type name `#{n.text}` is already taken"))
       if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
         return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
-      if n.kind == NodeKind.Interface && n.tparams.len > 0
-        return err(unsupported(n, "generic interfaces"))
       if n.tparams.len > 0
-        if n.kind == NodeKind.Class && n.kids[0].kind != NodeKind.Empty
-          return err(unsupported(n.kids[0], "inheritance in a generic class"))
         c.generics.set(n.text, n)
         continue
       var kind = TyKind.Struct

@@ -1,0 +1,9 @@
+# expect-error: does not match S[str].get
+interface S[T]
+  fn get(self): T
+
+class C < S[str]
+  fn get(self): int = 1
+
+fn main()
+  return
