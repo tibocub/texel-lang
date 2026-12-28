@@ -68,18 +68,19 @@ fn spec_of(src: str): Spec
       sp.expect_err.push(t.tail(14).trim())
     else if t.starts_with("interp-only:")
       sp.interp_only = true
-    else if t.starts_with("needs:") && t.contains("threads")
-      sp.needs_threads = true
-    else if t.starts_with("needs:") && t.contains("posix")
-      sp.needs_posix = true
-    else if t.starts_with("needs:") && t.contains("tasks")
-      sp.needs_tasks = true
-    else if t.starts_with("needs:") && t.contains("lp64")
-      sp.needs_lp64 = true
-    else if t.starts_with("needs:") && t.contains("little-endian")
-      sp.needs_le = true
-    else if t.starts_with("needs:") && t.contains("windows")
-      sp.needs_windows = true
+    else if t.starts_with("needs:")                  # one line may name several
+      if t.contains("threads")
+        sp.needs_threads = true
+      if t.contains("posix")
+        sp.needs_posix = true
+      if t.contains("tasks")
+        sp.needs_tasks = true
+      if t.contains("lp64")
+        sp.needs_lp64 = true
+      if t.contains("little-endian")
+        sp.needs_le = true
+      if t.contains("windows")
+        sp.needs_windows = true
     else if t.starts_with("flags:")
       sp.extra_flags = words(t.tail(6).trim())
     else if t.starts_with("expect-error:")
