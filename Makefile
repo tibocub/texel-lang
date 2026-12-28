@@ -39,4 +39,9 @@ seed:
 test: build/texelc
 	tests/run.sh --quick
 
-.PHONY: all seed test
+# The edit-and-rebuild loop: the compiler built from its own sources, in pieces, so only the modules you changed are compiled (the rest comes from the object
+# cache, see docs/ARCHITECTURE.md). `make seed` after a change the old seed cannot build.
+self: build/texelc
+	build/texelc build --units -O 1 -l ffi selfhost/texelc.texel -o build/texelc.new && mv build/texelc.new build/texelc
+
+.PHONY: all seed test self

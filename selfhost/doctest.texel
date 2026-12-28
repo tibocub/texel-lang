@@ -117,7 +117,7 @@ fn doctest_main(files: array[str], texelc: str): int
       if !wrote
         failed += 1
         continue
-      var why = run_once(texelc, file, "", c.ex.expect, "compiled")
+      var why = run_once(texelc, file, "-O 0", c.ex.expect, "compiled")          # an example has to be right, not fast: the C compiler does least
       if why == ""
         why = run_once(texelc, file, "--interp", c.ex.expect, "interpreted")
       let _ = remove_file(file)

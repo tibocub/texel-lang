@@ -118047,7 +118047,7 @@ ptrdiff_t u_doctest_main(s_arr_tx_str* files, tx_str texelc) {
         tx_release_(c);
         continue;
       }
-      tx_str tx_t34 = tx_retain_str(TX_STR(""));
+      tx_str tx_t34 = tx_retain_str(TX_STR("-O 0"));
       s_arr_tx_str* tx_t35 = ((s_arr_tx_str*)tx_retain_(c->ex.expect));
       tx_str tx_t36 = tx_retain_str(TX_STR("compiled"));
       tx_str why = u_run_once(texelc, file, tx_t34, tx_t35, tx_t36);
