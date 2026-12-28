@@ -318,6 +318,24 @@ fn worker(ch: Chan[int]): int
   function uses it, since `spawn_thread` takes a plain `fn`.
 - There is no `async fn` and no `std/async` any more.
 
+## Other programs (`import std/process`)
+
+```
+let done = await process.run(["git", "status"])?     # done.code, done.out, done.errors
+let child = process.start(["ping", "host"])?
+for await chunk in child?                            # its output as it arrives
+  print(chunk)
+```
+
+- The command is a list: no shell reads the arguments, so nothing needs quoting and user text cannot become a command.
+- `run(args, input: text)` feeds the program while it reads both of its outputs; a non-zero exit is not an `err`, look at `code`.
+- `start` gives a `Child`: `read`, `write`, `close_input`, `wait`, `kill`; `errors: true` captures the error output too
+  (`read_errors`).
+- **A child that is closed or dropped while still running is killed**, so a cancelled task leaves nothing behind. `wait()` for
+  it to let it finish.
+- POSIX and Windows (there `.bat` and `.cmd` files are refused); not in WebAssembly. No working folder or environment options yet.
+  Writes to a child's input on Windows are retried every 10 ms when it is not keeping up.
+
 ## `for await`
 
 `for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,

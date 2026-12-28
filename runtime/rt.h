@@ -1358,6 +1358,12 @@ static inline int32_t tx_net_connected(int64_t f) { (void)f; return (int32_t)tx_
 static inline void tx_net_close(int64_t f) { (void)f; }
 static inline int32_t tx_net_port(int64_t f) { (void)f; return 0; }
 static inline int32_t tx_net_poll(const void *f, const void *w, void *r, int32_t n, int32_t ms) { (void)f; (void)w; (void)r; (void)n; (void)ms; return 0; }
+static inline int64_t tx_net_spawn(const void *a, int32_t n, int32_t e, void *f) { (void)a; (void)n; (void)e; (void)f; snprintf(tx_net_msg, sizeof tx_net_msg, "there are no processes in WebAssembly"); return -2; }
+static inline int64_t tx_net_read(int64_t f, void *p, int64_t n) { (void)f; (void)p; (void)n; return tx_net_none(); }
+static inline int64_t tx_net_write(int64_t f, const void *p, int64_t a, int64_t n) { (void)f; (void)p; (void)a; (void)n; return tx_net_none(); }
+static inline void tx_net_pclose(int64_t f) { (void)f; }
+static inline void tx_net_kill(int64_t p, int32_t force) { (void)p; (void)force; }
+static inline int64_t tx_net_exit(int64_t p, int32_t block) { (void)p; (void)block; return tx_net_none(); }
 #else
 #ifdef _WIN32
 typedef SOCKET tx_sock;
@@ -1377,8 +1383,12 @@ static inline void tx_net_nonblock(tx_sock s) { u_long on = 1; ioctlsocket(s, FI
 #  include <netdb.h>
 #  include <netinet/in.h>
 #  include <poll.h>
+#  include <signal.h>
+#  include <spawn.h>
 #  include <sys/socket.h>
+#  include <sys/wait.h>
 #  include <unistd.h>
+extern char **environ;
 typedef int tx_sock;
 #  define TX_NET_BAD(s) ((s) < 0)
 #  define tx_net_last() errno
@@ -1486,8 +1496,42 @@ static inline int32_t tx_net_port(int64_t fd) {
   if (getsockname((tx_sock)fd, (struct sockaddr *)&a, &len) != 0) return 0;
   return (int32_t)ntohs(a.ss_family == AF_INET6 ? ((struct sockaddr_in6 *)&a)->sin6_port : ((struct sockaddr_in *)&a)->sin_port);
 }
-/* Waits up to `ms` (-1: for ever) until one of the sockets can be read, or written where `writing` says so; marks those in `ready`. */
+#ifdef _WIN32
+/* Windows cannot wait for a pipe and a socket in one call, so with a pipe among them it looks every 10 ms. A pipe being written is
+ * taken to be worth another try after one such pause. */
+static inline int32_t tx_net_poll_pipes(const int64_t *fds, const uint8_t *kind, uint8_t *ready, int32_t n, int32_t ms) {
+  for (int32_t waited = 0;; waited += 10) {
+    int32_t found = 0;
+    for (int32_t i = 0; i < n; i++) {
+      ready[i] = 0;
+      if (kind[i] == 2) {
+        DWORD there = 0;
+        ready[i] = !PeekNamedPipe((HANDLE)(intptr_t)fds[i], NULL, 0, NULL, &there, NULL) || there > 0;
+      } else if (kind[i] == 3) {
+        ready[i] = waited > 0 || ms == 0;
+      } else {
+        WSAPOLLFD p;
+        p.fd = (SOCKET)fds[i];
+        p.events = kind[i] & 1 ? POLLOUT : POLLIN;
+        p.revents = 0;
+        ready[i] = WSAPoll(&p, 1, 0) > 0 && p.revents != 0;
+      }
+      found += ready[i];
+    }
+    if (found || (ms >= 0 && waited >= ms)) return found;
+    Sleep(10);
+  }
+}
+#endif
+/* Waits up to `ms` (-1: for ever) until one of the sockets or pipes can be read, or written where its kind is odd; marks those. */
 static inline int32_t tx_net_poll(const void *fds, const void *writing, void *ready, int32_t n, int32_t ms) {
+#ifdef _WIN32
+  for (int32_t i = 0; i < n; i++)
+    if (((const uint8_t *)writing)[i] >= 2) {
+      if (ms != 0) fflush(stdout);
+      return tx_net_poll_pipes((const int64_t *)fds, (const uint8_t *)writing, (uint8_t *)ready, n, ms);
+    }
+#endif
 #ifdef _WIN32
   WSAPOLLFD *p = (WSAPOLLFD *)malloc((size_t)n * sizeof *p);
 #else
@@ -1496,7 +1540,7 @@ static inline int32_t tx_net_poll(const void *fds, const void *writing, void *re
   if (!p) return 0;
   for (int32_t i = 0; i < n; i++) {
     p[i].fd = (tx_sock)((const int64_t *)fds)[i];
-    p[i].events = ((const uint8_t *)writing)[i] ? POLLOUT : POLLIN;
+    p[i].events = ((const uint8_t *)writing)[i] & 1 ? POLLOUT : POLLIN;
     p[i].revents = 0;
   }
   if (ms != 0) fflush(stdout);
@@ -1509,6 +1553,189 @@ static inline int32_t tx_net_poll(const void *fds, const void *writing, void *re
   free(p);
   return r > 0 ? r : 0;
 }
+
+/* ---- Child processes (std/process). The arguments are `argc` strings, each ended by a 0, so no shell ever reads them. tx_net_spawn
+ * gives a handle (POSIX: the process id), or -2; `fds` gets the ends of the child's input, output and error pipes (-1: not captured).
+ * Reading and writing them: -1 means "not now". tx_net_exit: the exit code (a signal is 128 + its number), -1 while it runs. */
+#ifndef _WIN32
+static inline int64_t tx_net_spawn(const void *args, int32_t argc, int32_t want_err, void *fds) {
+  int p[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+  char **argv = (char **)malloc(((size_t)argc + 1) * sizeof *argv);
+  const char *a = (const char *)args;
+  int e = 0;
+  pid_t pid = -1;
+  if (!argv) return -2;
+  for (int32_t i = 0; i < argc; i++) { argv[i] = (char *)a; a += strlen(a) + 1; }
+  argv[argc] = NULL;
+  for (int i = 0; i < (want_err ? 3 : 2) && !e; i++) {
+    if (pipe(p[i]) != 0) e = errno;
+    else { fcntl(p[i][0], F_SETFD, FD_CLOEXEC); fcntl(p[i][1], F_SETFD, FD_CLOEXEC); }
+  }
+  if (!e) {
+    posix_spawn_file_actions_t act;
+    posix_spawnattr_t attr;
+    sigset_t def;
+    posix_spawn_file_actions_init(&act);
+    posix_spawnattr_init(&attr);
+    sigemptyset(&def);
+    sigaddset(&def, SIGPIPE);
+    posix_spawnattr_setsigdefault(&attr, &def);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGDEF);
+    posix_spawn_file_actions_adddup2(&act, p[0][0], 0);
+    posix_spawn_file_actions_adddup2(&act, p[1][1], 1);
+    if (want_err) posix_spawn_file_actions_adddup2(&act, p[2][1], 2);
+    fflush(NULL);                                  /* what we printed comes before what the child prints */
+    e = posix_spawnp(&pid, argv[0], &act, &attr, argv, environ);
+    posix_spawn_file_actions_destroy(&act);
+    posix_spawnattr_destroy(&attr);
+  }
+  free(argv);
+  int ours[3] = {p[0][1], p[1][0], p[2][0]}, theirs[3] = {p[0][0], p[1][1], p[2][1]};
+  for (int i = 0; i < 3; i++) {
+    if (theirs[i] >= 0) close(theirs[i]);
+    if (ours[i] >= 0 && e) close(ours[i]);
+    else if (ours[i] >= 0) fcntl(ours[i], F_SETFL, fcntl(ours[i], F_GETFL, 0) | O_NONBLOCK);
+    ((int64_t *)fds)[i] = e ? -1 : ours[i];
+  }
+  if (e) { tx_net_error(e); return -2; }
+  return (int64_t)pid;
+}
+static inline int64_t tx_net_read(int64_t fd, void *p, int64_t n) {
+  int64_t r = (int64_t)read((int)fd, p, (size_t)n);
+  if (r >= 0) return r;
+  if (TX_NET_AGAIN(errno)) return -1;
+  tx_net_error(errno);
+  return -2;
+}
+static inline int64_t tx_net_write(int64_t fd, const void *p, int64_t from, int64_t n) {
+  struct sigaction ignore, old;                   /* a child that stopped reading is an error here, not the end of this program */
+  memset(&ignore, 0, sizeof ignore);
+  ignore.sa_handler = SIG_IGN;
+  sigaction(SIGPIPE, &ignore, &old);
+  int64_t r = (int64_t)write((int)fd, (const char *)p + from, (size_t)(n - from));
+  int e = errno;
+  sigaction(SIGPIPE, &old, NULL);
+  if (r >= 0) return r;
+  if (TX_NET_AGAIN(e)) return -1;
+  tx_net_error(e);
+  return -2;
+}
+static inline void tx_net_pclose(int64_t fd) { close((int)fd); }
+static inline void tx_net_kill(int64_t pid, int32_t force) { kill((pid_t)pid, force ? SIGKILL : SIGTERM); }
+static inline int64_t tx_net_exit(int64_t pid, int32_t block) {
+  int status = 0;
+  pid_t r;
+  do r = waitpid((pid_t)pid, &status, block ? 0 : WNOHANG); while (r < 0 && errno == EINTR);
+  if (r == 0) return -1;
+  if (r < 0) { tx_net_error(errno); return -2; }
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+}
+#else
+/* One argument, quoted as the C library of the started program will read it back. */
+static inline size_t tx_net_quote(char *out, const char *a) {
+  size_t n = 0, slashes = 0;
+  if (*a && !strpbrk(a, " \t\n\v\"")) {          /* cmd.exe and others read quotes their own way: none unless needed */
+    n = strlen(a);
+    memcpy(out, a, n);
+    return n;
+  }
+  out[n++] = '"';
+  for (; *a; a++) {
+    if (*a == '\\') slashes++;
+    else {
+      if (*a == '"') for (size_t i = 0; i <= slashes; i++) out[n++] = '\\';
+      slashes = 0;
+    }
+    out[n++] = *a;
+  }
+  for (size_t i = 0; i < slashes; i++) out[n++] = '\\';
+  out[n++] = '"';
+  return n;
+}
+static inline int64_t tx_net_spawn(const void *args, int32_t argc, int32_t want_err, void *fds) {
+  const char *a = (const char *)args;
+  size_t total = 0, len = 0, first = strlen(a);
+  for (int32_t i = 0; i < argc; i++) { size_t k = strlen(a + total); total += k + 1; }
+  if (first > 4 && (_stricmp(a + first - 4, ".bat") == 0 || _stricmp(a + first - 4, ".cmd") == 0)) {
+    snprintf(tx_net_msg, sizeof tx_net_msg, "batch files are not started: cmd.exe would read the arguments as commands");
+    return -2;
+  }
+  char *line = (char *)malloc(2 * total + 3 * (size_t)argc + 1);
+  if (!line) return -2;
+  for (int32_t i = 0; i < argc; i++) {
+    if (i) line[len++] = ' ';
+    len += tx_net_quote(line + len, a);
+    a += strlen(a) + 1;
+  }
+  line[len] = 0;
+  int wn = MultiByteToWideChar(CP_UTF8, 0, line, -1, NULL, 0);
+  WCHAR *wide = (WCHAR *)malloc((size_t)wn * sizeof *wide);
+  if (!wide) { free(line); return -2; }
+  MultiByteToWideChar(CP_UTF8, 0, line, -1, wide, wn);
+  free(line);
+  SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+  HANDLE p[3][2] = {{NULL, NULL}, {NULL, NULL}, {NULL, NULL}};
+  int ok = 1;
+  for (int i = 0; i < (want_err ? 3 : 2) && ok; i++) ok = CreatePipe(&p[i][0], &p[i][1], &sa, 0);
+  HANDLE ours[3] = {p[0][1], p[1][0], p[2][0]}, theirs[3] = {p[0][0], p[1][1], p[2][1]};
+  PROCESS_INFORMATION pi;
+  if (ok) {
+    STARTUPINFOW si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = p[0][0];
+    si.hStdOutput = p[1][1];
+    si.hStdError = want_err ? p[2][1] : GetStdHandle(STD_ERROR_HANDLE);
+    for (int i = 0; i < 3; i++) if (ours[i]) SetHandleInformation(ours[i], HANDLE_FLAG_INHERIT, 0);
+    DWORD nowait = PIPE_NOWAIT;
+    SetNamedPipeHandleState(ours[0], &nowait, NULL, NULL);
+    fflush(NULL);
+    ok = CreateProcessW(NULL, wide, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+  }
+  DWORD why = ok ? 0 : GetLastError();
+  free(wide);
+  for (int i = 0; i < 3; i++) {
+    if (theirs[i]) CloseHandle(theirs[i]);
+    if (ours[i] && !ok) CloseHandle(ours[i]);
+    ((int64_t *)fds)[i] = ok && ours[i] ? (int64_t)(intptr_t)ours[i] : -1;
+  }
+  if (!ok) { tx_net_error((int)why); return -2; }
+  CloseHandle(pi.hThread);
+  return (int64_t)(intptr_t)pi.hProcess;
+}
+static inline int64_t tx_net_read(int64_t fd, void *p, int64_t n) {
+  HANDLE h = (HANDLE)(intptr_t)fd;
+  DWORD there = 0, got = 0;
+  if (!PeekNamedPipe(h, NULL, 0, NULL, &there, NULL) || (there && !ReadFile(h, p, there < n ? there : (DWORD)n, &got, NULL))) {
+    DWORD e = GetLastError();
+    if (e == ERROR_BROKEN_PIPE) return 0;
+    tx_net_error((int)e);
+    return -2;
+  }
+  return there ? (int64_t)got : -1;
+}
+static inline int64_t tx_net_write(int64_t fd, const void *p, int64_t from, int64_t n) {
+  DWORD wrote = 0;
+  int64_t left = n - from;
+  if (!WriteFile((HANDLE)(intptr_t)fd, (const char *)p + from, (DWORD)(left > 4096 ? 4096 : left), &wrote, NULL)) {
+    tx_net_error((int)GetLastError());
+    return -2;
+  }
+  return wrote || !left ? (int64_t)wrote : -1;
+}
+static inline void tx_net_pclose(int64_t fd) { CloseHandle((HANDLE)(intptr_t)fd); }
+static inline void tx_net_kill(int64_t proc, int32_t force) { (void)force; TerminateProcess((HANDLE)(intptr_t)proc, 1); }
+static inline int64_t tx_net_exit(int64_t proc, int32_t block) {
+  HANDLE h = (HANDLE)(intptr_t)proc;
+  DWORD code = 0;
+  if (WaitForSingleObject(h, block ? INFINITE : 0) == WAIT_TIMEOUT) return -1;
+  int ok = GetExitCodeProcess(h, &code);
+  if (!ok) tx_net_error((int)GetLastError());
+  CloseHandle(h);
+  return ok ? (int64_t)code : -2;
+}
+#endif
 #endif
 static inline int32_t tx_net_why(void *buf, int32_t cap) {
   int32_t n = (int32_t)strlen(tx_net_msg);

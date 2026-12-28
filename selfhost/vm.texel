@@ -2579,7 +2579,7 @@ fn vm_net(f: Frame, e: IExpr, dst: u64)
   var a: array[u64] = []
   for i in 0..(e.args.len as int)
     a.push(eval_w(f, ea(e, i)))
-  if e.sval == "tx_net_poll"
+  if e.sval == "tx_net_poll" || e.sval == "tx_net_spawn"
     flush_out()
   var r: i64 = 0
   unsafe
@@ -2601,11 +2601,23 @@ fn vm_net(f: Frame, e: IExpr, dst: u64)
       r = rt_call(i32, "tx_net_port", a[0] as% i64) as i64
     else if e.sval == "tx_net_poll"
       r = rt_call(i32, "tx_net_poll", a[0] as c.void*, a[1] as c.void*, a[2] as c.void*, a[3] as% i32, a[4] as% i32) as i64
+    else if e.sval == "tx_net_spawn"
+      r = rt_call(i64, "tx_net_spawn", a[0] as c.void*, a[1] as% i32, a[2] as% i32, a[3] as c.void*)
+    else if e.sval == "tx_net_read"
+      r = rt_call(i64, "tx_net_read", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
+    else if e.sval == "tx_net_write"
+      r = rt_call(i64, "tx_net_write", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
+    else if e.sval == "tx_net_pclose"
+      rt_call(c.void, "tx_net_pclose", a[0] as% i64)
+    else if e.sval == "tx_net_kill"
+      rt_call(c.void, "tx_net_kill", a[0] as% i64, a[1] as% i32)
+    else if e.sval == "tx_net_exit"
+      r = rt_call(i64, "tx_net_exit", a[0] as% i64, a[1] as% i32)
     else if e.sval == "tx_net_why"
       r = rt_call(i32, "tx_net_why", a[0] as c.void*, a[1] as% i32) as i64
     else
       internal("unknown socket call #{e.sval}")
-  if e.sval != "tx_net_close"
+  if e.sval != "tx_net_close" && e.sval != "tx_net_pclose" && e.sval != "tx_net_kill"
     store_w(dst, ety(e), r as% u64)
 
 # ---------------------------------------------------------------- running a program

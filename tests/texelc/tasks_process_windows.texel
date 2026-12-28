@@ -1,0 +1,32 @@
+# needs: tasks windows
+# std/process on Windows: awkward arguments arrive as they are (the program starts itself to see them), input through a program,
+# an exit code, killing
+# expect: [a b][c"d][e\][f g\][][h&i] 0
+# expect: sorted one two
+# expect: code 3
+# expect: killed true
+import std/process
+import std/str
+
+fn all(me: str): Result[Unit, str]
+  let echo = await process.run([me, "a b", "c\"d", "e\\", "f g\\", "", "h&i"])?
+  print("#{echo.out.trim()} #{echo.code}")
+  let sorted = await process.run(["sort"], "two\r\none\r\n")?
+  print("sorted #{sorted.out.replace("\r\n", " ").trim()}")
+  let bad = await process.run(["cmd", "/c", "exit", "3"])?
+  print("code #{bad.code}")
+  let waiter = process.start(["ping", "-n", "30", "127.0.0.1"])?
+  waiter.kill()
+  print("killed #{(await waiter.wait()?) != 0}")
+  return ok(Unit())
+
+fn main(args)
+  if args.len > 1
+    var line = ""
+    for i in 1..args.len
+      line += "[#{args[i]}]"
+    print(line)
+    return
+  match await all(args[0])
+    | err(why) => print("failed: #{why}")
+    | ok(_) => return

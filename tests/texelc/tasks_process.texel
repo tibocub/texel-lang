@@ -1,0 +1,54 @@
+# needs: tasks posix
+# std/process: arguments arrive untouched, input and both outputs at once (more than the pipes hold), exit codes, a missing program,
+# a child that stops reading, output in pieces, and cancellation killing what runs
+# expect: [a b|$HOME;*] code 0
+# expect: cat 2000000 true
+# expect: code 3 out [out] errors [bad]
+# expect: missing true
+# expect: head 0 [xxxx]
+# expect: lines one two
+# expect: cancelled true true
+# expect: killed 143
+import std/process
+import std/task
+import std/str
+import std/time
+
+fn slow(): Result[int, str]
+  let done = await process.run(["sleep", "20"])?
+  return ok(done.code)
+
+fn all(): Result[Unit, str]
+  let echo = await process.run(["printf", "[%s|%s]", "a b", "$HOME;*"])?
+  print("#{echo.out} code #{echo.code}")
+  let big = "0123456789abcdef\n".repeat(120000).slice(0, 2000000)
+  let cat = await process.run(["cat"], big)?
+  print("cat #{cat.out.len} #{cat.out == big}")
+  let bad = await process.run(["sh", "-c", "printf out; printf bad >&2; exit 3"])?
+  print("code #{bad.code} out [#{bad.out}] errors [#{bad.errors}]")
+  match await process.run(["texel-no-such-program"])
+    | ok(_) => print("missing false")
+    | err(why) => print("missing #{why.contains("texel-no-such-program")}")
+  let head = await process.run(["head", "-c", "4"], "x".repeat(1000000))?
+  print("head #{head.code} [#{head.out}]")
+  let child = process.start(["sh", "-c", "echo one; sleep 0.05; echo two"])?
+  var said = ""
+  for await chunk in child?
+    said += chunk
+  let _ = await child.wait()?
+  print("lines #{said.replace("\n", " ").trim()}")
+  let before = now_ms()
+  let t = spawn slow()
+  await task.sleep(50)?
+  t.cancel()
+  let got = await t.wait()
+  print("cancelled #{got.is_err()} #{now_ms() - before < 10000}")
+  let sleeper = process.start(["sleep", "20"])?
+  sleeper.kill()
+  print("killed #{await sleeper.wait()?}")
+  return ok(Unit())
+
+fn main()
+  match await all()
+    | err(why) => print("failed: #{why}")
+    | ok(_) => return

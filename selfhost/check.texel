@@ -6685,7 +6685,8 @@ fn main_with_args(tree: Node): Result[Node, TexelError]
     kids.push(f)
     let back = f.kids[1].kind == NodeKind.Empty ? "" : "return "
     let ret = f.kids[1].kind == NodeKind.Empty ? "" : ": int"
-    wrapper = "fn main()#{ret}\n  var a: array[str] = []\n  for i in 0..tx_arg_count()\n    a.push(tx_arg(i))\n  #{back}args_main_(a)\n"
+    let waits = n.has(FL_AWAITS) || body_waits(n.kids[2]) ? "await " : ""
+    wrapper = "fn main()#{ret}\n  var a: array[str] = []\n  for i in 0..tx_arg_count()\n    a.push(tx_arg(i))\n  #{back}#{waits}args_main_(a)\n"
   if wrapper.length() == 0
     return ok(tree)
   for n in parse_module(wrapper)?.kids

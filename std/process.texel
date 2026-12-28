@@ -1,0 +1,194 @@
+## Other programs, run as tasks: while one waits for a program, the others go on. `import std/process`.
+##
+## The command is a list, its first item the program (looked up in PATH), the others its arguments exactly as they are: no shell
+## reads them, so nothing needs quoting. For a shell line, `std/os` has `run` and `capture`, or ask for one: `["sh", "-c", line]`.
+## Not available in WebAssembly.
+##
+## A `Child` that is closed, or dropped, while its program still runs kills it: `wait()` for it to let it finish.
+##
+## # Examples
+## ```texel
+## import std/process
+## fn main()
+##   match await process.run(["echo", "hello"])
+##     | ok(done) => print("#{done.code}: #{done.out.trim()}")
+##     | err(why) => print(why)
+## # expect: 0: hello
+## ```
+import std/net
+import std/task
+import std/str
+
+## What a finished program left: its exit code (a signal is 128 + its number), its output and its error output.
+struct Output
+  code: int
+  out: str
+  errors: str
+
+class Child
+  handle: i64 = -1
+  input: i64 = -1
+  output: i64 = -1
+  error_output: i64 = -1
+  code: int = -1
+  done: bool = false
+
+  fn drop(self)
+    self.close()
+
+  ## Closes the pipes, and kills the program if it has not ended.
+  fn close(self)
+    self.close_input()
+    let out = self.output
+    self.output = -1
+    _close(out)
+    let errors = self.error_output
+    self.error_output = -1
+    _close(errors)
+    if !self.done && self.handle >= 0
+      unsafe
+        rt_call(c.void, "tx_net_kill", self.handle, 1 as i32)
+      let _ = self._ended(1)
+
+  ## Tells the program that there is no more input.
+  fn close_input(self)
+    let fd = self.input
+    self.input = -1
+    _close(fd)
+
+  ## Asks the program to stop (on Windows it is stopped at once).
+  fn kill(self)
+    if !self.done && self.handle >= 0
+      unsafe
+        rt_call(c.void, "tx_net_kill", self.handle, 0 as i32)
+
+  ## Looks whether the program has ended (with `block`, waits for it, stopping every task).
+  fn _ended(self, block: int): bool
+    var code: i64 = 0
+    unsafe
+      code = rt_call(i64, "tx_net_exit", self.handle, block as i32)
+    if code == -1
+      return false
+    self.done = true
+    self.code = code < 0 ? -1 : (code as% i32) as int
+    return true
+
+  ## Waits for the program to end and gives its exit code. Read its output first, or it may wait for you to.
+  fn wait(self): Result[int, str]
+    var pause = 1
+    while !self.done
+      if self._ended(0)
+        break
+      let _ = await task.sleep(pause)?
+      if pause < 20
+        pause += 1
+    if self.code < 0
+      return err(net.why__("wait"))
+    return ok(self.code)
+
+  fn _read(self, errors: bool, max: int): Result[str, str]
+    var buf = net.bytes__(max)
+    while true
+      let fd = errors ? self.error_output : self.output
+      if fd < 0
+        return err(errors ? "the error output is not captured: `start(args, errors: true)`" : "the output is closed")
+      var n: i64 = 0
+      unsafe
+        n = rt_call(i64, "tx_net_read", fd, buf.ptr as c.void*, buf.len as i64)
+      if n >= 0
+        var piece = ""
+        unsafe
+          piece = str_from(buf.ptr, n as usize)
+        return ok(piece)
+      if n < -1
+        return err(net.why__("read"))
+      await net.wait_fd__(fd, 2)?
+    return err("unreachable")
+
+  ## The next piece of the output. "": the program has closed it.
+  fn read(self, max: int = 16384): Result[str, str]
+    return await self._read(false, max)
+
+  ## The same for the error output, when it was asked for.
+  fn read_errors(self, max: int = 16384): Result[str, str]
+    return await self._read(true, max)
+
+  ## `for await chunk in child?`: the output, piece by piece.
+  fn next(self): Result[Option[str], str]
+    let chunk = await self.read()?
+    if chunk.len == 0
+      return ok(none)
+    return ok(some(chunk))
+
+  ## Sends all of `data` to the program's input, waiting while it is not keeping up.
+  fn write(self, data: str): Result[Unit, str]
+    var sent: i64 = 0
+    while sent < (data.len as i64)
+      if self.input < 0
+        return err("the input is closed")
+      var n: i64 = 0
+      unsafe
+        n = rt_call(i64, "tx_net_write", self.input, data.ptr as c.void*, sent, data.len as i64)
+      if n >= 0
+        sent += n
+      else if n < -1
+        return err(net.why__("write"))
+      else
+        await net.wait_fd__(self.input, 3)?
+    return ok(Unit())
+
+fn _close(fd: i64)
+  if fd < 0
+    return
+  net.wake_fd__(fd)
+  unsafe
+    rt_call(c.void, "tx_net_pclose", fd)
+
+## Starts a program. Its input and output are pipes; its error output is the terminal's unless `errors` asks for it (then read it,
+## or the program may stop when the pipe is full).
+fn start(args: array[str], errors: bool = false): Result[Child, str]
+  if args.len == 0
+    return err("there is no program to start")
+  for a in args
+    if a.contains("\0")
+      return err("an argument cannot hold a zero byte")
+  let blob = args.join("\0") + "\0"
+  var fds: array[i64] = [-1, -1, -1]
+  var handle: i64 = 0
+  unsafe
+    handle = rt_call(i64, "tx_net_spawn", blob.ptr as c.void*, args.len as i32, (errors ? 1 : 0) as i32, fds.ptr as c.void*)
+  if handle < 0
+    return err(net.why__("start #{args[0]}"))
+  return ok(Child.new(handle: handle, input: fds[0], output: fds[1], error_output: fds[2]))
+
+fn _feed(child: Child, input: str): Result[Unit, str]
+  match await child.write(input)
+    | err(why) =>
+      if task.cancelled()                        # otherwise: the program ended without reading it all, which is its right
+        return err(why)
+    | ok(_) =>
+      let _ = 0
+  child.close_input()
+  return ok(Unit())
+
+fn _drain(child: Child, errors: bool, into: StringBuilder): Result[Unit, str]
+  while true
+    let chunk = await child._read(errors, 16384)?
+    if chunk.len == 0
+      break
+    into.add(chunk)
+  return ok(Unit())
+
+## Runs a program to its end, giving it `input` and collecting what it writes. A program that fails is not an error here: look at
+## `code`. Cancelling the task kills the program.
+fn run(args: array[str], input: str = ""): Result[Output, str]
+  let child = start(args, errors: true)?
+  defer child.close()
+  var out = StringBuilder.new()
+  var errors = StringBuilder.new()
+  tasks?
+    spawn _feed(child, input)
+    spawn _drain(child, false, out)
+    spawn _drain(child, true, errors)
+  let code = await child.wait()?
+  return ok(Output(code: code, out: out.to_str(), errors: errors.to_str()))

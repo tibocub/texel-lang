@@ -1,0 +1,8 @@
+# needs: tasks
+# `fn main(args)` may wait, as `fn main()` may
+# expect: waited 1
+import std/task
+
+fn main(args)
+  let _ = await task.sleep(1)
+  print("waited #{args.len}")
