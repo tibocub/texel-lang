@@ -1,6 +1,6 @@
 # Memory: what was agreed, and the order to build it (2026-12-28)
 
-Of the order of work, the first step and the `closed by` half of the second are built. `MEMORY_MODEL.md` is the study that came before; where they differ, this file holds.
+Steps 1 and 2 of the order of work are built. `MEMORY_MODEL.md` is the study that came before; where they differ, this file holds.
 
 ## The levels
 1. **Counted, with a cycle collector** (today): classes, arrays, `str`. Files, sockets and child processes close themselves.

@@ -190,7 +190,8 @@ C expands to the same blocks, statements and expressions; only how they are writ
   functions only: not methods, `@export`s, lambdas or functions passed as values) and `float-equality` (`==` or `!=` between two floats when neither
   is a literal), `distinct-math` (`*` or `/` between two values of a distinct type) and `not-freed` (memory from `alloc`, or a C
   resource, that the function only uses: not freed, returned, stored or passed to a texel function; it does not follow paths, so an early
-  `return` before the `free` is not seen). The program is still accepted;
+  `return` before the `free` is not seen), and `close-unchecked` (a file opened to write, written and never `close`d or passed on: it still
+  closes, but an error at that step is lost). The program is still accepted;
   `--deny-warnings` refuses it, `@allow(unused_variable)` on a function or type silences one, and `std/` is never reported. The editor shows them.
 - **Crashes C leaves to the system.** Reading through a NULL raw pointer is checked and stops like any runtime error. Recursion past the end of the
   stack prints `texel: stack overflow` (compiled programs on Linux, macOS and BSD, main thread; not on Windows or in other threads).

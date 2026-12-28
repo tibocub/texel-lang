@@ -262,6 +262,10 @@ fn main()
 TX
 $TEXELC check "$T/cr.texel" > "$T/out" 2>&1; rc=$?
 if [ $rc = 0 ] && grep -q '`a` is never given to `fclose` \[not-freed\]' "$T/out" && grep -q '`b` is never given to `fclose`' "$T/out" && grep -q '`m` is never given to `free`' "$T/out" && [ "$(grep -c 'not-freed' "$T/out")" = 3 ]; then ok "not-freed: C resources"; else bad "not-freed C: rc=$rc $(cat "$T/out")"; fi
+# a written file that nothing closes: the error of that last step would be lost
+printf '%s\n' 'import std/fs' 'fn lost(): Result[bool, fs.IoError]' '  let a = fs.open("x", "w")?' '  a.write("1")?' '  let b = fs.open("x", "w")?' '  b.write("2")?' '  b.close()?' '  let c = fs.open("x")?' '  print(c.read_all()?)' '  return ok(true)' 'fn main()' '  match fs.open("x", "a")' '    | ok(d) => print(d.write("3").is_ok())' '    | err(e) => print(e.path)' '  let _ = lost()' > "$T/lw.texel"
+$TEXELC check "$T/lw.texel" > "$T/out" 2>&1; rc=$?
+if [ $rc = 0 ] && grep -q 'lw.texel:3:7: warning: `a` is written to' "$T/out" && grep -q '`d` is written to' "$T/out" && [ "$(grep -c 'close-unchecked' "$T/out")" = 2 ]; then ok "close-unchecked warning"; else bad "close-unchecked: rc=$rc $(cat "$T/out")"; fi
 # recursion past the end of the stack says so (POSIX), and a C result that reports failure is not dropped in silence
 printf '%s\n' 'fn f(n: int): int' '  var pad: array[int] = [n]' '  let r = f(n + 1)' '  return r + pad[0]' 'fn main()' '  print("#{f(0)}")' > "$T/so.texel"
 $TEXELC run "$T/so.texel" > "$T/out" 2>&1; rc=$?

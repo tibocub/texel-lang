@@ -6465,6 +6465,60 @@ fn lets_go(n: Node, name: str, closer: str, c: Closers): bool
 
 fn same_name_as(n: Node, name: str): bool = n.kind == NodeKind.Name && n.text == name
 
+## `open(path, "w")` and its like, as std/fs writes it (`stem__open` when another module has an `open` too).
+fn opens_to_write(n: Node): bool
+  if n.kind != NodeKind.Call || n.kids.len != 3 || n.kids[2].kind != NodeKind.Str
+    return false
+  let f = n.kids[0]
+  if (f.kind != NodeKind.Name && f.kind != NodeKind.Field) || (f.text != "open" && !f.text.ends_with("__open"))
+    return false
+  let mode = n.kids[2].text
+  return mode == "w" || mode == "a" || mode == "x" || mode == "r+"
+
+## Whether `name.write` appears, and whether anything may close it: `name.close`, or `name` going somewhere else.
+fn written_not_closed(n: Node, name: str, written: array[bool]): bool
+  if n.kind == NodeKind.Field && same_name_as(n.kids[0], name)
+    if n.text == "write"
+      written[0] = true
+    return n.text != "close"
+  if same_name_as(n, name)
+    return false
+  for k in n.kids
+    if !written_not_closed(k, name, written)
+      return false
+  return true
+
+fn lost_write(name: Node, rest: array[Node], out: array[TexelError])
+  var written = [false]
+  for n in rest
+    if !written_not_closed(n, name.text, written)
+      return
+  if written[0]
+    out.push(warning(name, "close-unchecked", "`#{name.text}` is written to and never closed here, so a failure at the last step goes unreported",
+                     "call `#{name.text}.close()?` when done"))
+
+## The files written to whose closing nobody checks. It closes anyway, when the last reference goes.
+fn lint_writes(n: Node, out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  if n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int)
+      let s = n.kids[i]
+      if (s.kind == NodeKind.Let || s.kind == NodeKind.Var) && s.kids[0].kind == NodeKind.Name
+        let v = s.kids[(s.kids.len as int) - 1]
+        if v.kind == NodeKind.Propagate && opens_to_write(v.kids[0])
+          var rest: array[Node] = []
+          for j in i + 1..(n.kids.len as int)
+            rest.push(n.kids[j])
+          lost_write(s.kids[0], rest, out)
+  else if n.kind == NodeKind.Match && opens_to_write(n.kids[0])
+    for i in 1..(n.kids.len as int)
+      let pat = n.kids[i].kids[0]
+      if pat.kind == NodeKind.Call && same_name_as(pat.kids[0], "ok") && pat.kids.len == 2 && pat.kids[1].kind == NodeKind.Name
+        lost_write(pat.kids[1], [n.kids[i].kids[2]], out)
+  for k in n.kids
+    lint_writes(k, out)
+
 ## `alloc` memory or a C resource that a function keeps to itself and never gives back.
 ## shortcut: by the syntax, not by the paths: a `return` between the `alloc` and the `free` is not seen.
 fn lint_freed(n: Node, inside: bool, c: Closers, out: array[TexelError])
@@ -6575,6 +6629,7 @@ fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], im
 fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node], float_eq: array[Node], distinct_math: array[Node]): array[TexelError]
   var found: array[TexelError] = []
   lint(tree, Map[str, bool].new(), found)
+  lint_writes(tree, found)
   var own_alloc = false
   for d in tree.kids
     if d.kind == NodeKind.Fn && d.text == "alloc"
