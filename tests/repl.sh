@@ -14,8 +14,8 @@ s' '20
 hi!'
 check ":c prints the C of a function" 'fn twice(n: int): int = n *% 2
 :c twice
-:c nothing' 'int32_t u_twice(int32_t n) {
-  return ((int32_t)((uint32_t)n * (uint32_t)INT32_C(2)));
+:c nothing' 'ptrdiff_t u_twice(ptrdiff_t n) {
+  return ((ptrdiff_t)((uint64_t)n * (uint64_t)((ptrdiff_t)INT64_C(2))));
 }
 no function `nothing` here (a generic function has C only once a function of the session calls it)'
 check "functions and redefinition" 'fn f(n: int): int = n + 1
@@ -70,7 +70,7 @@ g'
 check ":vars and :reset" 'let q = 1
 :vars
 :reset
-:vars' 'q: i32  (let)'
+:vars' 'q: int  (let)'
 # a C source file imported into a session is compiled in memory (TinyCC) and recompiled when it changes
 if ./build/texelc jit-available; then
   T=$PWD/build/texelc; D=$(mktemp -d)
