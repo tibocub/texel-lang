@@ -477,15 +477,39 @@ fn cache_dir(): str
     return x + "/texel"
   return (getenv("HOME") ?? "/tmp") + "/.cache/texel"
 
+## A 128-bit name for `text`: two hashes of it with different seeds, as 32 hex digits.
+fn content_key(text: str): str
+  return hex64(xxh3_64(text)) + hex64(xxh3_64(text, 0x9E3779B97F4A7C15u64))
+
+var cc_ids: Map[str, str] = Map[str, str].new()
+
+## The C compiler as it is named in a cache key: its command and the first line of what it says for `--version`, so a compiler that is updated is not trusted
+## to have built the objects of the old one.
+fn cc_id(cc: str): str
+  if !cc_ids.has(cc)
+    let v = capture(quote_shell(cc) + " --version 2>&1 | head -n 1") ?? ""
+    cc_ids.set(cc, cc + " " + v.trim())
+  return cc_ids[cc]
+
+## Where compiled objects are kept, named by what they were made of: one file per (unit text, header, flags, compiler). Any build, in any folder, that makes
+## the same object finds it here, so a fresh checkout, a copy of the tree or the next stage of a bootstrap compiles only what is new.
+fn object_dir(): str
+  return cache_dir() + "/obj"
+
+## Keep the newest TEXEL_CACHE_FILES (default 4000) objects: a hit touches its file, so what is left out is what nothing has used for longest.
+fn trim_object_cache()
+  var keep = (getenv("TEXEL_CACHE_FILES") ?? "").len > 0 ? (parse_int(getenv("TEXEL_CACHE_FILES") ?? "4000") ?? 4000) as int : 4000
+  let d = object_dir()
+  let _ = run("cd " + quote_shell(d) + " && ls -t | tail -n +#{keep + 1} | while read f; do rm -f \"$f\"; done")
+
 ## The runtime as one object file, for a program whose C file was written for `TX_RT_SPLIT`: built from rt.h with `TX_RT_IMPL` and the flags the program is
 ## built with, and kept under a name made of all of them, so the next program built the same way does not build it again. `cf` is the compile flags without
 ## any `-I`, `feat` the `-DTX_...` options that change what rt.h holds. Returns the path of the object.
 fn runtime_object(rt: str, o: Opts, cf: str, feat: str, dir: str): str
-  let cache = cache_dir()
-  let _ = run("mkdir -p " + quote_shell(cache))
-  let key = hex64(xxh3_64(rt + "\n" + o.cc + "\n" + cf + "\n" + feat))
-  let obj = "#{cache}/rt-#{key}.o"
-  if run("test -f " + quote_shell(obj)) == 0
+  let od = object_dir()
+  let _ = run("mkdir -p " + quote_shell(od))
+  let obj = "#{od}/rt-" + content_key(rt + "\n" + cc_id(o.cc) + "\n" + cf + "\n" + feat) + ".o"          # (cf has no -I: the caller leaves them out)
+  if run("test -f " + quote_shell(obj) + " && touch " + quote_shell(obj)) == 0          # (touch alone would make an empty file of a miss)
     return obj
   write_or_die("#{dir}/rt.c", "#define TX_RT_IMPL 1\n#include \"rt.h\"\n")
   let tmp = "#{obj}.#{hex64(xxh3_64(dir))}"          # the temp dir is new every run: two builds at once do not write the same file
@@ -493,7 +517,7 @@ fn runtime_object(rt: str, o: Opts, cf: str, feat: str, dir: str): str
   if code != 0
     die("the runtime did not compile (exit #{code})")
   if run("mv -f " + quote_shell(tmp) + " " + quote_shell(obj)) != 0
-    die("cannot keep the runtime object in #{cache}")
+    die("cannot keep the runtime object in #{od}")
   return obj
 
 ## The flags a program is built with: `core` (the language level, warnings, -O, sanitizers and what the features of the program need), `incs` (where to find
@@ -603,9 +627,22 @@ fn write_if_changed(path: str, text: str): bool
   write_or_die(path, text)
   return true
 
+## The text of every header, except the system's, that `program.h` includes (the runtime's, the C headers the program imports): what a unit is made of besides
+## its own text. The compiler lists them (`-MM`), so a header that includes another is followed.
+fn header_deps_text(o: Opts, flags: str, dir: str): str
+  let out = capture("cd " + quote_shell(dir) + " && " + quote_shell(o.cc) + flags + " -MM -x c program.h 2>/dev/null") ?? ""
+  var text = ""
+  for w in out.replace("\\\n", " ").split(" ")
+    let f = w.trim()
+    if f.len == 0 || f.ends_with(":") || f == "program.h"
+      continue
+    text += base_name(f) + "\n" + (read_file(f.starts_with("/") ? f : dir + "/" + f) ?? "") + "\n"          # its name, not its folder: the same build in another folder is the same
+  return text
+
 ## Build a program that was written as a header and several C files (`--units`): in `dir` (kept between builds when it is `exe`.units, thrown away after a
-## `run`), every unit is compiled to an object once for each text of it, the header and the flags, and the objects are linked with the runtime object.
-## Only the units whose text, or whose header, changed are compiled again, as many at a time as the machine has cores (TEXEL_JOBS to say otherwise).
+## `run`) are the files, for reading and for a debugger; each is compiled to an object once for each text of it, the header and the flags, and kept in the object
+## cache (`object_dir`), whatever folder the build is in; the objects are linked with the runtime object. Only what the cache does not have is compiled, the
+## biggest first, as many at a time as the machine has cores (TEXEL_JOBS to say otherwise).
 fn compile_units(us: Units, o: Opts, exe: str, dir0: str): bool
   let _ = run("mkdir -p " + quote_shell(dir0))
   let dir = absolute_dir(dir0)                     # the compile jobs run inside it
@@ -615,47 +652,60 @@ fn compile_units(us: Units, o: Opts, exe: str, dir0: str): bool
   let cf = fl.core + fl.incs + fl.defs
   let _ = write_if_changed("#{dir}/program.h", us.header)
   let rt_obj = runtime_object(rt, o, fl.core, fl.defs, dir)
-  let hkey = xxh3_64(us.header + "\n" + o.cc + "\n" + cf)
-  var jobs = ""
+  let od = object_dir()
+  # what an object depends on: the header, the headers it includes, the compiler and the flags; not the folders it was built in (the flags without -I)
+  let hkey = us.header + "\n" + cc_id(o.cc) + "\n" + fl.core + fl.defs + "\n" + header_deps_text(o, cf, dir)
+  var have = Map[str, bool].new()
+  for f in (capture("ls " + quote_shell(od) + " 2>/dev/null") ?? "").split("\n")
+    if f.len > 0
+      have.set(f, true)
+  var jobs: array[Job] = []
   var objs = ""
   var keys = ""
-  var stale = 0
-  var live = Map[str, bool].new()
+  var hits = ""
   for u in us.units
     let cfile = "#{dir}/#{u.name}.c"
-    let obj = "#{dir}/#{u.name}.o"
-    let keyf = "#{dir}/#{u.name}.key"
-    let key = hex64(xxh3_64(u.text) ^ hkey)
+    let key = content_key(hkey + "\n" + u.text)
+    let obj = "#{od}/#{u.name}-#{key}.o"
     let _ = write_if_changed(cfile, u.text)
-    live.set("#{u.name}.c", true)
     objs += " " + quote_shell(obj)
     keys += key
-    var fresh = false
-    if run("test -f " + quote_shell(obj)) == 0
-      fresh = (read_file(keyf) ?? "") == key
-    if !fresh
-      stale += 1
-      # the key is written after the compile, by the same job, so a compile that fails leaves the unit stale
-      jobs += quote_shell(o.cc) + cf + " -c " + quote_shell(cfile) + " -o " + quote_shell(obj) + " && printf %s " + quote_shell(key) + " > " + quote_shell(keyf) + "\0"
+    if have.has("#{u.name}-#{key}.o")
+      hits += " " + quote_shell(obj)
+    else
+      # compiled where nothing else writes, then moved: two builds at once never see half an object. `$$` is the shell that runs the job.
+      jobs.push(Job.new(size: u.text.len, cmd: quote_shell(o.cc) + cf + " -c " + quote_shell(cfile) + " -o " + quote_shell(obj) + ".$$ && mv -f " + quote_shell(obj) + ".$$ " + quote_shell(obj)))
+  if hits.len > 0
+    let _ = run("touch" + hits)                    # what this build uses is what the cache keeps longest
   var code = 0
-  if stale > 0
-    write_or_die("#{dir}/jobs.txt", jobs)
+  if jobs.len > 0
+    jobs.sort_by(fn(a: Job, b: Job) a.size > b.size)
+    var text = ""
+    for j in jobs
+      text += j.cmd + "\0"
+    write_or_die("#{dir}/jobs.txt", text)
     var n = getenv("TEXEL_JOBS") ?? ""
     if n.len == 0
       n = (capture("nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4") ?? "4").trim()
     code = run("cd " + quote_shell(dir) + " && xargs -0 -P " + quote_shell(n) + " -n 1 sh -c 'eval \"$0\"' < jobs.txt")
-    if o.time
-      eprint("texelc: compiled #{stale} of #{us.units.len} units")
+  if o.time
+    eprint("texelc: compiled #{jobs.len} of #{us.units.len} units (the rest came from #{od})")
   if code == 0
-    let lkey = hex64(xxh3_64(objs + keys + rt_obj + fl.lf + o.cc) ^ hkey)
+    let lkey = content_key(objs + keys + rt_obj + fl.lf + cc_id(o.cc))
     var linked = run("test -f " + quote_shell(exe)) == 0 && (read_file("#{dir}/link.key") ?? "") == lkey
     if !linked
       code = run(quote_shell(o.cc) + objs + " " + quote_shell(rt_obj) + " -o " + quote_shell(exe) + fl.lf)
       if code == 0
         write_or_die("#{dir}/link.key", lkey)
+  if code == 0
+    trim_object_cache()
   if code != 0
     print("texelc: internal error: the generated C did not compile (exit #{code})")
   return code == 0
+
+class Job
+  size: int
+  cmd: str
 
 ## Nim's `escape` for a string shown in a message: quotes, backslashes and control characters spelled out.
 fn nim_escape(s: str): str

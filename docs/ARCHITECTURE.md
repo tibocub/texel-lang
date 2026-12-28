@@ -76,8 +76,16 @@ after editing a function of its largest module. `--time` prints how many units w
 What a unit needs is not in the header but in the unit: the prototypes of the functions it uses and the environment type and helpers of the closures it uses are
 found by reading its text for names (`snips_used`), so a new function or lambda changes its own module's unit and no other. The header changes when a type
 does (adding a class, a field, or the first use of an `array[T]` for a new `T` rebuilds every unit); that is the price of one shared header, and a header per
-module is the way out if it hurts. A unit is compiled when its key, a hash of its text, the header and the flags, differs from the key written after its last
-compile (`<unit>.key`); the link is redone when any key changed. The compiles run `TEXEL_JOBS` at a time (default: the number of cores) through `xargs -P`.
+module is the way out if it hurts.
+
+**The object cache.** A compiled unit is kept as `<cache>/obj/<unit>-<key>.o`, where the key is a 128-bit hash of the unit's text, the header, the text of the
+headers it includes (found with `cc -MM`, by file name, not folder), the flags without their `-I` and the C compiler's name and version line. Nothing in the key
+names the folder, so a fresh checkout, a copy of the tree, another project that holds the same unit, or the next stage of a bootstrap finds the object and
+compiles nothing: the compiler built twice from two copies of its sources compiles 65 units the first time and none the second (70 s, then 4 s). `<cache>` is
+`$TEXEL_CACHE`, else `$XDG_CACHE_HOME/texel`, else `~/.cache/texel` (the runtime object lives in the same place). An object is written under a temporary name and
+moved, so two builds at once never see half of one. A build touches the objects it uses, and keeps the newest `TEXEL_CACHE_FILES` (default 4000) after it
+links. The link is redone when the list of objects, the runtime object or the link flags changed. The jobs run `TEXEL_JOBS` at a time (default: the number of
+cores) through `xargs -P`, the biggest unit first so the last one does not start late.
 
 Editing a function without changing the number of lines rebuilds one unit. Adding or removing a line shifts every `#line` and every `"file.texel:LINE"` location
 below it, so it rebuilds the units of that module (the same as a C file). The names that make this hold are described in "Names in the generated C are stable".
