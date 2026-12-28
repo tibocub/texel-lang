@@ -186,8 +186,18 @@ var fa_why = ""
 ## An anonymous struct or union declaration just seen: it is a nameless member unless the next member is a field declared with it
 ## (`union { ... } u;`, which is named, and is then a member of an unnamed type).
 var fa_pending = false
-var fa_parent_ty: cl.CXType = null_type()           # the record being listed: a member's offset in it is asked of libclang by name
-var fa_pend_cur: cl.CXCursor = null_cursor()
+# Zeroed, not asked of libclang: a global's first value runs at startup, and that would load libclang (and LLVM, 40 MB)
+# into every run of texelc. Both are assigned before they are read.
+var fa_parent_ty: cl.CXType = no_type()             # the record being listed: a member's offset in it is asked of libclang by name
+var fa_pend_cur: cl.CXCursor = no_cursor()
+
+fn no_type(): cl.CXType
+  unsafe
+    zeroed(cl.CXType)
+
+fn no_cursor(): cl.CXCursor
+  unsafe
+    zeroed(cl.CXCursor)
 
 ## Does the field `cur` have the type declared by `decl`, possibly as an array of it or a pointer to it?
 fn declared_with(cur: cl.CXCursor, decl: cl.CXCursor): bool

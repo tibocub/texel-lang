@@ -219,4 +219,9 @@ tx=$(realpath "$TEXELC")
 (cd "$T" && "$tx" run --measure m.texel > out 2>&1 && "$tx" run --measure m.texel > /dev/null 2>&1 && "$tx" measure m.measure.prev.json m.measure.json > cmp 2>&1)
 if grep -qE '^ +200 .* 200 +[0-9.]+  m.texel: make$' "$T/out" && grep -q 'm.texel: main @loop$' "$T/out" && grep -q '^wall ms: ' "$T/cmp"; then ok "run --measure counts, and measure compares"; else bad "run --measure"; fi
 
+# a program with no C import never loads libclang (with LLVM, about 40 MB); LD_DEBUG is glibc's, so elsewhere nothing is listed
+printf '%s\n' 'fn main()' '  print(1)' > "$T/h.texel"
+LD_DEBUG=libs $TEXELC run --interp "$T/h.texel" > "$T/out" 2>&1
+if grep -qx 1 "$T/out" && ! grep -q 'find library=libclang' "$T/out"; then ok "libclang is not loaded without a C import"; else bad "libclang loaded at startup"; fi
+
 exit $fail
