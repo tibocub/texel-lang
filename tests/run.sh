@@ -54,10 +54,10 @@ step() {
   echo "$(( $(date +%s) - s )) $name" >> "$TIMES"
 }
 # gcc takes 1.6 times as long at -O 2 as at -O 1 on the compiler, and the compiler it makes is no faster: -O 1. The test tools run briefly: -O 0.
-build_self() { ./build/texelc build -O 1 -l ffi selfhost/texelc.texel -o build/texelc.cur 2>/dev/null || { echo "FAIL: could not build build/texelc from the sources with the compiler from the seed"; return 1; }; mv build/texelc.cur build/texelc; }
+build_self() { ./build/texelc build --units -O 1 -l ffi selfhost/texelc.texel -o build/texelc.cur 2>/dev/null || { echo "FAIL: could not build build/texelc from the sources with the compiler from the seed"; return 1; }; mv build/texelc.cur build/texelc; }
 build_tools() {
-  for t in roundtrip syntax_cases; do ./build/texelc build -O 0 selfhost/$t.texel -o build/$t || { echo "FAIL: could not build selfhost/$t.texel"; return 1; }; done
-  ./build/texelc build -O 0 tests/programs.texel -o build/programs || { echo "FAIL: could not build tests/programs.texel"; return 1; }
+  for t in roundtrip syntax_cases; do ./build/texelc build --units -O 0 selfhost/$t.texel -o build/$t || { echo "FAIL: could not build selfhost/$t.texel"; return 1; }; done
+  ./build/texelc build --units -O 0 tests/programs.texel -o build/programs || { echo "FAIL: could not build tests/programs.texel"; return 1; }
 }
 roundtrip() {
   ./build/roundtrip docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') tests/programs/lib/*.texel tests/texelc/lib/*.texel std/*.texel selfhost/*.texel > build/roundtrip.out || { grep -v '^ok ' build/roundtrip.out; return 1; }

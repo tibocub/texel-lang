@@ -104,7 +104,7 @@ def results_of(name, update):
         prog, corpus, get = STAGES[name]
         src = "tokens" if prog == "tokens" else "dump"
         if not os.path.exists(f"build/{src}") or os.path.getmtime(f"build/{src}") < os.path.getmtime("build/texelc"):
-            if subprocess.run([TEXELC, "build", "-O", "1", f"selfhost/{src}.texel", "-o", f"build/{src}"], capture_output=True).returncode != 0:
+            if subprocess.run([TEXELC, "build", "--units", "-O", "1", f"selfhost/{src}.texel", "-o", f"build/{src}"], capture_output=True).returncode != 0:
                 sys.exit(f"FAIL: could not build selfhost/{src}.texel")
         return dict(zip(corpus, pmap(lambda f: (sha(get(f)), sha_file(f)), corpus)))
     if name == "repl":

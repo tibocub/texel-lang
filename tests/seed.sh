@@ -5,7 +5,9 @@
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
-cc -std=c11 -D_POSIX_C_SOURCE=200809L -w -O0 -I runtime -I selfhost bootstrap/texelc.c -o "$T/seed-texelc" -lffi -lm -ldl || { echo "FAIL: the seed does not compile"; exit 1; }
+# compile and link apart, so ccache (when there is one) keeps the object: the seed is the same text almost every run
+CCACHE=$(command -v ccache 2>/dev/null)
+$CCACHE cc -std=c11 -D_POSIX_C_SOURCE=200809L -w -O0 -I runtime -I selfhost -c bootstrap/texelc.c -o "$T/seed.o" && cc "$T/seed.o" -o "$T/seed-texelc" -lffi -lm -ldl || { echo "FAIL: the seed does not compile"; exit 1; }
 "$T/seed-texelc" emit-c selfhost/texelc.texel --no-line -o "$T/now.c" || { echo "FAIL: the seed compiler cannot compile the current sources: run \`make seed\`"; exit 1; }
 if cmp -s "$T/now.c" bootstrap/texelc.c; then echo "seed ok: the committed seed is current ($(wc -l < bootstrap/texelc.c) lines)"
 else

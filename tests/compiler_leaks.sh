@@ -3,7 +3,7 @@
 # (tests/compiler_leaks.txt holds the allowed count per input; more than that fails).
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build
-./build/texelc build -l ffi -O 1 -D TX_LEAKCHECK selfhost/texelc.texel -o build/texelc_leak > /dev/null 2>&1 || { echo "FAIL: could not build the compiler with the leak check"; exit 1; }
+./build/texelc build --units -l ffi -O 1 -D TX_LEAKCHECK selfhost/texelc.texel -o build/texelc_leak > /dev/null 2>&1 || { echo "FAIL: could not build the compiler with the leak check"; exit 1; }
 fail=0
 while read -r file allowed; do
   case "$file" in ''|'#'*) continue;; esac
