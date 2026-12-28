@@ -129,3 +129,16 @@ class SourceMap
     local.code = e.code
     local.warning = e.warning
     return render(f.shown, f.src, local)
+
+## `a/./b/../c` -> `a/c`, so two routes to one file give one key.
+fn normalize_path(p: str): str
+  var parts: array[str] = []
+  for seg in p.split("/")
+    if seg == "" || seg == "."
+      continue
+    if seg == ".." && parts.len > 0 && parts[parts.len as int - 1] != ".."
+      parts.pop()
+    else
+      parts.push(seg)
+  let lead = p.starts_with("/") ? "/" : ""
+  return lead + parts.join("/")
