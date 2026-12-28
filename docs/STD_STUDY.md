@@ -221,6 +221,96 @@ Pros of the import: the prelude stays tiny and C-like, a program shows what it u
 **D5. Regex.** Implement a small linear-time engine in texel (no backtracking, so no catastrophic patterns, portable to wasm), or bind
 PCRE2 (full syntax, one more C dependency, not in wasm)? *No recommendation without knowing which programs you picture writing.*
 
+## 7. Follow-up (2026-12-28): bloat, packages, swappable std, and the decisions so far
+
+### 7.1 Measured: what importing std costs today
+
+| program | generated C | functions | binary (`-O2`) | same C with `-ffunction-sections -Wl,--gc-sections` |
+|---|---:|---:|---:|---:|
+| `print("hi")` | 151 lines | 15 | 14,128 B | |
+| `import std/str`, one call | 644 | 52 | 28,776 B | |
+| `import std/json`, nothing used | 2,783 | 125 | 90,088 B | 12,696 B |
+| `import std/fs`, nothing used | 3,120 | 160 | 108,720 B | |
+| ten std modules imported, nothing used | 17,581 | 682 | 405,552 B | **34,024 B** (23,712 B with `-Os` and `strip`) |
+
+- **texel has no dead-code removal today:** importing a module emits all of it, used or not. The C toolchain can remove it for the binary
+  (about 12 times smaller), but `cc` still parses all 17,581 lines (build time 0.13 s for hello, 0.64 s with ten modules, with a warm cache), and a
+  C project that vendors the generated `.c` gets all of it.
+- **The fix is small and belongs in the compiler, not in the packaging:** texelc has the whole program as IR, so it can emit only what `main`
+  (or the `@export`s of a library) can reach. That also gives the C vendoring flow (section 3.3) clean output. Until then, passing the two
+  flags above to the C compiler gets most of the binary-size benefit.
+- **Prelude cost (decision D3):** a function defined by the program wins over the std one of the same name, with no error and no ambiguity
+  (`fn length(self: str)` next to `import std/str` printed 42; a plain `fn length(s: str)` and the method `.length()` coexist). So putting `str` and
+  `math` methods in the prelude would cost build time only (about 500 lines of C for `str`), and tree-shaking removes that. It would not stop
+  anyone writing manual-memory, C-style code: `@nogc` rejects allocating functions per function whether or not they are in the prelude.
+
+### 7.2 The contact surface between std and the C world (measured)
+
+All of `std/` reaches below the language through **25 distinct `rt_call`s and 2 `rt_ptr`s**: 12 for sockets and the task poller (`tx_net_*`),
+6 for the Windows console and files (`tx_win_*`), 3 for thread mailboxes, `tx_fib_new` (the fiber switch), `tx_errno`/`tx_clear_errno`, `tx_collect_now`.
+Everything else is plain C headers imported by the module (`stdio`, `stdlib`, `string`, `unistd`, `poll`, `termios`, `dirent`, `fcntl`, `errno`, ...).
+
+That is a small, countable seam. It is what a C host would replace to wire texel's waiting, threads or allocation to its own: see 7.4.
+
+### 7.3 A reality check on the priorities (from `docs/BENCHMARKS.md`)
+
+On 13 benchmarks (2012 laptop, C = `gcc -O2`): **compiled texel is 1.0x to 3.2x C** (Nim 0.5x to 2.3x). The **JIT tier is 2.3x to 25.9x C**, slower than LuaJIT
+(1.1x to 11.3x) on all 13. The JIT compiles the generated C with TinyCC, which does no optimization, so this gap comes from the code generator and
+not from the standard library or the size of the language: texel's types are static, so there are no type guards to emit, and the runtime checks
+(bounds, overflow) are the same ones in the compiled column. Peak memory in the compiled column equals C's for most programs (`strings` and `lexer` use about twice as much); the JIT adds about 5 MB
+to small programs (7 MB against 2) and `nbody` reaches 64 MB against 2. Matching optimized LuaJIT therefore needs a better JIT back end (an optimizing compiler for hot functions, or an IR-level
+optimizer feeding TinyCC); it is independent of where the std lives. Std size affects the binary and build time (7.1), which is also a priority, but not speed.
+
+### 7.4 Three ways to ship the library, and how they relate to the priorities
+
+| | A. A broad std | B. Bare's way: a small core, one package per module | C. Rings (my suggestion to study) |
+|---|---|---|---|
+| shape | Go and Python | `bare-fs`, `bare-crypto`, ... each versioned and installed per project | a **core** (language, prelude, `rt.h`), an **official collection** shipped with the compiler but built as separate packages, **third-party** packages |
+| speed and size | same, once tree-shaking exists | same | same |
+| a project needs only what it uses | by tree-shaking | by installing | by tree-shaking and by naming the packages |
+| offline, no setup | yes | no (needs the manager first) | yes (the official collection ships with the compiler) |
+| two versions of one module in one build | no | yes (Bare's stated reason) | yes, for third-party; no for the collection |
+| who maintains | the language team, everything | the language team, plus separate release cadence | the language team for the collection; anyone else beyond |
+| fit with "bare-bone" | grows the repo | keeps the core smallest | keeps the core smallest, with a curated set |
+
+What would be needed for B or C: a **package manager**. You have built one: `~/Code/vpm` (Lua; signed index, lockfile, sandboxed C builds, publish flow, as of
+2026-11-23). The shape of the problem is the same, so the design experience carries over even if the code does not. Keep three things separate
+(they are easy to blur, and conan and vcpkg only address the third):
+1. **texel packages:** source, content-hashed, pinned by a lockfile, vendored into the project. Nothing needs to be built by the manager.
+2. **Native dependencies:** a package states what C it needs (a pkg-config name, a vcpkg port, a conan reference, or "a header on the include path");
+   the build uses whichever is present. `std/build` already finds system libraries with `pkg-config` (`Builder.system_lib`).
+3. **Generated C for C users:** a package can be published as its `emit-c --lib` output plus `rt.h` and its header (section 3.3), so a C project
+   needs neither texelc nor the manager.
+
+Making texel packages **be** conan or vcpkg packages would tie their format to tools built for C++ binary recipes; consuming them as native
+dependencies (item 2) and publishing to them as generated C (item 3) gets the interoperability without that coupling.
+
+### 7.5 Making std swappable for C hosts
+
+The wish: texel code embedded in a C program that already has an async library (or allocator, or I/O layer) can use that instead of texel's.
+Three mechanisms, from least to most invasive; they can be combined:
+
+1. **A host table.** The 25 `rt_call`s become a table of function pointers with a default (as SQLite lets a host replace its allocator, mutex and
+   VFS, and as Lua takes a `lua_Alloc` and lets the host open only the libraries it wants). A C host sets its own `wait_fd`, `sleep`, `spawn`, `alloc`
+   before starting texel code. Cost: an indirect call on the waiting and allocating paths, none in ordinary code.
+2. **Module replacement at build time:** `texelc build --use std/task=my_task.texel`, with a check that the replacement exports the same signatures
+   (a `texelc conforms` command). The loader already resolves `std/...` by path (`TEXEL_STD` swaps the whole directory today), so this is a per-module version of an
+   existing feature.
+3. **Write std modules as thin layers over `import c` where possible,** so that replacing a module is replacing a header. `std/fs` already works this way.
+
+Interfaces (`stream.Source` and `Sink`) are the seam for data, and the host table is the seam for waiting and allocation; the first exists, the second is
+the 25 calls listed above.
+
+### 7.6 Decisions recorded
+
+| | Decision |
+|---|---|
+| D1 | Written, as a contract across **targets** and not across versions: `docs/STD_TARGETS.md`. No version promise. |
+| D2 | The build order is **agreed** as the list in D2 of section 6 (C-boundary fixes G1 to G4 first), with these additions from this section: tree-shaking in texelc (7.1), the `# Targets` paragraphs (STD_TARGETS.md), a package-manager design study (7.4) and the host table (7.5). Not yet in `README.md`; that file is yours. |
+| D3 | Measured (7.1): costs build time only, and tree-shaking removes it; user definitions win over std names. **Still open**, to be decided with the manual-memory check in mind. |
+| D4 | Explained in the reply to this section; **open**. |
+| D5 | Regex is on the list and gets its own study of the best-loved engines (RE2, PCRE2, Rust `regex`, Go `regexp`, Python `re`, Lua patterns, PEG-based ones such as LPeg and Raku grammars, JS) **before** any design. Not started. |
+
 ## Sources
 
 Measured locally: `/usr/lib/golang/src`, `/home/tibo/.local/homebrew/opt/python@3.15/lib/python3.15`, `/usr/lib/zig/std` (read `Io.zig`),
@@ -231,3 +321,4 @@ Web (secondary; opinions and summaries, checked only for what they say, not inde
 - Rust: [libs aspirations](https://blog.rust-lang.org/inside-rust/2022/04/20/libs-aspirations/), [libz blitz](https://blog.rust-lang.org/2017/05/05/libz-blitz/), [what is the purpose of std?](https://internals.rust-lang.org/t/what-is-the-purpose-of-std/22436)
 - Go: [Go 1 compatibility](https://go.dev/doc/go1compat), [Go blog: compat](https://go.dev/blog/compat)
 - Zig: [0.16.0 release notes](https://ziglang.org/download/0.16.0/release-notes.html), [Andrew Kelley: Zig's new async I/O](https://andrewkelley.me/post/zig-new-async-io-text-version.html)
+- Bare: [bare.pears.com](https://bare.pears.com/), [Pears: Bare modules](https://docs.pears.com/reference/modules/bare-modules/), [holepunchto/bare](https://github.com/holepunchto/bare)
