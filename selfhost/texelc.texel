@@ -499,6 +499,8 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   if o.lib
     cf += " -fPIC -fvisibility=hidden"
     lf += " -shared"
+  if o.cc.contains("mingw")
+    cf += " -Wno-format"        # some MinGW GCCs reject C99's %zu in a format they declare they accept; texel checks formats itself
   if o.werror
     cf += " -Werror"
   for d in o.inc_dirs
