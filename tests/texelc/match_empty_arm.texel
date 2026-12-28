@@ -1,0 +1,20 @@
+# an arm with nothing indented under `=>` does nothing; the next line is not its body
+# expect: after
+# expect: 2
+# expect: end
+fn note(x: str)
+  match x
+    | "a" => print(1)
+    | _ =>
+  print("after")
+
+fn main()
+  note("z")
+  var n = 1
+  match n
+    | 1 => n = 2
+    | _ =>
+  print(n)
+  match n
+    | 3 =>
+    | _ => print("end")

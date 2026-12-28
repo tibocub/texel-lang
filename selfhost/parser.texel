@@ -491,7 +491,9 @@ class Parser
       self.advance()
       guard = self.parse_expr()?
     self.expect_op("=>")?
-    let body = self.parse_body()?
+    # nothing under the arrow is an empty arm: a line that is not indented further belongs to what follows the `match`
+    let empty = self.tk().first_on_line && self.tk().col <= self.toks[self.pos - 1].indent
+    let body = empty ? new_node(NodeKind.Block, self.prev_hi(), self.prev_hi()) : self.parse_body()?
     var first = true
     for p in pats
       kids.push(new_node(NodeKind.Arm, lead.lo, body.hi, "", [p, first ? guard : clone_node(guard), first ? body : clone_node(body)]))

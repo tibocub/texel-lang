@@ -24826,66 +24826,97 @@ s_Result__bool__TexelError u_Parser__parse_arm(s_Parser* self, s_arr_s_ast__Node
     return tx_t24;
   }
   s_Token tx_t25 = tx_retain_s_Token((tx_t23).u.v_ok.value);
-  s_Result__ast__Node__TexelError tx_t26 = u_Parser__parse_body(((s_Parser *)self));
-  if ((tx_t26).tag == INT32_C(1)) {
-    s_Result__bool__TexelError tx_t27 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t26).u.v_err.error) } });
-    tx_release_s_Result__ast__Node__TexelError(tx_t26);
-    tx_release_s_Token(tx_t25);
-    tx_release_s_Result__Token__TexelError(tx_t23);
-    tx_release_str(tx_t22);
-    tx_release_str(tx_t15);
-    tx_release_s_Token(tx_t14);
-    tx_release_s_Token(tx_t13);
-    tx_release_c_(guard);
-    tx_release_c_(pats);
-    tx_release_c_(tx_t5);
-    tx_release_s_Result__ast__Node__TexelError(tx_t3);
-    tx_release_str(tx_t1);
-    tx_release_s_Token(lead);
-    return tx_t27;
+  s_Token tx_t26 = u_Parser__tk(((s_Parser *)self));
+  bool tx_t27 = tx_t26.first_on_line;
+  bool tx_t32 = tx_t27;
+  if (tx_t32) {
+    s_Token tx_t28 = u_Parser__tk(((s_Parser *)self));
+    int32_t tx_t30 = tx_t28.col;
+    s_arr_s_Token* tx_t29 = ((s_arr_s_Token*)tx_retain_(self->toks));
+    bool tx_t31 = (tx_t30 <= (*tx_arr_at_s_Token(tx_t29, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:495")), "parser.texel:495")).indent);
+    tx_t32 = tx_t31;
+    tx_release_(tx_t29);
+    tx_release_s_Token(tx_t28);
   }
-  s_ast__Node* tx_t28 = ((s_ast__Node*)tx_retain_((tx_t26).u.v_ok.value));
-  s_ast__Node* body = ((s_ast__Node*)tx_retain_(tx_t28));
-  bool first = true;
-  s_arr_s_ast__NodeP* tx_t29 = ((s_arr_s_ast__NodeP*)tx_retain_(pats));
-  size_t tx_t30 = ((size_t)UINT64_C(0));
-  size_t tx_t31 = (tx_t29)->len;
-  while (((tx_t29)->len != tx_t31) || (tx_t30 < (tx_t29)->len)) {
-    if ((tx_t29)->len != tx_t31) {
-      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:496");
-    }
-    size_t tx_t32 = tx_t30;
-    tx_t30 = ((size_t)(tx_t30 + ((size_t)UINT64_C(1))));
-    s_ast__Node* p = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t29, ((int64_t)tx_t32), "parser.texel:496"))));
-    int32_t tx_t40 = s_NodeKind_Arm;
-    int32_t tx_t39 = lead.lo;
-    int32_t tx_t38 = body->hi;
+  bool empty = tx_t32;
+  s_ast__Node* tx_t43 = NULL;
+  if (empty) {
+    int32_t tx_t39 = s_NodeKind_Block;
+    int32_t tx_t38 = u_Parser__prev_hi(((s_Parser *)self));
+    int32_t tx_t37 = u_Parser__prev_hi(((s_Parser *)self));
     tx_str tx_t33 = tx_retain_str(TX_STR(""));
-    s_ast__Node* tx_t36 = ((s_ast__Node*)tx_retain_(p));
-    s_ast__Node* tx_t34 = NULL;
-    if (first) {
-      tx_t34 = ((s_ast__Node*)tx_retain_(guard));
-    } else {
-      tx_t34 = u_clone_node(guard);
-    }
-    s_ast__Node* tx_t35 = NULL;
-    if (first) {
-      tx_t35 = ((s_ast__Node*)tx_retain_(body));
-    } else {
-      tx_t35 = u_clone_node(body);
-    }
-    s_arr_s_ast__NodeP* tx_t37 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ tx_t36, tx_t34, tx_t35 }, "parser.texel:497");
-    tx_arr_push_s_ast__NodeP(kids, u_new_node(tx_t40, tx_t39, tx_t38, tx_t33, tx_t37), "parser.texel:497");
-    first = false;
-    tx_release_c_(tx_t37);
+    tx_str tx_t36 = tx_retain_str(tx_t33);
+    s_arr_s_ast__NodeP* tx_t34 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
+    s_arr_s_ast__NodeP* tx_t35 = tx_t34;
+    tx_t43 = u_new_node(tx_t39, tx_t38, tx_t37, tx_t36, tx_t35);
+    tx_release_str(tx_t36);
+    tx_release_c_(tx_t34);
     tx_release_str(tx_t33);
+  } else {
+    s_Result__ast__Node__TexelError tx_t40 = u_Parser__parse_body(((s_Parser *)self));
+    if ((tx_t40).tag == INT32_C(1)) {
+      s_Result__bool__TexelError tx_t41 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t40).u.v_err.error) } });
+      tx_release_s_Result__ast__Node__TexelError(tx_t40);
+      tx_release_s_Token(tx_t26);
+      tx_release_s_Token(tx_t25);
+      tx_release_s_Result__Token__TexelError(tx_t23);
+      tx_release_str(tx_t22);
+      tx_release_str(tx_t15);
+      tx_release_s_Token(tx_t14);
+      tx_release_s_Token(tx_t13);
+      tx_release_c_(guard);
+      tx_release_c_(pats);
+      tx_release_c_(tx_t5);
+      tx_release_s_Result__ast__Node__TexelError(tx_t3);
+      tx_release_str(tx_t1);
+      tx_release_s_Token(lead);
+      return tx_t41;
+    }
+    s_ast__Node* tx_t42 = ((s_ast__Node*)tx_retain_((tx_t40).u.v_ok.value));
+    tx_t43 = ((s_ast__Node*)tx_retain_(tx_t42));
+    tx_release_c_(tx_t42);
+    tx_release_s_Result__ast__Node__TexelError(tx_t40);
+  }
+  s_ast__Node* body = tx_t43;
+  bool first = true;
+  s_arr_s_ast__NodeP* tx_t44 = ((s_arr_s_ast__NodeP*)tx_retain_(pats));
+  size_t tx_t45 = ((size_t)UINT64_C(0));
+  size_t tx_t46 = (tx_t44)->len;
+  while (((tx_t44)->len != tx_t46) || (tx_t45 < (tx_t44)->len)) {
+    if ((tx_t44)->len != tx_t46) {
+      tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:498");
+    }
+    size_t tx_t47 = tx_t45;
+    tx_t45 = ((size_t)(tx_t45 + ((size_t)UINT64_C(1))));
+    s_ast__Node* p = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t44, ((int64_t)tx_t47), "parser.texel:498"))));
+    int32_t tx_t55 = s_NodeKind_Arm;
+    int32_t tx_t54 = lead.lo;
+    int32_t tx_t53 = body->hi;
+    tx_str tx_t48 = tx_retain_str(TX_STR(""));
+    s_ast__Node* tx_t51 = ((s_ast__Node*)tx_retain_(p));
+    s_ast__Node* tx_t49 = NULL;
+    if (first) {
+      tx_t49 = ((s_ast__Node*)tx_retain_(guard));
+    } else {
+      tx_t49 = u_clone_node(guard);
+    }
+    s_ast__Node* tx_t50 = NULL;
+    if (first) {
+      tx_t50 = ((s_ast__Node*)tx_retain_(body));
+    } else {
+      tx_t50 = u_clone_node(body);
+    }
+    s_arr_s_ast__NodeP* tx_t52 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ tx_t51, tx_t49, tx_t50 }, "parser.texel:499");
+    tx_arr_push_s_ast__NodeP(kids, u_new_node(tx_t55, tx_t54, tx_t53, tx_t48, tx_t52), "parser.texel:499");
+    first = false;
+    tx_release_c_(tx_t52);
+    tx_release_str(tx_t48);
     tx_release_c_(p);
   }
-  tx_release_c_(tx_t29);
-  s_Result__bool__TexelError tx_t41 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
+  tx_release_c_(tx_t44);
+  s_Result__bool__TexelError tx_t56 = ((s_Result__bool__TexelError){ .tag = s_Result__bool__TexelError_ok, .u.v_ok = { true } });
   tx_release_c_(body);
-  tx_release_c_(tx_t28);
-  tx_release_s_Result__ast__Node__TexelError(tx_t26);
+  tx_release_s_Token(tx_t26);
   tx_release_s_Token(tx_t25);
   tx_release_s_Result__Token__TexelError(tx_t23);
   tx_release_str(tx_t22);
@@ -24898,7 +24929,7 @@ s_Result__bool__TexelError u_Parser__parse_arm(s_Parser* self, s_arr_s_ast__Node
   tx_release_s_Result__ast__Node__TexelError(tx_t3);
   tx_release_str(tx_t1);
   tx_release_s_Token(lead);
-  return tx_t41;
+  return tx_t56;
 }
 
 s_Result__ast__Node__TexelError u_Parser__parse_match(s_Parser* self) {
@@ -24915,9 +24946,9 @@ s_Result__ast__Node__TexelError u_Parser__parse_match(s_Parser* self) {
   s_ast__Node* tx_t3 = ((s_ast__Node*)tx_retain_((tx_t1).u.v_ok.value));
   s_ast__Node* scrut = ((s_ast__Node*)tx_retain_(tx_t3));
   self->deep = saved_deep;
-  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(scrut)) }, "parser.texel:507");
+  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(scrut)) }, "parser.texel:509");
   s_arr_s_Token* tx_t4 = ((s_arr_s_Token*)tx_retain_(self->toks));
-  int32_t hdr = (*tx_arr_at_s_Token(tx_t4, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:508")), "parser.texel:508")).indent;
+  int32_t hdr = (*tx_arr_at_s_Token(tx_t4, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:510")), "parser.texel:510")).indent;
   int32_t saved_indent = self->indent;
   int32_t saved_nest = self->nest;
   s_Token tx_t5 = u_Parser__tk(((s_Parser *)self));
@@ -25003,7 +25034,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_match(s_Parser* self) {
       bool tx_t27 = (!tx_t26);
       if (tx_t27) {
         tx_str tx_t28 = u_describe(n);
-        tx_str tx_t29 = (tx_sink_push(), tx_write_str(TX_STR("expected a newline, `;` or `}` after the arm, found ")), tx_write_str(tx_t28), tx_sink_pop("parser.texel:528"));
+        tx_str tx_t29 = (tx_sink_push(), tx_write_str(TX_STR("expected a newline, `;` or `}` after the arm, found ")), tx_write_str(tx_t28), tx_sink_pop("parser.texel:530"));
         tx_str tx_t30 = tx_retain_str(TX_STR(""));
         s_Result__ast__Node__TexelError tx_t31 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(n, tx_t29, tx_t30) } });
         tx_release_str(tx_t30);
@@ -25239,12 +25270,12 @@ s_Result__ast__Node__TexelError u_Parser__parse_lambda(s_Parser* self) {
   int32_t tx_t19 = s_NodeKind_Lambda;
   int32_t tx_t18 = kw.lo;
   tx_str tx_t16 = tx_retain_str(TX_STR(""));
-  s_arr_s_ast__NodeP* tx_t17 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:560");
+  s_arr_s_ast__NodeP* tx_t17 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:562");
   s_ast__Node* lam = u_Parser__mk(((s_Parser *)self), tx_t19, tx_t18, tx_t16, tx_t17);
   if (ret->kind != s_NodeKind_Empty) {
     s_ast__Node* tx_t21 = ((s_ast__Node*)tx_retain_(ret));
     s_arr_s_ast__NodeP* tx_t20 = ((s_arr_s_ast__NodeP*)tx_retain_(lam->kids));
-    tx_arr_push_s_ast__NodeP(tx_t20, tx_t21, "parser.texel:562");
+    tx_arr_push_s_ast__NodeP(tx_t20, tx_t21, "parser.texel:564");
     tx_release_c_(tx_t20);
   }
   s_Result__ast__Node__TexelError tx_t22 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { ((s_ast__Node*)tx_retain_(lam)) } });
@@ -25399,7 +25430,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
       int32_t tx_t53 = s_NodeKind_Unsafe;
       int32_t tx_t52 = t.lo;
       tx_str tx_t50 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t51 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:604");
+      s_arr_s_ast__NodeP* tx_t51 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:606");
       s_Result__ast__Node__TexelError tx_t54 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t53, tx_t52, tx_t50, tx_t51) } });
       tx_release_c_(tx_t51);
       tx_release_str(tx_t50);
@@ -25423,7 +25454,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
       int32_t tx_t61 = s_NodeKind_Comp;
       int32_t tx_t60 = t.lo;
       tx_str tx_t58 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t59 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:608");
+      s_arr_s_ast__NodeP* tx_t59 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:610");
       s_Result__ast__Node__TexelError tx_t62 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t61, tx_t60, tx_t58, tx_t59) } });
       tx_release_c_(tx_t59);
       tx_release_str(tx_t58);
@@ -25447,7 +25478,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
       int32_t tx_t69 = s_NodeKind_Quote;
       int32_t tx_t68 = t.lo;
       tx_str tx_t66 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t67 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:612");
+      s_arr_s_ast__NodeP* tx_t67 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:614");
       s_Result__ast__Node__TexelError tx_t70 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t69, tx_t68, tx_t66, tx_t67) } });
       tx_release_c_(tx_t67);
       tx_release_str(tx_t66);
@@ -25529,7 +25560,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
       int32_t tx_t106 = s_NodeKind_Return;
       int32_t tx_t105 = t.lo;
       tx_str tx_t103 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t104 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(v)) }, "parser.texel:618");
+      s_arr_s_ast__NodeP* tx_t104 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(v)) }, "parser.texel:620");
       s_Result__ast__Node__TexelError tx_t107 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t106, tx_t105, tx_t103, tx_t104) } });
       tx_release_c_(tx_t104);
       tx_release_str(tx_t103);
@@ -25566,14 +25597,14 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
   if (t.kind == s_TokKind_Op) {
     if (tx_str_eq(t.text, TX_STR("("))) {
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:628");
+      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:630");
       s_Token tx_t118 = u_Parser__tk(((s_Parser *)self));
       s_Token tx_t119 = tx_retain_s_Token(tx_t118);
       tx_str tx_t120 = tx_retain_str(TX_STR(")"));
       bool tx_t121 = u_is_op(tx_t119, tx_t120);
       if (tx_t121) {
         tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:631");
+        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:633");
         int32_t tx_t125 = s_NodeKind_Tuple;
         int32_t tx_t124 = t.lo;
         tx_str tx_t122 = tx_retain_str(TX_STR(""));
@@ -25604,7 +25635,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
       tx_str tx_t132 = tx_retain_str(TX_STR(","));
       bool tx_t133 = u_is_op(tx_t131, tx_t132);
       if (tx_t133) {
-        s_arr_s_ast__NodeP* items = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:635");
+        s_arr_s_ast__NodeP* items = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:637");
         while (true) {
           s_Token tx_t134 = u_Parser__tk(((s_Parser *)self));
           s_Token tx_t135 = tx_retain_s_Token(tx_t134);
@@ -25648,7 +25679,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
             return tx_t143;
           }
           s_ast__Node* tx_t144 = ((s_ast__Node*)tx_retain_((tx_t142).u.v_ok.value));
-          tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t144)), "parser.texel:640");
+          tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t144)), "parser.texel:642");
           tx_release_c_(tx_t144);
           tx_release_s_Result__ast__Node__TexelError(tx_t142);
           tx_release_str(tx_t140);
@@ -25675,7 +25706,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
           return tx_t147;
         }
         s_Token tx_t148 = tx_retain_s_Token((tx_t146).u.v_ok.value);
-        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:642");
+        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:644");
         int32_t tx_t151 = s_NodeKind_Tuple;
         int32_t tx_t150 = t.lo;
         tx_str tx_t149 = tx_retain_str(TX_STR(""));
@@ -25716,7 +25747,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
         return tx_t155;
       }
       s_Token tx_t156 = tx_retain_s_Token((tx_t154).u.v_ok.value);
-      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:645");
+      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:647");
       u_ast__Node__set(((s_ast__Node *)e), INT32_C(1));
       s_Result__ast__Node__TexelError tx_t157 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { ((s_ast__Node*)tx_retain_(e)) } });
       tx_release_s_Token(tx_t156);
@@ -25736,8 +25767,8 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
     }
     if (tx_str_eq(t.text, TX_STR("["))) {
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:650");
-      s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:651");
+      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:652");
+      s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:653");
       while (true) {
         s_Token tx_t158 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t159 = tx_retain_s_Token(tx_t158);
@@ -25759,7 +25790,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
           return tx_t164;
         }
         s_ast__Node* tx_t165 = ((s_ast__Node*)tx_retain_((tx_t163).u.v_ok.value));
-        tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t165)), "parser.texel:653");
+        tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t165)), "parser.texel:655");
         s_Token tx_t166 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t167 = tx_retain_s_Token(tx_t166);
         tx_str tx_t168 = tx_retain_str(TX_STR(","));
@@ -25791,7 +25822,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
         return tx_t172;
       }
       s_Token tx_t173 = tx_retain_s_Token((tx_t171).u.v_ok.value);
-      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:659");
+      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:661");
       int32_t tx_t176 = s_NodeKind_Array;
       int32_t tx_t175 = t.lo;
       tx_str tx_t174 = tx_retain_str(TX_STR(""));
@@ -25806,8 +25837,8 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
     }
     if (tx_str_eq(t.text, TX_STR("{"))) {
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:663");
-      s_arr_s_ast__NodeP* pairs = tx_arr_new_s_ast__NodeP(0, "parser.texel:664");
+      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:665");
+      s_arr_s_ast__NodeP* pairs = tx_arr_new_s_ast__NodeP(0, "parser.texel:666");
       while (true) {
         s_Token tx_t178 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t179 = tx_retain_s_Token(tx_t178);
@@ -25864,8 +25895,8 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
         int32_t tx_t196 = k->lo;
         int32_t tx_t195 = v->hi;
         tx_str tx_t193 = tx_retain_str(TX_STR(""));
-        s_arr_s_ast__NodeP* tx_t194 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(k)), ((s_ast__Node*)tx_retain_(v)) }, "parser.texel:669");
-        tx_arr_push_s_ast__NodeP(pairs, u_new_node(tx_t197, tx_t196, tx_t195, tx_t193, tx_t194), "parser.texel:669");
+        s_arr_s_ast__NodeP* tx_t194 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(k)), ((s_ast__Node*)tx_retain_(v)) }, "parser.texel:671");
+        tx_arr_push_s_ast__NodeP(pairs, u_new_node(tx_t197, tx_t196, tx_t195, tx_t193, tx_t194), "parser.texel:671");
         s_Token tx_t198 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t199 = tx_retain_s_Token(tx_t198);
         tx_str tx_t200 = tx_retain_str(TX_STR(","));
@@ -25915,7 +25946,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
         return tx_t204;
       }
       s_Token tx_t205 = tx_retain_s_Token((tx_t203).u.v_ok.value);
-      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:675");
+      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:677");
       int32_t tx_t208 = s_NodeKind_Map;
       int32_t tx_t207 = t.lo;
       tx_str tx_t206 = tx_retain_str(TX_STR(""));
@@ -25930,7 +25961,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_primary(s_Parser* self) {
     }
   }
   tx_str tx_t210 = u_describe(t);
-  tx_str tx_t211 = (tx_sink_push(), tx_write_str(TX_STR("expected an expression, found ")), tx_write_str(tx_t210), tx_sink_pop("parser.texel:677"));
+  tx_str tx_t211 = (tx_sink_push(), tx_write_str(TX_STR("expected an expression, found ")), tx_write_str(tx_t210), tx_sink_pop("parser.texel:679"));
   tx_str tx_t212 = tx_retain_str(TX_STR(""));
   s_Result__ast__Node__TexelError tx_t213 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(t, tx_t211, tx_t212) } });
   tx_release_str(tx_t212);
@@ -25974,8 +26005,8 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
         break;
       }
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:693");
-      s_arr_s_ast__NodeP* idxs = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:694");
+      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:695");
+      s_arr_s_ast__NodeP* idxs = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:696");
       s_Result__ast__Node__TexelError tx_t6 = u_Parser__parse_index_arg(((s_Parser *)self));
       if ((tx_t6).tag == INT32_C(1)) {
         s_Result__ast__Node__TexelError tx_t7 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t6).u.v_err.error) } });
@@ -25986,7 +26017,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
         return tx_t7;
       }
       s_ast__Node* tx_t8 = ((s_ast__Node*)tx_retain_((tx_t6).u.v_ok.value));
-      tx_arr_push_s_ast__NodeP(idxs, ((s_ast__Node*)tx_retain_(tx_t8)), "parser.texel:695");
+      tx_arr_push_s_ast__NodeP(idxs, ((s_ast__Node*)tx_retain_(tx_t8)), "parser.texel:697");
       while (true) {
         s_Token tx_t9 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t10 = tx_retain_s_Token(tx_t9);
@@ -26011,7 +26042,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
           return tx_t14;
         }
         s_ast__Node* tx_t15 = ((s_ast__Node*)tx_retain_((tx_t13).u.v_ok.value));
-        tx_arr_push_s_ast__NodeP(idxs, ((s_ast__Node*)tx_retain_(tx_t15)), "parser.texel:698");
+        tx_arr_push_s_ast__NodeP(idxs, ((s_ast__Node*)tx_retain_(tx_t15)), "parser.texel:700");
         tx_release_c_(tx_t15);
         tx_release_s_Result__ast__Node__TexelError(tx_t13);
       }
@@ -26029,7 +26060,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
         return tx_t18;
       }
       s_Token tx_t19 = tx_retain_s_Token((tx_t17).u.v_ok.value);
-      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:700");
+      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:702");
       int32_t tx_t22 = s_NodeKind_Index;
       int32_t tx_t21 = result->lo;
       tx_str tx_t20 = tx_retain_str(TX_STR(""));
@@ -26052,7 +26083,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
       s_Token f = u_Parser__tk(((s_Parser *)self));
       if (((f.kind != s_TokKind_Ident) && (f.kind != s_TokKind_Kw)) && (f.kind != s_TokKind_Int)) {
-        tx_str tx_t25 = (tx_sink_push(), tx_write_str(TX_STR("expected a field name after `")), tx_write_str(t.text), tx_write_str(TX_STR("`")), tx_sink_pop("parser.texel:708"));
+        tx_str tx_t25 = (tx_sink_push(), tx_write_str(TX_STR("expected a field name after `")), tx_write_str(t.text), tx_write_str(TX_STR("`")), tx_sink_pop("parser.texel:710"));
         tx_str tx_t26 = tx_retain_str(TX_STR(""));
         s_Result__ast__Node__TexelError tx_t27 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(f, tx_t25, tx_t26) } });
         tx_release_str(tx_t26);
@@ -26067,12 +26098,12 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
       int32_t tx_t31 = result->lo;
       tx_str tx_t28; memset(&tx_t28, 0, sizeof tx_t28);
       if (f.kind == s_TokKind_Int) {
-        tx_t28 = tx_str_cat(TX_STR("_"), f.text, "parser.texel:711");
+        tx_t28 = tx_str_cat(TX_STR("_"), f.text, "parser.texel:713");
       } else {
         tx_t28 = tx_retain_str(f.text);
       }
       tx_str tx_t29 = tx_t28;
-      s_arr_s_ast__NodeP* tx_t30 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:711");
+      s_arr_s_ast__NodeP* tx_t30 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:713");
       s_ast__Node* tx_t33 = u_Parser__mk(((s_Parser *)self), tx_t32, tx_t31, tx_t29, tx_t30);
       s_ast__Node* tx_t34 = result;
       result = tx_t33;
@@ -26089,7 +26120,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_postfix(s_Parser* self, s_ast__N
       int32_t tx_t38 = s_NodeKind_Propagate;
       int32_t tx_t37 = result->lo;
       tx_str tx_t35 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t36 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:716");
+      s_arr_s_ast__NodeP* tx_t36 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(result)) }, "parser.texel:718");
       s_ast__Node* tx_t39 = u_Parser__mk(((s_Parser *)self), tx_t38, tx_t37, tx_t35, tx_t36);
       s_ast__Node* tx_t40 = result;
       result = tx_t39;
@@ -26133,11 +26164,11 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
     }
     s_ast__Node* tx_t8 = ((s_ast__Node*)tx_retain_((tx_t6).u.v_ok.value));
     s_ast__Node* operand = ((s_ast__Node*)tx_retain_(tx_t8));
-    self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:727");
+    self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:729");
     int32_t tx_t12 = s_NodeKind_Await;
     int32_t tx_t11 = t.lo;
     tx_str tx_t9 = tx_retain_str(TX_STR(""));
-    s_arr_s_ast__NodeP* tx_t10 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(operand)) }, "parser.texel:728");
+    s_arr_s_ast__NodeP* tx_t10 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(operand)) }, "parser.texel:730");
     s_Result__ast__Node__TexelError tx_t13 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t12, tx_t11, tx_t9, tx_t10) } });
     tx_release_c_(tx_t10);
     tx_release_str(tx_t9);
@@ -26202,7 +26233,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
     }
     s_ast__Node* tx_t32 = ((s_ast__Node*)tx_retain_((tx_t30).u.v_ok.value));
     s_ast__Node* call = ((s_ast__Node*)tx_retain_(tx_t32));
-    self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:738");
+    self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:740");
     if (call->kind != s_NodeKind_Call) {
       tx_str tx_t33 = tx_retain_str(TX_STR("`spawn` needs a call: `spawn f(x)`"));
       tx_str tx_t34 = tx_retain_str(TX_STR(""));
@@ -26226,7 +26257,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
     int32_t tx_t38 = t.hi;
     tx_str tx_t36 = tx_retain_str(TX_STR("spawn__"));
     s_arr_s_ast__NodeP* tx_t37 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-    s_arr_s_ast__NodeP* tx_t41 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_new_node(tx_t40, tx_t39, tx_t38, tx_t36, tx_t37), ((s_ast__Node*)tx_retain_(call)) }, "parser.texel:741");
+    s_arr_s_ast__NodeP* tx_t41 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_new_node(tx_t40, tx_t39, tx_t38, tx_t36, tx_t37), ((s_ast__Node*)tx_retain_(call)) }, "parser.texel:743");
     s_Result__ast__Node__TexelError tx_t44 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t43, tx_t42, how, tx_t41) } });
     tx_release_c_(tx_t41);
     tx_release_c_(tx_t37);
@@ -26264,11 +26295,11 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
       }
       s_ast__Node* tx_t50 = ((s_ast__Node*)tx_retain_((tx_t48).u.v_ok.value));
       s_ast__Node* operand = ((s_ast__Node*)tx_retain_(tx_t50));
-      self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:747");
+      self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:749");
       int32_t tx_t54 = s_NodeKind_Unary;
       int32_t tx_t53 = t.lo;
       tx_str tx_t51 = tx_retain_str(t.text);
-      s_arr_s_ast__NodeP* tx_t52 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(operand)) }, "parser.texel:748");
+      s_arr_s_ast__NodeP* tx_t52 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(operand)) }, "parser.texel:750");
       s_Result__ast__Node__TexelError tx_t55 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t54, tx_t53, tx_t51, tx_t52) } });
       tx_release_c_(tx_t52);
       tx_release_str(tx_t51);
@@ -26304,7 +26335,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
         int32_t tx_t62 = n.hi;
         tx_str tx_t60 = tx_retain_str(n.text);
         s_arr_s_ast__NodeP* tx_t61 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-        s_arr_s_ast__NodeP* tx_t65 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t64, tx_t63, tx_t62, tx_t60, tx_t61) }, "parser.texel:756");
+        s_arr_s_ast__NodeP* tx_t65 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t64, tx_t63, tx_t62, tx_t60, tx_t61) }, "parser.texel:758");
         s_ast__Node* tx_t68 = u_Parser__mk(((s_Parser *)self), tx_t67, tx_t66, tx_t59, tx_t65);
         s_Result__ast__Node__TexelError tx_t69 = u_Parser__parse_postfix(((s_Parser *)self), tx_t68);
         tx_release_c_(tx_t68);
@@ -26321,7 +26352,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
       bool tx_t71 = u_is_op(n, tx_t70);
       if (tx_t71) {
         tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-        self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:759");
+        self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:761");
         s_Result__ast__Node__TexelError tx_t72 = u_Parser__parse_expr(((s_Parser *)self), INT32_C(0));
         if ((tx_t72).tag == INT32_C(1)) {
           s_Result__ast__Node__TexelError tx_t73 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t72).u.v_err.error) } });
@@ -26350,11 +26381,11 @@ s_Result__ast__Node__TexelError u_Parser__parse_unary(s_Parser* self) {
           return tx_t77;
         }
         s_Token tx_t78 = tx_retain_s_Token((tx_t76).u.v_ok.value);
-        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:762");
+        self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:764");
         int32_t tx_t82 = s_NodeKind_Unquote;
         int32_t tx_t81 = t.lo;
         tx_str tx_t79 = tx_retain_str(TX_STR(""));
-        s_arr_s_ast__NodeP* tx_t80 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:763");
+        s_arr_s_ast__NodeP* tx_t80 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:765");
         s_ast__Node* tx_t83 = u_Parser__mk(((s_Parser *)self), tx_t82, tx_t81, tx_t79, tx_t80);
         s_Result__ast__Node__TexelError tx_t84 = u_Parser__parse_postfix(((s_Parser *)self), tx_t83);
         tx_release_c_(tx_t83);
@@ -26426,7 +26457,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_index_arg(s_Parser* self) {
     if (tx_t11) {
       s_Tuple2__int32_t__bool tx_t12 = u_bin_info(t);
       int32_t prec = tx_t12._0;
-      s_Result__ast__Node__TexelError tx_t13 = u_Parser__parse_expr(((s_Parser *)self), tx_add_i32(prec, INT32_C(1), "parser.texel:776"));
+      s_Result__ast__Node__TexelError tx_t13 = u_Parser__parse_expr(((s_Parser *)self), tx_add_i32(prec, INT32_C(1), "parser.texel:778"));
       if ((tx_t13).tag == INT32_C(1)) {
         s_Result__ast__Node__TexelError tx_t14 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t13).u.v_err.error) } });
         tx_release_s_Result__ast__Node__TexelError(tx_t13);
@@ -26450,7 +26481,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_index_arg(s_Parser* self) {
     int32_t tx_t21 = t.lo;
     int32_t tx_t20 = u_Parser__prev_hi(((s_Parser *)self));
     tx_str tx_t18 = tx_retain_str(t.text);
-    s_arr_s_ast__NodeP* tx_t19 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_empty_node(t.lo), ((s_ast__Node*)tx_retain_(hi)) }, "parser.texel:777");
+    s_arr_s_ast__NodeP* tx_t19 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_empty_node(t.lo), ((s_ast__Node*)tx_retain_(hi)) }, "parser.texel:779");
     s_Result__ast__Node__TexelError tx_t23 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_new_node(tx_t22, tx_t21, tx_t20, tx_t18, tx_t19) } });
     tx_release_c_(tx_t19);
     tx_release_str(tx_t18);
@@ -26516,9 +26547,9 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       break;
     }
     tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-    chain = tx_add_i32(chain, INT32_C(1), "parser.texel:792");
+    chain = tx_add_i32(chain, INT32_C(1), "parser.texel:794");
     if (chain > INT32_C(500)) {
-      tx_str tx_t14 = (tx_sink_push(), tx_write_str(TX_STR("this chain of operators is too long (more than ")), tx_write_i64(((int64_t)INT32_C(500))), tx_write_str(TX_STR(" in a row)")), tx_sink_pop("parser.texel:794"));
+      tx_str tx_t14 = (tx_sink_push(), tx_write_str(TX_STR("this chain of operators is too long (more than ")), tx_write_i64(((int64_t)INT32_C(500))), tx_write_str(TX_STR(" in a row)")), tx_sink_pop("parser.texel:796"));
       tx_str tx_t15 = tx_retain_str(TX_STR("build it in steps, or put the pieces in an array"));
       s_Result__ast__Node__TexelError tx_t16 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(t, tx_t14, tx_t15) } });
       tx_release_str(tx_t15);
@@ -26570,7 +26601,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       tx_str tx_t32 = tx_retain_str(TX_STR("as%"));
       bool tx_t33 = u_is_kw(t, tx_t32);
       tx_str tx_t34 = tx_retain_str((tx_t33 ? TX_STR("%") : TX_STR("")));
-      s_arr_s_ast__NodeP* tx_t35 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(ty)) }, "parser.texel:797");
+      s_arr_s_ast__NodeP* tx_t35 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(ty)) }, "parser.texel:799");
       s_ast__Node* tx_t38 = u_Parser__mk(((s_Parser *)self), tx_t37, tx_t36, tx_t34, tx_t35);
       s_ast__Node* tx_t39 = left;
       left = tx_t38;
@@ -26638,7 +26669,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       int32_t tx_t53 = s_NodeKind_Ternary;
       int32_t tx_t52 = left->lo;
       tx_str tx_t50 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t51 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(mid)), ((s_ast__Node*)tx_retain_(els)) }, "parser.texel:802");
+      s_arr_s_ast__NodeP* tx_t51 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(mid)), ((s_ast__Node*)tx_retain_(els)) }, "parser.texel:804");
       s_ast__Node* tx_t54 = u_Parser__mk(((s_Parser *)self), tx_t53, tx_t52, tx_t50, tx_t51);
       s_ast__Node* tx_t55 = left;
       left = tx_t54;
@@ -26662,7 +26693,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       bool tx_t59 = u_is_op(tx_t57, tx_t58);
       bool tx_t60 = (!tx_t59);
       if (tx_t60) {
-        s_Result__ast__Node__TexelError tx_t61 = u_Parser__parse_expr(((s_Parser *)self), tx_add_i32(prec, INT32_C(1), "parser.texel:806"));
+        s_Result__ast__Node__TexelError tx_t61 = u_Parser__parse_expr(((s_Parser *)self), tx_add_i32(prec, INT32_C(1), "parser.texel:808"));
         if ((tx_t61).tag == INT32_C(1)) {
           s_Result__ast__Node__TexelError tx_t62 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t61).u.v_err.error) } });
           tx_release_s_Result__ast__Node__TexelError(tx_t61);
@@ -26689,7 +26720,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       int32_t tx_t69 = s_NodeKind_Range;
       int32_t tx_t68 = left->lo;
       tx_str tx_t66 = tx_retain_str(t.text);
-      s_arr_s_ast__NodeP* tx_t67 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:807");
+      s_arr_s_ast__NodeP* tx_t67 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:809");
       s_ast__Node* tx_t70 = u_Parser__mk(((s_Parser *)self), tx_t69, tx_t68, tx_t66, tx_t67);
       s_ast__Node* tx_t71 = left;
       left = tx_t70;
@@ -26701,7 +26732,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       tx_release_s_Token(tx_t56);
       tx_release_c_(rhs);
     } else {
-      s_Result__ast__Node__TexelError tx_t72 = u_Parser__parse_expr(((s_Parser *)self), (rassoc ? prec : tx_add_i32(prec, INT32_C(1), "parser.texel:809")));
+      s_Result__ast__Node__TexelError tx_t72 = u_Parser__parse_expr(((s_Parser *)self), (rassoc ? prec : tx_add_i32(prec, INT32_C(1), "parser.texel:811")));
       if ((tx_t72).tag == INT32_C(1)) {
         s_Result__ast__Node__TexelError tx_t73 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { tx_retain_s_TexelError((tx_t72).u.v_err.error) } });
         tx_release_s_Result__ast__Node__TexelError(tx_t72);
@@ -26756,7 +26787,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
       int32_t tx_t86 = s_NodeKind_Binary;
       int32_t tx_t85 = left->lo;
       tx_str tx_t83 = tx_retain_str(t.text);
-      s_arr_s_ast__NodeP* tx_t84 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:812");
+      s_arr_s_ast__NodeP* tx_t84 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(left)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:814");
       s_ast__Node* tx_t87 = u_Parser__mk(((s_Parser *)self), tx_t86, tx_t85, tx_t83, tx_t84);
       s_ast__Node* tx_t88 = left;
       left = tx_t87;
@@ -26774,7 +26805,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr(s_Parser* self, int32_t min
     tx_release_str(tx_t17);
     tx_release_s_Token(t);
   }
-  self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:813");
+  self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:815");
   s_Result__ast__Node__TexelError tx_t89 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { ((s_ast__Node*)tx_retain_(left)) } });
   tx_release_c_(left);
   tx_release_c_(tx_t6);
@@ -26809,7 +26840,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
     return tx_t5;
   }
   s_arr_s_Token* tx_t6 = ((s_arr_s_Token*)tx_retain_(self->toks));
-  int32_t hdr = (*tx_arr_at_s_Token(tx_t6, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:831")), "parser.texel:831")).indent;
+  int32_t hdr = (*tx_arr_at_s_Token(tx_t6, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:833")), "parser.texel:833")).indent;
   if ((self->nest == INT32_C(0)) && (self->indent < hdr)) {
     hdr = self->indent;
   }
@@ -26817,7 +26848,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
   if (!(t.first_on_line && (t.col > hdr))) {
     if ((!t.first_on_line) && (t.kind != s_TokKind_Eof)) {
       tx_str tx_t7 = u_describe(t);
-      tx_str tx_t8 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t7), tx_write_str(TX_STR(": the body goes in `{ }`, or on the next line, indented")), tx_sink_pop("parser.texel:837"));
+      tx_str tx_t8 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t7), tx_write_str(TX_STR(": the body goes in `{ }`, or on the next line, indented")), tx_sink_pop("parser.texel:839"));
       tx_str tx_t9 = tx_retain_str(TX_STR("write `{ ... }` after the header, or move the body to the next line"));
       s_Result__array_of_ast__Node___TexelError tx_t10 = ((s_Result__array_of_ast__Node___TexelError){ .tag = s_Result__array_of_ast__Node___TexelError_err, .u.v_err = { u_parser__fail_at(t, tx_t8, tx_t9) } });
       tx_release_str(tx_t9);
@@ -26848,7 +26879,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
   self->indent = t.col;
   self->nest = INT32_C(0);
   self->deep = false;
-  s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:845");
+  s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:847");
   while (true) {
     s_Result__ast__Node__TexelError tx_t14 = u_Parser__parse_item(((s_Parser *)self), mode);
     if ((tx_t14).tag == INT32_C(1)) {
@@ -26863,7 +26894,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
       return tx_t15;
     }
     s_ast__Node* tx_t16 = ((s_ast__Node*)tx_retain_((tx_t14).u.v_ok.value));
-    tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t16)), "parser.texel:847");
+    tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t16)), "parser.texel:849");
     s_Token n = u_Parser__tk(((s_Parser *)self));
     while (true) {
       tx_str tx_t17 = tx_retain_str(TX_STR(";"));
@@ -26894,7 +26925,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
           return tx_t22;
         }
         s_ast__Node* tx_t23 = ((s_ast__Node*)tx_retain_((tx_t21).u.v_ok.value));
-        tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t23)), "parser.texel:853");
+        tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t23)), "parser.texel:855");
         s_Token tx_t24 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t25 = n;
         n = tx_t24;
@@ -26946,7 +26977,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
       }
     } else {
       s_arr_s_Token* tx_t32 = ((s_arr_s_Token*)tx_retain_(self->toks));
-      s_Token tx_t33 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t32, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:864")), "parser.texel:864")));
+      s_Token tx_t33 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t32, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:866")), "parser.texel:866")));
       tx_str tx_t34 = tx_retain_str(TX_STR("}"));
       bool tx_t35 = u_is_op(tx_t33, tx_t34);
       if (tx_t35) {
@@ -26959,7 +26990,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_block_of(s_Parser* sel
         continue;
       } else {
         tx_str tx_t36 = u_describe(n);
-        tx_str tx_t37 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t36), tx_sink_pop("parser.texel:867"));
+        tx_str tx_t37 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t36), tx_sink_pop("parser.texel:869"));
         tx_str tx_t38 = tx_retain_str(TX_STR("a statement ends at the end of its line, or at a `;`"));
         s_Result__array_of_ast__Node___TexelError tx_t39 = ((s_Result__array_of_ast__Node___TexelError){ .tag = s_Result__array_of_ast__Node___TexelError_err, .u.v_err = { u_parser__fail_at(n, tx_t37, tx_t38) } });
         tx_release_str(tx_t38);
@@ -27007,7 +27038,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_braced(s_Parser* self,
   bool saved_deep = self->deep;
   self->nest = INT32_C(0);
   self->deep = false;
-  s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:882");
+  s_arr_s_ast__NodeP* items = tx_arr_new_s_ast__NodeP(0, "parser.texel:884");
   while (true) {
     s_Token t = u_Parser__tk(((s_Parser *)self));
     tx_str tx_t1 = tx_retain_str(TX_STR("}"));
@@ -27052,7 +27083,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_braced(s_Parser* self,
       return tx_t9;
     }
     s_ast__Node* tx_t10 = ((s_ast__Node*)tx_retain_((tx_t8).u.v_ok.value));
-    tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t10)), "parser.texel:894");
+    tx_arr_push_s_ast__NodeP(items, ((s_ast__Node*)tx_retain_(tx_t10)), "parser.texel:896");
     s_Token n = u_Parser__tk(((s_Parser *)self));
     tx_str tx_t11 = tx_retain_str(TX_STR(";"));
     bool tx_t12 = u_is_op(n, tx_t11);
@@ -27069,7 +27100,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_braced(s_Parser* self,
     bool tx_t23 = tx_t18;
     if (!tx_t23) {
       s_arr_s_Token* tx_t19 = ((s_arr_s_Token*)tx_retain_(self->toks));
-      s_Token tx_t20 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t19, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:896")), "parser.texel:896")));
+      s_Token tx_t20 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t19, ((int64_t)tx_sub_i32(self->pos, INT32_C(1), "parser.texel:898")), "parser.texel:898")));
       tx_str tx_t21 = tx_retain_str(TX_STR("}"));
       bool tx_t22 = u_is_op(tx_t20, tx_t21);
       tx_t23 = tx_t22;
@@ -27081,7 +27112,7 @@ s_Result__array_of_ast__Node___TexelError u_Parser__parse_braced(s_Parser* self,
     bool tx_t25 = (!tx_t24);
     if (tx_t25) {
       tx_str tx_t26 = u_describe(n);
-      tx_str tx_t27 = (tx_sink_push(), tx_write_str(TX_STR("expected a newline, `;` or `}` after the statement, found ")), tx_write_str(tx_t26), tx_sink_pop("parser.texel:897"));
+      tx_str tx_t27 = (tx_sink_push(), tx_write_str(TX_STR("expected a newline, `;` or `}` after the statement, found ")), tx_write_str(tx_t26), tx_sink_pop("parser.texel:899"));
       tx_str tx_t28 = tx_retain_str(TX_STR(""));
       s_Result__array_of_ast__Node___TexelError tx_t29 = ((s_Result__array_of_ast__Node___TexelError){ .tag = s_Result__array_of_ast__Node___TexelError_err, .u.v_err = { u_parser__fail_at(n, tx_t27, tx_t28) } });
       tx_release_str(tx_t28);
@@ -27136,7 +27167,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_block(s_Parser* self) {
   }
   s_arr_s_ast__NodeP* tx_t7 = ((s_arr_s_ast__NodeP*)tx_retain_((tx_t5).u.v_ok.value));
   s_arr_s_ast__NodeP* stmts = ((s_arr_s_ast__NodeP*)tx_retain_(tx_t7));
-  self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:907");
+  self->depth = tx_sub_i32(self->depth, INT32_C(1), "parser.texel:909");
   int32_t tx_t9 = s_NodeKind_Block;
   tx_str tx_t8 = tx_retain_str(TX_STR(""));
   s_Result__ast__Node__TexelError tx_t10 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t9, lo, tx_t8, stmts) } });
@@ -27182,7 +27213,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_let(s_Parser* self) {
     bool tx_t13 = u_is_op(tx_t11, tx_t12);
     if (tx_t13) {
       s_Token open = u_Parser__advance(((s_Parser *)self));
-      s_arr_s_ast__NodeP* names = tx_arr_new_s_ast__NodeP(0, "parser.texel:917");
+      s_arr_s_ast__NodeP* names = tx_arr_new_s_ast__NodeP(0, "parser.texel:919");
       while (true) {
         s_Token tx_t14 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t15 = tx_retain_s_Token(tx_t14);
@@ -27220,7 +27251,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_let(s_Parser* self) {
         int32_t tx_t25 = n.hi;
         tx_str tx_t23 = tx_retain_str(n.text);
         s_arr_s_ast__NodeP* tx_t24 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-        tx_arr_push_s_ast__NodeP(names, u_new_node(tx_t27, tx_t26, tx_t25, tx_t23, tx_t24), "parser.texel:920");
+        tx_arr_push_s_ast__NodeP(names, u_new_node(tx_t27, tx_t26, tx_t25, tx_t23, tx_t24), "parser.texel:922");
         s_Token tx_t28 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t29 = tx_retain_s_Token(tx_t28);
         tx_str tx_t30 = tx_retain_str(TX_STR(","));
@@ -27410,7 +27441,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_let(s_Parser* self) {
   int32_t kind = (tx_str_eq(kw.text, TX_STR("let")) ? s_NodeKind_Let : (tx_str_eq(kw.text, TX_STR("var")) ? s_NodeKind_Var : s_NodeKind_Const));
   int32_t tx_t76 = kw.lo;
   tx_str tx_t74 = tx_retain_str(TX_STR(""));
-  s_arr_s_ast__NodeP* tx_t75 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(target)), ((s_ast__Node*)tx_retain_(ty)), ((s_ast__Node*)tx_retain_(init)) }, "parser.texel:941");
+  s_arr_s_ast__NodeP* tx_t75 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(target)), ((s_ast__Node*)tx_retain_(ty)), ((s_ast__Node*)tx_retain_(init)) }, "parser.texel:943");
   s_Result__ast__Node__TexelError tx_t77 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), kind, tx_t76, tx_t74, tx_t75) } });
   tx_release_c_(tx_t75);
   tx_release_str(tx_t74);
@@ -27431,7 +27462,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_let(s_Parser* self) {
 }
 
 s_Result__array_of_str___TexelError u_Parser__parse_type_params(s_Parser* self) {
-  s_arr_tx_str* out = tx_arr_new_tx_str(0, "parser.texel:945");
+  s_arr_tx_str* out = tx_arr_new_tx_str(0, "parser.texel:947");
   s_Token tx_t1 = u_Parser__tk(((s_Parser *)self));
   s_Token tx_t2 = tx_retain_s_Token(tx_t1);
   tx_str tx_t3 = tx_retain_str(TX_STR("["));
@@ -27472,7 +27503,7 @@ s_Result__array_of_str___TexelError u_Parser__parse_type_params(s_Parser* self) 
         return tx_t17;
       }
       s_Token tx_t18 = tx_retain_s_Token((tx_t16).u.v_ok.value);
-      tx_arr_push_tx_str(out, tx_retain_str(tx_t18.text), "parser.texel:949");
+      tx_arr_push_tx_str(out, tx_retain_str(tx_t18.text), "parser.texel:951");
       s_Token tx_t19 = u_Parser__tk(((s_Parser *)self));
       s_Token tx_t20 = tx_retain_s_Token(tx_t19);
       tx_str tx_t21 = tx_retain_str(TX_STR(","));
@@ -27552,7 +27583,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_fn_decl(s_Parser* self, bool bar
   if (tx_t15) {
     s_Token tx_t11 = u_Parser__tk(((s_Parser *)self));
     tx_str tx_t12 = tx_retain_str(tx_t11.text);
-    s_arr_tx_str* tx_t13 = tx_arr_lit_tx_str(17, (tx_str[]){ tx_retain_str(TX_STR("+")), tx_retain_str(TX_STR("-")), tx_retain_str(TX_STR("*")), tx_retain_str(TX_STR("/")), tx_retain_str(TX_STR("%")), tx_retain_str(TX_STR("&")), tx_retain_str(TX_STR("|")), tx_retain_str(TX_STR("^")), tx_retain_str(TX_STR("<<")), tx_retain_str(TX_STR(">>")), tx_retain_str(TX_STR("==")), tx_retain_str(TX_STR("!=")), tx_retain_str(TX_STR("<")), tx_retain_str(TX_STR("<=")), tx_retain_str(TX_STR(">")), tx_retain_str(TX_STR(">=")), tx_retain_str(TX_STR("~")) }, "parser.texel:968");
+    s_arr_tx_str* tx_t13 = tx_arr_lit_tx_str(17, (tx_str[]){ tx_retain_str(TX_STR("+")), tx_retain_str(TX_STR("-")), tx_retain_str(TX_STR("*")), tx_retain_str(TX_STR("/")), tx_retain_str(TX_STR("%")), tx_retain_str(TX_STR("&")), tx_retain_str(TX_STR("|")), tx_retain_str(TX_STR("^")), tx_retain_str(TX_STR("<<")), tx_retain_str(TX_STR(">>")), tx_retain_str(TX_STR("==")), tx_retain_str(TX_STR("!=")), tx_retain_str(TX_STR("<")), tx_retain_str(TX_STR("<=")), tx_retain_str(TX_STR(">")), tx_retain_str(TX_STR(">=")), tx_retain_str(TX_STR("~")) }, "parser.texel:970");
     bool tx_t14 = u_in_list(tx_t12, tx_t13);
     tx_t15 = tx_t14;
     tx_release_(tx_t13);
@@ -27769,7 +27800,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_fn_decl(s_Parser* self, bool bar
       tx_release_s_Result__ast__Node__TexelError(tx_t67);
     } else if (!bare) {
       s_Token tx_t72 = u_Parser__tk(((s_Parser *)self));
-      tx_str tx_t73 = (tx_sink_push(), tx_write_str(TX_STR("function `")), tx_write_str(name.text), tx_write_str(TX_STR("` has no body")), tx_sink_pop("parser.texel:985"));
+      tx_str tx_t73 = (tx_sink_push(), tx_write_str(TX_STR("function `")), tx_write_str(name.text), tx_write_str(TX_STR("` has no body")), tx_sink_pop("parser.texel:987"));
       tx_str tx_t74 = tx_retain_str(TX_STR("write `= expression` or an indented block"));
       s_Result__ast__Node__TexelError tx_t75 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(tx_t72, tx_t73, tx_t74) } });
       tx_release_str(tx_t74);
@@ -27807,7 +27838,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_fn_decl(s_Parser* self, bool bar
   int32_t tx_t79 = s_NodeKind_Fn;
   int32_t tx_t78 = kw.lo;
   tx_str tx_t76 = tx_retain_str(name.text);
-  s_arr_s_ast__NodeP* tx_t77 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(ret)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:986");
+  s_arr_s_ast__NodeP* tx_t77 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(ret)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:988");
   s_ast__Node* result = u_Parser__mk(((s_Parser *)self), tx_t79, tx_t78, tx_t76, tx_t77);
   s_arr_tx_str* tx_t80 = ((s_arr_tx_str*)tx_retain_(tps));
   s_arr_tx_str* tx_t81 = result->tparams;
@@ -27902,7 +27933,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_type_decl(s_Parser* self) {
   bool tx_t11 = u_is_op(tx_t9, tx_t10);
   if (tx_t11) {
     tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-    s_arr_s_ast__NodeP* bases = tx_arr_new_s_ast__NodeP(0, "parser.texel:1004");
+    s_arr_s_ast__NodeP* bases = tx_arr_new_s_ast__NodeP(0, "parser.texel:1006");
     while (true) {
       s_Result__ast__Node__TexelError tx_t12 = u_Parser__parse_type(((s_Parser *)self));
       if ((tx_t12).tag == INT32_C(1)) {
@@ -27951,7 +27982,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_type_decl(s_Parser* self) {
         tx_release_s_Token(kw);
         return tx_t18;
       }
-      tx_arr_push_s_ast__NodeP(bases, ((s_ast__Node*)tx_retain_(s)), "parser.texel:1009");
+      tx_arr_push_s_ast__NodeP(bases, ((s_ast__Node*)tx_retain_(s)), "parser.texel:1011");
       s_Token tx_t19 = u_Parser__tk(((s_Parser *)self));
       s_Token tx_t20 = tx_retain_s_Token(tx_t19);
       tx_str tx_t21 = tx_retain_str(TX_STR(","));
@@ -27976,11 +28007,11 @@ s_Result__ast__Node__TexelError u_Parser__parse_type_decl(s_Parser* self) {
     }
     s_ast__Node* tx_t27 = NULL;
     if ((bases)->len == ((size_t)UINT64_C(1))) {
-      tx_t27 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(bases, ((int64_t)INT32_C(0)), "parser.texel:1014"))));
+      tx_t27 = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(bases, ((int64_t)INT32_C(0)), "parser.texel:1016"))));
     } else {
       int32_t tx_t26 = s_NodeKind_Tuple;
-      int32_t tx_t25 = (*tx_arr_at_s_ast__NodeP(bases, ((int64_t)INT32_C(0)), "parser.texel:1014"))->lo;
-      int32_t tx_t24 = (*tx_arr_at_s_ast__NodeP(bases, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((bases)->len), INT32_MAX, "parser.texel:1014")), INT32_C(1), "parser.texel:1014")), "parser.texel:1014"))->hi;
+      int32_t tx_t25 = (*tx_arr_at_s_ast__NodeP(bases, ((int64_t)INT32_C(0)), "parser.texel:1016"))->lo;
+      int32_t tx_t24 = (*tx_arr_at_s_ast__NodeP(bases, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((bases)->len), INT32_MAX, "parser.texel:1016")), INT32_C(1), "parser.texel:1016")), "parser.texel:1016"))->hi;
       tx_str tx_t23 = tx_retain_str(TX_STR(""));
       tx_t27 = u_new_node(tx_t26, tx_t25, tx_t24, tx_t23, bases);
       tx_release_str(tx_t23);
@@ -27991,7 +28022,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_type_decl(s_Parser* self) {
     tx_release_c_(tx_t29);
     tx_release_c_(bases);
   }
-  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(super)) }, "parser.texel:1015");
+  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(super)) }, "parser.texel:1017");
   s_Token tx_t30 = u_Parser__tk(((s_Parser *)self));
   s_Token tx_t31 = tx_retain_s_Token(tx_t30);
   tx_str tx_t32 = tx_retain_str(TX_STR("{"));
@@ -28042,12 +28073,12 @@ s_Result__ast__Node__TexelError u_Parser__parse_type_decl(s_Parser* self) {
     size_t tx_t47 = (tx_t45)->len;
     while (((tx_t45)->len != tx_t47) || (tx_t46 < (tx_t45)->len)) {
       if ((tx_t45)->len != tx_t47) {
-        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:1018");
+        tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:1020");
       }
       size_t tx_t48 = tx_t46;
       tx_t46 = ((size_t)(tx_t46 + ((size_t)UINT64_C(1))));
-      s_ast__Node* m = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t45, ((int64_t)tx_t48), "parser.texel:1018"))));
-      tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(m)), "parser.texel:1019");
+      s_ast__Node* m = ((s_ast__Node*)tx_retain_((*tx_arr_at_s_ast__NodeP(tx_t45, ((int64_t)tx_t48), "parser.texel:1020"))));
+      tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(m)), "parser.texel:1021");
       tx_release_c_(m);
     }
     tx_release_c_(tx_t45);
@@ -28136,7 +28167,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_variant(s_Parser* self) {
   int32_t tx_t22 = s_NodeKind_Variant;
   int32_t tx_t21 = name.lo;
   tx_str tx_t19 = tx_retain_str(name.text);
-  s_arr_s_ast__NodeP* tx_t20 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(fields)) }, "parser.texel:1030");
+  s_arr_s_ast__NodeP* tx_t20 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(fields)) }, "parser.texel:1032");
   s_Result__ast__Node__TexelError tx_t23 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t22, tx_t21, tx_t19, tx_t20) } });
   tx_release_c_(tx_t20);
   tx_release_str(tx_t19);
@@ -28200,7 +28231,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_enum_decl(s_Parser* self, bool f
   bool tx_t20 = (!tx_t19);
   if (tx_t20) {
     s_Token tx_t21 = u_Parser__tk(((s_Parser *)self));
-    tx_str tx_t22 = (tx_sink_push(), tx_write_str(TX_STR("enum `")), tx_write_str(name.text), tx_write_str(TX_STR("` needs its variants on the following indented lines")), tx_sink_pop("parser.texel:1037"));
+    tx_str tx_t22 = (tx_sink_push(), tx_write_str(TX_STR("enum `")), tx_write_str(name.text), tx_write_str(TX_STR("` needs its variants on the following indented lines")), tx_sink_pop("parser.texel:1039"));
     tx_str tx_t23 = tx_retain_str(TX_STR(""));
     s_Result__ast__Node__TexelError tx_t24 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(tx_t21, tx_t22, tx_t23) } });
     tx_release_str(tx_t23);
@@ -28271,7 +28302,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_enum_decl(s_Parser* self, bool f
 s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mode) {
   s_Token tx_t1 = u_Parser__tk(((s_Parser *)self));
   int32_t lo = tx_t1.lo;
-  s_arr_s_ast__NodeP* kids = tx_arr_new_s_ast__NodeP(0, "parser.texel:1046");
+  s_arr_s_ast__NodeP* kids = tx_arr_new_s_ast__NodeP(0, "parser.texel:1048");
   while (true) {
     s_Token tx_t2 = u_Parser__tk(((s_Parser *)self));
     s_Token tx_t3 = tx_retain_s_Token(tx_t2);
@@ -28318,12 +28349,12 @@ s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mo
     s_Token name = tx_retain_s_Token(tx_t17);
     tx_str tx_t18; memset(&tx_t18, 0, sizeof tx_t18);
     if (negated) {
-      tx_t18 = tx_str_cat(TX_STR("!"), name.text, "parser.texel:1053");
+      tx_t18 = tx_str_cat(TX_STR("!"), name.text, "parser.texel:1055");
     } else {
       tx_t18 = tx_retain_str(name.text);
     }
     tx_str text = tx_t18;
-    s_arr_s_ast__NodeP* args = tx_arr_new_s_ast__NodeP(0, "parser.texel:1054");
+    s_arr_s_ast__NodeP* args = tx_arr_new_s_ast__NodeP(0, "parser.texel:1056");
     s_Token tx_t19 = u_Parser__tk(((s_Parser *)self));
     s_Token tx_t20 = tx_retain_s_Token(tx_t19);
     tx_str tx_t21 = tx_retain_str(TX_STR("("));
@@ -28339,7 +28370,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mo
     bool tx_t27 = tx_t26;
     if (tx_t27) {
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:1057");
+      self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:1059");
       while (true) {
         s_Token tx_t28 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t29 = tx_retain_s_Token(tx_t28);
@@ -28374,7 +28405,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mo
           return tx_t34;
         }
         s_ast__Node* tx_t35 = ((s_ast__Node*)tx_retain_((tx_t33).u.v_ok.value));
-        tx_arr_push_s_ast__NodeP(args, ((s_ast__Node*)tx_retain_(tx_t35)), "parser.texel:1059");
+        tx_arr_push_s_ast__NodeP(args, ((s_ast__Node*)tx_retain_(tx_t35)), "parser.texel:1061");
         s_Token tx_t36 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t37 = tx_retain_s_Token(tx_t36);
         tx_str tx_t38 = tx_retain_str(TX_STR(","));
@@ -28419,12 +28450,12 @@ s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mo
         return tx_t42;
       }
       s_Token tx_t43 = tx_retain_s_Token((tx_t41).u.v_ok.value);
-      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:1065");
+      self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:1067");
       tx_release_s_Token(tx_t43);
       tx_release_s_Result__Token__TexelError(tx_t41);
       tx_release_str(tx_t40);
     }
-    tx_arr_push_s_ast__NodeP(kids, u_Parser__mk(((s_Parser *)self), s_NodeKind_Attr, at.lo, text, args), "parser.texel:1066");
+    tx_arr_push_s_ast__NodeP(kids, u_Parser__mk(((s_Parser *)self), s_NodeKind_Attr, at.lo, text, args), "parser.texel:1068");
     tx_release_str(tx_t21);
     tx_release_s_Token(tx_t20);
     tx_release_s_Token(tx_t19);
@@ -28448,7 +28479,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_attrs(s_Parser* self, int32_t mo
     return tx_t45;
   }
   s_ast__Node* tx_t46 = ((s_ast__Node*)tx_retain_((tx_t44).u.v_ok.value));
-  tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(tx_t46)), "parser.texel:1067");
+  tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(tx_t46)), "parser.texel:1069");
   int32_t tx_t48 = s_NodeKind_Annotated;
   tx_str tx_t47 = tx_retain_str(TX_STR(""));
   s_Result__ast__Node__TexelError tx_t49 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t48, lo, tx_t47, kids) } });
@@ -28558,7 +28589,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_member(s_Parser* self) {
     int32_t tx_t34 = s_NodeKind_FieldDecl;
     int32_t tx_t33 = name.lo;
     tx_str tx_t31 = tx_retain_str(name.text);
-    s_arr_s_ast__NodeP* tx_t32 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(ty)), ((s_ast__Node*)tx_retain_(def)) }, "parser.texel:1083");
+    s_arr_s_ast__NodeP* tx_t32 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(ty)), ((s_ast__Node*)tx_retain_(def)) }, "parser.texel:1085");
     s_Result__ast__Node__TexelError tx_t35 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t34, tx_t33, tx_t31, tx_t32) } });
     tx_release_c_(tx_t32);
     tx_release_str(tx_t31);
@@ -28582,7 +28613,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_member(s_Parser* self) {
   s_Token tx_t36 = u_Parser__tk(((s_Parser *)self));
   s_Token tx_t37 = u_Parser__tk(((s_Parser *)self));
   tx_str tx_t38 = u_describe(tx_t37);
-  tx_str tx_t39 = (tx_sink_push(), tx_write_str(TX_STR("expected a field (`name: Type`) or a `fn`, found ")), tx_write_str(tx_t38), tx_sink_pop("parser.texel:1084"));
+  tx_str tx_t39 = (tx_sink_push(), tx_write_str(TX_STR("expected a field (`name: Type`) or a `fn`, found ")), tx_write_str(tx_t38), tx_sink_pop("parser.texel:1086"));
   tx_str tx_t40 = tx_retain_str(TX_STR(""));
   s_Result__ast__Node__TexelError tx_t41 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(tx_t36, tx_t39, tx_t40) } });
   tx_release_str(tx_t40);
@@ -28662,7 +28693,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_import(s_Parser* self) {
         break;
       }
       tx_release_s_Token(u_Parser__advance(((s_Parser *)self)));
-      tx_str tx_t26 = tx_str_cat(path, TX_STR("/"), "parser.texel:1097");
+      tx_str tx_t26 = tx_str_cat(path, TX_STR("/"), "parser.texel:1099");
       tx_str tx_t27 = tx_retain_str(TX_STR("a module name"));
       s_Result__Token__TexelError tx_t28 = u_Parser__expect_ident(((s_Parser *)self), tx_t27);
       if ((tx_t28).tag == INT32_C(1)) {
@@ -28680,7 +28711,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_import(s_Parser* self) {
         return tx_t29;
       }
       s_Token tx_t30 = tx_retain_s_Token((tx_t28).u.v_ok.value);
-      tx_str tx_t31 = tx_str_cat(tx_t26, tx_t30.text, "parser.texel:1097");
+      tx_str tx_t31 = tx_str_cat(tx_t26, tx_t30.text, "parser.texel:1099");
       tx_str tx_t32 = path;
       path = tx_t31;
       tx_release_str(tx_t32);
@@ -28743,7 +28774,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_import(s_Parser* self) {
     tx_release_s_Result__Token__TexelError(tx_t44);
     tx_release_str(tx_t43);
   }
-  s_arr_s_ast__NodeP* tx_t54 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(alias)) }, "parser.texel:1104");
+  s_arr_s_ast__NodeP* tx_t54 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(alias)) }, "parser.texel:1106");
   s_arr_s_ast__NodeP* tx_t55 = node->kids;
   node->kids = tx_t54;
   tx_release_c_(tx_t55);
@@ -28794,7 +28825,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_import(s_Parser* self) {
     s_ast__Node* tx_t70 = ((s_ast__Node*)tx_retain_((tx_t68).u.v_ok.value));
     s_ast__Node* tx_t72 = ((s_ast__Node*)tx_retain_(tx_t70));
     s_arr_s_ast__NodeP* tx_t71 = ((s_arr_s_ast__NodeP*)tx_retain_(node->kids));
-    tx_arr_push_s_ast__NodeP(tx_t71, tx_t72, "parser.texel:1108");
+    tx_arr_push_s_ast__NodeP(tx_t71, tx_t72, "parser.texel:1110");
     int32_t tx_t73 = u_Parser__prev_hi(((s_Parser *)self));
     node->hi = tx_t73;
     tx_release_c_(tx_t71);
@@ -28839,13 +28870,13 @@ s_Result__ast__Node__TexelError u_Parser__parse_c_shape(s_Parser* self) {
     return tx_t7;
   }
   s_Token tx_t8 = tx_retain_s_Token((tx_t6).u.v_ok.value);
-  self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:1117");
+  self->nest = tx_add_i32(self->nest, INT32_C(1), "parser.texel:1119");
   int32_t tx_t13 = s_NodeKind_Name;
   int32_t tx_t12 = name.lo;
   int32_t tx_t11 = name.hi;
   tx_str tx_t9 = tx_retain_str(name.text);
   s_arr_s_ast__NodeP* tx_t10 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t13, tx_t12, tx_t11, tx_t9, tx_t10) }, "parser.texel:1118");
+  s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t13, tx_t12, tx_t11, tx_t9, tx_t10) }, "parser.texel:1120");
   while (true) {
     s_Token tx_t14 = u_Parser__tk(((s_Parser *)self));
     s_Token tx_t15 = tx_retain_s_Token(tx_t14);
@@ -28890,7 +28921,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_c_shape(s_Parser* self) {
     if (is_var) {
       u_ast__Node__set(((s_ast__Node *)item), INT32_C(4));
     }
-    tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(item)), "parser.texel:1126");
+    tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(item)), "parser.texel:1128");
     s_Token tx_t25 = u_Parser__tk(((s_Parser *)self));
     s_Token tx_t26 = tx_retain_s_Token(tx_t25);
     tx_str tx_t27 = tx_retain_str(TX_STR(","));
@@ -28939,7 +28970,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_c_shape(s_Parser* self) {
     return tx_t32;
   }
   s_Token tx_t33 = tx_retain_s_Token((tx_t31).u.v_ok.value);
-  self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:1131");
+  self->nest = tx_sub_i32(self->nest, INT32_C(1), "parser.texel:1133");
   int32_t tx_t36 = s_NodeKind_Call;
   int32_t tx_t35 = kw.lo;
   tx_str tx_t34 = tx_retain_str(name.text);
@@ -28977,7 +29008,7 @@ bool u_Parser__is_command_start(s_Parser* self) {
   }
   if (n.kind == s_TokKind_Kw) {
     tx_str tx_t1 = tx_retain_str(n.text);
-    s_arr_tx_str* tx_t2 = tx_arr_lit_tx_str(4, (tx_str[]){ tx_retain_str(TX_STR("true")), tx_retain_str(TX_STR("false")), tx_retain_str(TX_STR("NULL")), tx_retain_str(TX_STR("fn")) }, "parser.texel:1143");
+    s_arr_tx_str* tx_t2 = tx_arr_lit_tx_str(4, (tx_str[]){ tx_retain_str(TX_STR("true")), tx_retain_str(TX_STR("false")), tx_retain_str(TX_STR("NULL")), tx_retain_str(TX_STR("fn")) }, "parser.texel:1145");
     bool tx_t3 = u_in_list(tx_t1, tx_t2);
     tx_release_(tx_t2);
     tx_release_str(tx_t1);
@@ -29028,7 +29059,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr_stmt(s_Parser* self) {
     int32_t tx_t3 = name.hi;
     tx_str tx_t1 = tx_retain_str(name.text);
     s_arr_s_ast__NodeP* tx_t2 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-    s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t5, tx_t4, tx_t3, tx_t1, tx_t2) }, "parser.texel:1157");
+    s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ u_new_node(tx_t5, tx_t4, tx_t3, tx_t1, tx_t2) }, "parser.texel:1159");
     while (true) {
       s_Result__ast__Node__TexelError tx_t6 = u_Parser__parse_expr(((s_Parser *)self), INT32_C(0));
       if ((tx_t6).tag == INT32_C(1)) {
@@ -29043,7 +29074,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr_stmt(s_Parser* self) {
         return tx_t7;
       }
       s_ast__Node* tx_t8 = ((s_ast__Node*)tx_retain_((tx_t6).u.v_ok.value));
-      tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(tx_t8)), "parser.texel:1159");
+      tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(tx_t8)), "parser.texel:1161");
       s_Token tx_t9 = u_Parser__tk(((s_Parser *)self));
       s_Token tx_t10 = tx_retain_s_Token(tx_t9);
       tx_str tx_t11 = tx_retain_str(TX_STR(","));
@@ -29131,7 +29162,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr_stmt(s_Parser* self) {
     int32_t tx_t41 = s_NodeKind_Assign;
     int32_t tx_t40 = e->lo;
     tx_str tx_t38 = tx_retain_str(op.text);
-    s_arr_s_ast__NodeP* tx_t39 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:1170");
+    s_arr_s_ast__NodeP* tx_t39 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)), ((s_ast__Node*)tx_retain_(rhs)) }, "parser.texel:1172");
     s_ast__Node* tx_t42 = u_Parser__mk(((s_Parser *)self), tx_t41, tx_t40, tx_t38, tx_t39);
     s_ast__Node* tx_t43 = e;
     e = tx_t42;
@@ -29175,7 +29206,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr_stmt(s_Parser* self) {
       s_ast__Node* tx_t55 = ((s_ast__Node*)tx_retain_((tx_t53).u.v_ok.value));
       s_ast__Node* tx_t57 = ((s_ast__Node*)tx_retain_(tx_t55));
       s_arr_s_ast__NodeP* tx_t56 = ((s_arr_s_ast__NodeP*)tx_retain_(e->kids));
-      tx_arr_push_s_ast__NodeP(tx_t56, tx_t57, "parser.texel:1172");
+      tx_arr_push_s_ast__NodeP(tx_t56, tx_t57, "parser.texel:1174");
       int32_t tx_t58 = u_Parser__prev_hi(((s_Parser *)self));
       e->hi = tx_t58;
       tx_release_c_(tx_t56);
@@ -29227,7 +29258,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_expr_stmt(s_Parser* self) {
         s_ast__Node* tx_t76 = ((s_ast__Node*)tx_retain_((tx_t74).u.v_ok.value));
         s_ast__Node* tx_t78 = ((s_ast__Node*)tx_retain_(tx_t76));
         s_arr_s_ast__NodeP* tx_t77 = ((s_arr_s_ast__NodeP*)tx_retain_(e->kids));
-        tx_arr_push_s_ast__NodeP(tx_t77, tx_t78, "parser.texel:1175");
+        tx_arr_push_s_ast__NodeP(tx_t77, tx_t78, "parser.texel:1177");
         int32_t tx_t79 = u_Parser__prev_hi(((s_Parser *)self));
         e->hi = tx_t79;
         tx_release_c_(tx_t77);
@@ -29280,14 +29311,14 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
   bool tx_t15 = (t.kind == s_TokKind_Ident);
   if (tx_t15) {
     tx_str tx_t12 = tx_retain_str(t.text);
-    s_arr_tx_str* tx_t13 = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("elsif")), tx_retain_str(TX_STR("elseif")) }, "parser.texel:1187");
+    s_arr_tx_str* tx_t13 = tx_arr_lit_tx_str(2, (tx_str[]){ tx_retain_str(TX_STR("elsif")), tx_retain_str(TX_STR("elseif")) }, "parser.texel:1189");
     bool tx_t14 = u_in_list(tx_t12, tx_t13);
     tx_t15 = tx_t14;
     tx_release_(tx_t13);
     tx_release_str(tx_t12);
   }
   if (tx_t15 && u_Parser__is_command_start(((s_Parser *)self))) {
-    tx_str tx_t16 = (tx_sink_push(), tx_write_str(TX_STR("there is no `")), tx_write_str(t.text), tx_write_str(TX_STR("` in texel")), tx_sink_pop("parser.texel:1188"));
+    tx_str tx_t16 = (tx_sink_push(), tx_write_str(TX_STR("there is no `")), tx_write_str(t.text), tx_write_str(TX_STR("` in texel")), tx_sink_pop("parser.texel:1190"));
     tx_str tx_t17 = tx_retain_str(TX_STR("write `else if` (or `elif`)"));
     s_Result__ast__Node__TexelError tx_t18 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(t, tx_t16, tx_t17) } });
     tx_release_str(tx_t17);
@@ -29307,14 +29338,14 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
   bool tx_t24 = tx_t21;
   if (tx_t24) {
     s_arr_s_Token* tx_t22 = ((s_arr_s_Token*)tx_retain_(self->toks));
-    bool tx_t23 = (*tx_arr_at_s_Token(tx_t22, ((int64_t)tx_add_i32(self->pos, INT32_C(2), "parser.texel:1190")), "parser.texel:1190")).first_on_line;
+    bool tx_t23 = (*tx_arr_at_s_Token(tx_t22, ((int64_t)tx_add_i32(self->pos, INT32_C(2), "parser.texel:1192")), "parser.texel:1192")).first_on_line;
     tx_t24 = tx_t23;
     tx_release_(tx_t22);
   }
   bool tx_t27 = tx_t24;
   if (tx_t27) {
     s_arr_s_Token* tx_t25 = ((s_arr_s_Token*)tx_retain_(self->toks));
-    bool tx_t26 = ((*tx_arr_at_s_Token(tx_t25, ((int64_t)tx_add_i32(self->pos, INT32_C(2), "parser.texel:1190")), "parser.texel:1190")).col > t.indent);
+    bool tx_t26 = ((*tx_arr_at_s_Token(tx_t25, ((int64_t)tx_add_i32(self->pos, INT32_C(2), "parser.texel:1192")), "parser.texel:1192")).col > t.indent);
     tx_t27 = tx_t26;
     tx_release_(tx_t25);
   }
@@ -29478,14 +29509,14 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       return tx_t80;
     }
     s_ast__Node* tx_t81 = ((s_ast__Node*)tx_retain_((tx_t79).u.v_ok.value));
-    s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(tx_t81)) }, "parser.texel:1202");
+    s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(tx_t81)) }, "parser.texel:1204");
     if (distinct) {
       int32_t tx_t86 = s_NodeKind_Name;
       int32_t tx_t85 = word.lo;
       int32_t tx_t84 = word.hi;
       tx_str tx_t82 = tx_retain_str(TX_STR("distinct"));
       s_arr_s_ast__NodeP* tx_t83 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-      tx_arr_push_s_ast__NodeP(kids, u_new_node(tx_t86, tx_t85, tx_t84, tx_t82, tx_t83), "parser.texel:1204");
+      tx_arr_push_s_ast__NodeP(kids, u_new_node(tx_t86, tx_t85, tx_t84, tx_t82, tx_t83), "parser.texel:1206");
       tx_release_c_(tx_t83);
       tx_release_str(tx_t82);
     }
@@ -29553,7 +29584,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
         return tx_t103;
       }
       s_ast__Node* tx_t104 = ((s_ast__Node*)tx_retain_((tx_t102).u.v_ok.value));
-      s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(tx_t104)) }, "parser.texel:1212");
+      s_arr_s_ast__NodeP* kids = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(tx_t104)) }, "parser.texel:1214");
       if (tx_str_eq(t.text, TX_STR("errdefer"))) {
         int32_t tx_t107 = s_NodeKind_Defer;
         int32_t tx_t106 = t.lo;
@@ -29595,7 +29626,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
         s_ast__Node* why = ((s_ast__Node*)tx_retain_(tx_t115));
         if (why->kind != s_NodeKind_Str) {
           s_Token tx_t116 = u_Parser__tk(((s_Parser *)self));
-          tx_str tx_t117 = (tx_sink_push(), tx_write_str(TX_STR("the message of `")), tx_write_str(t.text), tx_write_str(TX_STR("` is a plain string")), tx_sink_pop("parser.texel:1219"));
+          tx_str tx_t117 = (tx_sink_push(), tx_write_str(TX_STR("the message of `")), tx_write_str(t.text), tx_write_str(TX_STR("` is a plain string")), tx_sink_pop("parser.texel:1221"));
           tx_str tx_t118 = tx_retain_str(TX_STR(""));
           s_Result__ast__Node__TexelError tx_t119 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_err, .u.v_err = { u_parser__fail_at(tx_t116, tx_t117, tx_t118) } });
           tx_release_str(tx_t118);
@@ -29616,7 +29647,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
           tx_release_s_Token(t);
           return tx_t119;
         }
-        tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(why)), "parser.texel:1220");
+        tx_arr_push_s_ast__NodeP(kids, ((s_ast__Node*)tx_retain_(why)), "parser.texel:1222");
         tx_release_c_(why);
         tx_release_c_(tx_t115);
         tx_release_s_Result__ast__Node__TexelError(tx_t113);
@@ -29655,7 +29686,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
     }
     bool q = tx_t131;
     s_arr_s_Token* tx_t132 = ((s_arr_s_Token*)tx_retain_(self->toks));
-    s_Token next = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t132, ((int64_t)tx_add_i32(self->pos, (q ? INT32_C(2) : INT32_C(1)), "parser.texel:1225")), "parser.texel:1225")));
+    s_Token next = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t132, ((int64_t)tx_add_i32(self->pos, (q ? INT32_C(2) : INT32_C(1)), "parser.texel:1227")), "parser.texel:1227")));
     tx_str tx_t133 = tx_retain_str(TX_STR("{"));
     bool tx_t134 = u_is_op(next, tx_t133);
     bool tx_t135 = (tx_t134 || (next.first_on_line && (next.col > t.col)));
@@ -29689,7 +29720,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t142 = t.hi;
       tx_str tx_t140 = tx_retain_str((q ? TX_STR("tasks\?__") : TX_STR("tasks__")));
       s_arr_s_ast__NodeP* tx_t141 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-      s_arr_s_ast__NodeP* tx_t145 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_new_node(tx_t144, tx_t143, tx_t142, tx_t140, tx_t141), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1231");
+      s_arr_s_ast__NodeP* tx_t145 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ u_new_node(tx_t144, tx_t143, tx_t142, tx_t140, tx_t141), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1233");
       s_Result__ast__Node__TexelError tx_t148 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t147, tx_t146, tx_t139, tx_t145) } });
       tx_release_c_(tx_t145);
       tx_release_c_(tx_t141);
@@ -29730,7 +29761,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
   bool tx_t157 = tx_t153;
   if (tx_t157) {
     s_arr_s_Token* tx_t154 = ((s_arr_s_Token*)tx_retain_(self->toks));
-    bool tx_t155 = (*tx_arr_at_s_Token(tx_t154, ((int64_t)tx_add_i32(self->pos, INT32_C(1), "parser.texel:1233")), "parser.texel:1233")).first_on_line;
+    bool tx_t155 = (*tx_arr_at_s_Token(tx_t154, ((int64_t)tx_add_i32(self->pos, INT32_C(1), "parser.texel:1235")), "parser.texel:1235")).first_on_line;
     bool tx_t156 = (!tx_t155);
     tx_t157 = tx_t156;
     tx_release_(tx_t154);
@@ -29760,7 +29791,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
   bool tx_t169 = tx_t165;
   if (tx_t169) {
     s_arr_s_Token* tx_t166 = ((s_arr_s_Token*)tx_retain_(self->toks));
-    bool tx_t167 = (*tx_arr_at_s_Token(tx_t166, ((int64_t)tx_add_i32(self->pos, INT32_C(1), "parser.texel:1235")), "parser.texel:1235")).first_on_line;
+    bool tx_t167 = (*tx_arr_at_s_Token(tx_t166, ((int64_t)tx_add_i32(self->pos, INT32_C(1), "parser.texel:1237")), "parser.texel:1237")).first_on_line;
     bool tx_t168 = (!tx_t167);
     tx_t169 = tx_t168;
     tx_release_(tx_t166);
@@ -29907,7 +29938,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t210 = s_NodeKind_Macro;
       int32_t tx_t209 = t.lo;
       tx_str tx_t207 = tx_retain_str(name.text);
-      s_arr_s_ast__NodeP* tx_t208 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1255");
+      s_arr_s_ast__NodeP* tx_t208 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(params)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1257");
       s_Result__ast__Node__TexelError tx_t211 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t210, tx_t209, tx_t207, tx_t208) } });
       tx_release_c_(tx_t208);
       tx_release_str(tx_t207);
@@ -29971,7 +30002,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t223 = s_NodeKind_While;
       int32_t tx_t222 = t.lo;
       tx_str tx_t220 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t221 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(cond)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1265");
+      s_arr_s_ast__NodeP* tx_t221 = tx_arr_lit_s_ast__NodeP(2, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(cond)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1267");
       s_Result__ast__Node__TexelError tx_t224 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t223, tx_t222, tx_t220, tx_t221) } });
       tx_release_c_(tx_t221);
       tx_release_str(tx_t220);
@@ -30012,7 +30043,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
         return tx_t231;
       }
       s_Token tx_t232 = tx_retain_s_Token((tx_t230).u.v_ok.value);
-      s_arr_s_Token* names = tx_arr_lit_s_Token(1, (s_Token[]){ tx_retain_s_Token(tx_t232) }, "parser.texel:1272");
+      s_arr_s_Token* names = tx_arr_lit_s_Token(1, (s_Token[]){ tx_retain_s_Token(tx_t232) }, "parser.texel:1274");
       while (true) {
         s_Token tx_t233 = u_Parser__tk(((s_Parser *)self));
         s_Token tx_t234 = tx_retain_s_Token(tx_t233);
@@ -30044,7 +30075,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
           return tx_t239;
         }
         s_Token tx_t240 = tx_retain_s_Token((tx_t238).u.v_ok.value);
-        tx_arr_push_s_Token(names, tx_retain_s_Token(tx_t240), "parser.texel:1275");
+        tx_arr_push_s_Token(names, tx_retain_s_Token(tx_t240), "parser.texel:1277");
         tx_release_s_Token(tx_t240);
         tx_release_s_Result__Token__TexelError(tx_t238);
         tx_release_str(tx_t237);
@@ -30093,7 +30124,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
         int32_t tx_t251 = iter->lo;
         int32_t tx_t250 = iter->hi;
         tx_str tx_t248 = tx_retain_str(TX_STR("for"));
-        s_arr_s_ast__NodeP* tx_t249 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(iter)) }, "parser.texel:1279");
+        s_arr_s_ast__NodeP* tx_t249 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(iter)) }, "parser.texel:1281");
         s_ast__Node* tx_t253 = u_new_node(tx_t252, tx_t251, tx_t250, tx_t248, tx_t249);
         s_ast__Node* tx_t254 = iter;
         iter = tx_t253;
@@ -30125,37 +30156,37 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       s_ast__Node* tx_t257 = ((s_ast__Node*)tx_retain_((tx_t255).u.v_ok.value));
       s_ast__Node* body = ((s_ast__Node*)tx_retain_(tx_t257));
       int32_t tx_t262 = s_NodeKind_Name;
-      int32_t tx_t261 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1281")).lo;
-      int32_t tx_t260 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1281")).hi;
-      tx_str tx_t258 = tx_retain_str((*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1281")).text);
+      int32_t tx_t261 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1283")).lo;
+      int32_t tx_t260 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1283")).hi;
+      tx_str tx_t258 = tx_retain_str((*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1283")).text);
       s_arr_s_ast__NodeP* tx_t259 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
       s_ast__Node* pat = u_new_node(tx_t262, tx_t261, tx_t260, tx_t258, tx_t259);
       if ((names)->len > ((size_t)UINT64_C(1))) {
-        s_arr_s_ast__NodeP* ns = tx_arr_new_s_ast__NodeP(0, "parser.texel:1283");
+        s_arr_s_ast__NodeP* ns = tx_arr_new_s_ast__NodeP(0, "parser.texel:1285");
         s_arr_s_Token* tx_t263 = ((s_arr_s_Token*)tx_retain_(names));
         size_t tx_t264 = ((size_t)UINT64_C(0));
         size_t tx_t265 = (tx_t263)->len;
         while (((tx_t263)->len != tx_t265) || (tx_t264 < (tx_t263)->len)) {
           if ((tx_t263)->len != tx_t265) {
-            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:1284");
+            tx_panic("an array was changed (its length changed) while this loop was walking it; loop over `0..n` or over a copy", "parser.texel:1286");
           }
           size_t tx_t266 = tx_t264;
           tx_t264 = ((size_t)(tx_t264 + ((size_t)UINT64_C(1))));
-          s_Token n = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t263, ((int64_t)tx_t266), "parser.texel:1284")));
+          s_Token n = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t263, ((int64_t)tx_t266), "parser.texel:1286")));
           int32_t tx_t271 = s_NodeKind_Name;
           int32_t tx_t270 = n.lo;
           int32_t tx_t269 = n.hi;
           tx_str tx_t267 = tx_retain_str(n.text);
           s_arr_s_ast__NodeP* tx_t268 = tx_arr_new_s_ast__NodeP(0, "ast.texel:107");
-          tx_arr_push_s_ast__NodeP(ns, u_new_node(tx_t271, tx_t270, tx_t269, tx_t267, tx_t268), "parser.texel:1285");
+          tx_arr_push_s_ast__NodeP(ns, u_new_node(tx_t271, tx_t270, tx_t269, tx_t267, tx_t268), "parser.texel:1287");
           tx_release_c_(tx_t268);
           tx_release_str(tx_t267);
           tx_release_s_Token(n);
         }
         tx_release_(tx_t263);
         int32_t tx_t275 = s_NodeKind_Tuple;
-        int32_t tx_t274 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1286")).lo;
-        int32_t tx_t273 = (*tx_arr_at_s_Token(names, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((names)->len), INT32_MAX, "parser.texel:1286")), INT32_C(1), "parser.texel:1286")), "parser.texel:1286")).hi;
+        int32_t tx_t274 = (*tx_arr_at_s_Token(names, ((int64_t)INT32_C(0)), "parser.texel:1288")).lo;
+        int32_t tx_t273 = (*tx_arr_at_s_Token(names, ((int64_t)tx_sub_i32(((int32_t)tx_cvt_u((uint64_t)((names)->len), INT32_MAX, "parser.texel:1288")), INT32_C(1), "parser.texel:1288")), "parser.texel:1288")).hi;
         tx_str tx_t272 = tx_retain_str(TX_STR(""));
         s_ast__Node* tx_t276 = u_new_node(tx_t275, tx_t274, tx_t273, tx_t272, ns);
         s_ast__Node* tx_t277 = pat;
@@ -30167,7 +30198,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t281 = s_NodeKind_For;
       int32_t tx_t280 = t.lo;
       tx_str tx_t278 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t279 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(pat)), ((s_ast__Node*)tx_retain_(iter)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1287");
+      s_arr_s_ast__NodeP* tx_t279 = tx_arr_lit_s_ast__NodeP(3, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(pat)), ((s_ast__Node*)tx_retain_(iter)), ((s_ast__Node*)tx_retain_(body)) }, "parser.texel:1289");
       s_Result__ast__Node__TexelError tx_t282 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t281, tx_t280, tx_t278, tx_t279) } });
       tx_release_c_(tx_t279);
       tx_release_str(tx_t278);
@@ -30210,7 +30241,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t289 = s_NodeKind_Defer;
       int32_t tx_t288 = t.lo;
       tx_str tx_t286 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t287 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:1291");
+      s_arr_s_ast__NodeP* tx_t287 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:1293");
       s_Result__ast__Node__TexelError tx_t290 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t289, tx_t288, tx_t286, tx_t287) } });
       tx_release_c_(tx_t287);
       tx_release_str(tx_t286);
@@ -30238,7 +30269,7 @@ s_Result__ast__Node__TexelError u_Parser__parse_stmt(s_Parser* self) {
       int32_t tx_t297 = s_NodeKind_Yield;
       int32_t tx_t296 = t.lo;
       tx_str tx_t294 = tx_retain_str(TX_STR(""));
-      s_arr_s_ast__NodeP* tx_t295 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:1295");
+      s_arr_s_ast__NodeP* tx_t295 = tx_arr_lit_s_ast__NodeP(1, (s_ast__Node*[]){ ((s_ast__Node*)tx_retain_(e)) }, "parser.texel:1297");
       s_Result__ast__Node__TexelError tx_t298 = ((s_Result__ast__Node__TexelError){ .tag = s_Result__ast__Node__TexelError_ok, .u.v_ok = { u_Parser__mk(((s_Parser *)self), tx_t297, tx_t296, tx_t294, tx_t295) } });
       tx_release_c_(tx_t295);
       tx_release_str(tx_t294);
@@ -30266,8 +30297,8 @@ s_Result__ast__Node__TexelError u_parse_module(tx_str src) {
     return tx_t2;
   }
   s_arr_s_Token* tx_t3 = ((s_arr_s_Token*)tx_retain_((tx_t1).u.v_ok.value));
-  s_Parser* p = tx_new_s_Parser(((s_arr_s_Token*)tx_retain_(tx_t3)), INT32_C(0), INT32_C(1), INT32_C(0), INT32_C(0), false, false, "parser.texel:1300");
-  s_arr_s_ast__NodeP* stmts = tx_arr_new_s_ast__NodeP(0, "parser.texel:1301");
+  s_Parser* p = tx_new_s_Parser(((s_arr_s_Token*)tx_retain_(tx_t3)), INT32_C(0), INT32_C(1), INT32_C(0), INT32_C(0), false, false, "parser.texel:1302");
+  s_arr_s_ast__NodeP* stmts = tx_arr_new_s_ast__NodeP(0, "parser.texel:1303");
   while (true) {
     s_Token tx_t4 = u_Parser__tk(((s_Parser *)p));
     bool tx_t5 = (tx_t4.kind != s_TokKind_Eof);
@@ -30299,7 +30330,7 @@ s_Result__ast__Node__TexelError u_parse_module(tx_str src) {
       bool tx_t21 = tx_t16;
       if (tx_t21) {
         s_arr_s_Token* tx_t17 = ((s_arr_s_Token*)tx_retain_(p->toks));
-        s_Token tx_t18 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t17, ((int64_t)tx_sub_i32(p->pos, INT32_C(1), "parser.texel:1303")), "parser.texel:1303")));
+        s_Token tx_t18 = tx_retain_s_Token((*tx_arr_at_s_Token(tx_t17, ((int64_t)tx_sub_i32(p->pos, INT32_C(1), "parser.texel:1305")), "parser.texel:1305")));
         tx_str tx_t19 = tx_retain_str(TX_STR("}"));
         bool tx_t20 = u_is_op(tx_t18, tx_t19);
         tx_t21 = tx_t20;
@@ -30314,7 +30345,7 @@ s_Result__ast__Node__TexelError u_parse_module(tx_str src) {
       s_Token tx_t24 = u_Parser__tk(((s_Parser *)p));
       s_Token tx_t25 = u_Parser__tk(((s_Parser *)p));
       tx_str tx_t26 = u_describe(tx_t25);
-      tx_str tx_t27 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t26), tx_write_str(TX_STR(" at the top level")), tx_sink_pop("parser.texel:1304"));
+      tx_str tx_t27 = (tx_sink_push(), tx_write_str(TX_STR("unexpected ")), tx_write_str(tx_t26), tx_write_str(TX_STR(" at the top level")), tx_sink_pop("parser.texel:1306"));
       s_Token tx_t28 = u_Parser__tk(((s_Parser *)p));
       bool tx_t29 = tx_t28.first_on_line;
       tx_str tx_t30 = tx_retain_str((tx_t29 ? TX_STR("unexpected indent") : TX_STR("a statement ends at the end of its line, or at a `;`")));
@@ -30344,7 +30375,7 @@ s_Result__ast__Node__TexelError u_parse_module(tx_str src) {
       return tx_t33;
     }
     s_ast__Node* tx_t34 = ((s_ast__Node*)tx_retain_((tx_t32).u.v_ok.value));
-    tx_arr_push_s_ast__NodeP(stmts, ((s_ast__Node*)tx_retain_(tx_t34)), "parser.texel:1306");
+    tx_arr_push_s_ast__NodeP(stmts, ((s_ast__Node*)tx_retain_(tx_t34)), "parser.texel:1308");
     while (true) {
       s_Token tx_t35 = u_Parser__tk(((s_Parser *)p));
       s_Token tx_t36 = tx_retain_s_Token(tx_t35);
@@ -30384,7 +30415,7 @@ s_Result__ast__Node__TexelError u_parse_module(tx_str src) {
           return tx_t47;
         }
         s_ast__Node* tx_t48 = ((s_ast__Node*)tx_retain_((tx_t46).u.v_ok.value));
-        tx_arr_push_s_ast__NodeP(stmts, ((s_ast__Node*)tx_retain_(tx_t48)), "parser.texel:1310");
+        tx_arr_push_s_ast__NodeP(stmts, ((s_ast__Node*)tx_retain_(tx_t48)), "parser.texel:1312");
         tx_release_c_(tx_t48);
         tx_release_s_Result__ast__Node__TexelError(tx_t46);
       }
