@@ -44,3 +44,15 @@ The C backend keeps every check but does it once where it can:
 
 Next, in order: the same for loops that call pure functions (`sqrt`, as in `nbody`) and for arrays held in fields;
 `for i in 0..a.len` with arithmetic on `i`; fewer retains and releases; objects that never escape on the stack.
+
+## Design debts (found 2026-12-28)
+
+Decide soon, since code written now depends on it:
+- **Lengths are unsigned.** `.len` is `usize`, so `a.len - 1 >= 0` is true for an empty array (it wraps), `i - 1` at 0 gives an
+  "index out of bounds", and an `int` counter can't be compared with a length without `as int`.
+- **Two spellings of size:** `.len` on arrays and `str`, `.length()` on other types, `.count` on `Map`.
+
+Can wait:
+- A missing method says "a method call on a array[T] is not supported by the compiler yet"; it should name the method.
+- In the interpreter and the JIT a thread shares the starter's globals; compiled, it gets its own copies.
+- Generic functions take no named or default arguments; `for a, b, c in` over an array of tuples is not supported.
