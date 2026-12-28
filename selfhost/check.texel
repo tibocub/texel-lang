@@ -6393,6 +6393,49 @@ fn declare_name(d: Node, from: array[Node], scopes: array[Map[str, bool]], out: 
         break
   scopes[(scopes.len as int) - 1].set(name, true)
 
+## Does the code do anything with the pointer `name` besides reading and writing through it or comparing it? Freeing it, returning,
+## storing and passing it all count.
+fn lets_go(n: Node, name: str): bool
+  if n.kind == NodeKind.Name
+    return n.text == name
+  if (n.kind == NodeKind.Unary && n.text == "&") || (n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Field)
+    return mentions(n, name)                  # an address inside it is kept, or it is the `self` of a method
+  var from = 0
+  if (n.kind == NodeKind.Field || (n.kind == NodeKind.Index && n.kids[1].kind != NodeKind.Range) || (n.kind == NodeKind.Unary && n.text == "*")) && same_name_as(n.kids[0], name)
+    from = 1
+  let compares = n.kind == NodeKind.Binary && (n.text == "==" || n.text == "!=")
+  for i in from..(n.kids.len as int)
+    if !(compares && same_name_as(n.kids[i], name)) && lets_go(n.kids[i], name)
+      return true
+  return false
+
+fn same_name_as(n: Node, name: str): bool = n.kind == NodeKind.Name && n.text == name
+
+## `alloc` memory that a function keeps to itself and never frees.
+## shortcut: by the syntax, not by the paths: a `return` between the `alloc` and the `free` is not seen.
+fn lint_freed(n: Node, inside: bool, out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  if inside && n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int)
+      let s = n.kids[i]
+      if (s.kind != NodeKind.Let && s.kind != NodeKind.Var) || s.kids[0].kind != NodeKind.Name || s.kids[0].text.starts_with("_")
+        continue
+      var v = s.kids[(s.kids.len as int) - 1]
+      while v.kind == NodeKind.Unsafe || v.kind == NodeKind.Cast
+        v = v.kids[0]
+      if v.kind != NodeKind.Call || !same_name_as(v.kids[0], "alloc")
+        continue
+      let name = s.kids[0].text
+      var gone = false
+      for j in i + 1..(n.kids.len as int)
+        if lets_go(n.kids[j], name)
+          gone = true
+      if !gone
+        out.push(warning(s.kids[0], "not-freed", "`#{name}` is never freed", "add `defer free(#{name})`, or return or store it"))
+  for k in n.kids
+    lint_freed(k, inside || n.kind == NodeKind.Fn || n.kind == NodeKind.Lambda, out)
+
 ## Shadowed variables and unused parameters. `imposed`: inside a type or an `@export`, where the signature is not the author's to shorten.
 fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], imposed: bool, out: array[TexelError])
   let k = n.kind
@@ -6475,6 +6518,12 @@ fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], im
 fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node], float_eq: array[Node], distinct_math: array[Node]): array[TexelError]
   var found: array[TexelError] = []
   lint(tree, Map[str, bool].new(), found)
+  var own_alloc = false
+  for d in tree.kids
+    if d.kind == NodeKind.Fn && d.text == "alloc"
+      own_alloc = true
+  if !own_alloc
+    lint_freed(tree, false, found)
   let values = Map[str, bool].new()
   used_as_value(tree, values)
   var scopes: array[Map[str, bool]] = []
