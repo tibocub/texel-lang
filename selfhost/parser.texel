@@ -11,9 +11,9 @@ const BM_IFACE = 1
 const BM_MEMBER = 2
 const BM_VARIANT = 3
 
-fn is_op(t: Token, s: str): bool = t.kind == TokKind.Op && t.text == s
-fn is_kw(t: Token, s: str): bool = t.kind == TokKind.Kw && t.text == s
-fn is_closer(t: Token): bool = t.kind == TokKind.Op && (t.text == ")" || t.text == "]" || t.text == "}")
+fn is_op(self: Token, s: str): bool = self.kind == TokKind.Op && self.text == s
+fn is_kw(self: Token, s: str): bool = self.kind == TokKind.Kw && self.text == s
+fn is_closer(self: Token): bool = self.kind == TokKind.Op && (self.text == ")" || self.text == "]" || self.text == "}")
 
 fn in_list(s: str, items: array[str]): bool
   for x in items

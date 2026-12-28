@@ -1,0 +1,6 @@
+# a plain function is not a method
+# expect-error: declare the first parameter of `exclaim` as `self`
+fn exclaim(s: str): str = s + "!"
+
+fn main()
+  print("hi".exclaim())

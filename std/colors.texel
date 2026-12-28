@@ -53,16 +53,16 @@ fn from_int(v: int): Color
   return Color(r: ((v >> 16) & 255) as u8, g: ((v >> 8) & 255) as u8, b: (v & 255) as u8)
 
 ## The colour as a 24-bit number, `0xRRGGBB`.
-fn to_int(c: Color): int
-  return ((c.r as int) << 16) | ((c.g as int) << 8) | (c.b as int)
+fn to_int(self: Color): int
+  return ((self.r as int) << 16) | ((self.g as int) << 8) | (self.b as int)
 
 fn _hex2(x: u8): str
   let digits = "0123456789abcdef"
   return char_str(digits[(x >> 4) as int]) + char_str(digits[(x & 15) as int])
 
 ## The colour written `#rrggbb`, in lower case.
-fn hex(c: Color): str
-  return "#" + _hex2(c.r) + _hex2(c.g) + _hex2(c.b)
+fn hex(self: Color): str
+  return "#" + _hex2(self.r) + _hex2(self.g) + _hex2(self.b)
 
 ## Reads `#rgb`, `#rrggbb` (a `#` is optional) or one of the sixteen basic names of CSS, in any case. Anything else is `none`.
 fn parse(text: str): Option[Color]
@@ -85,8 +85,8 @@ fn parse(text: str): Option[Color]
   return some(rgb(digits[0] * 16 + digits[1], digits[2] * 16 + digits[3], digits[4] * 16 + digits[5]))
 
 ## The basic name of a colour, when it is one of the sixteen.
-fn name(c: Color): Option[str]
-  let i = _VALUES.index_of(to_int(c))
+fn name(self: Color): Option[str]
+  let i = _VALUES.index_of(to_int(self))
   if i < 0
     return none
   return some(_NAMES[i])
@@ -95,18 +95,18 @@ fn _lerp(a: u8, b: u8, t: f64): u8
   return _byte(floor((a as f64) * (1.0 - t) + (b as f64) * t + 0.5) as int)
 
 ## The colour a fraction `t` of the way from `a` to `b` (0.0 is `a`, 1.0 is `b`; outside that it is clamped), computed channel by channel and rounded to the nearest (a half goes up).
-fn mix(a: Color, b: Color, t: f64): Color
+fn mix(self: Color, b: Color, t: f64): Color
   var f = t
   if f < 0.0
     f = 0.0
   if f > 1.0
     f = 1.0
-  return Color(r: _lerp(a.r, b.r, f), g: _lerp(a.g, b.g, f), b: _lerp(a.b, b.b, f))
+  return Color(r: _lerp(self.r, b.r, f), g: _lerp(self.g, b.g, f), b: _lerp(self.b, b.b, f))
 
 ## How bright the colour looks, 0.0 to 1.0 (the weights of Rec. 709, on the channels as they are).
-fn luminance(c: Color): f64
-  return (0.2126 * (c.r as f64) + 0.7152 * (c.g as f64) + 0.0722 * (c.b as f64)) / 255.0
+fn luminance(self: Color): f64
+  return (0.2126 * (self.r as f64) + 0.7152 * (self.g as f64) + 0.0722 * (self.b as f64)) / 255.0
 
 ## Black or white, whichever reads better on top of this colour.
-fn contrast(c: Color): Color
-  return luminance(c) > 0.5 ? BLACK : WHITE
+fn contrast(self: Color): Color
+  return luminance(self) > 0.5 ? BLACK : WHITE

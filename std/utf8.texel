@@ -14,17 +14,17 @@ fn seq_len(first: u8): int
   return 0
 
 ## The code point that starts at byte `at` of s, and how many bytes it takes.
-fn decode(s: str, at: int): (rune, int)
+fn decode(self: str, at: int): (rune, int)
   let bad = (0xFFFD as rune, 1)
-  let b0 = s[at] as int
-  let k = seq_len(s[at])
+  let b0 = self[at] as int
+  let k = seq_len(self[at])
   if k == 1
     return (b0 as rune, 1)
-  if k == 0 || at + k > s.length()
+  if k == 0 || at + k > self.length()
     return bad
   var cp = b0 & (k == 2 ? 0x1F : (k == 3 ? 0x0F : 0x07))
   for i in 1..k
-    let b = s[at + i] as int
+    let b = self[at + i] as int
     if (b & 0xC0) != 0x80
       return bad
     cp = (cp << 6) | (b & 0x3F)
@@ -34,21 +34,21 @@ fn decode(s: str, at: int): (rune, int)
   return (cp as rune, k)
 
 ## How many characters s has (a bad byte counts as one).
-fn rune_count(s: str): int
+fn rune_count(self: str): int
   var n = 0
   var i = 0
-  while i < s.length()
-    let d = decode(s, i)
+  while i < self.length()
+    let d = decode(self, i)
     i += d.1
     n += 1
   return n
 
 ## The characters of `s`, in order; a bad byte is U+FFFD.
-fn runes(s: str): array[rune]
+fn runes(self: str): array[rune]
   var out: array[rune] = []
   var i = 0
-  while i < s.length()
-    let d = decode(s, i)
+  while i < self.length()
+    let d = decode(self, i)
     out.push(d.0)
     i += d.1
   return out
@@ -56,17 +56,17 @@ fn runes(s: str): array[rune]
 import std/str
 
 ## The text of these characters, written as UTF-8.
-fn from_runes(rs: array[rune]): str
+fn from_runes(self: array[rune]): str
   let sb = StringBuilder.new()
-  for r in rs
+  for r in self
     sb.add(r as str)
   return sb.to_str()
 
 ## Is every byte of s part of a well-formed character?
-fn valid(s: str): bool
+fn valid(self: str): bool
   var i = 0
-  while i < s.length()
-    let d = decode(s, i)
+  while i < self.length()
+    let d = decode(self, i)
     if d.0 == (0xFFFD as rune) && d.1 == 1       # a real U+FFFD in the text takes 3 bytes
       return false
     i += d.1

@@ -19,40 +19,40 @@
 import c "math.h" as libm
 
 ## The square root; NaN for a negative `x`.
-fn sqrt(x: f64): f64
+fn sqrt(self: f64): f64
   unsafe
-    libm.sqrt(x)
+    libm.sqrt(self)
 
 ## `x` to the power `y`.
-fn pow(x: f64, y: f64): f64
+fn pow(self: f64, y: f64): f64
   unsafe
-    libm.pow(x, y)
+    libm.pow(self, y)
 
 ## Sine and cosine of an angle in radians.
-fn sin(x: f64): f64
+fn sin(self: f64): f64
   unsafe
-    libm.sin(x)
+    libm.sin(self)
 
-fn cos(x: f64): f64
+fn cos(self: f64): f64
   unsafe
-    libm.cos(x)
+    libm.cos(self)
 
 ## The nearest whole number below (`floor`) or above (`ceil`) `x`, as an `f64`: `floor(-1.5)` is -2, `ceil(-1.5)` is -1.
-fn floor(x: f64): f64
+fn floor(self: f64): f64
   unsafe
-    libm.floor(x)
+    libm.floor(self)
 
-fn ceil(x: f64): f64
+fn ceil(self: f64): f64
   unsafe
-    libm.ceil(x)
+    libm.ceil(self)
 
 ## The constants pi and e.
 const PI: f64 = 3.141592653589793
 const E: f64 = 2.718281828459045
 
 ## The smaller (`min`) or larger (`max`) of two numbers of one type. When either is NaN the result is `b`.
-fn min[T](a: T, b: T): T = a < b ? a : b
-fn max[T](a: T, b: T): T = a > b ? a : b
+fn min[T](self: T, b: T): T = self < b ? self : b
+fn max[T](self: T, b: T): T = self > b ? self : b
 
 ## The absolute value. For the most negative integer of a type the result does not fit, as in C.
-fn abs[T](a: T): T = a < (0 as T) ? -a : a
+fn abs[T](self: T): T = self < (0 as T) ? -self : self

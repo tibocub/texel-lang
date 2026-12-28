@@ -3130,7 +3130,7 @@ class Checker
     for x in self.extensions.at(name)
       if !self.extension_fits(x.key, obj)
         continue
-      var rank = 2
+      var rank = 2                                  # anywhere in the program, as a plain call reaches it
       if x.file == here
         rank = 0
       else if self.sm.sees.has(here) && self.sm.sees.at(here).has(x.file)
@@ -3146,13 +3146,17 @@ class Checker
       return err(bad(at, "`.#{name}()` could be the one in #{found[0].file} or in #{found[1].file}", "call it by its module: `module.#{name}(x)`"))
     return ok(found[0].key)
 
+  ## Why `x.name()` found nothing, when a function of that name exists; "" otherwise.
+  fn method_hint(self, name: str): str
+    if self.funcs.has(name) || self.generic_fns.has(name)
+      return "for `x.#{name}()`, declare the first parameter of `#{name}` as `self`; or call `#{name}(x)`"
+    return ""
+
   fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
     let callee = n.kids[0]
-    var key = self.extension_for(callee, callee.text, obj)?
+    let key = self.extension_for(callee, callee.text, obj)?
     if key.length() == 0
-      if !self.funcs.has(callee.text) && !self.generic_fns.has(callee.text)
-        return ok(NULL)
-      key = callee.text
+      return ok(NULL)
     let me = self.park_name(obj, callee.kids[0].lo, callee.kids[0].hi)
     var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, key), me]
     for i in 1..(n.kids.len as int)
@@ -3218,9 +3222,12 @@ class Checker
       let u = self.ufcs(n, obj)?
       if u != NULL
         return ok(u as IExpr)
-      if ot.kind == TyKind.Str
-        return err(bad(callee, "`#{callee.text}` is not a method of a str here", "the text methods (length, split, trim, ...) come from `import std/str`"))
-      return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
+      var hint = self.method_hint(callee.text)
+      if hint.length() == 0 && ot.kind == TyKind.Str
+        hint = "the text methods (length, split, trim, ...) come from `import std/str`"
+      if hint.length() == 0
+        return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
+      return err(bad(callee, "`#{callee.text}` is not a method of a #{ty_name(ot)} here", hint))
     if ot.kind == TyKind.Class
       if ot.nullable
         obj = IExpr.new(kind: ExprKind.NullCheck, ty: nullable_of(ot, false), args: [obj], loc: l)
@@ -3256,7 +3263,7 @@ class Checker
       let u = self.ufcs(n, obj)?
       if u != NULL
         return ok(u as IExpr)
-      return err(bad(callee, "#{rt.sname} has no method `#{callee.text}`"))
+      return err(bad(callee, "#{rt.sname} has no method `#{callee.text}`", self.method_hint(callee.text)))
     let sig = self.funcs.at(key)
     var args: array[IExpr] = []
     if sig.mut_self

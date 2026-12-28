@@ -380,7 +380,7 @@ fn drain(s: Source[T]) ...      # T is inferred from whatever class is passed in
 - `Source[str]` is a type: a variable, field or `array` can hold any class that lists it.
 - An interface may extend another (`interface Named[T] < Source[T]`) and give default methods.
 - A generic class may list interfaces, but still cannot have a base class.
-- With UFCS, a generic function over `Source[T]` also reads as a method: `words.drain()`.
+- A generic function whose first parameter is `self: Source[T]` also reads as a method: `words.drain()`.
 
 ## Calling a function held in a field
 
@@ -705,7 +705,9 @@ a closure through it; there is no helper for that yet.
 - `own[T]` / `box(v)`: a heap value with one owner, moved instead of copied, freed at scope end (C: `malloc` + a
   `free` you must not forget or repeat; Rust: `Box<T>`). Use-after-move is a compile error.
 - `fn f(var n: int)`: the caller's variable is passed by address and `f` can change it (C: pointer parameter, `&`/`*` implicit).
-- `x.f(args)` is `f(x, args)` when `x` has no method `f` (Nim's UFCS).
+- A function whose first parameter is named `self` is a method of that type: after `fn shout(self: str): str`, both
+  `"hi".shout()` and `shout("hi")` work. Any other function is called only as `f(x)`. A class's own method wins, and a
+  `lines(n: int)` of yours does not hide `"a\nb".lines()`.
 - `import std/gc`, then `collect_cycles()`: free the objects that only refer to each other (a parent with a strong link to its child and the child back); returns how many. The runtime
   also does it by itself; `weak[T]` still frees sooner. `--no-cycles` turns the collector off. (Python's `gc.collect()`; C: you free them yourself.)
 - `texelc run --safe FILE` (also `build`): the sanitizers (address, undefined behaviour), the leak check with allocation sites and the IR rules in one

@@ -1,0 +1,23 @@
+# `x.f()` calls a function only when its first parameter is `self`; a function of the same name never hides a method
+# expect: hi! hi!
+# expect: 2 -----
+# expect: 3 own
+# expect: 10
+import std/str
+
+class Box
+  n: int = 3
+
+fn shout(self: str): str = self + "!"
+
+fn lines(n: int): str = "-".repeat(n)              # std/str has `lines` too
+
+fn length(self: Box): str = "own"
+
+fn twice[T](self: array[T]): int = self.len as int * 2
+
+fn main()
+  print("#{"hi".shout()} #{shout("hi")}")
+  print("#{"a\nb".lines().len} #{lines(5)}")
+  print("#{"abc".length()} #{Box.new().length()}")
+  print([1, 2, 3, 4, 5].twice())

@@ -18,169 +18,169 @@
 ## ```
 
 ## The number of bytes of `s` as an `int` (`s.len` is the same as a `usize`).
-fn length(s: str): int = s.len as int
+fn length(self: str): int = self.len as int
 
 ## Bytes `lo` up to but not including `hi`, as a new string. Aborts when the range is outside `s`.
-fn slice(s: str, lo: int, hi: int): str = str_slice(s, lo as i64, hi as i64)
+fn slice(self: str, lo: int, hi: int): str = str_slice(self, lo as i64, hi as i64)
 
 ## The bytes of `s` from `lo` to the end.
-fn tail(s: str, lo: int): str = str_slice(s, lo as i64, s.len as i64)
+fn tail(self: str, lo: int): str = str_slice(self, lo as i64, self.len as i64)
 
 ## A one-byte string.
-fn char_str(c: u8): str
+fn char_str(self: u8): str
   unsafe
-    var b = c
+    var b = self
     str_from(&b, 1)
 
 ## ASCII character tests. `is_space` is space, tab, newline and carriage return only.
-fn is_digit(c: u8): bool = c >= '0' && c <= '9'
+fn is_digit(self: u8): bool = self >= '0' && self <= '9'
 ## `a` to `z`.
-fn is_lower(c: u8): bool = c >= 'a' && c <= 'z'
+fn is_lower(self: u8): bool = self >= 'a' && self <= 'z'
 ## `A` to `Z`.
-fn is_upper(c: u8): bool = c >= 'A' && c <= 'Z'
+fn is_upper(self: u8): bool = self >= 'A' && self <= 'Z'
 ## A letter of either case.
-fn is_alpha(c: u8): bool = is_lower(c) || is_upper(c)
+fn is_alpha(self: u8): bool = is_lower(self) || is_upper(self)
 ## A letter or a digit.
-fn is_alnum(c: u8): bool = is_alpha(c) || is_digit(c)
+fn is_alnum(self: u8): bool = is_alpha(self) || is_digit(self)
 ## Space, tab, newline or carriage return.
-fn is_space(c: u8): bool = c == ' ' || c == '\t' || c == '\n' || c == '\r'
+fn is_space(self: u8): bool = self == ' ' || self == '\t' || self == '\n' || self == '\r'
 ## A digit, or `a` to `f` in either case.
-fn is_hex(c: u8): bool = is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+fn is_hex(self: u8): bool = is_digit(self) || (self >= 'a' && self <= 'f') || (self >= 'A' && self <= 'F')
 
 ## The ASCII letter in the other case; any other byte unchanged.
-fn to_lower_char(c: u8): u8 = is_upper(c) ? c + 32 : c
-fn to_upper_char(c: u8): u8 = is_lower(c) ? c - 32 : c
+fn to_lower_char(self: u8): u8 = is_upper(self) ? self + 32 : self
+fn to_upper_char(self: u8): u8 = is_lower(self) ? self - 32 : self
 
 ## Is `p` at byte `at` of `s`? False when `at` is negative or `p` would run past the end.
-fn has_at(s: str, p: str, at: int): bool
-  if at < 0 || at + p.length() > s.length()
+fn has_at(self: str, p: str, at: int): bool
+  if at < 0 || at + p.length() > self.length()
     return false
   for i in 0..p.length()
-    if s[at + i] != p[i]
+    if self[at + i] != p[i]
       return false
   return true
 
 ## Does `s` begin (or end) with `p`? An empty `p` always does.
-fn starts_with(s: str, p: str): bool = has_at(s, p, 0)
-fn ends_with(s: str, p: str): bool = has_at(s, p, s.length() - p.length())
+fn starts_with(self: str, p: str): bool = has_at(self, p, 0)
+fn ends_with(self: str, p: str): bool = has_at(self, p, self.length() - p.length())
 
 ## The first position of `p` in `s` at or after `from`, or -1. An empty `p` is found at `from`.
-fn find(s: str, p: str, from: int = 0): int
+fn find(self: str, p: str, from: int = 0): int
   var i = from
-  while i + p.length() <= s.length()
-    if has_at(s, p, i)
+  while i + p.length() <= self.length()
+    if has_at(self, p, i)
       return i
     i += 1
   return -1
 
 ## The last position of `p` in `s`, or -1. An empty `p` is found at the end.
-fn rfind(s: str, p: str): int
-  var i = s.length() - p.length()
+fn rfind(self: str, p: str): int
+  var i = self.length() - p.length()
   while i >= 0
-    if has_at(s, p, i)
+    if has_at(self, p, i)
       return i
     i -= 1
   return -1
 
 ## Is `p` anywhere in `s`? An empty `p` is.
-fn contains(s: str, p: str): bool = find(s, p) >= 0
+fn contains(self: str, p: str): bool = find(self, p) >= 0
 
 ## How many times `p` occurs in `s`, not overlapping (`"aaa".count("aa")` is 1). An empty `p` counts 0.
-fn count(s: str, p: str): int
+fn count(self: str, p: str): int
   if p.length() == 0
     return 0
   var n = 0
-  var i = find(s, p)
+  var i = find(self, p)
   while i >= 0
     n += 1
-    i = find(s, p, i + p.length())
+    i = find(self, p, i + p.length())
   return n
 
 ## `s` with every non-overlapping `a` replaced by `b`, looking left to right. An empty `a` leaves `s` as it is.
-fn replace(s: str, a: str, b: str): str
+fn replace(self: str, a: str, b: str): str
   if a.length() == 0
-    return s
+    return self
   let out = StringBuilder.new()      # not `out = out + ...`: that copies the whole text per match (quadratic; found by bench/scaling.py)
   var from = 0
-  var i = find(s, a)
+  var i = find(self, a)
   while i >= 0
-    out.add(slice(s, from, i))
+    out.add(slice(self, from, i))
     out.add(b)
     from = i + a.length()
-    i = find(s, a, from)
-  out.add(tail(s, from))
+    i = find(self, a, from)
+  out.add(tail(self, from))
   return out.to_str()
 
 ## The pieces of `s` between the separators: `"a,b".split(",")` is `["a", "b"]`, `"a,b,".split(",")` has a last empty piece,
 ## and an empty `s` gives `[""]`. An empty separator gives `[s]`.
-fn split(s: str, sep: str): array[str]
+fn split(self: str, sep: str): array[str]
   var parts: array[str] = []
   if sep.length() == 0
-    parts.push(s)
+    parts.push(self)
     return parts
   var from = 0
-  var i = find(s, sep)
+  var i = find(self, sep)
   while i >= 0
-    parts.push(slice(s, from, i))
+    parts.push(slice(self, from, i))
     from = i + sep.length()
-    i = find(s, sep, from)
-  parts.push(tail(s, from))
+    i = find(self, sep, from)
+  parts.push(tail(self, from))
   return parts
 
 ## `s` cut at each `\n`. A trailing newline gives a last empty line, and a `\r` before a newline stays on the line.
-fn lines(s: str): array[str] = s.split("\n")
+fn lines(self: str): array[str] = self.split("\n")
 
 ## `s` without leading (`trim_start`), trailing (`trim_end`) or both (`trim`) space, tab, newline and carriage return.
-fn trim_start(s: str): str
+fn trim_start(self: str): str
   var i = 0
-  while i < s.length() && is_space(s[i])
+  while i < self.length() && is_space(self[i])
     i += 1
-  return tail(s, i)
+  return tail(self, i)
 
-fn trim_end(s: str): str
-  var j = s.length()
-  while j > 0 && is_space(s[j - 1])
+fn trim_end(self: str): str
+  var j = self.length()
+  while j > 0 && is_space(self[j - 1])
     j -= 1
-  return slice(s, 0, j)
+  return slice(self, 0, j)
 
-fn trim(s: str): str = s.trim_start().trim_end()
+fn trim(self: str): str = self.trim_start().trim_end()
 
 ## `s` written `n` times; empty when `n` is 0 or negative.
-fn repeat(s: str, n: int): str
+fn repeat(self: str, n: int): str
   # a builder, not `out = out + s`: that copies the whole text every time, so a long repeat took quadratic time (found by bench/lexer)
   let b = StringBuilder.new()
   for i in 0..n
-    b.add(s)
+    b.add(self)
   return b.to_str()
 
 ## `s` with its ASCII letters in lower (or upper) case; other bytes, such as the bytes of `é`, are unchanged.
-fn to_lower(s: str): str
+fn to_lower(self: str): str
   var b = StringBuilder.new()
-  for i in 0..s.length()
-    b.add_byte(to_lower_char(s[i]))
+  for i in 0..self.length()
+    b.add_byte(to_lower_char(self[i]))
   return b.to_str()
 
-fn to_upper(s: str): str
+fn to_upper(self: str): str
   var b = StringBuilder.new()
-  for i in 0..s.length()
-    b.add_byte(to_upper_char(s[i]))
+  for i in 0..self.length()
+    b.add_byte(to_upper_char(self[i]))
   return b.to_str()
 
 ## The integer written in `s`: an optional `-`, then decimal digits and nothing else, or `none`.
 ## `+5`, an empty string, spaces and a value that does not fit an `i64` are `none`.
-fn parse_int(s: str): Option[i64]
+fn parse_int(self: str): Option[i64]
   var i = 0
   var neg = false
-  if s.length() > 0 && s[0] == '-'
+  if self.length() > 0 && self[0] == '-'
     neg = true
     i = 1
-  if i >= s.length()
+  if i >= self.length()
     return none
   var v: i64 = 0
-  while i < s.length()
-    if !is_digit(s[i])
+  while i < self.length()
+    if !is_digit(self[i])
       return none
-    let d = (s[i] - '0') as i64
+    let d = (self[i] - '0') as i64
     if v > (9223372036854775807 - d) / 10
       return none
     v = v * 10 + d
@@ -188,12 +188,12 @@ fn parse_int(s: str): Option[i64]
   return some(neg ? -v : v)
 
 ## The value 0 to 15 of a hexadecimal digit. A byte that is not one gives a meaningless number: test with `is_hex` first.
-fn hex_value(c: u8): int
-  if is_digit(c)
-    return (c - '0') as int
-  if c >= 'a' && c <= 'f'
-    return (c - 'a') as int + 10
-  return (c - 'A') as int + 10
+fn hex_value(self: u8): int
+  if is_digit(self)
+    return (self - '0') as int
+  if self >= 'a' && self <= 'f'
+    return (self - 'a') as int + 10
+  return (self - 'A') as int + 10
 
 ## A growing text: `add` pieces, then take the string with `to_str`. Use it instead of `s = s + piece` in a loop, which copies the
 ## whole text each time.

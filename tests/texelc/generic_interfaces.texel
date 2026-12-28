@@ -46,12 +46,12 @@ class Mapped[T, U] < Source[U]
         return some(f(x))
       | none => return none
 
-fn mapped(s: Source[T], f: fn(T): U): Source[U] = Mapped[T, U].new(from_: s, f: f)
+fn mapped(self: Source[T], f: fn(T): U): Source[U] = Mapped[T, U].new(from_: self, f: f)
 
-fn drain(s: Source[T]): str
+fn drain(self: Source[T]): str
   var out: array[str] = []
   while true
-    match s.next()
+    match self.next()
       | some(x) => out.push("#{x}")
       | none => break
   return out.join(" ")

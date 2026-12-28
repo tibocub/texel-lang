@@ -41,46 +41,46 @@ fn _wrap(open: str, close: str, s: str): str
   return "\x1b[" + open + "m" + s + "\x1b[" + close + "m"
 
 ## Bold (or bright, on some terminals).
-fn bold(s: str): str = _wrap("1", "22", s)
+fn bold(self: str): str = _wrap("1", "22", self)
 
 ## Dim.
-fn dim(s: str): str = _wrap("2", "22", s)
+fn dim(self: str): str = _wrap("2", "22", self)
 
-fn italic(s: str): str = _wrap("3", "23", s)
+fn italic(self: str): str = _wrap("3", "23", self)
 
-fn underline(s: str): str = _wrap("4", "24", s)
+fn underline(self: str): str = _wrap("4", "24", self)
 
-fn strike(s: str): str = _wrap("9", "29", s)
+fn strike(self: str): str = _wrap("9", "29", self)
 
 ## Text in one of the colours above (a number from 30 to 37 or 90 to 97).
-fn fg(color: int, s: str): str = _wrap("#{color}", "39", s)
+fn fg(self: int, s: str): str = _wrap("#{self}", "39", s)
 
 ## Text on a background colour (the colour number of `fg` plus 10 is added for you: pass the same constant).
-fn bg(color: int, s: str): str = _wrap("#{color + 10}", "49", s)
+fn bg(self: int, s: str): str = _wrap("#{self + 10}", "49", s)
 
 ## Text in a 24-bit colour; terminals that do not know it show the text unstyled.
-fn rgb(r: int, g: int, b: int, s: str): str = _wrap("38;2;#{r};#{g};#{b}", "39", s)
+fn rgb(self: int, g: int, b: int, s: str): str = _wrap("38;2;#{self};#{g};#{b}", "39", s)
 
 ## The text without its escape sequences.
-fn strip(s: str): str
+fn strip(self: str): str
   let sb = StringBuilder.new()
   var i = 0
-  let n = s.length()
+  let n = self.length()
   while i < n
-    if s[i] == 27 && i + 1 < n && s[i + 1] == '['
+    if self[i] == 27 && i + 1 < n && self[i + 1] == '['
       i += 2
-      while i < n && !(s[i] >= 64 && s[i] <= 126)
+      while i < n && !(self[i] >= 64 && self[i] <= 126)
         i += 1
       i += 1
     else
-      sb.add_byte(s[i])
+      sb.add_byte(self[i])
       i += 1
   return sb.to_str()
 
 ## The number of columns the text takes on screen: its code points, without the escape sequences.
-fn width(s: str): int
+fn width(self: str): int
   var cols = 0
-  let plain = strip(s)
+  let plain = strip(self)
   for i in 0..plain.length()
     # a continuation byte of UTF-8 (10xxxxxx) does not start a character
     if (plain[i] & 0xC0) != 0x80

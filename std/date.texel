@@ -52,8 +52,8 @@ fn days_from_civil(year: int, month: int, day: int): i64
   return era * 146097 + doe - 719468
 
 ## Seconds since 1970-01-01 00:00:00 UTC.
-fn to_unix(d: Date): i64
-  return days_from_civil(d.year, d.month, d.day) * 86400 + (d.hour as i64) * 3600 + (d.minute as i64) * 60 + (d.second as i64)
+fn to_unix(self: Date): i64
+  return days_from_civil(self.year, self.month, self.day) * 86400 + (self.hour as i64) * 3600 + (self.minute as i64) * 60 + (self.second as i64)
 
 ## The date and time of `t` seconds since 1970-01-01 00:00:00 UTC (a negative `t` is before it).
 fn from_unix(t: i64): Date
@@ -74,17 +74,17 @@ fn from_unix(t: i64): Date
   return Date(year: year as int, month: month as int, day: day as int, hour: (rem / 3600) as int, minute: ((rem % 3600) / 60) as int, second: (rem % 60) as int)
 
 ## 0 is Sunday ... 6 is Saturday.
-fn weekday(d: Date): int
-  let r = (days_from_civil(d.year, d.month, d.day) % 7) as int
+fn weekday(self: Date): int
+  let r = (days_from_civil(self.year, self.month, self.day) % 7) as int
   return (r + 4 + 7) % 7
 
 ## 1..366.
-fn day_of_year(d: Date): int
-  return (days_from_civil(d.year, d.month, d.day) - days_from_civil(d.year, 1, 1)) as int + 1
+fn day_of_year(self: Date): int
+  return (days_from_civil(self.year, self.month, self.day) - days_from_civil(self.year, 1, 1)) as int + 1
 
 ## The date really exists (month 1..12, day within the month, a time of day below 24:00:00).
-fn valid(d: Date): bool
-  return d.month >= 1 && d.month <= 12 && d.day >= 1 && d.day <= days_in_month(d.year, d.month) && d.hour >= 0 && d.hour < 24 && d.minute >= 0 && d.minute < 60 && d.second >= 0 && d.second < 60
+fn valid(self: Date): bool
+  return self.month >= 1 && self.month <= 12 && self.day >= 1 && self.day <= days_in_month(self.year, self.month) && self.hour >= 0 && self.hour < 24 && self.minute >= 0 && self.minute < 60 && self.second >= 0 && self.second < 60
 
 fn _num(n: int, width: int): str
   var s = "#{n < 0 ? -n : n}"
@@ -94,7 +94,7 @@ fn _num(n: int, width: int): str
 
 ## `fmt` with these replaced: %Y year, %y two-digit year, %m month, %d day, %H hour, %M minute, %S second, %j day of the year, %a/%A weekday name,
 ## %b/%B month name, %F (= %Y-%m-%d), %T (= %H:%M:%S), %% a percent sign. Anything else after a % aborts: a typo must not print garbage.
-fn format(d: Date, fmt: str): str
+fn format(self: Date, fmt: str): str
   let sb = StringBuilder.new()
   var i = 0
   while i < fmt.length()
@@ -109,33 +109,33 @@ fn format(d: Date, fmt: str): str
     i += 1
     match f
       | 'Y' =>
-        sb.add(_num(d.year, 4))
+        sb.add(_num(self.year, 4))
       | 'y' =>
-        sb.add(_num(((d.year % 100) + 100) % 100, 2))
+        sb.add(_num(((self.year % 100) + 100) % 100, 2))
       | 'm' =>
-        sb.add(_num(d.month, 2))
+        sb.add(_num(self.month, 2))
       | 'd' =>
-        sb.add(_num(d.day, 2))
+        sb.add(_num(self.day, 2))
       | 'H' =>
-        sb.add(_num(d.hour, 2))
+        sb.add(_num(self.hour, 2))
       | 'M' =>
-        sb.add(_num(d.minute, 2))
+        sb.add(_num(self.minute, 2))
       | 'S' =>
-        sb.add(_num(d.second, 2))
+        sb.add(_num(self.second, 2))
       | 'j' =>
-        sb.add(_num(day_of_year(d), 3))
+        sb.add(_num(day_of_year(self), 3))
       | 'a' =>
-        sb.add(slice(_DAY_NAMES[weekday(d)], 0, 3))
+        sb.add(slice(_DAY_NAMES[weekday(self)], 0, 3))
       | 'A' =>
-        sb.add(_DAY_NAMES[weekday(d)])
+        sb.add(_DAY_NAMES[weekday(self)])
       | 'b' =>
-        sb.add(slice(_MONTH_NAMES[d.month - 1], 0, 3))
+        sb.add(slice(_MONTH_NAMES[self.month - 1], 0, 3))
       | 'B' =>
-        sb.add(_MONTH_NAMES[d.month - 1])
+        sb.add(_MONTH_NAMES[self.month - 1])
       | 'F' =>
-        sb.add(format(d, "%Y-%m-%d"))
+        sb.add(format(self, "%Y-%m-%d"))
       | 'T' =>
-        sb.add(format(d, "%H:%M:%S"))
+        sb.add(format(self, "%H:%M:%S"))
       | '%' =>
         sb.add_byte('%')
       | _ =>
@@ -143,7 +143,7 @@ fn format(d: Date, fmt: str): str
   return sb.to_str()
 
 ## "2026-12-22T10:30:00Z".
-fn iso(d: Date): str = format(d, "%Y-%m-%dT%H:%M:%SZ")
+fn iso(self: Date): str = format(self, "%Y-%m-%dT%H:%M:%SZ")
 
 fn _digits(s: str, at: int, n: int): int
   if at + n > s.length()

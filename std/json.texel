@@ -340,15 +340,15 @@ fn _write(sb: StringBuilder, v: Json, indent: int, level: int)
     | Obj(keys, vals) => _write_obj(sb, keys, vals, indent, level)
 
 ## The value as compact text, with no spaces.
-fn stringify(v: Json): str
+fn stringify(self: Json): str
   let sb = StringBuilder.new()
-  _write(sb, v, -1, 0)
+  _write(sb, self, -1, 0)
   return sb.to_str()
 
 ## The value as indented text, `indent` spaces per level (2 by default). Empty arrays and objects stay `[]` and `{}`.
-fn pretty(v: Json, indent: int = 2): str
+fn pretty(self: Json, indent: int = 2): str
   let sb = StringBuilder.new()
-  _write(sb, v, indent, 0)
+  _write(sb, self, indent, 0)
   return sb.to_str()
 
 fn _find(keys: array[str], vals: array[Json], key: str): Option[Json]
@@ -360,30 +360,30 @@ fn _find(keys: array[str], vals: array[Json], key: str): Option[Json]
   return none
 
 ## The value of `key` in an object, or `none` when it has no such key or `v` is not an object. (The last one if a hand-built object has the key twice.).
-fn get(v: Json, key: str): Option[Json]
-  match v
+fn get(self: Json, key: str): Option[Json]
+  match self
     | Obj(keys, vals) => _find(keys, vals, key)
     | _ => none
 
 ## Element `i` of an array, or `none` when `i` is out of range or `v` is not an array.
-fn at(v: Json, i: int): Option[Json]
-  match v
+fn at(self: Json, i: int): Option[Json]
+  match self
     | Arr(items) => i >= 0 && i < items.len as int ? some(items[i]) : none
     | _ => none
 
 ## The text, number or boolean inside `v`, or `none` when `v` is another kind of value.
-fn as_str(v: Json): Option[str]
-  match v
+fn as_str(self: Json): Option[str]
+  match self
     | Str(s) => some(s)
     | _ => none
 
-fn as_num(v: Json): Option[f64]
-  match v
+fn as_num(self: Json): Option[f64]
+  match self
     | Num(n) => some(n)
     | _ => none
 
-fn as_bool(v: Json): Option[bool]
-  match v
+fn as_bool(self: Json): Option[bool]
+  match self
     | Bool(b) => some(b)
     | _ => none
 
@@ -396,7 +396,7 @@ fn _put(keys: array[str], vals: array[Json], key: str, val: Json)
   vals.push(val)
 
 ## Sets `key` in an object, replacing the value if the key is there. Aborts if `v` is not an object.
-fn put(v: Json, key: str, val: Json)
-  match v
+fn put(self: Json, key: str, val: Json)
+  match self
     | Obj(keys, vals) => _put(keys, vals, key, val)
     | _ => panic("json.put: not an object")

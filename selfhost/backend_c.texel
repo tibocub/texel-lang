@@ -780,8 +780,8 @@ fn cond_text(e: IExpr): str
     i += 1
   return s.slice(1, n - 1)
 
-fn put(em: Em, s: str)
-  em.o.add("  ".repeat(em.ind) + s + "\n")
+fn put(self: Em, s: str)
+  self.o.add("  ".repeat(self.ind) + s + "\n")
 
 fn line_directive(em: Em, l: Loc)
   if em.lines && l.line != em.last_line && l.line > 0

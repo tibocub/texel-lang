@@ -40,42 +40,42 @@ enum Option[T]
   none
 
 ## Is it an `ok` (`is_ok`) or an `err` (`is_err`)? Use `match` when you also want the value.
-fn is_ok[T, E](r: Result[T, E]): bool
-  return match r
+fn is_ok[T, E](self: Result[T, E]): bool
+  return match self
     | ok(_) => true
     | err(_) => false
 
-fn is_err[T, E](r: Result[T, E]): bool
-  return match r
+fn is_err[T, E](self: Result[T, E]): bool
+  return match self
     | ok(_) => false
     | err(_) => true
 
 ## The value of an `ok`, or `fallback` for an `err`.
-fn unwrap_or[T, E](r: Result[T, E], fallback: T): T
-  return match r
+fn unwrap_or[T, E](self: Result[T, E], fallback: T): T
+  return match self
     | ok(v) => v
     | err(_) => fallback
 
 ## The same result with the error changed by `f` (an `ok` is left alone).
-fn map_err[T, E, F](r: Result[T, E], f: fn(E): F): Result[T, F]
-  return match r
+fn map_err[T, E, F](self: Result[T, E], f: fn(E): F): Result[T, F]
+  return match self
     | ok(v) => ok(v)
     | err(e) => err(f(e))
 
 ## Is there a value (`is_some`) or not (`is_none`)?
-fn is_some[T](o: Option[T]): bool
-  return match o
+fn is_some[T](self: Option[T]): bool
+  return match self
     | some(_) => true
     | none => false
 
-fn is_none[T](o: Option[T]): bool
-  return match o
+fn is_none[T](self: Option[T]): bool
+  return match self
     | some(_) => false
     | none => true
 
 ## The value of a `some`, or `fallback` for `none`.
-fn value_or[T](o: Option[T], fallback: T): T
-  return match o
+fn value_or[T](self: Option[T], fallback: T): T
+  return match self
     | some(v) => v
     | none => fallback
 
@@ -196,59 +196,59 @@ struct Tuple6[A, B, C, D, E, F]
   _4: E
   _5: F
 
-fn map[T, U](a: array[T], f: fn(T): U): array[U]
+fn map[T, U](self: array[T], f: fn(T): U): array[U]
   var res: array[U] = []
-  for x in a
+  for x in self
     res.push(f(x))
   return res
 
-fn zip_with[T](a: array[T], b: array[T], f: fn(T, T): T): array[T]
-  if a.len != b.len
+fn zip_with[T](self: array[T], b: array[T], f: fn(T, T): T): array[T]
+  if self.len != b.len
     panic("arrays of different lengths")
   var res: array[T] = []
-  for i in 0..a.len
-    res.push(f(a[i], b[i]))
+  for i in 0..self.len
+    res.push(f(self[i], b[i]))
   return res
 
-fn array_eq[T](a: array[T], b: array[T]): bool
-  if a.len != b.len
+fn array_eq[T](self: array[T], b: array[T]): bool
+  if self.len != b.len
     return false
-  for i in 0..a.len
-    if a[i] != b[i]
+  for i in 0..self.len
+    if self[i] != b[i]
       return false
   return true
 
-fn extend[T](dst: array[T], src: array[T])
+fn extend[T](self: array[T], src: array[T])
   let n = src.len      # `dst` may be `src` itself
   for i in 0..n
-    dst.push(src[i])
+    self.push(src[i])
 
-fn filter[T](a: array[T], f: fn(T): bool): array[T]
+fn filter[T](self: array[T], f: fn(T): bool): array[T]
   var res: array[T] = []
-  for x in a
+  for x in self
     if f(x)
       res.push(x)
   return res
 
-fn each[T](a: array[T], f: fn(T))
-  for x in a
+fn each[T](self: array[T], f: fn(T))
+  for x in self
     f(x)
 
-fn fold[T, A](a: array[T], init: A, f: fn(A, T): A): A
+fn fold[T, A](self: array[T], init: A, f: fn(A, T): A): A
   var acc = init
-  for x in a
+  for x in self
     acc = f(acc, x)
   return acc
 
-fn sum[T](a: array[T]): T
+fn sum[T](self: array[T]): T
   var s = 0 as T
-  for x in a
+  for x in self
     s += x
   return s
 
-fn take[T](a: array[T], n: int): array[T]
+fn take[T](self: array[T], n: int): array[T]
   var res: array[T] = []
-  for i, x in a
+  for i, x in self
     if i >= n as usize
       break
     res.push(x)
@@ -364,55 +364,55 @@ class Map[K, V]
 # ---- more array helpers (`has`, not `contains`, so that `std/str`'s contains for text stays unambiguous)
 
 ## The position of the first element equal to x, or -1.
-fn index_of[T](a: array[T], x: T): int
-  for i in 0..a.len
-    if a[i] == x
+fn index_of[T](self: array[T], x: T): int
+  for i in 0..self.len
+    if self[i] == x
       return i as int
   return -1
 
-fn has[T](a: array[T], x: T): bool = index_of(a, x) >= 0
+fn has[T](self: array[T], x: T): bool = index_of(self, x) >= 0
 
-fn reverse[T](a: array[T])
+fn reverse[T](self: array[T])
   var i = 0
-  var j = a.len as int - 1
+  var j = self.len as int - 1
   while i < j
-    let t = a[i]
-    a[i] = a[j]
-    a[j] = t
+    let t = self[i]
+    self[i] = self[j]
+    self[j] = t
     i += 1
     j -= 1
 
 ## A new array of the elements lo..hi (hi not included).
-fn sub[T](a: array[T], lo: int, hi: int): array[T]
+fn sub[T](self: array[T], lo: int, hi: int): array[T]
   var out: array[T] = []
-  if lo < 0 || hi < lo || hi > a.len as int
+  if lo < 0 || hi < lo || hi > self.len as int
     panic("sub: range out of bounds")
   for i in lo..hi
-    out.push(a[i])
+    out.push(self[i])
   return out
 
 ## Puts x at position i, moving the later elements up.
-fn insert_at[T](a: array[T], i: int, x: T)
-  if i < 0 || i > a.len as int
+fn insert_at[T](self: array[T], i: int, x: T)
+  if i < 0 || i > self.len as int
     panic("insert_at: position out of bounds")
-  a.push(x)
-  var j = a.len as int - 1
+  self.push(x)
+  var j = self.len as int - 1
   while j > i
-    a[j] = a[j - 1]
+    self[j] = self[j - 1]
     j -= 1
-  a[i] = x
+  self[i] = x
 
 ## Removes and returns the element at position i, moving the later elements down.
 @discardable
-fn remove_at[T](a: array[T], i: int): T
-  if i < 0 || i >= a.len as int
+fn remove_at[T](self: array[T], i: int): T
+  if i < 0 || i >= self.len as int
     panic("remove_at: position out of bounds")
-  let x = a[i]
+  let x = self[i]
   var j = i
-  while j + 1 < a.len as int
-    a[j] = a[j + 1]
+  while j + 1 < self.len as int
+    self[j] = self[j + 1]
     j += 1
-  a.pop()
+  self.pop()
   return x
 
 fn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): bool)
@@ -444,17 +444,17 @@ fn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): 
     a[m] = tmp[m]
 
 ## Sorts in place, stably, by a "comes before" function: nums.sort_by(fn(a, b) a > b).
-fn sort_by[T](a: array[T], less: fn(T, T): bool)
-  if a.len < 2
+fn sort_by[T](self: array[T], less: fn(T, T): bool)
+  if self.len < 2
     return
   var tmp: array[T] = []
-  for i in 0..a.len
-    tmp.push(a[0])
-  _merge_sort(a, tmp, 0, a.len as int, less)
+  for i in 0..self.len
+    tmp.push(self[0])
+  _merge_sort(self, tmp, 0, self.len as int, less)
 
 ## Sorts in place, stably, with `<`.
-fn sort[T](a: array[T])
-  sort_by(a, fn(x: T, y: T) x < y)
+fn sort[T](self: array[T])
+  sort_by(self, fn(x: T, y: T) x < y)
 
 ## A set of integers, bools or strings, in insertion order.
 class Set[T]
@@ -479,14 +479,14 @@ class Set[T]
     return out
 
 ## `parts.join(", ")`: the strings of an array, with `sep` between them.
-fn join(parts: array[str], sep: str): str
+fn join(self: array[str], sep: str): str
   ## One buffer: `acc = acc + x` copies the whole text for every part, which made a long join quadratic (found by bench/scaling.py).
   var bytes: array[u8] = []
-  for i in 0..parts.len
+  for i in 0..self.len
     if i > 0
       for k in 0..sep.len
         bytes.push(sep[k])
-    let p = parts[i as i64]
+    let p = self[i as i64]
     for k in 0..p.len
       bytes.push(p[k])
   var out = ""

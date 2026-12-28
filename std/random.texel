@@ -45,10 +45,10 @@ class Rng
   fn next_bool(self): bool = (self.next_u32() & 1) == 1
 
 ## Puts the elements of a in a random order (Fisher-Yates): `r.shuffle(xs)`.
-fn shuffle[T](r: Rng, a: array[T])
+fn shuffle[T](self: Rng, a: array[T])
   var i = a.len as int - 1
   while i > 0
-    let j = r.below((i + 1) as u32) as int
+    let j = self.below((i + 1) as u32) as int
     let t = a[i]
     a[i] = a[j]
     a[j] = t
