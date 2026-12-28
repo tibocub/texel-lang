@@ -1,12 +1,12 @@
 # expect: a-b-c
 # expect: 12
 # expect: 7
-fn add(x: int, y: int): int = x + y
+fn add(self: int, y: int): int = self + y
 
 struct P
   v: int
 
-fn double_it(p: P): int = p.v * 2
+fn double_it(self: P): int = self.v * 2
 
 fn main()
   let parts = ["a", "b", "c"]

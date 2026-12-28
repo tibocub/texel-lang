@@ -28,8 +28,8 @@ struct Person
 fn twice(p: Person): int
   return p.age * 2
 
-fn bang(s: str): str
-  return s + "!"
+fn bang(self: str): str
+  return self + "!"
 
 fn main()
   var a = Person(name: "Ada", age: 36)
