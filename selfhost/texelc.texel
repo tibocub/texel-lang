@@ -349,6 +349,15 @@ fn run_driver(driver: str, what: str): str
   driver_what = ""
   return out
 
+## The nearest folder at or above `dir` that holds `.git`; `dir` itself when none does.
+fn project_root(dir: str): str
+  var d = normalize_path(dir)
+  while d.length() > 1
+    if file_exists("#{d}/.git/HEAD")
+      return d
+    d = dir_name(d)
+  return normalize_path(dir)
+
 ## `texelc measure A.json [B.json]`: what a saved `--measure` run holds, or what changed from A to B.
 fn load_measure(path: str): Json
   var text = ""
@@ -403,7 +412,15 @@ fn measure_main(files: array[str]): int
   let b = two ? load_measure(files[1]) : a
   print("wall ms: #{change(num_of(a, "wall_ns"), num_of(b, "wall_ns"), 1000000.0, two)}")
   print("cpu ms: #{change(num_of(a, "cpu_ns"), num_of(b, "cpu_ns"), 1000000.0, two)}")
-  print("peak memory MB: #{change(num_of(a, "peak_bytes"), num_of(b, "peak_bytes"), 1048576.0, two)}")
+  # -1: the system it ran on does not tell
+  let sizes = [("peak_bytes", "peak memory MB", 1048576.0), ("read_bytes", "read KB", 1024.0), ("written_bytes", "written KB", 1024.0),
+               ("sent_bytes", "network sent KB", 1024.0), ("received_bytes", "network received KB", 1024.0)]
+  for row in sizes
+    let (key, label, scale) = row
+    let x = num_of(a, key)
+    let y = num_of(b, key)
+    if x >= 0.0 && y >= 0.0 && (x > 0.0 || y > 0.0)
+      print("#{label}: #{change(x, y, scale, two)}")
   let old = places_of(a)
   let new_ = places_of(b)
   for name, p in new_
@@ -772,6 +789,12 @@ fn main()
   if o.rest.len < 1
     die("expected a source file")
   let path = o.rest[0]
+  if o.measure
+    match capture("pwd")
+      | err(e) => die("cannot tell the current folder: #{e}")
+      | ok(d) => measure_cwd = d.trim()
+    let main_dir = dir_name(path.starts_with("/") ? path : "#{measure_cwd}/#{path}")
+    measure_root = project_root(main_dir)
   if cmd == "test"
     if !o.doc_tests
       die("usage: texelc test --doc FILE...   (runs the examples written in the doc comments)")

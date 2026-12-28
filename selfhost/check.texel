@@ -321,6 +321,7 @@ class Checker
   consts: Map[str, Node] = Map[str, Node].new()          # top-level constants: their value is written out at each use
   const_depth: int = 0
   unsafe_depth: int = 0
+  measure_fn: str = ""                                   # the function being lowered, to name its marks
   last_quiet: bool = false                               # the call just lowered is to a `@discardable` function
   discardable: Map[str, bool] = Map[str, bool].new()     # the functions written `@discardable`
   global_decls: array[Node] = []                         # top-level `var` declarations, in order
@@ -4644,7 +4645,7 @@ class Checker
     let body = new_node(NodeKind.Call, call.lo, call.hi, "", kids)
     let at = self.loc_of(body)
     self.spawned.set("#{at.lo}:#{at.hi}", true)
-    let lambda = new_node(NodeKind.Lambda, n.lo, n.hi, "", [new_node(NodeKind.Params, n.lo, n.hi), body])
+    let lambda = new_node(NodeKind.Lambda, n.lo, n.hi, "spawned", [new_node(NodeKind.Params, n.lo, n.hi), body])      # not a function anyone wrote
     let f = "spawn#{id}_f__"
     match self.stmt(hold(f, lambda))
       | err(e) =>
@@ -4897,7 +4898,7 @@ class Checker
       return err(bad(n, "`#{n.text}` lines go at the start of a function"))
     if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "measure__"
       # leaving early (`return`, `break`, `?`) closes the mark as a `defer` would; it makes no scope
-      let at = measure_on ? self.measure_open(n, "@" + n.kids[1].text)? : -1
+      let at = measure_on ? self.measure_open(n, "#{self.measure_file(n)}: #{self.measure_fn} @#{n.kids[1].text}")? : -1
       for s in n.kids[2].kids
         self.stmt(s)?
       if at >= 0
@@ -5529,6 +5530,10 @@ class Checker
     let body = n.kids[1]
     let want_ret = ret
     let cap = self.begin()
+    if measure_on && n.text != "spawned"
+      let (file, line) = self.sm.line_at(n.lo)
+      if !file.starts_with("std/")
+        let _ = self.measure_open(n, "#{self.measure_file(n)}: fn at line #{line}")?
     let v = body.kind == NodeKind.Block ? self.block_value(body, want_ret)? : self.expr_raw(body, want_ret)?
     if (v.ty as Ty).kind == TyKind.Void || (want_ret != NULL && (want_ret as Ty).kind == TyKind.Void)
       self.keep_effect(v)           # a void call is a value too: it must still run
@@ -5802,6 +5807,13 @@ class Checker
     let text = new_node(NodeKind.Str, n.lo, n.hi, " (called from #{file}:#{line})")
     return self.stmt(new_node(NodeKind.Assign, n.lo, n.hi, "=", [new_node(NodeKind.Name, n.lo, n.hi, "tx_caller"), text]))
 
+  ## The file holding `n`, from the project's folder.
+  fn measure_file(self, n: Node): str
+    var p = self.sm.shown_at(n.lo)
+    if !p.starts_with("/")
+      p = normalize_path("#{measure_cwd}/#{p}")
+    return p.starts_with(measure_root + "/") ? p.tail(measure_root.length() + 1) : p
+
   ## `--measure`: opens a frame named `what` here, and puts its closing among what the scope does on every way out.
   ## Returns the place of that in the scope's list.
   fn measure_open(self, n: Node, what: str): Result[int, TexelError]
@@ -5868,7 +5880,8 @@ class Checker
     if measure_on && !is_repl && sig.gen_elem == NULL
       let (file, _line) = self.sm.line_at(n.lo)
       if !file.starts_with("std/")                  # std's time counts for the function of yours that called it
-        let _ = self.measure_open(n, item.key.replace("__", "."))?
+        self.measure_fn = item.key.replace("__", ".")
+        let _ = self.measure_open(n, "#{self.measure_file(n)}: #{self.measure_fn}")?
     var body = n.kids[2]
     if self.tp.count > 0
       body = self.prune(body)
@@ -6570,6 +6583,8 @@ fn map_fld(nm: Node, it: Node, f: str): Node = new_node(NodeKind.Field, it.lo, i
 var target_llp64: bool = false        # set by the driver when the C compiler is a Windows one: C's `long` is 32 bits there (so `c.long` is too)
 var measure_on: bool = false        # set by the driver for `--measure`: functions and marks open and close frames
 var measure_places: int = 0
+var measure_cwd: str = ""           # where texelc runs, to make a relative path whole
+var measure_root: str = ""          # the project's folder: places are named by their path below it
 
 fn new_checker(sm: SourceMap, file: str): Checker
   let c = Checker.new(file: file, sm: sm, target: Target(ptr_bits: 64, llp64: target_llp64))

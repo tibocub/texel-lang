@@ -451,6 +451,12 @@ static inline char *tx_c_str(tx_str s, const char *loc) {
 #include <time.h>
 #ifdef _WIN32
 #  include <windows.h>
+#  define PSAPI_VERSION 2                  /* GetProcessMemoryInfo from kernel32: nothing more to link */
+#  include <psapi.h>
+#endif
+#ifdef __EMSCRIPTEN__
+#  include <emscripten.h>
+#  include <emscripten/heap.h>
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #  include <sys/resource.h>
@@ -463,6 +469,7 @@ static tx_mplace tx_mplaces[TX_M_PLACES];
 static TX_TLS tx_mstack tx_mmain;
 static TX_TLS tx_mstack *tx_mcur;
 static uint64_t tx_m_started;
+static uint64_t tx_m_sent, tx_m_received;              /* bytes over std/net's sockets */
 static inline uint64_t tx_m_now(void) {
 #if defined(_WIN32)
   static LARGE_INTEGER hz; LARGE_INTEGER t;
@@ -519,26 +526,33 @@ static inline int32_t tx_m_leave(int32_t depth) { tx_m_close(tx_m_stack(), depth
 static void tx_m_report(void) {
   static int done;
   if (done++) return;
-  uint64_t now = tx_m_now(), wall = now - tx_m_started, peak = 0, rd = 0, wr = 0;
+  uint64_t now = tx_m_now(), wall = now - tx_m_started;
+  long long peak = -1, rd = -1, wr = -1;                /* -1: this system does not tell */
   double cpu = (double)clock() / CLOCKS_PER_SEC;
   static tx_mplace *order[TX_M_PLACES];
   int n = 0;
   tx_m_close(tx_m_stack(), 0, now);
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+#if defined(_WIN32)
+  { PROCESS_MEMORY_COUNTERS mc; IO_COUNTERS io;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &mc, sizeof mc)) peak = (long long)mc.PeakWorkingSetSize;
+    if (GetProcessIoCounters(GetCurrentProcess(), &io)) { rd = (long long)io.ReadTransferCount; wr = (long long)io.WriteTransferCount; } }
+#elif defined(__EMSCRIPTEN__)
+  peak = (long long)emscripten_get_heap_size();           /* the memory only grows, so its size is its peak */
+#else
   { struct rusage u;
     if (getrusage(RUSAGE_SELF, &u) == 0) {
 #  ifdef __APPLE__
-      peak = (uint64_t)u.ru_maxrss;
+      peak = (long long)u.ru_maxrss;
 #  else
-      peak = (uint64_t)u.ru_maxrss * 1024u;
+      peak = (long long)u.ru_maxrss * 1024;
 #  endif
     }
     FILE *io = fopen("/proc/self/io", "r");              /* Linux: bytes this program's reads and writes moved */
     if (io) {
       char line[128]; unsigned long long v;
       while (fgets(line, sizeof line, io)) {
-        if (sscanf(line, "rchar: %llu", &v) == 1) rd = v;
-        if (sscanf(line, "wchar: %llu", &v) == 1) wr = v;
+        if (sscanf(line, "rchar: %llu", &v) == 1) rd = (long long)v;
+        if (sscanf(line, "wchar: %llu", &v) == 1) wr = (long long)v;
       }
       fclose(io);
     } }
@@ -558,13 +572,19 @@ static void tx_m_report(void) {
             (double)p->waited / 1e6, (unsigned long long)p->allocs, (double)p->bytes / 1024, p->len, p->name);
   }
   if (n > 30) fprintf(stderr, "(%d more in the saved file)\n", n - 30);
-  fprintf(stderr, "wall %.3f ms, cpu %.3f ms, peak memory %.1f MB, read %.1f KB, written %.1f KB\n", (double)wall / 1e6, cpu * 1e3,
-          (double)peak / 1048576, (double)rd / 1024, (double)wr / 1024);
+  fprintf(stderr, "wall %.3f ms, cpu %.3f ms", (double)wall / 1e6, cpu * 1e3);
+  if (peak >= 0) fprintf(stderr, ", peak memory %.1f MB", (double)peak / 1048576);
+  if (rd >= 0) fprintf(stderr, ", read %.1f KB, written %.1f KB", (double)rd / 1024, (double)wr / 1024);
+  if (tx_m_sent || tx_m_received) fprintf(stderr, ", network sent %.1f KB, received %.1f KB", (double)tx_m_sent / 1024, (double)tx_m_received / 1024);
+  fputc('\n', stderr);
   const char *path = getenv("TEXEL_MEASURE_OUT");
+#ifdef __EMSCRIPTEN__
+  path = "/tmp/texel-measure.json";                       /* in the module's own files; copied out under node below */
+#endif
   FILE *f = path && *path ? fopen(path, "w") : NULL;
   if (!f) return;
-  fprintf(f, "{\"wall_ns\":%llu,\"cpu_ns\":%llu,\"peak_bytes\":%llu,\"read_bytes\":%llu,\"written_bytes\":%llu,\"places\":[",
-          (unsigned long long)wall, (unsigned long long)(cpu * 1e9), (unsigned long long)peak, (unsigned long long)rd, (unsigned long long)wr);
+  fprintf(f, "{\"wall_ns\":%llu,\"cpu_ns\":%llu,\"peak_bytes\":%lld,\"read_bytes\":%lld,\"written_bytes\":%lld,\"sent_bytes\":%llu,\"received_bytes\":%llu,\"places\":[",
+          (unsigned long long)wall, (unsigned long long)(cpu * 1e9), peak, rd, wr, (unsigned long long)tx_m_sent, (unsigned long long)tx_m_received);
   for (int i = 0; i < n; i++) {
     tx_mplace *p = order[i];
     fputs(i ? ",\n{\"name\":\"" : "\n{\"name\":\"", f);
@@ -578,6 +598,10 @@ static void tx_m_report(void) {
   }
   fputs("\n]}\n", f);
   fclose(f);
+#ifdef __EMSCRIPTEN__
+  emscripten_run_script("if (typeof process !== 'undefined' && process.env.TEXEL_MEASURE_OUT)"
+                        " require('fs').writeFileSync(process.env.TEXEL_MEASURE_OUT, FS.readFile('/tmp/texel-measure.json'));");
+#endif
 }
 static inline void tx_m_begin(void) { tx_m_started = tx_m_now(); atexit(tx_m_report); }
 #ifdef TX_TASKS
@@ -1925,6 +1949,20 @@ static inline int32_t tx_net_why(void *buf, int32_t cap) {
   memcpy(buf, tx_net_msg, (size_t)n);
   return n;
 }
+#endif
+#if defined(TX_NET) && defined(TX_MEASURE)
+static inline int64_t tx_net_recv_measured(int64_t f, void *p, int64_t n) {
+  int64_t got = tx_net_recv(f, p, n);
+  if (got > 0) tx_m_received += (uint64_t)got;
+  return got;
+}
+static inline int64_t tx_net_send_measured(int64_t f, const void *p, int64_t at, int64_t n) {
+  int64_t put = tx_net_send(f, p, at, n);
+  if (put > 0) tx_m_sent += (uint64_t)put;
+  return put;
+}
+#define tx_net_recv(f, p, n) tx_net_recv_measured(f, p, n)
+#define tx_net_send(f, p, at, n) tx_net_send_measured(f, p, at, n)
 #endif
 
 #endif

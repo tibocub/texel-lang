@@ -97,6 +97,9 @@ class SourceMap
       i -= 1
     return 0
 
+  ## The path of the file holding `pos`, as it was opened.
+  fn shown_at(self, pos: int): str = self.files[self.file_at(pos)].shown
+
   fn line_at(self, pos: int): (str, int)
     let f = self.files[self.file_at(pos)]
     let local = pos - f.base

@@ -65,9 +65,10 @@ Numbers first, then the tool that says where: see `BENCHMARKS.md` for what thing
 
 ## Measuring time and memory (`--measure`)
 
-`texelc run --measure app.texel` counts, for each of your functions: calls, time in itself and in total, time waiting (a task
-suspended, the scheduler asleep), and what it allocated. It also gives wall and CPU time, peak memory and bytes read and
-written. Nothing of this is in a program built without the flag.
+`texelc run --measure app.texel` counts, for each of your functions (named `src/ui/screen.texel: draw`, from the folder that
+holds `.git`, else the main file's): calls, time in itself and in total, time waiting (a task
+suspended, the scheduler asleep), and what it allocated. It also gives wall and CPU time, peak memory, bytes read and
+written, and bytes sent and received over `std/net`. Nothing of this is in a program built without the flag.
 
 Mark a part of a function with `@measure "name"`, over one statement or a group. It makes no scope, and `return`, `break`
 and `?` close it:
@@ -82,9 +83,10 @@ Each run is saved as `app.measure.json`, and the one before as `app.measure.prev
 changed. Calls and allocations are exact. Times vary from run to run, often by 20% for short ones.
 
 - Timing adds tens of nanoseconds per call, so tiny, much-called functions look slower than they are: use `prof` there.
-- std's functions and lambdas count as part of the function that calls them; generators are not measured.
-- Compiled programs only (not `--interp` or `--jit`). Memory and bytes read show 0 on Windows and WebAssembly, and a
-  WebAssembly run prints its table without saving it. Network traffic is not counted separately.
+- std's functions count as part of the function that calls them; a function written inline is `fn at line N`; generators
+  are not measured.
+- Compiled programs only (not `--interp` or `--jit`). WebAssembly gives the size of its memory as the peak, and no
+  bytes read or written; its run is saved only under node. There are no GPU figures.
 
 ## What does not work (yet)
 
