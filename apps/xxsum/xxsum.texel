@@ -1,0 +1,500 @@
+## xxsum: print or check xxHash checksums. The lines, the options and the exit codes are those of `xxhsum`, so a list made by one is read by the other.
+##
+##     xxsum a.txt b.txt            e4c191d091bd8853  a.txt
+##     xxsum -H3 --tag a.txt        XXH3 (a.txt) = 99fc819aaba2462a
+##     xxsum a.txt > sums && xxsum -c sums
+##     xxsum -r photos              every file under photos, in name order
+##     xxsum --dups -r photos       the files whose content is the same
+##
+## xxHash is fast and **not cryptographic**: it finds accidental changes, never a deliberate one. `--dups` does not trust it either: files with the same
+## hash are compared byte by byte before they are called equal.
+##
+## Not built (the reference has them): XXH128 (`-H2`), `--little-endian`, `--files-from`, the benchmark mode. A line that needs one is reported as such.
+
+import std/cli
+import std/fs
+import std/path
+import std/str
+import std/xxhash
+
+enum Algo
+  Xxh32
+  Xxh64
+  Xxh3
+
+fn algo_name(a: Algo): str
+  return match a
+    | Xxh32 => "XXH32"
+    | Xxh64 => "XXH64"
+    | Xxh3 => "XXH3"
+
+## The running hash of one input, whatever the algorithm.
+class Hasher
+  algo: Algo
+  a: Xxh32? = NULL
+  b: Xxh64? = NULL
+  c: Xxh3? = NULL
+
+  fn update(self, piece: str)
+    match self.algo
+      | Xxh32 => (self.a as Xxh32).update(piece)
+      | Xxh64 => (self.b as Xxh64).update(piece)
+      | Xxh3 => (self.c as Xxh3).update(piece)
+
+  ## The hash as the lines print it: 8 or 16 hexadecimal digits, high byte first.
+  fn hex(self): str
+    return match self.algo
+      | Xxh32 => hex32((self.a as Xxh32).digest())
+      | Xxh64 => hex64((self.b as Xxh64).digest())
+      | Xxh3 => hex64((self.c as Xxh3).digest())
+
+## XXH32 takes the low 32 bits of the seed, as `xxhsum` does.
+fn new_hasher(algo: Algo, seed: u64): Hasher
+  return match algo
+    | Xxh32 => Hasher.new(algo: algo, a: xxh32_stream(seed as% u32))
+    | Xxh64 => Hasher.new(algo: algo, b: xxh64_stream(seed))
+    | Xxh3 => Hasher.new(algo: algo, c: xxh3_stream(seed))
+
+fn hash_open(f: File, algo: Algo, seed: u64): Result[str, IoError]
+  let h = new_hasher(algo, seed)
+  while true
+    let piece = f.read(65536)?
+    if piece.len == 0
+      break
+    h.update(piece)
+  return ok(h.hex())
+
+## Standard input as a file. Its descriptor is not ours to close.
+fn stdin_file(): File
+  return File.new(fd: 0, path: "stdin")
+
+fn hash_path(target: str, algo: Algo, seed: u64): Result[str, IoError]
+  if target == "-"
+    let f = stdin_file()
+    let r = hash_open(f, algo, seed)
+    f.fd = -1
+    return r
+  let f = open(target)?
+  return hash_open(f, algo, seed)
+
+## ---- lines
+
+fn needs_escape(name: str): bool
+  return name.contains("\\") || name.contains("\n") || name.contains("\r")
+
+## `\\`, `\n` and `\r` in place of those bytes, so that a name never breaks its line. A line whose name needed this starts with a `\`.
+fn escape_body(name: str): str
+  var out = ""
+  for i in 0..name.len
+    let c = name[i]
+    if c == '\\'
+      out += "\\\\"
+    else if c == '\n'
+      out += "\\n"
+    else if c == '\r'
+      out += "\\r"
+    else
+      out += c.char_str()
+  return out
+
+## The inverse of `escape_body`, for the part after the leading `\`: `err` for any other backslash sequence.
+fn unescaped(name: str): Result[str, str]
+  var out = ""
+  var i = 0
+  while i < name.len
+    let c = name[i]
+    if c != '\\'
+      out += c.char_str()
+      i += 1
+      continue
+    if i + 1 >= name.len
+      return err("a backslash ends the name")
+    let d = name[i + 1]
+    if d == '\\'
+      out += "\\"
+    else if d == 'n'
+      out += "\n"
+    else if d == 'r'
+      out += "\r"
+    else
+      return err("unknown escape")
+    i += 2
+  return ok(out)
+
+fn line_of(name: str, algo: Algo, hash: str, tag: bool): str
+  let lead = needs_escape(name) ? "\\" : ""
+  let shown = needs_escape(name) ? escape_body(name) : name
+  if tag
+    return "#{lead}#{algo_name(algo)} (#{shown}) = #{hash}"
+  let prefix = algo == Algo.Xxh3 ? "XXH3_" : ""
+  return "#{lead}#{prefix}#{hash}  #{shown}"
+
+## ---- options
+
+struct Options
+  algo: Algo
+  seed: u64
+  tag: bool
+  quiet: bool
+  status: bool
+  strict: bool
+  warn: bool
+  ignore_missing: bool
+  recursive: bool
+
+fn parse_algo(s: str): Result[Algo, str]
+  if s == "0" || s == "32"
+    return ok(Algo.Xxh32)
+  if s == "1" || s == "64"
+    return ok(Algo.Xxh64)
+  if s == "3"
+    return ok(Algo.Xxh3)
+  if s == "2" || s == "128"
+    return err("XXH128 is not built in xxsum")
+  return err("unknown algorithm '#{s}': use 0 (XXH32), 1 (XXH64) or 3 (XXH3)")
+
+## The seed is an unsigned decimal of up to 64 bits (`opt(..., int)` would stop at 2^31).
+fn parse_seed(s: str): Result[u64, str]
+  if s.len == 0
+    return err("the seed is empty")
+  var n: u64 = 0
+  for i in 0..s.len
+    let c = s[i]
+    if !c.is_digit()
+      return err("the seed must be an unsigned decimal number, not '#{s}'")
+    let d = (c - '0') as u64
+    if n > (0xFFFFFFFFFFFFFFFFu64 - d) / 10
+      return err("the seed '#{s}' does not fit in 64 bits")
+    n = n * 10 + d
+  return ok(n)
+
+fn why(e: IoError): str
+  return kind_name(e.kind)
+
+## ---- hashing files
+
+## Every file under `path`, in name order, directories first met first. Links and special files are skipped.
+fn walk(dir: str, out: array[str], bad: array[str])
+  match list_dir(dir)
+    | err(e) => bad.push("#{dir}: #{why(e)}")
+    | ok(entries) =>
+      for en in entries
+        let p = path.join_path(dir, en.name)
+        if en.kind == FileKind.Directory
+          walk(p, out, bad)
+        else if en.kind == FileKind.Regular
+          out.push(p)
+
+## The files to hash: the names given, with directories opened when `-r` is on.
+fn expand(files: array[str], recursive: bool, failed: array[str]): array[str]
+  var out: array[str] = []
+  for f in files
+    if f != "-" && is_dir(f)
+      if recursive
+        walk(f, out, failed)
+      else
+        failed.push("#{f}: is a directory")
+    else
+      out.push(f)
+  return out
+
+fn hash_files(files: array[str], o: Options): int
+  var failed: array[str] = []
+  var names = expand(files, o.recursive, failed)
+  if files.len == 0
+    names = ["-"]
+  for name in names
+    match hash_path(name, o.algo, o.seed)
+      | ok(h) => print(line_of(name == "-" ? "stdin" : name, o.algo, h, o.tag))
+      | err(e) => failed.push("#{name}: #{why(e)}")
+  for f in failed
+    cli_error("xxsum: #{f}")
+  return failed.len > 0 ? 1 : 0
+
+## ---- checking a list
+
+struct Parsed
+  ok: bool
+  algo: Algo
+  hash: str
+  name: str
+  note: str       # when not ok: what this xxsum cannot do, or "" for a line that is just wrong
+
+fn bad_line(note: str): Parsed
+  return Parsed(ok: false, algo: Algo.Xxh64, hash: "", name: "", note: note)
+
+fn all_hex(s: str): bool
+  for i in 0..s.len
+    if !s[i].is_hex()
+      return false
+  return true
+
+## What `hash` must look like for `algo`, so that a line cannot name one algorithm and carry another one's digits.
+fn digest_fits(algo: Algo, hash: str): bool
+  if !all_hex(hash)
+    return false
+  return hash.len == (algo == Algo.Xxh32 ? 8 : 16)
+
+## One line of a list: `HASH  name`, `XXH3_HASH  name` or `ALGO (name) = HASH`, with a leading `\` when the name is escaped.
+fn parse_line(raw: str): Parsed
+  var line = raw
+  let esc = line.starts_with("\\")
+  if esc
+    line = line.tail(1)
+  let sp = line.find(" ")
+  if sp < 0 || sp + 1 >= line.len
+    return bad_line("")
+  var algo = Algo.Xxh64
+  var hash = ""
+  var name = ""
+  if line[sp + 1] == '('
+    let last = line.rfind(" ")
+    if last - sp < 5 || line[last - 1] != '=' || line[last - 2] != ' ' || line[last - 3] != ')'
+      return bad_line("")
+    let word = line.slice(0, sp)
+    hash = line.tail(last + 1)
+    name = line.slice(sp + 2, last - 3)
+    if word == "XXH32"
+      algo = Algo.Xxh32
+    else if word == "XXH64"
+      algo = Algo.Xxh64
+    else if word == "XXH3"
+      algo = Algo.Xxh3
+    else
+      return bad_line("#{word} lines are not supported by xxsum")
+    if algo == Algo.Xxh3 && hash.starts_with("XXH3_")
+      hash = hash.tail(5)
+  else
+    hash = line.slice(0, sp)
+    name = line.tail(sp + 2)
+    if hash.starts_with("XXH3_") && hash.len == 21
+      algo = Algo.Xxh3
+      hash = hash.tail(5)
+    else if hash.len == 8
+      algo = Algo.Xxh32
+    else if hash.len == 32
+      return bad_line("XXH128 lines are not supported by xxsum")
+  if !digest_fits(algo, hash)
+    return bad_line("")
+  if esc
+    match unescaped(name)
+      | ok(n) => name = n
+      | err(why) => return bad_line("")
+  return Parsed(ok: true, algo: algo, hash: hash.to_lower(), name: name, note: "")
+
+class Tally
+  proper: int = 0
+  improper: int = 0
+  unreadable: int = 0
+  mismatched: int = 0
+  matched: int = 0
+
+fn plural(n: int, one: str, many: str): str
+  return "#{n} #{n == 1 ? one : many}"
+
+fn shown(name: str): str
+  return needs_escape(name) ? "\\" + escape_body(name) : name
+
+## Checks the lines of one list. `true` when everything in it is as it says.
+fn check_list(source: str, text: str, o: Options): bool
+  let t = Tally.new()
+  var lines = text.split("\n")
+  if lines.len > 0 && lines[lines.len - 1] == ""
+    lines.pop()
+  for k in 0..lines.len
+    let line = lines[k]       # a list with CRLF ends is not read as one: the `\r` belongs to the name, as in xxhsum
+    let at = "#{source}:#{k + 1}"
+    let p = parse_line(line)
+    if !p.ok
+      t.improper += 1
+      if o.warn
+        cli_error("#{at}: Error: #{p.note.len > 0 ? p.note : "Improperly formatted checksum line."}")
+      continue
+    t.proper += 1
+    match hash_path(p.name, p.algo, o.seed)
+      | ok(h) =>
+        if h == p.hash
+          t.matched += 1
+          if !o.status && !o.quiet
+            print("#{shown(p.name)}: OK")
+        else
+          t.mismatched += 1
+          if !o.status
+            print("#{shown(p.name)}: FAILED")
+      | err(e) =>
+        if !(o.ignore_missing && e.kind == ErrorKind.NotFound)
+          t.unreadable += 1
+          if !o.status
+            print("#{at}: Could not open or read '#{p.name}': #{why(e)}.")
+  if t.proper == 0
+    cli_error("#{source}: no properly formatted xxHash checksum lines found")
+  else if !o.status
+    if t.improper > 0
+      print("#{t.improper} #{t.improper == 1 ? "line is" : "lines are"} improperly formatted")
+    if t.unreadable > 0
+      print("#{t.unreadable} listed #{t.unreadable == 1 ? "file" : "files"} could not be read")
+    if t.mismatched > 0
+      print("#{t.mismatched} computed #{t.mismatched == 1 ? "checksum" : "checksums"} did NOT match")
+  var good = t.proper > 0 && t.mismatched == 0 && t.unreadable == 0 && (!o.strict || t.improper == 0)
+  if o.ignore_missing && t.matched == 0
+    print("#{source}: no file was verified")
+    good = false
+  return good
+
+fn read_source(src: str): Result[str, IoError]
+  if src == "-"
+    let f = stdin_file()
+    let r = f.read_all()
+    f.fd = -1
+    return r
+  return fs.read_file(src)
+
+fn check_files(files: array[str], o: Options): int
+  var sources = files
+  if sources.len == 0
+    sources = ["-"]
+  var good = true
+  for src in sources
+    let name = src == "-" ? "stdin" : src
+    match read_source(src)
+      | err(e) =>
+        cli_error("Error: Could not open '#{name}': #{why(e)}")
+        good = false
+      | ok(text) =>
+        if !check_list(name, text, o)
+          good = false
+  return good ? 0 : 1
+
+## ---- duplicates
+
+## Up to `n` bytes, fewer only at the end of the file.
+fn read_full(f: File, n: int): Result[str, IoError]
+  var parts: array[str] = []
+  var got = 0
+  while got < n
+    let piece = f.read(n - got)?
+    if piece.len == 0
+      break
+    parts.push(piece)
+    got += piece.len
+  return ok(parts.len == 1 ? parts[0] : parts.join(""))
+
+## Whether two files hold the same bytes. A file that cannot be read is not the same as anything.
+fn same_bytes(a: str, b: str): bool
+  let fa = open(a)
+  let fb = open(b)
+  if is_err(fa) || is_err(fb)
+    return false
+  let x = fa.unwrap_or(stdin_file())
+  let y = fb.unwrap_or(stdin_file())
+  while true
+    let pa = read_full(x, 65536)
+    let pb = read_full(y, 65536)
+    if is_err(pa) || is_err(pb)
+      return false
+    let sa = pa.unwrap_or("")
+    let sb = pb.unwrap_or("")
+    if sa != sb
+      return false
+    if sa.len == 0
+      return true
+  return true
+
+## The files under the names given, grouped by content: same size first (free), then the same hash, then the same bytes (the hash only narrows it down).
+fn find_dups(files: array[str], o: Options): int
+  var failed: array[str] = []
+  var names = expand(files, o.recursive, failed)
+  let by_size = Map[i64, array[str]].new()
+  for n in names
+    match stat(n)
+      | err(e) => failed.push("#{n}: #{why(e)}")
+      | ok(info) =>
+        if info.kind == FileKind.Regular
+          if !by_size.has(info.size)
+            by_size[info.size] = []
+          by_size[info.size].push(n)
+  var groups = 0
+  var wasted: i64 = 0
+  for size in by_size.keys
+    let same_size = by_size[size]
+    if same_size.len < 2
+      continue
+    let by_hash = Map[str, array[str]].new()
+    for n in same_size
+      match hash_path(n, o.algo, o.seed)
+        | err(e) => failed.push("#{n}: #{why(e)}")
+        | ok(h) =>
+          if !by_hash.has(h)
+            by_hash[h] = []
+          by_hash[h].push(n)
+    for h in by_hash.keys
+      var rest = by_hash[h]
+      while rest.len >= 2
+        let first = rest[0]
+        var group: array[str] = [first]
+        var other: array[str] = []
+        for k in 1..rest.len
+          if same_bytes(first, rest[k])
+            group.push(rest[k])
+          else
+            other.push(rest[k])
+        if group.len >= 2
+          groups += 1
+          wasted += (group.len - 1) as i64 * size
+          print("#{h}  #{plural(size as int, "byte", "bytes")}, #{group.len} files")
+          for g in group
+            print("  #{shown(g)}")
+        rest = other
+  for f in failed
+    cli_error("xxsum: #{f}")
+  if groups == 0
+    print("no duplicate files")
+  else
+    print("#{plural(groups, "group", "groups")} of identical files; keeping one of each frees #{plural(wasted as int, "byte", "bytes")}")
+  return failed.len > 0 ? 1 : 0
+
+## ---- the command
+
+## What `main` returns: 0 when everything was as asked, 1 when a file was wrong or could not be read, 2 for a mistake in the command line.
+var exit_status: int = 0
+
+fn main(args): int
+  cli("xxsum [files...]")
+    desc("Print or check xxHash checksums (fast, and not cryptographic). Without files, reads standard input; `-` is standard input too.")
+    opt(algo, str, "-H", "--algo", "0 or 32: XXH32, 1 or 64: XXH64, 3: XXH3", "1")
+    opt(seed, str, "-s", "--seed", "The unsigned seed of the hash: the same one must be given to check", "0")
+    opt(check, bool, "-c", "--check", "Read the checksums from the files and check them")
+    opt(tag, bool, "", "--tag", "Print BSD-style lines: `XXH64 (name) = hash`")
+    opt(quiet, bool, "-q", "--quiet", "With --check: do not print OK for each file that matches")
+    opt(status, bool, "", "--status", "With --check: print nothing, the exit status tells")
+    opt(strict, bool, "", "--strict", "With --check: a line that is not a checksum is a failure too")
+    opt(warn, bool, "-w", "--warn", "With --check: say which lines are not checksums")
+    opt(ignore_missing, bool, "", "--ignore-missing", "With --check: skip the files that do not exist")
+    opt(recursive, bool, "-r", "--recursive", "Hash the files inside the directories given")
+    opt(dups, bool, "", "--dups", "List the files that have the same content, instead of hashing them")
+    action()
+      var a = Algo.Xxh64
+      var sd: u64 = 0
+      var usable = true
+      match parse_algo(algo)
+        | err(message) =>
+          cli_error("xxsum: #{message}")
+          usable = false
+        | ok(x) => a = x
+      match parse_seed(seed)
+        | err(message) =>
+          cli_error("xxsum: #{message}")
+          usable = false
+        | ok(x) => sd = x
+      if !usable
+        exit_status = 2
+      else
+        let o = Options(algo: a, seed: sd, tag: tag, quiet: quiet, status: status, strict: strict, warn: warn,
+                        ignore_missing: ignore_missing, recursive: recursive)
+        if check
+          exit_status = check_files(files, o)
+        else if dups
+          exit_status = find_dups(files, o)
+        else
+          exit_status = hash_files(files, o)
+  return exit_status

@@ -33,52 +33,42 @@ fn _swap32(x: u32): u32 = (x << 24) | ((x & 0xFF00) << 8) | ((x >> 8) & 0xFF00) 
 @nogc
 fn _swap64(x: u64): u64 = ((_swap32(x as% u32) as u64) << 32) | (_swap32((x >> 32) as% u32) as u64)
 
+## Whether this machine stores the high byte of a number first. Found by looking at how a 16-bit 1 is laid out in memory, so it is right for every
+## backend and every C compiler, cross compilers included; once the small functions below are inlined the C compiler turns it into a constant.
+@nogc
+fn _big_endian(): bool
+  var v: u16 = 1
+  var first: u8 = 7
+  unsafe
+    cstr.memcpy(&first as c.void*, &v as c.void*, 1)
+  return first == 0
+
 ## One little-endian word read in a single (unaligned) load. The hash is defined on little-endian words: on a little-endian machine that is the
-## plain load, on a big-endian one the bytes are swapped; the compiler picks one by the tag, so there is no test at run time.
-@little_endian
+## plain load, on a big-endian one the bytes are swapped.
 @nogc
 fn _ld32(p: u8*): u32
   var v: u32 = 0
   unsafe
     cstr.memcpy(&v as c.void*, p as c.void*, 4)
+  if _big_endian()
+    return _swap32(v)
   return v
 
-@big_endian
-@nogc
-fn _ld32(p: u8*): u32
-  var v: u32 = 0
-  unsafe
-    cstr.memcpy(&v as c.void*, p as c.void*, 4)
-  return _swap32(v)
-
-@little_endian
 @nogc
 fn _ld64(p: u8*): u64
   var v: u64 = 0
   unsafe
     cstr.memcpy(&v as c.void*, p as c.void*, 8)
+  if _big_endian()
+    return _swap64(v)
   return v
-
-@big_endian
-@nogc
-fn _ld64(p: u8*): u64
-  var v: u64 = 0
-  unsafe
-    cstr.memcpy(&v as c.void*, p as c.void*, 8)
-  return _swap64(v)
 
 ## Writes a word as 8 little-endian bytes.
-@little_endian
 @nogc
 fn _st64(p: u8*, x: u64)
   var v = x
-  unsafe
-    cstr.memcpy(p as c.void*, &v as c.void*, 8)
-
-@big_endian
-@nogc
-fn _st64(p: u8*, x: u64)
-  var v = _swap64(x)
+  if _big_endian()
+    v = _swap64(x)
   unsafe
     cstr.memcpy(p as c.void*, &v as c.void*, 8)
 

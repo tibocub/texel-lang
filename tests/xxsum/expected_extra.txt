@@ -1,0 +1,66 @@
+$ xxsum -r tree
+ef46db3751d8e999  tree/e1
+ef46db3751d8e999  tree/e2
+e8972c75ae2e5705  tree/one.txt
+9db3da174c5602eb  tree/sub/other.txt
+e8972c75ae2e5705  tree/sub/two.txt
+de0327b0d25d92cc  tree/x1
+3760934ded7eb937  tree/x2
+e8972c75ae2e5705  tree/z/three.txt
+rc=0
+$ xxsum -r --tag -H0 tree
+XXH32 (tree/e1) = 02cc5d05
+XXH32 (tree/e2) = 02cc5d05
+XXH32 (tree/one.txt) = d761e0e0
+XXH32 (tree/sub/other.txt) = ad1ead72
+XXH32 (tree/sub/two.txt) = d761e0e0
+XXH32 (tree/x1) = a3643705
+XXH32 (tree/x2) = ce6cf361
+XXH32 (tree/z/three.txt) = d761e0e0
+rc=0
+$ xxsum tree
+rc=1
+$ xxsum -r tree/sub tree/z
+9db3da174c5602eb  tree/sub/other.txt
+e8972c75ae2e5705  tree/sub/two.txt
+e8972c75ae2e5705  tree/z/three.txt
+rc=0
+$ xxsum -H0 col/c1 col/c2 col/c3
+3f2c96fa  col/c1
+3f2c96fa  col/c2
+3f2c96fa  col/c3
+rc=0
+$ xxsum --dups -r tree
+ef46db3751d8e999  0 bytes, 2 files
+  tree/e1
+  tree/e2
+e8972c75ae2e5705  13 bytes, 3 files
+  tree/one.txt
+  tree/sub/two.txt
+  tree/z/three.txt
+2 groups of identical files; keeping one of each frees 26 bytes
+rc=0
+$ xxsum --dups -H0 -r col
+3f2c96fa  8 bytes, 2 files
+  col/c1
+  col/c3
+1 group of identical files; keeping one of each frees 8 bytes
+rc=0
+$ xxsum --dups -r col
+9550c364d8d32f68  8 bytes, 2 files
+  col/c1
+  col/c3
+1 group of identical files; keeping one of each frees 8 bytes
+rc=0
+$ xxsum --dups tree/one.txt tree/sub/two.txt tree/x1
+e8972c75ae2e5705  13 bytes, 2 files
+  tree/one.txt
+  tree/sub/two.txt
+1 group of identical files; keeping one of each frees 13 bytes
+rc=0
+$ xxsum --dups tree/x1 tree/x2
+no duplicate files
+rc=0
+$ xxsum --dups -r tree/sub
+no duplicate files
+rc=0
