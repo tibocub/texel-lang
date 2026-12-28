@@ -1,0 +1,55 @@
+# expect: 2 101 w1,more
+# expect: 1 true false
+# expect: 101
+# expect: drop n1
+# expect: drop n2
+# expect: 9 3
+# expect: 17
+# expect: end of run
+# expect: drop n3
+# expect: drop replaced
+# expect: after run
+class Tag
+  name: str
+  fn drop(self)
+    print("drop #{self.name}")
+
+pool struct Node
+  val: int = 0
+  next: Node?
+  words: array[str] = []
+  tag: Tag? = NULL
+
+  fn double(self): int = self.val * 2
+
+## Its temporaries, the tags among them, are let go when it returns: then only the nodes hold them.
+fn fill(nodes: Pool[Node]): array[Node]
+  let a = nodes.add(val: 1, words: ["w1"], tag: Tag.new(name: "n1"))
+  let b = nodes.add(val: 2, next: a, tag: Tag.new(name: "n2"))
+  let c = nodes.add(val: 3, tag: Tag.new(name: "n3"))
+  return [a, b, c]
+
+fn run()
+  var nodes = Pool[Node].new()
+  let all = fill(nodes)
+  let a = all[0]
+  let b = all[1]
+  a.val += 100
+  a.words.push("more")
+  print("#{b.val} #{b.next.val} #{b.next.words.join(",")}")
+  print("#{b.next.tag != NULL ? 1 : 0} #{b.next.alive} #{a.next.alive}")
+  let v = b.next.val
+  print(v)
+  a.tag = Tag.new(name: "replaced")
+  nodes.remove(b)
+  let d = nodes.add(val: 9)
+  print("#{d.val} #{nodes.len}")
+  var sum = 0
+  for n in nodes.items()
+    sum += n.double()
+  print(sum - 209)
+  print("end of run")
+
+fn main()
+  run()
+  print("after run")

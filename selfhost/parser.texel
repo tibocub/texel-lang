@@ -1271,6 +1271,11 @@ class Parser
     if t.kind == TokKind.Ident && in_list(t.text, ["elsif", "elseif"]) && self.is_command_start()
       return err(fail_at(t, "there is no `#{t.text}` in texel", "write `else if` (or `elif`)"))
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
+    if t.kind == TokKind.Ident && t.text == "pool" && self.peek().is_kw("struct") && !self.peek().first_on_line
+      self.advance()
+      let s = self.parse_stmt()?
+      s.set(FL_FLAGS)
+      return ok(s)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)
     # `type Name = T` gives a type another name (C's typedef). `type` is a word only here, so a variable or a field called `type` is still fine.

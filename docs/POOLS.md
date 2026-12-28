@@ -1,6 +1,10 @@
 # Pooled types: design
 
-Agreed 2026-12-28. Nothing here is built.
+Agreed 2026-12-28. Built on the `pools` branch, not merged: `pool struct`, `Pool[N].new()`, `add`, `remove`, `len`, `items()`,
+`.alive`, the checks on stale handles and the wrong pool. Handles are still the 16-byte pair.
+
+Open before merging: a `ref` or `var` parameter given a field of a node reads freed values if the node is removed during the call
+(a NULL read: it stops, but not with a message). `for n in pool` and top-level pools are not supported.
 
 ## Decisions
 - A type opts in with `pool struct`. `Node` then always means a handle; reading a field through it looks like a class.

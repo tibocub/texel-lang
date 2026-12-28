@@ -1,0 +1,13 @@
+# expect: 1
+# expect-exit: 101
+# expect-stderr: use of a removed Node
+pool struct Node
+  val: int = 0
+
+fn main()
+  var nodes = Pool[Node].new()
+  let a = nodes.add(val: 1)
+  print(a.val)
+  nodes.remove(a)
+  let _b = nodes.add(val: 2)
+  print(a.val)

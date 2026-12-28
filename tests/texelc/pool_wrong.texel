@@ -1,0 +1,11 @@
+# expect-exit: 101
+# expect-stderr: belongs to another pool
+pool struct Node
+  val: int = 0
+
+fn main()
+  var left = Pool[Node].new()
+  var right = Pool[Node].new()
+  let a = left.add(val: 1)
+  let _b = right.add(val: 2)
+  right.remove(a)

@@ -323,6 +323,7 @@ class Checker
   unsafe_depth: int = 0
   measure_fn: str = ""                                   # the function being lowered, to name its marks
   last_quiet: bool = false                               # the call just lowered is to a `@discardable` function
+  pooled: Map[str, bool] = Map[str, bool].new()         # the types written `pool struct`
   discardable: Map[str, bool] = Map[str, bool].new()     # the functions written `@discardable`
   global_decls: array[Node] = []                         # top-level `var` declarations, in order
   global_scope: Map[str, VarInfo] = Map[str, VarInfo].new()
@@ -2429,6 +2430,14 @@ class Checker
     let found = self.struct_member(o, n, l)?
     if found != NULL
       return ok(found as IExpr)
+    if t.kind == TyKind.Struct && self.pooled.has(t.sname)        # a field of the node a handle stands for
+      let held = self.park_name(o, n.lo, n.hi)
+      if n.text == "alive"
+        return self.expr_raw(method_node(held, "_alive", [], n), NULL)
+      let at = self.expr_raw(method_node(held, "_at", [], n), NULL)?
+      let node = self.struct_member(deref(at, l), n, l)?
+      if node != NULL
+        return ok(node as IExpr)
     let ot = o.ty as Ty
     # one spelling for size on every type: `x.len` reads a `len` method too, without parentheses
     if n.text == "len" && self.find_method(ot, "len").len > 0
@@ -5414,6 +5423,79 @@ class Checker
     tree.kids = res
     return ok(true)
 
+  ## `pool struct N`: `N` becomes a handle (where its node is, and which use of that place it means), the fields go to `N__data`, and
+  ## `Pool[N]` is the class `N__pool`. All of it is ordinary texel, so every backend has pools. A block of slots is never given back to
+  ## the system: a freed slot only ever holds another `N`, so an old handle can always read its generation and see that it is old.
+  fn desugar_pools(self, tree: Node): Result[bool, TexelError]
+    var names = Map[str, bool].new()
+    for n in tree.kids
+      if n.kind == NodeKind.Struct && n.has(FL_FLAGS)
+        if n.tparams.len > 0
+          return err(unsupported(n, "a generic pooled struct"))
+        names.set(n.text, true)
+    if names.len == 0
+      return ok(true)
+    rename_pool_types(tree, names)
+    var res: array[Node] = []
+    for n in tree.kids
+      if n.kind != NodeKind.Struct || !n.has(FL_FLAGS)
+        res.push(n)
+        continue
+      let N = n.text
+      var src = "struct #{N}\n  _slot: #{N}__slot* = NULL\n  _gen: u32 = 0\n"
+      src += "  fn _at(self): #{N}__data*\n    unsafe\n      if self._slot == NULL || self._slot->gen != self._gen\n        panic(\"use of a removed #{N}\")\n"
+      src += "      return &self._slot->data\n"
+      src += "  fn _alive(self): bool\n    unsafe\n      return self._slot != NULL && self._slot->gen == self._gen\n"
+      src += "struct #{N}__data\n  _none: bool = false\n"
+      src += "struct #{N}__slot\n  gen: u32 = 0\n  owner: int = 0\n  at: int = 0\n  data: #{N}__data\n"
+      src += "var #{N}__free: array[#{N}__slot*] = []\nvar #{N}__pools: int = 0\nvar #{N}__blocks: array[array[#{N}__slot]] = []\n"
+      src += "class #{N}__pool\n  _keep: array[array[#{N}__slot]] = []\n  _id: int = 0\n  _used: array[#{N}__slot*] = []\n"
+      src += "  fn len(self): int = self._used.len\n"
+      src += "  fn _put(self, data: #{N}__data): #{N}\n"
+      src += "    if self._id == 0\n      #{N}__pools += 1\n      self._id = #{N}__pools\n      self._keep = #{N}__blocks\n"
+      src += "    unsafe\n      if #{N}__free.len == 0\n        var block: array[#{N}__slot] = []\n        for _i in 0..64\n          block.push(#{N}__slot(data: #{N}__data()))\n        #{N}__blocks.push(block)\n        for i in 0..64\n          #{N}__free.push(&block[63 - i])\n"
+      src += "      let s = #{N}__free.pop()\n      s->data = data\n      s->gen += 1\n      s->owner = self._id\n      s->at = self._used.len\n"
+      src += "      self._used.push(s)\n      return #{N}(_slot: s, _gen: s->gen)\n"
+      src += "  fn _release(self, s: #{N}__slot*)\n    unsafe\n      s->gen += 1\n      let zero = alloc(#{N}__data, 1)\n      s->data = *zero\n      free(zero)\n      #{N}__free.push(s)\n"
+      src += "  fn remove(self, h: #{N})\n    let _ = h._at()\n    unsafe\n      let s = h._slot\n      if s->owner != self._id\n        panic(\"this #{N} belongs to another pool\")\n"
+      src += "      let last = self._used.pop()\n      if last != s\n        last->at = s->at\n        self._used[s->at] = last\n      self._release(s)\n"
+      src += "  fn items(self): array[#{N}]\n    var all: array[#{N}] = []\n    unsafe\n      for s in self._used\n        all.push(#{N}(_slot: s, _gen: s->gen))\n    return all\n"
+      src += "  fn drop(self)\n    unsafe\n      for s in self._used\n        self._release(s)\n"
+      let m = parse_module(src)?
+      for k in m.kids
+        set_span(k, n.lo, n.hi)
+      let handle = m.kids[0]
+      for k in handle.kids
+        if k.kind == NodeKind.Fn && k.text == "_at"
+          k.set(FL_TRUSTED)                    # it checks the generation, so following what it gives is safe
+      let data = m.kids[1]
+      let pool = m.kids[6]
+      # the fields move to the data; `add` takes them by name, with their defaults
+      var fields: array[Node] = [data.kids[0]]
+      var params: array[Node] = []
+      var given: array[str] = []
+      for i in 1..(n.kids.len as int)
+        let member = n.kids[i]
+        if member.kind != NodeKind.FieldDecl
+          handle.kids.push(member)             # methods are the handle's
+          continue
+        if member.kids[0].kind == NodeKind.Name && names.has(member.kids[0].text) && member.kids[1].kind == NodeKind.Empty
+          member.kids[1] = self.synth("#{member.kids[0].text}()", member)?        # a link starts empty
+        fields.push(member)
+        params.push(new_node(NodeKind.Param, member.lo, member.hi, member.text, [member.kids[0], clone_node(member.kids[1])]))
+        given.push("#{member.text}: #{member.text}")
+      data.kids = fields
+      let add = self.synth("fn add(self) = self._put(#{N}__data(#{given.join(", ")}))", n)?
+      for p in params
+        add.kids[0].kids.push(p)
+      add.kids[1] = new_node(NodeKind.Name, n.lo, n.hi, N)
+      pool.kids.push(add)
+      for k in m.kids
+        res.push(k)
+      self.pooled.set(N, true)
+    tree.kids = res
+    return ok(true)
+
   ## A small piece of syntax written as text, with the position of `at` (for error messages).
   fn synth(self, src: str, at: Node): Result[Node, TexelError]
     let m = parse_module(src + "\n")?
@@ -6781,6 +6863,19 @@ fn builtin_names(): array[str]
   return ["print", "typeof", "compile_error", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "array_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 
 ## Check one parsed program. For now: top-level functions and structs.
+## `Pool[N]`, as a type or before `.new()`, is `N__pool`; `N?` is `N`, whose empty value says "no node".
+fn rename_pool_types(n: Node, pooled: Map[str, bool])
+  for k in n.kids
+    rename_pool_types(k, pooled)
+  if (n.kind == NodeKind.TyGeneric || n.kind == NodeKind.Index) && n.kids.len == 2 && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "Pool" && n.kids[1].kind == NodeKind.Name && pooled.has(n.kids[1].text)
+    n.text = n.kids[1].text + "__pool"
+    n.kind = NodeKind.Name
+    n.kids = []
+  else if n.kind == NodeKind.TyNullable && n.kids[0].kind == NodeKind.Name && pooled.has(n.kids[0].text)
+    n.text = n.kids[0].text
+    n.kind = NodeKind.Name
+    n.kids = []
+
 fn bases_of(n: Node): array[str]
   var out: array[str] = []
   if n.kids[0].kind == NodeKind.Empty
@@ -7185,6 +7280,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   var allowed: array[Allowed] = []
   find_allows(tree, allowed)
   unwrap_attrs(tree, exported, nogc_fns, nogc_generic, nowait_fns, nowait_generic)?
+  let _ = c.desugar_pools(tree)?
   for d in tree.kids
     if d.kind == NodeKind.Class || d.kind == NodeKind.Struct
       c.homes.set(d.text, d)
