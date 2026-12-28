@@ -1,4 +1,4 @@
 # expect-error: is not a method of a str here
 fn main()
   let s = "a,b"
-  print("#{s.length()}")
+  print("#{s.trim()}")

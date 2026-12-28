@@ -192,18 +192,18 @@ struct IntText
 fn parse_int_text(text: str): IntText
   var i = 0
   var base = 10ull
-  if text.length() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')
+  if text.len > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')
     base = 16ull
     i = 2
-  else if text.length() > 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')
+  else if text.len > 2 && text[0] == '0' && (text[1] == 'b' || text[1] == 'B')
     base = 2ull
     i = 2
-  else if text.length() > 1 && text[0] == '0' && text[1] >= '0' && text[1] <= '9'
+  else if text.len > 1 && text[0] == '0' && text[1] >= '0' && text[1] <= '9'
     base = 8ull
     i = 1
   var v = 0ull
   var seen = false
-  while i < text.length()
+  while i < text.len
     let ch = text[i]
     var d = 99ull
     if ch >= '0' && ch <= '9'
@@ -219,7 +219,7 @@ fn parse_int_text(text: str): IntText
     v = v * base + d
     seen = true
     i += 1
-  return IntText(val: v, suffix: text.slice(i, text.length()), ok: seen)
+  return IntText(val: v, suffix: text.slice(i, text.len), ok: seen)
 
 fn fits(val: u64, neg: bool, t: Ty): bool
   if t.signed
@@ -557,7 +557,7 @@ class Checker
           for it in f
             if it.name == vv.sval
               skip = it.name
-      if skip.length() == 0
+      if skip.len == 0
         rv = self.own(vv)
     var pending = false
     for f in self.frames
@@ -712,7 +712,7 @@ class Checker
     var target = self.type_of(decl.kids[0])?
     self.tp = saved
     if decl.kids.len > 1
-      if !is_numeric(target) || target.chr.length() > 0
+      if !is_numeric(target) || target.chr.len > 0
         return err(bad(decl.kids[0], "only a number type can be distinct, not #{ty_name(target)}", "for other types, write a struct"))
       let d = base_of(target)
       d.dname = name
@@ -780,7 +780,7 @@ class Checker
             if f.name == p.text
               return err(bad(p, "field `#{p.text}` is declared twice"))
           let ft = self.type_of(p.kids[0])?
-          if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.length() == 0 && ft.gname.length() == 0
+          if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.len == 0 && ft.gname.len == 0
             self.ensure_resolved(ft.sname)?
           voids.push(ft.kind == TyKind.Void)
           if ft.kind != TyKind.Void
@@ -815,7 +815,7 @@ class Checker
           return err(bad(b, "`#{sn}` is not a class or an interface", "after `<` write a base class and/or interfaces"))
         if self.visiting.has(sn) || sn == n.text || sn == st.sname
           return err(bad(b, "`#{n.text}` inherits from itself", "an inheritance chain must end at a class with no base"))
-        if self.structs.at(sn).gname.length() == 0
+        if self.structs.at(sn).gname.len == 0
           self.ensure_resolved(sn)?
         if n.kind == NodeKind.Interface && !self.structs.at(sn).iface
           return err(bad(b, "`#{sn}` is a class: an interface can only extend interfaces", "a class lists its base class and interfaces; an interface lists interfaces"))
@@ -842,7 +842,7 @@ class Checker
         let ft = self.type_of(m.kids[0])?
         if moves_only(ft) && n.kind == NodeKind.Struct
           return err(bad(m.kids[0], "a struct cannot hold an `own` value", "structs are copied; hold it in a class instead"))
-        if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.length() == 0 && ft.gname.length() == 0
+        if (ft.kind == TyKind.Struct || ft.kind == TyKind.Enum) && ft.cname.len == 0 && ft.gname.len == 0
           self.ensure_resolved(ft.sname)?
         if ft.kind == TyKind.Void
           return err(bad(m.kids[0], "a field cannot be void"))
@@ -915,7 +915,7 @@ class Checker
         return ok(Ty.new(kind: TyKind.Weak, elem: cls))
       if n.kids[0].kind == NodeKind.Name && n.kids[0].text == "own" && n.kids.len == 2
         let el = self.type_of(n.kids[1])?
-        if (el.kind != TyKind.Struct && el.kind != TyKind.Enum) || el.cname.length() > 0 || el.opaque
+        if (el.kind != TyKind.Struct && el.kind != TyKind.Enum) || el.cname.len > 0 || el.opaque
           return err(bad(n.kids[1], "`own[T]` needs a struct or enum, found #{ty_name(el)}", el.kind == TyKind.Class ? "a class is already a shared heap object: use `#{ty_name(el)}`" : "it puts a value on the heap with a single owner"))
         return ok(Ty.new(kind: TyKind.Own, elem: el))
       if n.kids[0].kind != NodeKind.Name || n.kids[0].text != "array" || n.kids.len != 2
@@ -1116,13 +1116,13 @@ class Checker
     var text = n.text
     var ty = t_f64()
     if text.ends_with("f32")
-      text = text.slice(0, text.length() - 3)
+      text = text.slice(0, text.len - 3)
       ty = t_f32()
     else if text.ends_with("f64")
-      text = text.slice(0, text.length() - 3)
+      text = text.slice(0, text.len - 3)
       ty = t_f64()
     else if text.ends_with("f") || text.ends_with("F")
-      text = text.slice(0, text.length() - 1)
+      text = text.slice(0, text.len - 1)
       ty = t_f32()
     else if hint != NULL && is_float(hint as Ty)
       ty = (hint as Ty).dname == "" ? (hint as Ty) : base_of(hint as Ty)
@@ -1295,7 +1295,7 @@ class Checker
         failure = e
       | ok(mm) =>
         m = mm
-    if failure.length() > 0 || m.kind != MemberKind.Func
+    if failure.len > 0 || m.kind != MemberKind.Func
       var t: Ty? = NULL
       match type_named(h, callee.text)
         | err(e) =>
@@ -1305,9 +1305,9 @@ class Checker
       if t != NULL && (t as Ty).kind == TyKind.Struct
         let st = t as Ty
         if st.opaque
-          return err(bad(callee, "#{ty_name(st)} has fields texel cannot see#{st.opaque_why.length() > 0 ? " (" + st.opaque_why + ")" : ""}, so it cannot be built here", "pass a pointer to it, or fill it in with a C function"))
+          return err(bad(callee, "#{ty_name(st)} has fields texel cannot see#{st.opaque_why.len > 0 ? " (" + st.opaque_why + ")" : ""}, so it cannot be built here", "pass a pointer to it, or fill it in with a C function"))
         return self.struct_literal(n, st)
-      return err(bad(callee, failure.length() > 0 ? failure : "`#{callee.text}` is not a function"))
+      return err(bad(callee, failure.len > 0 ? failure : "`#{callee.text}` is not a function"))
     let ft = m.ty as Ty
     let key = n.kids[0].kids[0].text + "." + callee.text
     if self.c_shapes.has(key)
@@ -1341,9 +1341,9 @@ class Checker
           else
             e = cv as IExpr
         # C declares the callback with its own spelling (`const void *`); cast to exactly that
-        if want.kind == TyKind.Fn && want.cname.length() > 0 && e.kind == ExprKind.FnRef
+        if want.kind == TyKind.Fn && want.cname.len > 0 && e.kind == ExprKind.FnRef
           e = cast_to(want, e, e.loc)
-        if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0 && (e.ty as Ty).kind == TyKind.Ptr
+        if i < (ft.pspell.len as int) && ft.pspell[i].len > 0 && (e.ty as Ty).kind == TyKind.Ptr
           e = cast_to(Ty.new(kind: TyKind.Ptr, elem: (e.ty as Ty).elem, cname: ft.pspell[i]), e, e.loc)
         args.push(e)
       else if format_arg(callee.text) >= 0
@@ -1479,7 +1479,7 @@ class Checker
         let first = is_str ? Ty.new(kind: TyKind.Int, bits: 8, signed: false) : (t.elem as Ty)
         var ptr = IExpr.new(kind: ExprKind.Builtin, builtin: is_str ? Builtin.StrPtr : Builtin.ArrPtr, ty: ptr_to(first), args: [buf], loc: l)
         ptr = cast_to(want, ptr, l)
-        if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0
+        if i < (ft.pspell.len as int) && ft.pspell[i].len > 0
           ptr = cast_to(Ty.new(kind: TyKind.Ptr, elem: elem, cname: ft.pspell[i]), ptr, l)
         args.push(ptr)
         continue
@@ -1493,7 +1493,7 @@ class Checker
         if cv == NULL
           return err(mismatch(an, "`#{item.text}` of `#{name}`", want, e.ty as Ty))
         e = (e.ty as Ty).kind == TyKind.Ptr && want.kind == TyKind.Ptr ? cast_to(want, e, e.loc) : (cv as IExpr)
-      if i < (ft.pspell.len as int) && ft.pspell[i].length() > 0 && (e.ty as Ty).kind == TyKind.Ptr
+      if i < (ft.pspell.len as int) && ft.pspell[i].len > 0 && (e.ty as Ty).kind == TyKind.Ptr
         e = cast_to(Ty.new(kind: TyKind.Ptr, elem: (e.ty as Ty).elem, cname: ft.pspell[i]), e, e.loc)
       args.push(e)
     self.sequenced(args)
@@ -1517,7 +1517,7 @@ class Checker
     if lit.kind != NodeKind.Str && lit.kind != NodeKind.CStr
       return err(format_error(n, "the format of `#{name}` must be a string literal", "to print a str, use `#{name}(\"%s\", c_str(s))`"))
     let f = lit.text
-    let length = f.length()
+    let length = f.len
     var out: array[str] = []
     var i = 0
     while i < length
@@ -1544,8 +1544,8 @@ class Checker
 
   ## The argument for one conversion, converted to exactly the C type the conversion reads.
   fn format_value(self, n: Node, spec: str): Result[IExpr, TexelError]
-    let conv = spec == "*" ? "d" : spec.slice(spec.length() - 1, spec.length())
-    let size = spec == "*" ? "" : spec.slice(0, spec.length() - 1)
+    let conv = spec == "*" ? "d" : spec.slice(spec.len - 1, spec.len)
+    let size = spec == "*" ? "" : spec.slice(0, spec.len - 1)
     if conv == "s" && n.kind == NodeKind.Str
       return self.c_literal(n)
     var lit: Ty? = NULL                                     # what a literal in this place is: C's `int`, or 64 bits for `%ll`
@@ -1566,7 +1566,7 @@ class Checker
         return err(wrong("a pointer"))
       return ok(cast_to(ptr_to(t_void()), e, l))
     if "fFeEgGaA".contains(conv)
-      if t.kind != TyKind.Float || size.length() > 0
+      if t.kind != TyKind.Float || size.len > 0
         return err(wrong("a float"))
       return ok(t.bits == 64 ? e : cast_to(t_f64(), e, l))
     let is_signed = conv == "d" || conv == "i" || conv == "c"
@@ -2135,7 +2135,7 @@ class Checker
     let sh = m.shapes[i]
     let l = m.loc
     var test: IExpr? = NULL
-    if m.which.length() > 0
+    if m.which.len > 0
       # the arm was chosen already; the last one needs no test (the match covers everything, so a number is always set)
       if i < (m.shapes.len as int) - 1
         let i32 = int_ty(32, true)
@@ -2267,12 +2267,12 @@ class Checker
     var ty = char_ty()
     if n.has(FL_WIDE)
       let r = decode_rune(n.text)
-      if r.len != n.text.length() || r.len == 0
+      if r.len != n.text.len || r.len == 0
         return err(bad(n, "a character literal holds exactly one character"))
       code = r.code
       ty = rune_ty()
     else
-      if n.text.length() != 1 || n.text[0] > 127
+      if n.text.len != 1 || n.text[0] > 127
         return err(bad(n, "this character does not fit in one byte", "use U'...' for a 32-bit character"))
       code = n.text[0] as i64
     if hint != NULL && is_int(hint as Ty) && (!n.has(FL_WIDE) || (hint as Ty).bits >= 32) && fits(code as u64, false, hint as Ty)
@@ -2290,7 +2290,7 @@ class Checker
     var next = 0
     for part in n.kids
       if part.kind == NodeKind.Str
-        if part.text.length() > 0
+        if part.text.len > 0
           calls.push(self.write_call(str_lit(part.text, l), "", part)?)
       else
         calls.push(self.write_call(vals[next], part.text, part)?)
@@ -2416,8 +2416,14 @@ class Checker
     if found != NULL
       return ok(found as IExpr)
     let ot = o.ty as Ty
+    # one spelling for size on every type: `x.len` reads a `len` method too, without parentheses
+    if n.text == "len" && self.find_method(ot, "len").len > 0
+      let held = self.park_name(o, n.lo, n.hi)
+      return self.expr_raw(method_node(held, "len", [], n), NULL)
+    if n.text == "count" && self.find_method(ot, "len").len > 0
+      return err(bad(n, "#{ty_name(ot)} has no field `count`", "its size is `.len`"))
     if ot.kind == TyKind.Struct && ot.opaque
-      return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}` that texel can see#{ot.opaque_why.length() > 0 ? " (" + ot.opaque_why + ")" : ""}", "a C function can still take a pointer to it"))
+      return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}` that texel can see#{ot.opaque_why.len > 0 ? " (" + ot.opaque_why + ")" : ""}", "a C function can still take a pointer to it"))
     return err(bad(n, "#{ty_name(ot)} has no field `#{n.text}`"))
 
   ## `o.name` for a member of the struct `o`, also one that belongs to a nameless struct or union member of a C struct (reached like in C: as if
@@ -2547,7 +2553,7 @@ class Checker
       let held = self.hold_for_cast(e)
       return ok(IExpr.new(kind: ExprKind.Downcast, ty: target, ty_arg: plain_class(target), args: [held], loc: self.loc_of(n)))
     # `c as str` for a char or a rune: the text of that one character (a char is a byte as it is; a rune is written as UTF-8)
-    if target.kind == TyKind.Str && et.kind == TyKind.Int && et.chr.length() > 0
+    if target.kind == TyKind.Str && et.kind == TyKind.Int && et.chr.len > 0
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.CharStr, ty: t_str(), args: [cast_to(int_ty(32, false), e, self.loc_of(n))],
                           loc: self.loc_of(n), owned: true, ival: et.bits as i64))
     # a class reference through a `void*` (a thread's argument, a C callback's user data), like Rust's Box::into_raw and from_raw:
@@ -2722,20 +2728,20 @@ class Checker
     let l = e.loc
     let t = e.ty as Ty
     var digits = -1
-    if spec.length() > 0
-      var all_digits = spec.length() > 1 && spec[0] == '.'
-      for i in 1..spec.length()
+    if spec.len > 0
+      var all_digits = spec.len > 1 && spec[0] == '.'
+      for i in 1..spec.len
         if !(spec[i] >= '0' && spec[i] <= '9')
           all_digits = false
       if all_digits && is_float(t)
-        digits = (parse_int(spec.slice(1, spec.length())) ?? 0) as int
+        digits = (parse_int(spec.slice(1, spec.len)) ?? 0) as int
       else
         return err(unsupported(n, "the format spec `#{spec}` for #{ty_name(t)}"))
     if t.kind == TyKind.Str
       return ok(builtin_call(Builtin.WriteStr, [e], l))
     if t.kind == TyKind.Bool
       return ok(builtin_call(Builtin.WriteBool, [e], l))
-    if t.kind == TyKind.Int && t.chr.length() > 0
+    if t.kind == TyKind.Int && t.chr.len > 0
       return ok(builtin_call(Builtin.WriteChar, [cast_to(int_ty(32, false), e, l)], l, t.bits as i64))
     if t.kind == TyKind.Int
       if t.signed
@@ -2759,7 +2765,7 @@ class Checker
   fn array_writer(self, ty: Ty, n: Node): Result[str, TexelError]
     var m = ""
     let tn = ty_cname(ty)             # C's spelling: it is part of a C function name
-    for ci in 0..tn.length()
+    for ci in 0..tn.len
       let ch = tn[ci]
       m = m + ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ? char_str(ch) : "_")
     let name = "tx_wr_" + m
@@ -2799,7 +2805,7 @@ class Checker
     if a.kind == NodeKind.Interp && !self.funcs.has("task_finish__")
       for part in a.kids
         if part.kind == NodeKind.Str
-          if part.text.length() > 0
+          if part.text.len > 0
             self.write_value(str_lit(part.text, l), "", part)?
         else
           let v = self.expr(part.kids[0], NULL)?
@@ -2942,7 +2948,7 @@ class Checker
   fn guard_pointers(self, n: Node, st: Ty, building: bool): Result[bool, TexelError]
     if self.unsafe_depth > 0 || st.sname.starts_with("Tuple#") || !has_ptr_field(st)
       return ok(true)
-    match self.homes.get(st.gname.length() > 0 ? st.gname : st.sname)
+    match self.homes.get(st.gname.len > 0 ? st.gname : st.sname)
       | some(d) =>
         if self.sm.file_at(d.lo) == self.sm.file_at(n.lo) || (building && d.has(FL_TRUSTED))
           return ok(true)
@@ -2978,7 +2984,7 @@ class Checker
       if a.kind == NodeKind.Unary && a.text == "..."
         if i != 1
           return err(bad(a, "`...` goes first: later fields override what it copies"))
-        if st.cname.length() > 0
+        if st.cname.len > 0
           return err(bad(a, "`...` copies the fields of a struct written in texel"))
         let b = self.expr(a.kids[0], st)?
         if !ty_eq(b.ty as Ty, st)
@@ -3021,13 +3027,13 @@ class Checker
         vals.push(v0)
         idx.push(f)
         continue
-      if st.cname.length() > 0
+      if st.cname.len > 0
         continue                                  # a C struct: fields left out are zero, as in C
       let d = self.defaults.at(st.sname).list[f]
       if d == NULL
         return err(bad(n, "missing field `#{fl[f].name}` of #{st.sname}"))
       let saved_tp = self.tp
-      if st.gname.length() > 0 && self.generics.has(st.gname)       # a default may name the type parameters of its own generic type
+      if st.gname.len > 0 && self.generics.has(st.gname)       # a default may name the type parameters of its own generic type
         let binding = Map[str, Ty].new()
         let tps = self.generics.at(st.gname).tparams
         for i in 0..(tps.len as int)
@@ -3053,13 +3059,13 @@ class Checker
     return ok(r)
 
   ## Key of the method `name` of the struct `t`; "" if none.
-  fn iface_node(self, i: Ty): Node = i.gname.length() > 0 ? self.generics.at(i.gname) : self.struct_nodes.at(i.sname)
+  fn iface_node(self, i: Ty): Node = i.gname.len > 0 ? self.generics.at(i.gname) : self.struct_nodes.at(i.sname)
 
   ## Every method of every interface the class lists must be there, with the same signature.
   @discardable
   fn check_implements(self, n: Node, ct: Ty): Result[bool, TexelError]
     for ifc in iface_closure(ct)
-      let iname = ifc.gname.length() > 0 ? ifc.shown : ifc.sname
+      let iname = ifc.gname.len > 0 ? ifc.shown : ifc.sname
       let inode = self.iface_node(ifc)
       for i in 1..(inode.kids.len as int)
         let m = inode.kids[i].text
@@ -3071,7 +3077,7 @@ class Checker
           pi += 1
         hint += ")" + (want.ret.kind == TyKind.Void ? "" : ": " + ty_name(want.ret))
         let key = self.find_method(ct, m)
-        if key.length() == 0
+        if key.len == 0
           return err(bad(n, "class #{n.text} does not implement #{iname}.#{m}", "add `#{hint}` to the class"))
         if self.waiting.has(key) && !self.waiting.has(ifc.sname + "__" + m)
           return err(bad(n, "`#{m}` in class #{n.text} waits, and #{iname}.#{m} does not allow that", "write `fn await #{m}(...)` in the interface"))
@@ -3174,7 +3180,7 @@ class Checker
   fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
     let callee = n.kids[0]
     let key = self.extension_for(callee, callee.text, obj)?
-    if key.length() == 0
+    if key.len == 0
       return ok(NULL)
     let me = self.park_name(obj, callee.kids[0].lo, callee.kids[0].hi)
     var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, key), me]
@@ -3193,7 +3199,7 @@ class Checker
         return err(bad(obj_node, "`super` is only available in a method of a class that inherits from another"))
       let sup = (self.self_ty as Ty).super as Ty
       let skey = self.find_method(sup, callee.text)
-      if skey.length() == 0
+      if skey.len == 0
         return err(bad(callee, "the base class #{sup.sname} has no method `#{callee.text}`"))
       let ssig = self.funcs.at(skey)
       let me = self.expr(new_node(NodeKind.Name, obj_node.lo, obj_node.hi, "self"), NULL)?
@@ -3242,9 +3248,9 @@ class Checker
       if u != NULL
         return ok(u as IExpr)
       var hint = self.method_hint(callee.text)
-      if hint.length() == 0 && ot.kind == TyKind.Str
+      if hint.len == 0 && ot.kind == TyKind.Str
         hint = "the text methods (length, split, trim, ...) come from `import std/str`"
-      if hint.length() == 0
+      if hint.len == 0
         return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
       return err(bad(callee, "`#{callee.text}` is not a method of a #{ty_name(ot)} here", hint))
     if ot.kind == TyKind.Class
@@ -3268,7 +3274,7 @@ class Checker
         aopt.push(a)
       return ok(cast_to(ptr_to(at), call("Arena__take", ptr_to(int_ty(8, false)), aopt, l), l))
     let key = self.find_method(rt, callee.text)
-    if key.length() == 0
+    if key.len == 0
       let gm = self.find_generic_method(rt, callee.text)
       if gm != NULL
         return self.generic_call(n, hint, gm as GenMethod, obj)
@@ -3301,7 +3307,7 @@ class Checker
     self.last_quiet = self.discardable.has(key)
     if rt.kind == TyKind.Class
       # a subclass may override it: the backend decides
-      r.vcls = is_iface(rt) ? key.slice(0, key.length() - callee.text.length() - 2) : rt.sname
+      r.vcls = is_iface(rt) ? key.slice(0, key.len - callee.text.len - 2) : rt.sname
       r.vname = callee.text
     r.owned = needs_rc(sig.ret)
     return ok(r)
@@ -3474,7 +3480,7 @@ class Checker
       return
     if t.kind == NodeKind.Name
       let nm = t.text
-      if nm.length() == 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(nm) && !self.tp.has(nm) && !fn_node.tparams.has(nm) && !self.struct_nodes.has(nm) && !self.generics.has(nm) && !self.aliases.has(nm)
+      if nm.len == 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(nm) && !self.tp.has(nm) && !fn_node.tparams.has(nm) && !self.struct_nodes.has(nm) && !self.generics.has(nm) && !self.aliases.has(nm)
         fn_node.tparams.push(nm)
       return
     for k in t.kids
@@ -3611,7 +3617,7 @@ class Checker
       return true
     if k == TyKind.Array
       return self.send_reach(elem_of(t), seen)
-    if k == TyKind.Struct && t.cname.length() == 0 && !t.opaque
+    if k == TyKind.Struct && t.cname.len == 0 && !t.opaque
       let nm = ty_name(t)
       if seen.has(nm)
         return false
@@ -3657,13 +3663,13 @@ class Checker
       | TyKind.Array =>
         let el = elem_of(t)
         let ek = self.send_key(el, at)?
-        let ea = ek.length() > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
+        let ea = ek.len > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ea})\n  return out\n"
-      | TyKind.Struct if t.cname.length() == 0 && !t.opaque =>
+      | TyKind.Struct if t.cname.len == 0 && !t.opaque =>
         var parts: array[str] = []
         for f in t.fields
           let fk = self.send_key(f.ty, at)?
-          let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+          let fa = fk.len > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
           parts.push("#{f.name}: #{fa}")
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
       | TyKind.Enum if !is_plain_enum(t) =>
@@ -3672,7 +3678,7 @@ class Checker
         let alias = t.gname == "Option" || t.gname == "Result"
         var arms = ""
         for v in t.variants
-          if !alias && t.gname.length() > 0 && v.fields.len == 0
+          if !alias && t.gname.len > 0 && v.fields.len == 0
             self.send_busy.remove(key)
             return err(bad(at, "`#{tn}` cannot be sent to another thread: a generic enum with a variant that has no payload cannot be copied yet"))
           var names: array[str] = []
@@ -3680,7 +3686,7 @@ class Checker
           for i in 0..(v.fields.len as int)
             let fk = self.send_key(v.fields[i].ty, at)?
             names.push("p#{i}")
-            args.push(fk.length() > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
+            args.push(fk.len > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
           let ctor = alias ? v.name : "#{tn}.#{v.name}"
           let pat = v.fields.len > 0 ? "#{v.name}(#{names.join(", ")})" : v.name
           let val = v.fields.len > 0 ? "#{ctor}(#{args.join(", ")})" : ctor
@@ -3699,7 +3705,7 @@ class Checker
         body += "  var na: uint64_t = 0\n  unsafe\n    na = n as uint64_t\n  memo.set(a, na)\n"
         for f in t.fields
           let fk = self.send_key(f.ty, at)?
-          let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+          let fa = fk.len > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
           body += "  n.#{f.name} = #{fa}\n"
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n#{body}  return n\n"
       | _ =>
@@ -3739,7 +3745,7 @@ class Checker
   ## The function `sendable_copy` calls: the copy function itself, or for a type that reaches a class a wrapper that makes the memo.
   fn send_root(self, t: Ty, at: Node): Result[str, TexelError]
     let k = self.send_key(t, at)?
-    if k.length() == 0 || !self.send_memo(t)
+    if k.len == 0 || !self.send_memo(t)
       return ok(k)
     let rk = "sendroot__" + mangle_ty(t)
     if !self.funcs.has(rk)
@@ -3856,7 +3862,7 @@ class Checker
     if self.generic_fns.has(callee.text) && self.lookup(callee.text) == NULL
       return self.generic_call(n, hint)
     let galias = variant_alias(callee.text)         # ok(..), err(..), some(..), none from the prelude
-    if galias.length() > 0 && self.generics.has(galias) && !self.funcs.has(callee.text) && self.lookup(callee.text) == NULL
+    if galias.len > 0 && self.generics.has(galias) && !self.funcs.has(callee.text) && self.lookup(callee.text) == NULL
       var rest2: array[Node] = []
       for i in 1..(n.kids.len as int)
         rest2.push(n.kids[i])
@@ -3866,8 +3872,8 @@ class Checker
         return err(bad(n, "`compile_error` takes one message in quotes", "compile_error(\"no parser for this type\")"))
       var where_ = ""
       for tn, tv in self.tp
-        where_ = where_ + (where_.length() > 0 ? ", " : "") + tn + " = " + ty_name(tv)
-      return err(bad(n, n.kids[1].text, where_.length() > 0 ? "while checking the instance with " + where_ : ""))
+        where_ = where_ + (where_.len > 0 ? ", " : "") + tn + " = " + ty_name(tv)
+      return err(bad(n, n.kids[1].text, where_.len > 0 ? "while checking the instance with " + where_ : ""))
     if (callee.text == "arg_count" && !self.funcs.has("arg_count")) || callee.text == "tx_arg_count"
       if n.kids.len != 1
         return err(bad(n, "`arg_count` takes no arguments"))
@@ -3996,7 +4002,7 @@ class Checker
         hint_el = (hint as Ty).elem
       let bv = self.owned_expr(n.kids[1], hint_el)?
       let bt = bv.ty as Ty
-      if (bt.kind != TyKind.Struct && bt.kind != TyKind.Enum) || bt.cname.length() > 0 || bt.opaque
+      if (bt.kind != TyKind.Struct && bt.kind != TyKind.Enum) || bt.cname.len > 0 || bt.opaque
         return err(bad(n.kids[1], "`box` needs a struct or enum value, found #{ty_name(bt)}", bt.kind == TyKind.Class ? "a class is already a shared heap object" : ""))
       return ok(IExpr.new(kind: ExprKind.Box, ty: Ty.new(kind: TyKind.Own, elem: bt), args: [bv], loc: l, owned: true))
     if callee.text == "c_str" && !self.funcs.has("c_str")
@@ -4101,7 +4107,7 @@ class Checker
         return err(bad(n, "`sendable_copy` takes one value"))
       let sv = self.expr(n.kids[1], NULL)?
       let skey = self.send_root(sv.ty as Ty, n.kids[1])?
-      if skey.length() == 0
+      if skey.len == 0
         return ok(sv)
       let ssig = self.funcs.at(skey)
       let sarg = self.stable_arg(sv)
@@ -4249,7 +4255,7 @@ class Checker
       let info = self.lookup(n.text)
       if info == NULL
         let ga = variant_alias(n.text)
-        if ga.length() > 0 && self.generics.has(ga) && !self.funcs.has(n.text)
+        if ga.len > 0 && self.generics.has(ga) && !self.funcs.has(n.text)
           var none_args: array[Node] = []
           return self.generic_variant(n, ga, n.text, none_args, hint)
         if self.consts.has(n.text)
@@ -4462,7 +4468,7 @@ class Checker
     self.emit(stmt(StmtKind.Var, l, name: cur, ty: sz, a: pos_ref))
     self.emit(stmt(StmtKind.Assign, l, a: pos_ref, b: binary(Op.Add, sz, pos_ref, int_lit(sz, 1, l), l)))
     let cur_ref = var_ref(cur, sz, l)
-    if idx_name.length() > 0
+    if idx_name.len > 0
       reserved(pat.kids[0], idx_name)?
       self.declare(pat.kids[0], idx_name, sz, false)?
       self.emit(stmt(StmtKind.Var, l, name: idx_name, ty: sz, a: cur_ref))
@@ -4569,7 +4575,7 @@ class Checker
     self.loop_frames.push(self.frames.len as int)
     let saved = self.begin()
     self.push_scope()
-    if loop_var.length() > 0
+    if loop_var.len > 0
       self.scopes[self.scopes.len as int - 1].set(loop_var, VarInfo.new(ty: ty as Ty, mut: false, loop_depth: self.loops))
     for s in n.kids
       self.stmt(s)?
@@ -4753,7 +4759,7 @@ class Checker
         let kn = self.park_name(key, t.kids[1].lo, t.kids[1].hi)
         var val = n.kids[1]
         if n.text != "="
-          val = new_node(NodeKind.Binary, n.lo, n.hi, n.text.slice(0, n.text.length() - 1), [method_node(nm, "at", [kn], t), n.kids[1]])
+          val = new_node(NodeKind.Binary, n.lo, n.hi, n.text.slice(0, n.text.len - 1), [method_node(nm, "at", [kn], t), n.kids[1]])
         self.stmt(method_node(nm, "set", [kn, val], n))?
         return ok(true)
       lhs = self.index_expr(t, b)?
@@ -4806,7 +4812,7 @@ class Checker
         let pt = self.new_tmp()
         self.emit(stmt(StmtKind.Var, l, name: pt, ty: ptr_to(lt), a: addr_of(lhs, l)))
         target = deref_set(var_ref(pt, ptr_to(lt), l), l)
-      v = self.bin_pair(n, n.text.slice(0, n.text.length() - 1), target, rhs)?
+      v = self.bin_pair(n, n.text.slice(0, n.text.len - 1), target, rhs)?
       lhs = target
       if !ty_eq(v.ty as Ty, lt)
         return err(mismatch(n.kids[1], what, lt, v.ty as Ty))
@@ -5168,10 +5174,10 @@ class Checker
     taken.set(cname, true)
     for p in params
       let why = exportable(p.ty, false)
-      if why.length() > 0
+      if why.len > 0
         return err(bad(at, "`#{cname}`: parameter `#{p.name}` cannot be exported: #{why}"))
     let why = exportable(ret, true)
-    if why.length() > 0
+    if why.len > 0
       return err(bad(at, "`#{cname}` cannot be exported: its result #{why}"))
     var args: array[IExpr?] = []
     for p in params
@@ -5262,9 +5268,9 @@ class Checker
           continue
         let generic_here = m.tparams.len > 0
         let up = self.find_method(ct.super as Ty, m.text)
-        if (generic_here && up.length() > 0) || self.find_generic_method(ct.super as Ty, m.text) != NULL
+        if (generic_here && up.len > 0) || self.find_generic_method(ct.super as Ty, m.text) != NULL
           return err(bad(m, "a generic method cannot be overridden, nor override one", "which one runs would depend on the written type of the object; rename it"))
-        if up.length() == 0
+        if up.len == 0
           continue
         let mine = self.funcs.at(n.text + "__" + m.text)
         let theirs = self.funcs.at(up)
@@ -5823,7 +5829,7 @@ class Checker
     var p = self.sm.shown_at(n.lo)
     if !p.starts_with("/")
       p = normalize_path("#{measure_cwd}/#{p}")
-    return p.starts_with(measure_root + "/") ? p.tail(measure_root.length() + 1) : p
+    return p.starts_with(measure_root + "/") ? p.tail(measure_root.len + 1) : p
 
   ## `--measure`: opens a frame named `what` here, and puts its closing among what the scope does on every way out.
   ## Returns the place of that in the scope's list.
@@ -5894,7 +5900,7 @@ class Checker
         self.measure_fn = item.key.replace("__", ".")
         let _ = self.measure_open(n, "#{self.measure_file(n)}: #{self.measure_fn}")?
     var body = n.kids[2]
-    if self.tp.count > 0
+    if self.tp.len > 0
       body = self.prune(body)
     self.ensures = []
     if body.kind == NodeKind.Block && body.kids.len > 0 && body.kids[0].kind == NodeKind.Contract
@@ -6036,7 +6042,7 @@ struct Rune
 
 ## The code point of the first UTF-8 character of `s`, and how many bytes it took.
 fn decode_rune(s: str): Rune
-  if s.length() == 0
+  if s.len == 0
     return Rune(code: 0, len: 0)
   let b0 = s[0] as i64
   if b0 < 128
@@ -6053,7 +6059,7 @@ fn decode_rune(s: str): Rune
     n = 2
     code = b0 & 31
   for i in 1..n
-    if i >= s.length()
+    if i >= s.len
       return Rune(code: 0, len: 0)
     code = (code << 6) | ((s[i] as i64) & 63)
   return Rune(code: code, len: n)
@@ -6068,7 +6074,7 @@ fn respan(n: Node, lo: int, hi: int)
 fn mangle_ty(t: Ty): str
   var m = ""
   let tn = ty_cname(t)               # C's spelling: the mangled name ends up in C identifiers
-  for i in 0..tn.length()
+  for i in 0..tn.len
     let ch = tn[i]
     if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
       m = m + char_str(ch)
@@ -6326,7 +6332,7 @@ fn lint(n: Node, locals: Map[str, bool], out: array[TexelError])
         break
   else if n.kind == NodeKind.Return && n.kids.len > 0
     let name = escaping_name(n.kids[0], here)
-    if name.length() > 0
+    if name.len > 0
       out.push(warning(n.kids[0], "escaping-local", "the address of `#{name}` is returned, but `#{name}` is gone once the function returns", "return the value, or allocate it with `alloc`"))
   for k in n.kids
     lint(k, here, out)
@@ -6401,7 +6407,7 @@ fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], im
       lint_names(n.kids[i], scopes, values, imposed, out)
     let _ = scopes.pop()
     let body = n.kids[(n.kids.len as int) - 1]
-    let plain = k == NodeKind.Fn && !imposed && n.text != "main" && body.kind != NodeKind.Empty && !values.has(n.text) && n.text.length() > 0
+    let plain = k == NodeKind.Fn && !imposed && n.text != "main" && body.kind != NodeKind.Empty && !values.has(n.text) && n.text.len > 0
     if plain && (n.text.slice(0, 1) == "_" || n.text.slice(0, 1) >= "A")      # not an operator, whose operands are given
       for i in 0..(params.kids.len as int)
         let p = params.kids[i]
@@ -6837,7 +6843,7 @@ fn op_word(op: str): str
 fn snake_case(s: str): str
   var out = StringBuilder.new()
   var i = 0
-  while i < s.length()
+  while i < s.len
     let ch = s[i]
     if is_upper(ch)
       if i > 0 && (is_lower(s[i - 1]) || (s[i - 1] >= '0' && s[i - 1] <= '9'))
@@ -6864,7 +6870,7 @@ fn exportable(t: Ty, is_ret: bool): str
   if k == TyKind.Array
     return "arrays are not C types; pass a pointer and a length"
   if k == TyKind.Struct
-    return t.cname.length() > 0 ? "" : "a struct passed by value cannot cross the C ABI yet; pass a pointer"
+    return t.cname.len > 0 ? "" : "a struct passed by value cannot cross the C ABI yet; pass a pointer"
   return "this type cannot cross the C ABI"
 
 ## Does this body wait? Every call that may is written `await`, so it shows: an `await` or a `tasks` block, or (in std/task,
@@ -6991,7 +6997,7 @@ fn main_with_args(tree: Node): Result[Node, TexelError]
     let ret = f.kids[1].kind == NodeKind.Empty ? "" : ": int"
     let waits = n.has(FL_AWAITS) || body_waits(n.kids[2]) ? "await " : ""
     wrapper = "fn main()#{ret}\n  var a: array[str] = []\n  for i in 0..tx_arg_count()\n    a.push(tx_arg(i))\n  #{back}#{waits}args_main_(a)\n"
-  if wrapper.length() == 0
+  if wrapper.len == 0
     return ok(tree)
   for n in parse_module(wrapper)?.kids
     kids.push(n)
@@ -7147,7 +7153,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
     c.register_fn(init_fn, "__init_globals", NULL)?
   # 3. function and method signatures
   for n in tree.kids
-    let ch0 = n.kind == NodeKind.Fn && n.text.length() > 0 ? n.text[0] : 'a'
+    let ch0 = n.kind == NodeKind.Fn && n.text.len > 0 ? n.text[0] : 'a'
     let is_op = !((ch0 >= 'a' && ch0 <= 'z') || (ch0 >= 'A' && ch0 <= 'Z') || ch0 == '_')
     if n.kind == NodeKind.Fn && n.tparams.len > 0 && !is_op
       continue

@@ -20,7 +20,7 @@ fn decode(self: str, at: int): (rune, int)
   let k = seq_len(self[at])
   if k == 1
     return (b0 as rune, 1)
-  if k == 0 || at + k > self.length()
+  if k == 0 || at + k > self.len
     return bad
   var cp = b0 & (k == 2 ? 0x1F : (k == 3 ? 0x0F : 0x07))
   for i in 1..k
@@ -37,7 +37,7 @@ fn decode(self: str, at: int): (rune, int)
 fn rune_count(self: str): int
   var n = 0
   var i = 0
-  while i < self.length()
+  while i < self.len
     let d = decode(self, i)
     i += d.1
     n += 1
@@ -47,7 +47,7 @@ fn rune_count(self: str): int
 fn runes(self: str): array[rune]
   var out: array[rune] = []
   var i = 0
-  while i < self.length()
+  while i < self.len
     let d = decode(self, i)
     out.push(d.0)
     i += d.1
@@ -65,7 +65,7 @@ fn from_runes(self: array[rune]): str
 ## Is every byte of s part of a well-formed character?
 fn valid(self: str): bool
   var i = 0
-  while i < self.length()
+  while i < self.len
     let d = decode(self, i)
     if d.0 == (0xFFFD as rune) && d.1 == 1       # a real U+FFFD in the text takes 3 bytes
       return false

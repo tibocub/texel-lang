@@ -26,7 +26,7 @@ fn key_of(t: Ty): str
 
 fn elem_key(e: Ty): str
   let k = key_of(e)
-  return k.length() > 0 ? k : ty_cname(e)
+  return k.len > 0 ? k : ty_cname(e)
 
 ## The counted nodes a value of type `t` holds directly (an enum or struct held by value holds what its fields hold).
 fn flatten(t: Ty, out: array[Ty])
@@ -38,7 +38,7 @@ fn flatten(t: Ty, out: array[Ty])
       for f in v.fields
         flatten(f.ty, out)
   else if k == TyKind.Struct
-    if t.cname.length() == 0
+    if t.cname.len == 0
       for f in t.fields
         flatten(f.ty, out)
 
@@ -155,7 +155,7 @@ fn traced_ty(t: Ty): bool
           return true
     return false
   if k == TyKind.Struct
-    if t.cname.length() > 0
+    if t.cname.len > 0
       return false
     for f in t.fields
       if traced_ty(f.ty)

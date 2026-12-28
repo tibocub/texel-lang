@@ -19,15 +19,15 @@ fn op_sb_add(n: int): i64
   let b = StringBuilder.new()
   for i in 0..n
     b.add("ab")
-  return b.to_str().length() as i64
+  return b.to_str().len as i64
 
-fn op_repeat(n: int): i64 = "abc".repeat(n).length() as i64
+fn op_repeat(n: int): i64 = "abc".repeat(n).len as i64
 
-fn op_join(n: int): i64 = words(n).join(",").length() as i64
+fn op_join(n: int): i64 = words(n).join(",").len as i64
 
 fn op_split(n: int, s: str): i64 = s.split(",").len as i64
 
-fn op_replace(n: int, s: str): i64 = s.replace(",", ";;").length() as i64
+fn op_replace(n: int, s: str): i64 = s.replace(",", ";;").len as i64
 
 fn op_count(n: int, s: str): i64 = s.count(",") as i64
 
@@ -35,9 +35,9 @@ fn op_find_miss(n: int, s: str): i64 = s.find("zzz") as i64
 
 fn op_trim(n: int): i64
   let s = " ".repeat(n) + "x" + " ".repeat(n)
-  return s.trim().length() as i64
+  return s.trim().len as i64
 
-fn op_lower(n: int, s: str): i64 = s.to_lower().length() as i64
+fn op_lower(n: int, s: str): i64 = s.to_lower().len as i64
 
 fn op_parse_int(n: int): i64
   var t: i64 = 0
@@ -49,7 +49,7 @@ fn op_interp(n: int): i64
   var t = 0
   for i in 0..n
     let s = "item #{i} of #{n}"
-    t += s.length()
+    t += s.len
   return t as i64
 
 fn op_array_push_pop(n: int): i64
@@ -152,7 +152,7 @@ fn op_list_drop(n: int): i64
 fn op_float_repr(n: int): i64
   var t = 0
   for i in 0..n
-    t += float_repr(i as f64 / 7.0).length()
+    t += float_repr(i as f64 / 7.0).len
   return t as i64
 
 fn main()

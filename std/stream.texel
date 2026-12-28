@@ -120,19 +120,19 @@ fn by_line(chunks: Source[str], limit: int = 1048576): Stream[str]
         let line = cut.line(end)
         cut.at = end + 1
         return ok(some(line))
-      if cut.buf.length() - cut.at > limit
+      if cut.buf.len - cut.at > limit
         return err("a line is longer than #{limit} bytes")
       if cut.ended
         break
       match await chunks.next()?
         | some(more) =>
-          cut.buf = cut.buf.slice(cut.at, cut.buf.length()) + more
+          cut.buf = cut.buf.slice(cut.at, cut.buf.len) + more
           cut.at = 0
         | none => cut.ended = true
-    if cut.at >= cut.buf.length()
+    if cut.at >= cut.buf.len
       return ok(none)
-    let last = cut.line(cut.buf.length())        # the last line needs no newline
-    cut.at = cut.buf.length()
+    let last = cut.line(cut.buf.len)        # the last line needs no newline
+    cut.at = cut.buf.len
     return ok(some(last))
   )
 

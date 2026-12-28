@@ -4,7 +4,7 @@ import std/str
 fn q(s: str): str
   let b = StringBuilder.new()
   b.add("\"")
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if c == '\\' || c == '"'
       b.add_byte('\\')

@@ -60,7 +60,7 @@ fn word_at(text: str, off: int): (int, int)
   var hi = off
   while lo > 0 && word_char(text[lo - 1])
     lo -= 1
-  while hi < text.length() && word_char(text[hi])
+  while hi < text.len && word_char(text[hi])
     hi += 1
   return (lo, hi)
 
@@ -114,7 +114,7 @@ fn type_head(t: Node): str
 fn init_type(e: Node): str
   if e.kind == NodeKind.Call && e.kids.len > 0
     let c = e.kids[0]
-    if c.kind == NodeKind.Name && c.text.length() > 0 && c.text[0] >= 'A' && c.text[0] <= 'Z'
+    if c.kind == NodeKind.Name && c.text.len > 0 && c.text[0] >= 'A' && c.text[0] <= 'Z'
       return c.text
     if c.kind == NodeKind.Field && c.text == "new" && c.kids.len > 0 && c.kids[0].kind == NodeKind.Name
       return c.kids[0].text
@@ -445,13 +445,13 @@ fn item_range(u: Unit, it: doc.Item): (int, int)
     return (0, 0)
   let start = u.idx.starts[line] + it.at.col - 1
   var at = start
-  while at + it.name.length() <= u.text.length()
-    if u.text.slice(at, at + it.name.length()) == it.name && (at == 0 || !word_char(u.text[at - 1])) && (at + it.name.length() == u.text.length() || !word_char(u.text[at + it.name.length()]))
-      return (at, at + it.name.length())
+  while at + it.name.len <= u.text.len
+    if u.text.slice(at, at + it.name.len) == it.name && (at == 0 || !word_char(u.text[at - 1])) && (at + it.name.len == u.text.len || !word_char(u.text[at + it.name.len]))
+      return (at, at + it.name.len)
     at += 1
     if at > start + 200
       break
-  return (start, start + it.name.length())
+  return (start, start + it.name.len)
 
 fn location(u: Unit, lo: int, hi: int): json.Json
   let l = lsp.jobj()
@@ -580,8 +580,8 @@ fn diagnostic(u: Unit, e: TexelError, local_lo: int, local_hi: int): json.Json
   json.put(d, "range", u.idx.range(local_lo, hi))
   json.put(d, "severity", lsp.jnum(e.warning ? 2 : 1))
   json.put(d, "source", lsp.jstr("texel"))
-  json.put(d, "message", lsp.jstr(e.hint.length() > 0 ? e.msg + "\nhelp: " + e.hint : e.msg))
-  if e.code.length() > 0
+  json.put(d, "message", lsp.jstr(e.hint.len > 0 ? e.msg + "\nhelp: " + e.hint : e.msg))
+  if e.code.len > 0
     json.put(d, "code", lsp.jstr(e.code))
   if e.fixes.len > 0
     # the client sends `data` back with a code action request, so the server keeps nothing
@@ -807,7 +807,7 @@ fn formatting(srv: Server, params: json.Json): json.Json
           if out == u.text
             return lsp.jarr([])
           let edit = lsp.jobj()
-          json.put(edit, "range", u.idx.range(0, u.text.length()))
+          json.put(edit, "range", u.idx.range(0, u.text.len))
           json.put(edit, "newText", lsp.jstr(out))
           return lsp.jarr([edit])
 

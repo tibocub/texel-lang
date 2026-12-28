@@ -24,7 +24,7 @@ var _n: int = 0
 
 # the temporary directory of this program's runs, made on the first use and removed by `Suite.finish`
 fn _scratch(): str
-  if _dir.length() == 0
+  if _dir.len == 0
     match make_temp_dir("texel-test")
       | ok(d) => _dir = d
       | err(e) =>
@@ -61,11 +61,11 @@ class Suite
     self.checks += 1
     if !ok
       self.failures += 1
-      print("FAIL #{what}" + (detail.length() > 0 ? ": " + detail : ""))
+      print("FAIL #{what}" + (detail.len > 0 ? ": " + detail : ""))
 
   ## Prints the result line and removes the temporary directory; the exit status for `exit`: 0 when every check passed.
   fn finish(self): int
-    if _dir.length() > 0
+    if _dir.len > 0
       let _ = remove_all(_dir)
       _dir = ""
     if self.failures == 0

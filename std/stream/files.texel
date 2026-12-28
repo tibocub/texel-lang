@@ -21,7 +21,7 @@ class FileSource < stream.Source[str]
   fn next(self): Result[Option[str], str]
     match self.file.read(65536)
       | ok(chunk) =>
-        if chunk.length() == 0
+        if chunk.len == 0
           return ok(none)
         return ok(some(chunk))
       | err(e) => return err(fs.message(e))

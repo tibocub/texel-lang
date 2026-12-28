@@ -129,7 +129,7 @@ fn kind_name(k: ErrorKind): str
 
 ## A sentence naming the operation, the path and the cause: `open /x/y: not found (error 2)`.
 fn message(e: IoError): str
-  let at = e.path.length() > 0 ? " " + e.path : ""
+  let at = e.path.len > 0 ? " " + e.path : ""
   return "#{e.op}#{at}: #{kind_name(e.kind)} (error #{e.code})"
 
 fn _fail(op: str, path: str): IoError
@@ -218,7 +218,7 @@ class File
     var parts: array[str] = []
     while true
       let part = self.read(chunk)?
-      if part.length() == 0
+      if part.len == 0
         break
       parts.push(part)
     return ok(parts.join(""))
@@ -398,7 +398,7 @@ fn copy_file(from: str, to: str): Result[bool, IoError]
   let dst = open(to, "w")?
   while true
     let part = src.read(65536)?
-    if part.length() == 0
+    if part.len == 0
       break
     dst.write(part)?
   _sys_chmod(to, _mode_of(from))?
@@ -544,7 +544,7 @@ fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
 @discardable
 fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
   var done = 0
-  let total = s.length()
+  let total = s.len
   while done < total
     var n: i64 = -1
     unsafe
@@ -623,7 +623,7 @@ fn _kind_of_mode(m: int): FileKind
 @posix
 fn _sys_temp_dir(): str
   let t = _sys_getenv("TMPDIR")
-  return t.length() > 0 ? t : "/tmp"
+  return t.len > 0 ? t : "/tmp"
 
 @all(posix, !macos)
 fn _mtime_ns(s: st.stat*): i64
@@ -749,7 +749,7 @@ fn _sys_getcwd(): Result[str, IoError]
       else
         code = _errno()
       free(buf)
-    if out.length() > 0
+    if out.len > 0
       return ok(out)
     if code != er.ERANGE
       return err(IoError(kind: _kind_of(code), code: code, op: "getcwd", path: ""))
@@ -772,7 +772,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
   let template = prefix + "XXXXXX"
   var out = ""
   unsafe
-    let n = template.length()
+    let n = template.len
     let buf = alloc(u8, (n + 1) as usize)
     cstr.memcpy(buf as c.void*, template.ptr as c.void*, n as usize)
     buf[n] = 0
@@ -780,7 +780,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
     if r != NULL
       out = str_from(buf, n as usize)
     free(buf)
-  if out.length() == 0
+  if out.len == 0
     return err(_fail("mkdtemp", prefix))
   return ok(out)
 
@@ -790,7 +790,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
   let template = prefix + "XXXXXX"
   var out = ""
   unsafe
-    let n = template.length()
+    let n = template.len
     let buf = alloc(u8, (n + 1) as usize)
     cstr.memcpy(buf as c.void*, template.ptr as c.void*, n as usize)
     buf[n] = 0
@@ -798,7 +798,7 @@ fn _sys_mkdtemp(prefix: str): Result[str, IoError]
     if r != NULL
       out = str_from(buf, n as usize)
     free(buf)
-  if out.length() == 0
+  if out.len == 0
     return err(_fail("mkdtemp", prefix))
   return ok(out)
 
@@ -879,9 +879,9 @@ fn _sys_getenv(name: str): str
 @windows
 fn _sys_temp_dir(): str
   var t = _sys_getenv("TEMP")
-  if t.length() == 0
+  if t.len == 0
     t = _sys_getenv("TMP")
-  return t.length() > 0 ? t.replace("\\", "/") : "C:/Windows/Temp"
+  return t.len > 0 ? t.replace("\\", "/") : "C:/Windows/Temp"
 
 @windows
 fn _sys_open(path: str, mode: str): Result[int, IoError]
@@ -930,7 +930,7 @@ fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
 @discardable
 fn _sys_write(fd: int, s: str, path: str): Result[bool, IoError]
   var done = 0
-  let total = s.length()
+  let total = s.len
   while done < total
     var n = -1
     let part = total - done > 1073741824 ? 1073741824 : total - done
@@ -1128,7 +1128,7 @@ fn _sys_getcwd(): Result[str, IoError]
       else
         code = _errno()
       free(buf)
-    if out.length() > 0
+    if out.len > 0
       return ok(out.replace("\\", "/"))
     if code != er.ERANGE
       return err(IoError(kind: _kind_of(code), code: code, op: "getcwd", path: ""))

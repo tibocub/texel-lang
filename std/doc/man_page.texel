@@ -21,8 +21,8 @@ fn _quoted(s: str): str = "\"" + _r(s).replace("\"", "\\(dq") + "\""
 fn _name_line(summary: str): str
   var s = summary.replace("\n", " ").trim()
   if s.ends_with(".")
-    s = s.slice(0, s.length() - 1)
-  if s.length() > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')
+    s = s.slice(0, s.len - 1)
+  if s.len > 1 && s[0] >= 'A' && s[0] <= 'Z' && !(s[1] >= 'A' && s[1] <= 'Z')
     s = char_str(s[0] + 32) + s.tail(1)
   return _r(s)
 
@@ -47,8 +47,8 @@ fn _synopsis_line(sig: str): str
   let words = sig.split(" ")
   if words.len < 2
     return _r(sig)
-  var name_end = words[0].length() + 1
-  while name_end < sig.length() && (is_alnum(sig[name_end]) || sig[name_end] == '_')
+  var name_end = words[0].len + 1
+  while name_end < sig.len && (is_alnum(sig[name_end]) || sig[name_end] == '_')
     name_end += 1
   return "\\fB" + _r(sig.slice(0, name_end)) + "\\fR" + _r(sig.tail(name_end))
 

@@ -75,11 +75,11 @@ fn main()
   let bf = join_path(root, "bin")
   must(write_file(bf, bin), "write bin")
   let back = text(read_file(bf))
-  print("binary #{back.length()} #{back == bin ? "ok" : "DIFFERENT"}")
+  print("binary #{back.len} #{back == bin ? "ok" : "DIFFERENT"}")
   # an empty file
   let ef = join_path(root, "empty")
   must(write_file(ef, ""), "write empty")
-  print("empty #{text(read_file(ef)).length()} | #{text(read_file(ef))} | #{size_of(stat(ef))}")
+  print("empty #{text(read_file(ef)).len} | #{text(read_file(ef))} | #{size_of(stat(ef))}")
   # positions: seek from the start, from here and from the end; overwrite in place
   let sf = join_path(root, "seek")
   must(write_file(sf, "abcdefghij"), "write seek")

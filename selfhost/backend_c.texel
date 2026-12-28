@@ -115,7 +115,7 @@ fn note_is(t: Ty)
 
 fn mangle(s: str): str
   let b = StringBuilder.new()
-  for i in 0..s.length()
+  for i in 0..s.len
     let ch = s[i]
     if is_alnum(ch) || ch == '_'
       b.add_byte(ch)
@@ -140,7 +140,7 @@ fn c_type(t: Ty): str
   if k == TyKind.Str
     return "tx_str"
   if k == TyKind.Struct
-    return t.cname.length() > 0 ? t.cname : "s_" + t.sname
+    return t.cname.len > 0 ? t.cname : "s_" + t.sname
   if k == TyKind.Class
     return is_iface(t) ? "tx_obj *" : "s_" + t.sname + "*"
   if k == TyKind.Weak
@@ -158,9 +158,9 @@ fn c_type(t: Ty): str
   if k == TyKind.Enum
     return is_plain_enum(t) ? "int32_t" : "s_" + t.sname
   if k == TyKind.Ptr
-    return t.cname.length() > 0 ? t.cname : c_type(t.elem as Ty) + "*"
+    return t.cname.len > 0 ? t.cname : c_type(t.elem as Ty) + "*"
   if k == TyKind.Fn
-    if t.cname.length() > 0 && !t.cname.contains("(")
+    if t.cname.len > 0 && !t.cname.contains("(")
       return t.cname                         # a typedef name from C
     var idx = -1
     for i in 0..(fn_types.len as int)
@@ -170,12 +170,12 @@ fn c_type(t: Ty): str
       fn_types.push(t)
       idx = (fn_types.len as int) - 1
     return "tx_fn_#{idx}"
-  if t.dname.length() > 0
+  if t.dname.len > 0
     return c_type(base_of(t))
   if k == TyKind.Int
-    if t.chr.length() > 0
+    if t.chr.len > 0
       return t.bits == 8 ? "uint8_t" : "uint32_t"
-    return t.cname.length() > 0 ? t.cname : ty_cname(t)
+    return t.cname.len > 0 ? t.cname : ty_cname(t)
   return ty_cname(t)
 
 ## C text that counts one more reference to every reference the value `e` owns, and yields it.
@@ -219,7 +219,7 @@ fn oct3(c: int): str
 
 fn c_str_bytes(s: str): str
   let b = StringBuilder.new()
-  for i in 0..s.length()
+  for i in 0..s.len
     let ch = s[i]
     if ch == '"'
       b.add("\\\"")
@@ -691,14 +691,14 @@ fn ex(e: IExpr): str
     return "((" + c_type(dst) + ")" + inner + ")"
   if k == ExprKind.Call
     var parts = ex_list(e.args)
-    if e.vcls.length() > 0
+    if e.vcls.len > 0
       for i in iface_tys
         if i.sname == e.vcls
           return "tx_vc_" + e.vcls + "__" + e.vname + "(" + parts.join(", ") + ")"
       if needs_dispatch(e.vcls, e.vname)
         return "tx_vc_" + e.vcls + "__" + e.vname + "(" + parts.join(", ") + ")"
       # not overridden below: call the one version, with the object seen as the class that defines it
-      parts[0] = "((s_" + e.sval.slice(0, e.sval.length() - e.vname.length() - 2) + " *)" + parts[0] + ")"
+      parts[0] = "((s_" + e.sval.slice(0, e.sval.len - e.vname.len - 2) + " *)" + parts[0] + ")"
     return c_fn(e.sval) + "(" + parts.join(", ") + ")"
   if k == ExprKind.Builtin
     return ex_builtin(e)
@@ -913,7 +913,7 @@ fn ex_builtin(e: IExpr): str
 ## `if ((a == b))` makes clang warn; drop one pair of parentheses that wraps the whole text.
 fn cond_text(e: IExpr): str
   let s = ex(e)
-  let n = s.length()
+  let n = s.len
   if n < 2 || s[0] != '(' || s[n - 1] != ')'
     return s
   var depth = 0
@@ -993,7 +993,7 @@ fn case_labels(ch: Chain, c: IExpr, labels: StringBuilder): bool
   if t.kind != TyKind.Int && !(t.kind == TyKind.Enum && is_plain_enum(t))
     return false
   let text = ex(a)
-  if ch.subject.length() == 0
+  if ch.subject.len == 0
     ch.subject = text
   else if ch.subject != text
     return false
@@ -1030,7 +1030,7 @@ fn switch_chain(em: Em, s: IStmt): bool
     return false
   put(em, "switch (#{ch.subject}) {")
   for i in 0..(ch.bodies.len as int)
-    if ch.labels[i].length() == 0
+    if ch.labels[i].len == 0
       continue
     put(em, "#{ch.labels[i]}{")
     switch_arm(em, ch.bodies[i])
@@ -1152,11 +1152,11 @@ fn fn_sig(f: IFunc): str
   var ps: array[str] = []
   for p in f.params
     ps.push(c_type(p.ty) + " " + c_name(p.name))
-  return (f.cname.length() > 0 ? "TX_EXPORT " : "") + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.length() > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
+  return (f.cname.len > 0 ? "TX_EXPORT " : "") + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.len > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
 
 ## The call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it.
 fn vc_call_of(impl: str, m: str, rest: array[str]): str
-  let owner = impl.slice(0, impl.length() - m.length() - 2)
+  let owner = impl.slice(0, impl.len - m.len - 2)
   var all: array[str] = ["(s_" + owner + " *)self"]
   for r in rest
     all.push(r)
@@ -1215,7 +1215,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       for f in prog.funcs
         if !f.name.starts_with(pre)
           continue
-        let m = f.name.tail(pre.length())
+        let m = f.name.tail(pre.len)
         if seen.has(m) || !needs_dispatch(s.sname, m)
           continue
         seen.set(m, true)
@@ -1359,7 +1359,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         if func_names.has(a2.sname + "__drop")
           hooks += "  " + c_fn(a2.sname + "__drop") + "((s_" + a2.sname + " *)o);\n"
         anc2 = a2.super
-      if hooks.length() > 0
+      if hooks.len > 0
         rc_defs.add("  ((tx_obj *)o)->rc = 1;\n" + hooks + "  if (((tx_obj *)o)->rc != 1) tx_panic(\"an object was kept alive by its drop method\", \"drop\");\n  ((tx_obj *)o)->rc = 0;\n")
       for f in field_list(st)
         if needs_rc(f.ty)
@@ -1481,7 +1481,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add("typedef struct " + arr_tag(el) + " " + arr_tag(el) + ";\n")
   if prog.structs.len > 0 || arr_types.len > 0
     result.add("\n")
-  if fn_defs.length() > 0
+  if fn_defs.len > 0
     result.add(fn_defs.to_str() + "\n")
   # `own[T]`: one block per value, freed by its single owner; helpers per element type
   let own_protos = StringBuilder.new()
@@ -1510,10 +1510,10 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     var iname = ""
     var ifc: Ty? = NULL
     for i in iface_tys
-      if i.sname.length() > iname.length() && f.name.starts_with(i.sname + "__")
+      if i.sname.len > iname.len && f.name.starts_with(i.sname + "__")
         iname = i.sname
         ifc = i
-    let m = f.name.tail(iname.length() + 2)
+    let m = f.name.tail(iname.len + 2)
     var ps: array[str] = ["tx_obj *self"]
     var rest: array[str] = []
     for i in 1..(f.params.len as int)
@@ -1547,26 +1547,26 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     let T = c_type(t)
     own_protos.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot);\n")
     own_defs.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot) {\n  " + T + " v = *slot;\n  memset(slot, 0, sizeof *slot);\n  return v;\n}\n")
-  if struct_defs.length() > 0
+  if struct_defs.len > 0
     result.add(struct_defs.to_str() + "\n")
-  if own_protos.length() > 0
+  if own_protos.len > 0
     result.add(own_protos.to_str() + "\n")
-  if rc_defs.length() > 0
+  if rc_defs.len > 0
     result.add(rc_defs.to_str() + "\n")
-  if arr_defs.length() > 0
+  if arr_defs.len > 0
     result.add(arr_defs.to_str() + "\n")
-  if own_defs.length() > 0
+  if own_defs.len > 0
     result.add(own_defs.to_str() + "\n")
-  if is_defs.length() > 0
+  if is_defs.len > 0
     result.add(is_protos.to_str() + is_defs.to_str() + "\n")
   if prog.globals.len > 0
     for g in prog.globals
       result.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
     result.add("\n")
   result.add(protos.to_str() + "\n")
-  if vc_protos.length() > 0
+  if vc_protos.len > 0
     result.add(vc_protos.to_str() + "\n")
-  if env_defs.length() > 0
+  if env_defs.len > 0
     result.add(env_defs.to_str() + "\n")
   result.add(bodies.to_str())
   result.add(vc_bodies.to_str())
@@ -1589,7 +1589,7 @@ fn emit_header(prog: IProgram, lib_name: str): str
   var hclasses: array[Ty] = []
   var protos = ""
   for f in prog.funcs
-    if f.cname.length() == 0
+    if f.cname.len == 0
       continue
     var ps: array[str] = []
     for p in f.params
@@ -1650,7 +1650,7 @@ fn layout_check_text(prog: IProgram): str
       o += lc_eq("#{st.cname}.#{f.name}", "offsetof(#{st.cname}, #{path})", cl.offsets[ci])
       ci += 1
   for st in prog.structs
-    if st.cname.length() > 0 || st.opaque
+    if st.cname.len > 0 || st.opaque
       continue
     if st.kind == TyKind.Struct && st.fields.len == 0
       continue

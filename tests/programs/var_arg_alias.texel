@@ -11,7 +11,7 @@ struct Pair
 
   fn merge(var self, other: Pair): int
     self.name = "new"
-    return other.name.length() as int
+    return other.name.len as int
 
 fn fresh(a: str, b: str): str = a + b
 
@@ -19,12 +19,12 @@ fn both(p: array[str], var q: array[str]): int
   q = ["z"]
   var t = 0
   for s in p
-    t += s.length() as int
+    t += s.len as int
   return t
 
 fn len_then_set(s: str, var t: str): int
   t = "q"
-  return s.length() as int
+  return s.len as int
 
 fn main()
   var xs = [fresh("ab", "cd"), "ef"]

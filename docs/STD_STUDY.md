@@ -67,7 +67,7 @@ compression, HTTP or TLS, a log facility, time zones, a monotonic clock, memory 
 precision (`fmt` has only float printing and parsing), URL parsing, CSV or TOML, UUIDs.
 
 Three small things I ran into while testing, each a design question and not a bug:
-- `x.sqrt()` on an `f64` fails until you `import std/math`; `word.length()` fails until you `import std/str`. The error message says
+- `x.sqrt()` on an `f64` fails until you `import std/math`; `word.len` fails until you `import std/str`. The error message says
   what to import. Whether text and number methods should be in the prelude is a policy choice (section 6, D3).
 - It is `to_upper`, `to_lower`, `to_upper_char` (ASCII only), and `std/str` has no Unicode case mapping.
 - `random` is a PCG generator seeded from the clock: fine for games and tests, not for keys.
@@ -211,7 +211,7 @@ into a `std/README` now, even before 1.0? *My recommendation: yes; they cost not
 ecosystem" is won or lost; (b) `base64`/`hex`, a hash module (SHA-256, CRC32), secure random, and `log`; (c) number formatting
 and the missing containers; (d) HTTP/1.1 on `net`; (e) bind zlib and sqlite under `vendor`. Regex and time zones wait for a decision.
 
-**D3. Should `str` and number methods be in the prelude?** Today `.length()` and `.sqrt()` need an import and the error says which.
+**D3. Should `str` and number methods be in the prelude?** Today `.len` and `.sqrt()` need an import and the error says which.
 Pros of the import: the prelude stays tiny and C-like, a program shows what it uses. Cons: the first thing a new user types fails.
 *My recommendation: put the ~20 most used `str` methods and `sqrt/min/max/abs` in the prelude, keep the rest opt-in.*
 
@@ -240,7 +240,7 @@ PCRE2 (full syntax, one more C dependency, not in wasm)? *No recommendation with
   (or the `@export`s of a library) can reach. That also gives the C vendoring flow (section 3.3) clean output. Until then, passing the two
   flags above to the C compiler gets most of the binary-size benefit.
 - **Prelude cost (decision D3):** a function defined by the program wins over the std one of the same name, with no error and no ambiguity
-  (`fn length(self: str)` next to `import std/str` printed 42; a plain `fn length(s: str)` and the method `.length()` coexist). So putting `str` and
+  (`fn length(self: str)` next to `import std/str` printed 42; a plain `fn length(s: str)` and the method `.len` coexist). So putting `str` and
   `math` methods in the prelude would cost build time only (about 500 lines of C for `str`), and tree-shaking removes that. It would not stop
   anyone writing manual-memory, C-style code: `@nogc` rejects allocating functions per function whether or not they are in the prelude.
 

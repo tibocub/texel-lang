@@ -40,7 +40,7 @@ class Verify
     else if k == ExprKind.Retain
       if x.args.len != 1 || x.args[0] == NULL || !needs_rc((x.args[0] as IExpr).ty as Ty)
         self.bad(x.loc.line > 0 ? x.loc : loc, "a retain of something that is not counted")
-    else if k == ExprKind.Call && x.vcls.length() == 0
+    else if k == ExprKind.Call && x.vcls.len == 0
       if self.funcs.has(x.sval)
         let f = self.funcs.at(x.sval)
         if f.params.len != x.args.len

@@ -17,7 +17,7 @@ fn walk(dir: str, rel: str)
     | ok(entries) =>
       for en in entries
         let full = join_path(dir, en.name)
-        let shown = rel.length() == 0 ? en.name : rel + "/" + en.name
+        let shown = rel.len == 0 ? en.name : rel + "/" + en.name
         match lstat(full)
           | err(e) =>
             print("ERROR #{message(e)}")

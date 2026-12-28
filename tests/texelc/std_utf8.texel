@@ -24,7 +24,7 @@ fn bad(bs: array[u8]): str
 
 fn main()
   let text = "héllo, 日本語 😀"
-  print("#{rune_count(text)} #{text.length()} #{valid(text)}")
+  print("#{rune_count(text)} #{text.len} #{valid(text)}")
   print("#{numbers(runes(text))}")
   print(from_runes(runes(text)))
   print("#{seq_len('a')} #{seq_len(0xC3)} #{seq_len(0xE6)} #{seq_len(0xF0)} #{seq_len(0x80)} #{seq_len(0xFF)}")

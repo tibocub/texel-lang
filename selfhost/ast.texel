@@ -124,7 +124,7 @@ fn kind_name(k: NodeKind): str = kind_names[k as int]
 fn escape_str(s: str, q: u8 = '"'): str
   let b = StringBuilder.new()
   let hex = "0123456789ABCDEF"
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if c == '\n'
       b.add("\\n")
@@ -137,7 +137,7 @@ fn escape_str(s: str, q: u8 = '"'): str
     else if c == '\\'
       b.add("\\\\")
     else if c == '#'
-      if i + 1 < s.length() && s[i + 1] == '{'
+      if i + 1 < s.len && s[i + 1] == '{'
         b.add("\\#")
       else
         b.add_byte(c)
@@ -161,7 +161,7 @@ fn dump(n: Node): str
   var parts: array[str] = []
   if n.kind == NodeKind.Str || n.kind == NodeKind.CStr || n.kind == NodeKind.Char
     parts.push("\"" + escape_str(n.text) + "\"")
-  else if n.text.length() > 0
+  else if n.text.len > 0
     parts.push(n.text)
   if n.tparams.len > 0
     parts.push("<" + n.tparams.join(",") + ">")

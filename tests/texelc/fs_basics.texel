@@ -54,7 +54,7 @@ fn text_of_error(r: Result[bool, IoError]): str
 
 fn main()
   let root = text(make_temp_dir("fsbasics"))
-  if root.length() == 0
+  if root.len == 0
     panic("no temp dir")
   let a = join_path(root, "a.txt")
   let b = join_path(root, "b.txt")
@@ -83,7 +83,7 @@ fn main()
     | ok(es) => print("?")
     | err(e) => print("#{e.kind == ErrorKind.NotADirectory ? "not a dir" : kind_name(e.kind)} | #{kind_name(list_error(list_dir(join_path(root, "zz"))))}")
   must(rename(b, join_path(root, "c.txt")), "rename")
-  print("moved #{text(read_file(join_path(root, "c.txt"))).length()}")
+  print("moved #{text(read_file(join_path(root, "c.txt"))).len}")
   must(copy_file(a, join_path(root, "d.txt")), "copy")
   var dsize: i64 = -1
   match stat(join_path(root, "d.txt"))

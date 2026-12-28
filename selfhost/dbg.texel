@@ -56,7 +56,7 @@ fn read_line(): Option[str]
         got = true
         let chunk = str_from(buf, cs.strlen(buf as c.char*) as usize)
         if chunk.ends_with("\n")
-          line += chunk.slice(0, chunk.length() - 1)
+          line += chunk.slice(0, chunk.len - 1)
           more = false
         else
           line += chunk
@@ -74,14 +74,14 @@ fn stdin_is_tty(): bool
 
 fn pad_left(s: str, w: int): str
   var out = s
-  while out.length() < w
+  while out.len < w
     out = " " + out
   return out
 
 fn show_line(env: DbgEnv, file: str, line: int)
   let sl = env.source_line
   let t = sl(file, line)
-  if t.length() > 0
+  if t.len > 0
     print("#{pad_left("#{line}", 5)} | #{t}")
 
 fn location(f: FrameInfo): str = "#{f.fn_name} at #{f.file}:#{f.line}"
@@ -94,7 +94,7 @@ fn banner(env: DbgEnv, why: str)
   show_line(env, fr[0].file, fr[0].line)
 
 fn all_digits(s: str): bool
-  if s.length() == 0
+  if s.len == 0
     return false
   for ch in s
     if !is_digit(ch)
@@ -104,14 +104,14 @@ fn all_digits(s: str): bool
 ## Add a breakpoint from `12`, `file.texel:12` or a function name; the answer says what was set.
 fn break_spec(env: DbgEnv, arg: str): str
   let d = env.d
-  if arg.length() == 0
+  if arg.len == 0
     return "break needs a line (`break 12`, `break file.texel:12`) or a function name"
   var file = env.main_file
   var num = arg
   let colon = arg.rfind(":")
   if colon >= 0
     file = arg.slice(0, colon)
-    num = arg.slice(colon + 1, arg.length())
+    num = arg.slice(colon + 1, arg.len)
   if all_digits(num)
     let n = parse_int(num) ?? 0
     d.breaks.push(BreakAt(file: file, line: n as int))
@@ -159,11 +159,11 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
         return false
       | some(l) =>
         line = l.trim()
-    if line.length() == 0
+    if line.len == 0
       continue
     let sp = line.find(" ")
     let cmd = sp < 0 ? line : line.slice(0, sp)
-    let arg = sp < 0 ? "" : line.slice(sp + 1, line.length()).trim()
+    let arg = sp < 0 ? "" : line.slice(sp + 1, line.len).trim()
     match cmd
       | "help", "h", "?" =>
         print(help_text())
@@ -172,7 +172,7 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
       | "break", "b", "br" =>
         print(break_spec(env, arg))
       | "delete", "d" =>
-        if arg.length() == 0
+        if arg.len == 0
           d.breaks = []
           d.fn_breaks = []
           print("all breakpoints removed")
@@ -182,7 +182,7 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
               print("delete takes a breakpoint number (see `info break`)")
             | some(n) =>
               remove_at_bp(d, n as int)
-      | "info", "i" if (arg.starts_with("b") || arg.length() == 0) =>
+      | "info", "i" if (arg.starts_with("b") || arg.len == 0) =>
         var n = 0
         for b in d.breaks
           n += 1
@@ -248,7 +248,7 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
           d.sel = d.sel + 1 < top ? d.sel + 1 : top
         else if cmd == "down"
           d.sel = d.sel - 1 > 0 ? d.sel - 1 : 0
-        else if arg.length() > 0
+        else if arg.len > 0
           match parse_int(arg)
             | none =>
               print("frame takes a number")
@@ -274,12 +274,12 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
         for n in first..(f.line + 5)
           let sl = env.source_line
           let t = sl(f.file, n)
-          if t.length() > 0 || n == f.line
+          if t.len > 0 || n == f.line
             print("#{n == f.line ? "=> " : "   "}#{pad_left("#{n}", 4)} | #{t}")
       | "print", "p", "eval", "e" =>
         if !need_running(running)
           continue
-        if arg.length() == 0
+        if arg.len == 0
           print("print what?")
           continue
         let ev = env.eval_in

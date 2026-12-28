@@ -51,16 +51,16 @@ fn float_repr(x: f64): str
     if e[i] != '.'
       digits = digits + char_str(e[i])
     i += 1
-  var etxt = e.slice(i + 1, e.length())
+  var etxt = e.slice(i + 1, e.len)
   if etxt[0] == '+'
-    etxt = etxt.slice(1, etxt.length())
+    etxt = etxt.slice(1, etxt.len)
   let exp = (parse_int(etxt) ?? 0) as int
-  while digits.length() > 1 && digits[digits.length() - 1] == '0'
-    digits = digits.slice(0, digits.length() - 1)
+  while digits.len > 1 && digits[digits.len - 1] == '0'
+    digits = digits.slice(0, digits.len - 1)
   let sign = neg ? "-" : ""
   if digits == "0"
     return sign + "0.0"
-  let nd = digits.length()
+  let nd = digits.len
   let dp = exp + 1
   if dp >= -6 && dp <= 17
     if dp <= 0

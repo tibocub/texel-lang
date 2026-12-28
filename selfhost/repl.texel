@@ -89,7 +89,7 @@ fn node_text(n: Node): str = print_node(new_node(NodeKind.Block, 0, 0, "", [n]))
 fn indented(s: str): str
   var out = ""
   for line in s.split("\n")
-    if line.length() > 0
+    if line.len > 0
       out += "  " + line + "\n"
   return out
 
@@ -143,19 +143,19 @@ fn attempt(r: Repl, new_decls: array[Node], stmts: array[Node], quiet_errors: bo
     | ok(loaded) =>
       match expand_macros(sm, loaded, repl_runner)
         | err(e) =>
-          failure = macro_failed.length() > 0 ? "error: " + macro_failed : without_arrow_lines(sm.render_error(e))
+          failure = macro_failed.len > 0 ? "error: " + macro_failed : without_arrow_lines(sm.render_error(e))
         | ok(tree) =>
           match check_module(sm, "<repl>", tree, ["."], [], info)
             | err(e) =>
               failure = without_arrow_lines(sm.render_error(e))
             | ok(p) =>
               prog = p
-  if failure.length() > 0
+  if failure.len > 0
     if !quiet_errors
       eprint_raw(failure + "\n")
     return Outcome.Error
   let cerr = load_c_sources(prog.includes, ["."], [], [], [], [])
-  if cerr.length() > 0
+  if cerr.len > 0
     if !quiet_errors
       eprint_raw("error: #{cerr}\n")
     return Outcome.Error
@@ -218,12 +218,12 @@ fn show_c(r: Repl, name: str)
                 let at = text.find(head)
                 if at < 0
                   continue
-                let rest = text.slice(at, text.length())
+                let rest = text.slice(at, text.len)
                 print(rest.slice(0, rest.find("\n}\n") + 2))
                 found = true
               if !found
                 print("no function `#{name}` here (a generic function has C only once a function of the session calls it)")
-  if failure.length() > 0
+  if failure.len > 0
     eprint_raw(failure + "\n")
 
 fn handle(r: Repl, src: str)
@@ -269,7 +269,7 @@ fn eval_in_frame(r: Repl, sel: int, src: str)
       if tree.kids.len == 1 && tree.kids[0].kind == NodeKind.Let
         r.show_name = "_dbg_value"
         r.shown = ""
-        if attempt(r, [], tree.kids, true) == Outcome.Ok && r.shown.length() > 0
+        if attempt(r, [], tree.kids, true) == Outcome.Ok && r.shown.len > 0
           print(r.shown)
           done = true
         r.show_name = ""
@@ -334,7 +334,7 @@ fn opens_block(src: str): bool
   let first = src.split("\n")[0].trim()
   var word = first
   var i = 0
-  while i < first.length()
+  while i < first.len
     let c = first[i]
     if c == ' ' || c == '(' || c == '['
       word = first.slice(0, i)
@@ -351,7 +351,7 @@ fn opens_block(src: str): bool
 fn incomplete(src: str): bool
   match parse_module(src)
     | err(e) =>
-      return e.lo >= src.trim_end().length() - 1 || e.msg.starts_with("expected an indented block") || e.msg.starts_with("this `{` is never closed")
+      return e.lo >= src.trim_end().len - 1 || e.msg.starts_with("expected an indented block") || e.msg.starts_with("this `{` is never closed")
     | ok(t) =>
       return false
 
@@ -399,24 +399,24 @@ fn repl_main()
   if tty
     editor.complete = fn(line: str, word: str) completions(r, line, word)
     let home = getenv("HOME") ?? (getenv("USERPROFILE") ?? "")
-    if home.length() > 0
+    if home.len > 0
       history_file = home + "/.texel_history"
       editor.load_history(history_file)
     print("texel repl (interpreter). :help for help, :quit or Ctrl-D to leave.")
   var buf = ""
   var running = true
   while running
-    match editor.read(buf.length() == 0 ? "texel> " : "  ...> ")
+    match editor.read(buf.len == 0 ? "texel> " : "  ...> ")
       | Eof =>
         running = false
       | Interrupt =>
         buf = ""                      # Ctrl-C gives up the input being typed
       | Line(line) =>
-        if history_file.length() > 0
+        if history_file.len > 0
           editor.save_history(history_file)
         let cmd = line.trim()
         var consumed = false
-        if buf.length() == 0
+        if buf.len == 0
           if cmd == ":quit" || cmd == ":q" || cmd == ":exit"
             running = false
             consumed = true
@@ -451,24 +451,24 @@ fn repl_main()
             consumed = true
           else if cmd.starts_with(":break ")
             ensure_dbg(r)
-            print(break_spec(r.env as DbgEnv, cmd.slice(7, cmd.length()).trim()))
+            print(break_spec(r.env as DbgEnv, cmd.slice(7, cmd.len).trim()))
             consumed = true
           else if cmd.starts_with(":c ")
-            show_c(r, cmd.slice(3, cmd.length()).trim())
+            show_c(r, cmd.slice(3, cmd.len).trim())
             consumed = true
           else if cmd == ":vars"
             for v in sorted_vars(r.vars)
               print("#{v.name}: #{ty_name(v.ty)}#{v.mut ? "" : "  (let)"}")
             consumed = true
-          else if cmd.length() == 0
+          else if cmd.len == 0
             consumed = true
         if !consumed
           buf += line + "\n"
           # a blank line ends a block; otherwise keep reading while the input is cut off
-          if cmd.length() > 0 && (opens_block(buf) || incomplete(buf))
+          if cmd.len > 0 && (opens_block(buf) || incomplete(buf))
             consumed = true
           else
             handle(r, buf)
             buf = ""
-  if buf.trim().length() > 0
+  if buf.trim().len > 0
     handle(r, buf)

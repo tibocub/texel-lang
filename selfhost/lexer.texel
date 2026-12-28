@@ -102,13 +102,13 @@ fn digit_of(c: u8, kind: int): bool
 ## stepping over escapes and nested #{...} holes.
 fn skip_string(s: str, from: int): int
   var i = from + 1
-  while i < s.length() && s[i] != '"'
+  while i < s.len && s[i] != '"'
     if s[i] == '\\'
       i += 2
-    else if s[i] == '#' && i + 1 < s.length() && s[i + 1] == '{'
+    else if s[i] == '#' && i + 1 < s.len && s[i + 1] == '{'
       i += 2
       var depth = 1
-      while i < s.length() && depth > 0
+      while i < s.len && depth > 0
         if s[i] == '{'
           depth += 1
         else if s[i] == '}'
@@ -124,13 +124,13 @@ fn skip_string(s: str, from: int): int
 ## `i` is on the opening `"""` of a block string: where its closing `"""` is, or -1. Steps over escapes and `#{...}` holes.
 fn triple_end(s: str, from: int): int
   var i = from + 3
-  while i < s.length()
+  while i < s.len
     if s[i] == '\\'
       i += 2
-    else if s[i] == '#' && i + 1 < s.length() && s[i + 1] == '{'
+    else if s[i] == '#' && i + 1 < s.len && s[i + 1] == '{'
       i += 2
       var depth = 1
-      while i < s.length() && depth > 0 && s[i] != '\n'
+      while i < s.len && depth > 0 && s[i] != '\n'
         if s[i] == '{'
           depth += 1
         else if s[i] == '}'
@@ -185,7 +185,7 @@ class Lexer
   ## `i` is on the char after a backslash.
   fn read_escape(self, quote_lo: int): Result[str, TexelError]
     let text = self.text
-    if self.i >= text.length()
+    if self.i >= text.len
       return err(self.fail("unterminated escape", quote_lo, self.i))
     let c = text[self.i]
     self.i += 1
@@ -206,13 +206,13 @@ class Lexer
     if c == '#'
       return ok("#")
     if c == 'x'
-      if self.i + 1 >= text.length() || !is_hex(text[self.i]) || !is_hex(text[self.i + 1])
+      if self.i + 1 >= text.len || !is_hex(text[self.i]) || !is_hex(text[self.i + 1])
         return err(self.fail("`\\x` needs two hex digits", self.i - 2, self.i))
       let v = hex_value(text[self.i]) * 16 + hex_value(text[self.i + 1])
       self.i += 2
       return ok(char_str(v as u8))
     if c == 'u'
-      if self.i >= text.length() || text[self.i] != '{'
+      if self.i >= text.len || text[self.i] != '{'
         return err(self.fail("expected `\\u{...}`", self.i - 2, self.i))
       let close = text.find("}", self.i)
       if close < 0
@@ -228,10 +228,10 @@ class Lexer
   @discardable
   fn digits(self, kind: int): Result[bool, TexelError]
     let text = self.text
-    while self.i < text.length()
+    while self.i < text.len
       let c = text[self.i]
       if c == '_'
-        if !(self.i > 0 && digit_of(text[self.i - 1], kind) && self.i + 1 < text.length() && digit_of(text[self.i + 1], kind))
+        if !(self.i > 0 && digit_of(text[self.i - 1], kind) && self.i + 1 < text.len && digit_of(text[self.i + 1], kind))
           return err(self.fail("a `_` inside a number needs a digit on each side", self.i, self.i + 1, "write `1_000`, not `1__000` or `1_`"))
         self.i += 1
       else if digit_of(c, kind)
@@ -246,10 +246,10 @@ class Lexer
   fn skip_indent(self, n: int, quote_lo: int): Result[bool, TexelError]
     let text = self.text
     var k = 0
-    while k < n && self.i < text.length() && text[self.i] == ' '
+    while k < n && self.i < text.len && text[self.i] == ' '
       self.i += 1
       k += 1
-    if k < n && self.i < text.length() && text[self.i] != '\n'
+    if k < n && self.i < text.len && text[self.i] != '\n'
       return err(self.fail("this line is indented less than the closing `\"\"\"`", self.i, self.i + 1, "indent it at least as far as the closing quotes"))
     return ok(true)
 
@@ -262,7 +262,7 @@ class Lexer
 
   fn run(self): Result[array[Token], TexelError]
     let text = self.text
-    while self.i < text.length()
+    while self.i < text.len
       let c = text[self.i]
       if c == '\n'
         self.newline()
@@ -276,22 +276,22 @@ class Lexer
         # how wide it is would change what the layout means. A line that holds nothing but spaces and tabs is blank.
         if self.first && !self.sub
           var j = self.i
-          while j < text.length() && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r')
+          while j < text.len && (text[j] == ' ' || text[j] == '\t' || text[j] == '\r')
             j += 1
-          if j < text.length() && text[j] != '\n'
+          if j < text.len && text[j] != '\n'
             return err(self.fail("a tab cannot indent a line; indent with spaces", self.i, self.i + 1, "a tab is fine between the things of a line, to align them"))
         self.i += 1
         self.space_before = true
         continue
-      if c == '#' && self.i + 1 < text.length() && text[self.i + 1] == '['
+      if c == '#' && self.i + 1 < text.len && text[self.i + 1] == '['
         # a block comment `#[ ... ]#`; they nest, so a block of code can be commented out whatever it holds
         let cstart = self.i
         var depth = 0
-        while self.i < text.length()
-          if text[self.i] == '#' && self.i + 1 < text.length() && text[self.i + 1] == '['
+        while self.i < text.len
+          if text[self.i] == '#' && self.i + 1 < text.len && text[self.i + 1] == '['
             depth += 1
             self.i += 2
-          else if text[self.i] == ']' && self.i + 1 < text.length() && text[self.i + 1] == '#'
+          else if text[self.i] == ']' && self.i + 1 < text.len && text[self.i + 1] == '#'
             depth -= 1
             self.i += 2
             if depth == 0
@@ -307,15 +307,15 @@ class Lexer
         self.space_before = true
         continue
       if c == '#'
-        while self.i < text.length() && text[self.i] != '\n'
+        while self.i < text.len && text[self.i] != '\n'
           self.i += 1
         continue
       let start = self.i
       let no_parts: array[StrPart] = []
-      if c == 'c' && self.i + 1 < text.length() && text[self.i + 1] == '"'
+      if c == 'c' && self.i + 1 < text.len && text[self.i + 1] == '"'
         self.i += 2
         let s = StringBuilder.new()
-        while self.i < text.length() && text[self.i] != '"'
+        while self.i < text.len && text[self.i] != '"'
           if text[self.i] == '\n'
             return err(self.fail("unterminated string", start, self.i))
           if text[self.i] == '\\'
@@ -324,7 +324,7 @@ class Lexer
           else
             s.add_byte(text[self.i])
             self.i += 1
-        if self.i >= text.length()
+        if self.i >= text.len
           return err(self.fail("unterminated string", start, self.i))
         self.i += 1
         self.add(TokKind.CStr, s.to_str(), start, self.i, no_parts, false)
@@ -347,15 +347,15 @@ class Lexer
             last_nl = k
             indent = close_at - k - 1
           self.i += 3
-          if self.i < text.length() && text[self.i] == '\n'
+          if self.i < text.len && text[self.i] == '\n'
             self.i += 1
             cont_start = self.i
             self.skip_indent(indent, start)?
         else
           self.i += 1
         while true
-          if self.i >= text.length() || (!triple && text[self.i] == '\n')
-            return err(self.fail("unterminated string", start, self.i < text.length() ? self.i : text.length()))
+          if self.i >= text.len || (!triple && text[self.i] == '\n')
+            return err(self.fail("unterminated string", start, self.i < text.len ? self.i : text.len))
           if (triple && self.i == close_at) || (!triple && text[self.i] == '"')
             break
           if triple && text[self.i] == '\n'
@@ -367,23 +367,23 @@ class Lexer
               cont_start = self.i
               self.skip_indent(indent, start)?
             continue
-          if text[self.i] == '\\' && self.i + 1 < text.length() && (text[self.i + 1] == '\n' || (text[self.i + 1] == '\r' && self.i + 2 < text.length() && text[self.i + 2] == '\n'))
+          if text[self.i] == '\\' && self.i + 1 < text.len && (text[self.i + 1] == '\n' || (text[self.i + 1] == '\r' && self.i + 2 < text.len && text[self.i + 2] == '\n'))
             # `\` at the end of a line: the string goes on, without the newline and without the next line's indentation
             self.i += text[self.i + 1] == '\r' ? 3 : 2
             cont_start = self.i
-            while self.i < text.length() && text[self.i] == ' '
+            while self.i < text.len && text[self.i] == ' '
               self.i += 1
           else if text[self.i] == '\\'
             self.i += 1
             s.add(self.read_escape(start)?)
-          else if text[self.i] == '#' && self.i + 1 < text.length() && text[self.i + 1] == '{'
-            if s.length() > 0
-              parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i - s.length()))
+          else if text[self.i] == '#' && self.i + 1 < text.len && text[self.i + 1] == '{'
+            if s.len > 0
+              parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i - s.len))
             s = StringBuilder.new()
             let expr_start = self.i + 2
             self.i = expr_start
             var depth = 1
-            while self.i < text.length() && depth > 0
+            while self.i < text.len && depth > 0
               let d = text[self.i]
               if d == '{'
                 depth += 1
@@ -402,54 +402,54 @@ class Lexer
             s.add_byte(text[self.i])
             self.i += 1
         self.i += triple ? 3 : 1
-        if parts.len > 0 && s.length() > 0
+        if parts.len > 0 && s.len > 0
           parts.push(StrPart(is_expr: false, text: s.to_str(), lo: self.base + self.i))
         self.add(TokKind.Str, parts.len == 0 ? s.to_str() : "", start, self.i, parts, false)
         if cont_start >= 0
           self.line_start = cont_start
-      else if c == '\'' || (c == 'U' && self.i + 1 < text.length() && text[self.i + 1] == '\'')
+      else if c == '\'' || (c == 'U' && self.i + 1 < text.len && text[self.i + 1] == '\'')
         let wide = c == 'U'
         if wide
           self.i += 1
         self.i += 1
         let s = StringBuilder.new()
-        if self.i < text.length() && text[self.i] == '\\'
+        if self.i < text.len && text[self.i] == '\\'
           self.i += 1
           s.add(self.read_escape(start)?)
         else
-          while self.i < text.length() && text[self.i] != '\'' && text[self.i] != '\n'
+          while self.i < text.len && text[self.i] != '\'' && text[self.i] != '\n'
             s.add_byte(text[self.i])
             self.i += 1
-        if self.i >= text.length() || text[self.i] != '\''
+        if self.i >= text.len || text[self.i] != '\''
           return err(self.fail("unterminated character literal", start, self.i))
         self.i += 1
-        if s.length() == 0
+        if s.len == 0
           return err(self.fail("empty character literal", start, self.i))
         self.add(TokKind.Char, s.to_str(), start, self.i, no_parts, wide)
       else if is_ident_start(c)
-        while self.i < text.length() && is_ident_char(text[self.i])
+        while self.i < text.len && is_ident_char(text[self.i])
           self.i += 1
         let word = text.slice(start, self.i)
-        if word == "as" && self.i < text.length() && text[self.i] == '%'
+        if word == "as" && self.i < text.len && text[self.i] == '%'
           self.i += 1                       # `as%`, the wrapping conversion, is one word
           self.add(TokKind.Kw, "as%", start, self.i, no_parts, false)
         else
           self.add(is_keyword(word) ? TokKind.Kw : TokKind.Ident, word, start, self.i, no_parts, false)
       else if is_digit(c)
         var is_float = false
-        if c == '0' && self.i + 1 < text.length() && (text[self.i + 1] == 'x' || text[self.i + 1] == 'X')
+        if c == '0' && self.i + 1 < text.len && (text[self.i + 1] == 'x' || text[self.i + 1] == 'X')
           self.i += 2
           self.digits(1)?
-        else if c == '0' && self.i + 1 < text.length() && (text[self.i + 1] == 'b' || text[self.i + 1] == 'B')
+        else if c == '0' && self.i + 1 < text.len && (text[self.i + 1] == 'b' || text[self.i + 1] == 'B')
           self.i += 2
           self.digits(2)?
         else
           self.digits(0)?
-          if self.i + 1 < text.length() && text[self.i] == '.' && is_digit(text[self.i + 1])
+          if self.i + 1 < text.len && text[self.i] == '.' && is_digit(text[self.i + 1])
             is_float = true
             self.i += 1
             self.digits(0)?
-          if self.i < text.length() && (text[self.i] == 'e' || text[self.i] == 'E') && self.i + 1 < text.length() && (is_digit(text[self.i + 1]) || ((text[self.i + 1] == '+' || text[self.i + 1] == '-') && self.i + 2 < text.length() && is_digit(text[self.i + 2])))
+          if self.i < text.len && (text[self.i] == 'e' || text[self.i] == 'E') && self.i + 1 < text.len && (is_digit(text[self.i + 1]) || ((text[self.i + 1] == '+' || text[self.i + 1] == '-') && self.i + 2 < text.len && is_digit(text[self.i + 2])))
             is_float = true
             self.i += 2
             self.digits(0)?
@@ -459,7 +459,7 @@ class Lexer
                 return err(self.fail("invalid octal literal (a leading 0 means octal, as in C)", start, self.i,
                                      "write the number without the leading 0"))
         let digits_end = self.i
-        while self.i < text.length() && is_ident_char(text[self.i])    # suffix: u, ll, ull, f ...
+        while self.i < text.len && is_ident_char(text[self.i])    # suffix: u, ll, ull, f ...
           self.i += 1
         let suffix = text.slice(digits_end, self.i)
         if suffix == "f" || suffix == "F" || suffix == "f32" || suffix == "f64"
@@ -467,16 +467,16 @@ class Lexer
         self.add(is_float ? TokKind.Float : TokKind.Int, text.slice(start, digits_end).replace("_", "") + suffix, start, self.i, no_parts, false)
       else
         let m = operator_at(text, self.i)
-        if m.length() == 0
+        if m.len == 0
           return err(self.fail("unexpected character `#{char_str(c)}`", self.i, self.i + 1))
-        self.i += m.length()
+        self.i += m.len
         self.add(TokKind.Op, m, start, self.i, no_parts, false)
       # whether whitespace follows the token just added
       if self.toks.len > 0
         let _last = self.toks[self.toks.len as int - 1]
-        let ch = self.i >= text.length() ? ' ' : text[self.i]
-        self.toks[self.toks.len as int - 1].space_after = self.i >= text.length() || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
-    self.toks.push(Token(kind: TokKind.Eof, lo: self.base + text.length(), hi: self.base + text.length(), col: 1,
+        let ch = self.i >= text.len ? ' ' : text[self.i]
+        self.toks[self.toks.len as int - 1].space_after = self.i >= text.len || ch == ' ' || ch == '\n' || ch == '\r' || ch == '\t'
+    self.toks.push(Token(kind: TokKind.Eof, lo: self.base + text.len, hi: self.base + text.len, col: 1,
                          indent: 1, first_on_line: true, space_before: true, space_after: true))
     return ok(self.toks)
 

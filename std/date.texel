@@ -88,7 +88,7 @@ fn valid(self: Date): bool
 
 fn _num(n: int, width: int): str
   var s = "#{n < 0 ? -n : n}"
-  while s.length() < width
+  while s.len < width
     s = "0" + s
   return n < 0 ? "-" + s : s
 
@@ -97,13 +97,13 @@ fn _num(n: int, width: int): str
 fn format(self: Date, fmt: str): str
   let sb = StringBuilder.new()
   var i = 0
-  while i < fmt.length()
+  while i < fmt.len
     let c = fmt[i]
     i += 1
     if c != '%'
       sb.add_byte(c)
       continue
-    if i >= fmt.length()
+    if i >= fmt.len
       panic("date.format: a % at the end")
     let f = fmt[i]
     i += 1
@@ -146,7 +146,7 @@ fn format(self: Date, fmt: str): str
 fn iso(self: Date): str = format(self, "%Y-%m-%dT%H:%M:%SZ")
 
 fn _digits(s: str, at: int, n: int): int
-  if at + n > s.length()
+  if at + n > s.len
     return -1
   var v = 0
   for i in 0..n
@@ -157,20 +157,20 @@ fn _digits(s: str, at: int, n: int): int
 
 ## "YYYY-MM-DD", or "YYYY-MM-DDTHH:MM:SS" (a space may replace the T), either with a trailing Z; none for anything else or a date that does not exist.
 fn parse_iso(s: str): Option[Date]
-  if s.length() < 10 || s[4] != '-' || s[7] != '-'
+  if s.len < 10 || s[4] != '-' || s[7] != '-'
     return none
   var d = Date(year: _digits(s, 0, 4), month: _digits(s, 5, 2), day: _digits(s, 8, 2))
   var end = 10
-  if s.length() > 10
-    if (s[10] != 'T' && s[10] != ' ') || s.length() < 19 || s[13] != ':' || s[16] != ':'
+  if s.len > 10
+    if (s[10] != 'T' && s[10] != ' ') || s.len < 19 || s[13] != ':' || s[16] != ':'
       return none
     d.hour = _digits(s, 11, 2)
     d.minute = _digits(s, 14, 2)
     d.second = _digits(s, 17, 2)
     end = 19
-    if s.length() > end && s[end] == 'Z'
+    if s.len > end && s[end] == 'Z'
       end += 1
-  if end != s.length() || d.year < 0 || d.month < 0 || d.day < 0 || d.hour < 0 || d.minute < 0 || d.second < 0 || !valid(d)
+  if end != s.len || d.year < 0 || d.month < 0 || d.day < 0 || d.hour < 0 || d.minute < 0 || d.second < 0 || !valid(d)
     return none
   return some(d)
 

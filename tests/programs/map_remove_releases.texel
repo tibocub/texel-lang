@@ -20,9 +20,9 @@ fn main()
   let _ = put(m, "keep")
   print("alive #{alive(w)}")
   m.remove("k")
-  print("after remove: alive #{alive(w)}, #{m.count} left")
+  print("after remove: alive #{alive(w)}, #{m.len} left")
   let words: Map[int, str] = {}
   words[1] = "one"
   words[2] = "two"
   words.remove(2)
-  print("str values: #{words.count}")
+  print("str values: #{words.len}")

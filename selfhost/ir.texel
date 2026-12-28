@@ -349,7 +349,7 @@ fn ty_cname(t: Ty): str = ty_text(t, false)
 
 fn ty_text(t: Ty, short: bool): str
   let k = t.kind
-  if t.dname.length() > 0
+  if t.dname.len > 0
     return t.dname              # also in names derived from a type: `Box[UserId]` is not `Box[int]`. The C backend asks for `base_of`.
   if k == TyKind.Void
     return "void"
@@ -362,13 +362,13 @@ fn ty_text(t: Ty, short: bool): str
   if k == TyKind.Struct
     if t.gname == "Slice" && t.targs.len == 1
       return "slice[" + ty_text(t.targs[0], short) + "]"      # spelled as the program spells it (the C name is built from `sname`)
-    return t.cname.length() > 0 ? "c." + t.sname : t.sname
+    return t.cname.len > 0 ? "c." + t.sname : t.sname
   if k == TyKind.Class
     return t.sname + (t.nullable ? "?" : "")
   if k == TyKind.Ptr
     return ty_text(elem_of(t), short) + "*"
   if k == TyKind.Enum
-    return t.shown.length() > 0 ? t.shown : t.sname
+    return t.shown.len > 0 ? t.shown : t.sname
   if k == TyKind.Array
     return "array[" + ty_text(elem_of(t), short) + "]"
   if k == TyKind.Weak
@@ -389,9 +389,9 @@ fn ty_text(t: Ty, short: bool): str
       ps.push("...")
     return "fnptr(" + ps.join(", ") + "): " + ty_text(t.ret as Ty, short)
   # Int
-  if t.chr.length() > 0
+  if t.chr.len > 0
     return t.chr
-  if t.cname.length() > 0
+  if t.cname.len > 0
     var n = t.cname
     match t.cname
       | "signed char" =>
@@ -449,7 +449,7 @@ fn plain_class(t: Ty): Ty
 
 ## Fields of a struct or class, inherited ones first (the nullable form `T?` has none of its own).
 ## a struct imported from a C header whose fields are known (so its size and layout are too).
-fn is_c_struct(t: Ty): bool = t.kind == TyKind.Struct && t.cname.length() > 0 && !t.opaque
+fn is_c_struct(t: Ty): bool = t.kind == TyKind.Struct && t.cname.len > 0 && !t.opaque
 
 fn field_list(t: Ty): array[Field]
   let p = plain_class(t)
@@ -539,7 +539,7 @@ fn needs_rc(t: Ty): bool
           return true
     return false
   if k == TyKind.Struct
-    if t.cname.length() > 0
+    if t.cname.len > 0
       return false
     for f in t.fields
       if needs_rc(f.ty)
@@ -558,7 +558,7 @@ fn moves_only(t: Ty): bool
           return true
     return false
   if k == TyKind.Struct
-    if t.cname.length() > 0
+    if t.cname.len > 0
       return false
     for f in t.fields
       if moves_only(f.ty)

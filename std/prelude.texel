@@ -262,7 +262,7 @@ class Map[K, V]
   vals: array[V] = []
   alive: array[bool] = []
   slots: array[int] = []
-  count: int = 0
+  len: int = 0
   changes: int = 0         # bumped when a key is added or removed: `for` loops use it to notice
 
   fn find(self, k: K): int
@@ -325,7 +325,7 @@ class Map[K, V]
       self.keys.push(k)
       self.vals.push(v)
       self.alive.push(true)
-      self.count += 1
+      self.len += 1
       self.changes += 1
       self.place(self.keys.len as int - 1, k)
 
@@ -350,7 +350,7 @@ class Map[K, V]
     let e = self.find(k)
     if e >= 0
       self.alive[e] = false
-      self.count -= 1
+      self.len -= 1
       self.changes += 1
       unsafe
         let z = alloc(K, 1)
@@ -470,7 +470,7 @@ class Set[T]
   fn has(self, x: T): bool = self.m.has(x)
   @discardable
   fn remove(self, x: T): bool = self.m.remove(x)
-  fn length(self): int = self.m.count
+  fn len(self): int = self.m.len
 
   fn items(self): array[T]
     var out: array[T] = []

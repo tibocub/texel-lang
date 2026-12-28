@@ -89,7 +89,7 @@ class Opt
     let x = e as IExpr
     let k = x.kind
     if k == ExprKind.Call
-      if x.vcls.length() > 0
+      if x.vcls.len > 0
         let im = self.impls(x.vcls, x.vname)
         if im.names.len == 0
           w.top = true
@@ -346,7 +346,7 @@ class Lent
     let w = Eff.new()
     self.o.expr(IExpr.new(kind: x.kind, ty: x.ty, sval: x.sval, builtin: x.builtin, vcls: x.vcls, vname: x.vname), w)
     self.o.close(w)
-    if !w.top && w.keys.count == 0
+    if !w.top && w.keys.len == 0
       return
     let l = x.loc
     let name = "tx_lent#{self.made.len}_#{l.lo}"
@@ -460,6 +460,6 @@ fn optimize(prog: IProgram): int
     o.setup(f)
     o.dead = Map[str, bool].new()
     o.block(f.body)
-    if o.dead.count > 0
+    if o.dead.len > 0
       f.body = o.strip(f.body)
   return o.removed

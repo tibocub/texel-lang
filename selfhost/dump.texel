@@ -61,7 +61,7 @@ fn dump_checked(file: str, want_c: bool, lines: bool)
     | err(e) => print("ERROR #{want_c ? e.msg : q(e.msg)}")
     | ok(tree) =>
       var dir = dir_name(file)
-      if dir.length() == 0
+      if dir.len == 0
         dir = "."
       let slash = file.rfind("/")
       let name = want_c && slash >= 0 ? file.tail(slash + 1) : file       # the C dump has always named the module by its file name alone

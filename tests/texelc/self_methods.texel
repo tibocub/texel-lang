@@ -19,5 +19,5 @@ fn twice[T](self: array[T]): int = self.len as int * 2
 fn main()
   print("#{"hi".shout()} #{shout("hi")}")
   print("#{"a\nb".lines().len} #{lines(5)}")
-  print("#{"abc".length()} #{Box.new().length()}")
+  print("#{"abc".len} #{Box.new().length()}")
   print([1, 2, 3, 4, 5].twice())

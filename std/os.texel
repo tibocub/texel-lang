@@ -129,9 +129,9 @@ fn exit(code: int)
 
 ## `a` and `b` with one `/` between them; `b` alone when it starts with `/`, and the other one when either is empty.
 fn join_path(a: str, b: str): str
-  if a.length() == 0
+  if a.len == 0
     return b
-  if b.length() == 0
+  if b.len == 0
     return a
   if b[0] == '/'
     return b
@@ -158,4 +158,4 @@ fn extension(p: str): str
 ## `p` without the extension that `extension` finds.
 fn without_extension(p: str): str
   let e = extension(p)
-  return p.slice(0, p.length() - e.length())
+  return p.slice(0, p.len - e.len)

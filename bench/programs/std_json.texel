@@ -20,4 +20,4 @@ fn main()
           for item in items
             sum += ((item.get("score") ?? Json.Null).as_num() ?? 0.0) as i64
         | _ => ()
-      print("#{sum} #{doc.stringify().length()}")
+      print("#{sum} #{doc.stringify().len}")

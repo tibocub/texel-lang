@@ -83,7 +83,7 @@ var g_short_errors: bool = false              # `texelc check`: one line per err
 
 fn fail_at(sm: SourceMap, e: TexelError)
   eprint(g_short_errors ? sm.render_short(e) : sm.render_error(e))
-  if driver_what.length() > 0
+  if driver_what.len > 0
     eprint("texelc: this is in the compile-time program for #{driver_what}")
   exit(1)
 
@@ -99,7 +99,7 @@ fn apply_target(o: Opts, name: str)
       o.cc = "emcc"
     else
       let sdk = getenv("EMSDK") ?? ""
-      if sdk.length() > 0 && file_exists("#{sdk}/upstream/emscripten/emcc")
+      if sdk.len > 0 && file_exists("#{sdk}/upstream/emscripten/emcc")
         o.cc = "#{sdk}/upstream/emscripten/emcc"
       else
         die("error: --target wasm needs emscripten (emcc): install it and run `source emsdk_env.sh`, or set EMSDK")
@@ -190,7 +190,7 @@ fn parse_opts(first: int): Opts
       o.keep_c = true
     else if a == "--no-line"
       o.no_line = true
-    else if a.length() > 2 && a[0] == '-' && (a[1] == 'l' || a[1] == 'I' || a[1] == 'L' || a[1] == 'D')
+    else if a.len > 2 && a[0] == '-' && (a[1] == 'l' || a[1] == 'I' || a[1] == 'L' || a[1] == 'D')
       let v = a.tail(2)
       if a[1] == 'l'
         o.libs.push(v)
@@ -306,7 +306,7 @@ fn front_end(path: str, o: Opts): IProgram
       phase("macros:                   ")
       fe_tree = tree
       var dir = dir_name(path)
-      if dir.length() == 0
+      if dir.len == 0
         dir = "."
       let dirs = [dir]
       var all_dirs: array[str] = []
@@ -352,7 +352,7 @@ fn run_driver(driver: str, what: str): str
 ## The nearest folder at or above `dir` that holds `.git`; `dir` itself when none does.
 fn project_root(dir: str): str
   var d = normalize_path(dir)
-  while d.length() > 1
+  while d.len > 1
     if file_exists("#{d}/.git/HEAD")
       return d
     d = dir_name(d)
@@ -438,7 +438,7 @@ fn measure_main(files: array[str]): int
 ## The runtime header is part of the binary (see std_source); TEXEL_RUNTIME names a folder holding another rt.h to use instead.
 fn runtime_header(): str
   let home = getenv("TEXEL_RUNTIME") ?? ""
-  if home.length() == 0
+  if home.len == 0
     return embed("../runtime/rt.h")
   match read_file("#{home}/rt.h")
     | err(e) =>
@@ -451,7 +451,7 @@ fn runtime_header(): str
 fn absolute_dir(d: str): str
   match capture("{ cd " + quote_shell(d) + " 2>/dev/null && pwd; }")      # braces: capture redirects the whole group to its file, from the folder we are in
     | ok(p) =>
-      if p.trim().length() > 0
+      if p.trim().len > 0
         return p.trim()
     | err(e) =>
       return d
@@ -471,7 +471,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   write_or_die(cfile, csrc)
   # compile flags (cf) and link flags (lf). With ccache installed the two steps run apart, because a compile-and-link command is not cached: the
   # compile runs inside the temp dir on relative names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
-  let cached = (getenv("TEXEL_NO_CCACHE") ?? "").length() == 0 && run("command -v ccache >/dev/null 2>&1") == 0
+  let cached = (getenv("TEXEL_NO_CCACHE") ?? "").len == 0 && run("command -v ccache >/dev/null 2>&1") == 0
   var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-result -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
   var lf = ""
   if o.sanitize
@@ -533,7 +533,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
 fn nim_escape(s: str): str
   var out = "\""
   var i = 0
-  while i < s.length()
+  while i < s.len
     let ch = s[i]
     if ch == '\n'
       out += "\\n"
@@ -634,13 +634,13 @@ fn unsafe_walk(sm: SourceMap, n: Node, owner: str, fname: str, all: bool, lines:
   if n.kind == NodeKind.Class || n.kind == NodeKind.Struct || n.kind == NodeKind.Interface || n.kind == NodeKind.Enum
     own = n.text
   if n.kind == NodeKind.Fn
-    cur = own.length() > 0 ? "#{own}.#{n.text}" : n.text
+    cur = own.len > 0 ? "#{own}.#{n.text}" : n.text
   if n.kind == NodeKind.Unsafe
     let (file, line) = sm.line_at(n.lo)
     if file.starts_with("std/") && !all
       std_count.set(file, (std_count.get(file) ?? 0) + 1)
     else
-      lines.push("#{file}:#{line}: unsafe in #{cur.length() > 0 ? "`" + cur + "`" : "the top level"}")
+      lines.push("#{file}:#{line}: unsafe in #{cur.len > 0 ? "`" + cur + "`" : "the top level"}")
   for k in n.kids
     unsafe_walk(sm, k, own, cur, all, lines, std_count)
 
@@ -721,8 +721,8 @@ fn doc_main(o: Opts): int
               match find_item(m, o.item)
                 | some(x) => mods.push(x)
                 | none =>
-                  if m.path == o.item.slice(0, m.path.length()) && o.item != m.path
-                    eprint("texelc: `#{m.name}` has no `#{o.item.tail(m.path.length() + 1)}`")
+                  if m.path == o.item.slice(0, m.path.len) && o.item != m.path
+                    eprint("texelc: `#{m.name}` has no `#{o.item.tail(m.path.len + 1)}`")
                     return 1
   match o.format
     | "json" =>
@@ -821,7 +821,7 @@ fn main()
     g_short_errors = true
   var stem = base_name(path)
   if stem.ends_with(".texel")
-    stem = stem.slice(0, stem.length() - 6)
+    stem = stem.slice(0, stem.len - 6)
   let prog = front_end(path, o)
   if o.verify
     check_ir(prog, "after the checker")
@@ -841,7 +841,7 @@ fn main()
       has_main = true
   var exports = 0
   for f in prog.funcs
-    if f.cname.length() > 0
+    if f.cname.len > 0
       exports += 1
   if o.lib && cmd != "emit-c"
     if cmd == "run"
@@ -853,7 +853,7 @@ fn main()
     load_libs(o.libs, o.lib_dirs)
     var ddirs: array[str] = [dir_name(path)]
     let derr = load_c_sources(prog.includes, ddirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
-    if derr.length() > 0
+    if derr.len > 0
       die("error: #{derr}")
     var dargs: array[str] = []
     for i in 1..(o.rest.len as int)
@@ -865,7 +865,7 @@ fn main()
     load_libs(o.libs, o.lib_dirs)
     var cdirs: array[str] = [dir_name(path)]
     let cerr = load_c_sources(prog.includes, cdirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
-    if cerr.length() > 0
+    if cerr.len > 0
       die("error: #{cerr}")
     var prog_args: array[str] = [path]
     for i in 1..(o.rest.len as int)
@@ -887,7 +887,7 @@ fn main()
   var csrc = emit_c(prog, !o.no_line, o.lib, false, !o.no_cycles)
   phase("emit C:                   ")
   if cmd == "emit-c"
-    if o.output.length() > 0
+    if o.output.len > 0
       write_or_die(o.output, csrc)
     else
       print(csrc)
@@ -905,8 +905,8 @@ fn main()
     else if hos == "windows"
       ext = ".dll"
   var run_dir = ""
-  var exe = o.output.length() > 0 ? o.output : stem
-  if o.lib && o.output.length() == 0
+  var exe = o.output.len > 0 ? o.output : stem
+  if o.lib && o.output.len == 0
     exe = "lib#{stem}#{ext}"
   if cmd == "run" || cmd == "debug" || cmd == "prof"
     match capture("mktemp -d")
@@ -955,7 +955,7 @@ fn main()
     # gdb on the compiled program: its source is your .texel file (the generated C carries `#line`), and str and array values are printed as text
     # and lists (runtime/texel-gdb.py)
     write_or_die("#{run_dir}/texel-gdb.py", embed("../runtime/texel-gdb.py"))
-    var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (dir_name(path).length() > 0 ? dir_name(path) : "."))
+    var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (dir_name(path).len > 0 ? dir_name(path) : "."))
     gcmd += " -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args " + quote_shell(exe)
     for i in 1..(o.rest.len as int)
       gcmd += " " + quote_shell(o.rest[i])
@@ -996,8 +996,8 @@ fn main()
     if o.sanitize
       # under ASan a huge allocation would abort the process; let alloc see NULL and report it
       let mine = getenv("ASAN_OPTIONS") ?? ""
-      run_cmd = "ASAN_OPTIONS=" + quote_shell((mine.length() > 0 ? mine + ":" : "") + "allocator_may_return_null=1") + " "
-    if o.runner.length() > 0
+      run_cmd = "ASAN_OPTIONS=" + quote_shell((mine.len > 0 ? mine + ":" : "") + "allocator_may_return_null=1") + " "
+    if o.runner.len > 0
       run_cmd += quote_shell(o.runner) + " "
     run_cmd += quote_shell(exe)
     for i in 1..(o.rest.len as int)

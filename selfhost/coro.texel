@@ -100,7 +100,7 @@ class Coro
     let x = e as IExpr
     if x.kind == ExprKind.Var
       let t = self.resolve(x.sval)
-      if t != "!" && t.length() > 0
+      if t != "!" && t.len > 0
         let ty = x.ty as Ty
         x.kind = ExprKind.Field
         x.sval = t
@@ -178,7 +178,7 @@ class Coro
     var slot = false
     if a.kind == ExprKind.Var
       let t = self.resolve(a.sval)
-      slot = t != "!" && t.length() > 0
+      slot = t != "!" && t.len > 0
     self.rewrite(a)
     if !slot
       return [s]

@@ -33,28 +33,28 @@ fn total(items: array[str], b: Box): int
   b.replace_items()
   var t = 0
   for s in items
-    t += s.length() as int
+    t += s.len as int
   return t
 
 # 2. the same for a string field
 fn len_after(s: str, b: Box): int
   b.rename("tiny")
-  return s.length() as int
+  return s.len as int
 
 # 3. an array slot read, then the element is removed from the array
 fn eat(s: str, xs: array[str]): int
   xs.pop()
-  return s.length() as int
+  return s.len as int
 
 # 4. a call through an interface that writes the field
 fn through(w: Swapper, s: str, b: Box): int
   w.swap(b)
-  return s.length() as int
+  return s.len as int
 
 # 5. a call through a closure that writes the field
 fn via_closure(f: fn(): void, s: str): int
   f()
-  return s.length() as int
+  return s.len as int
 
 fn main()
   let b = Box.new()

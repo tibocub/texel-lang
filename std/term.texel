@@ -69,7 +69,7 @@ struct Decoded
   key: Key
   used: int               # bytes of the input it took
 
-fn _byte(s: str, i: int): int = i < s.length() ? s[i] as int : -1
+fn _byte(s: str, i: int): int = i < s.len ? s[i] as int : -1
 
 ## The key at the start of `s` (which is not empty), and how many bytes it takes. `none` when `s` ends inside a key: read more, or, if
 ## nothing more comes, a lone ESC byte is the Escape key.
@@ -81,7 +81,7 @@ fn decode_key(s: str): Option[Decoded]
       return none
     if n == '[' || n == 'O'
       return _sequence(s)
-    match decode_key(s.slice(1, s.length()))        # Alt is sent as an ESC in front
+    match decode_key(s.slice(1, s.len))        # Alt is sent as an ESC in front
       | some(d) =>
         var k = d.key
         k.alt = true
@@ -99,7 +99,7 @@ fn decode_key(s: str): Option[Decoded]
   if c < 32
     return some(Decoded(key: Key(code: KeyCode.Unknown), used: 1))
   let len = c < 0x80 ? 1 : c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1
-  if len > s.length()
+  if len > s.len
     return none
   return some(Decoded(key: Key(code: KeyCode.Char, text: s.slice(0, len)), used: len))
 
@@ -107,7 +107,7 @@ fn decode_key(s: str): Option[Decoded]
 fn _sequence(s: str): Option[Decoded]
   var i = 2
   var params: array[int] = [0]
-  while i < s.length() && (is_digit(s[i]) || s[i] == ';')
+  while i < s.len && (is_digit(s[i]) || s[i] == ';')
     if s[i] == ';'
       params.push(0)
     else if params[params.len - 1] < 100000            # input is not trusted: no overflow
@@ -161,13 +161,13 @@ fn _sequence(s: str): Option[Decoded]
 fn decode_keys(s: str): array[Key]
   var out: array[Key] = []
   var at = 0
-  while at < s.length()
-    match decode_key(s.slice(at, s.length()))
+  while at < s.len
+    match decode_key(s.slice(at, s.len))
       | some(d) =>
         out.push(d.key)
         at += d.used
       | none =>
-        if s.length() - at == 1 && s[at] == 27
+        if s.len - at == 1 && s[at] == 27
           out.push(Key(code: KeyCode.Escape))
         break
   return out
@@ -299,10 +299,10 @@ var _pending: str = ""          # bytes read and not yet decoded
 ## The next key, waiting at most `ms` milliseconds (-1: for ever). `none` when the time passed or the input ended.
 fn read_key(ms: int = -1): Option[Key]
   while true
-    if _pending.length() > 0
+    if _pending.len > 0
       match decode_key(_pending)
         | some(d) =>
-          _pending = _pending.slice(d.used, _pending.length())
+          _pending = _pending.slice(d.used, _pending.len)
           return some(d.key)
         | none =>
           if !_read(_pending, 25)                   # nothing follows: a lone ESC is the Escape key

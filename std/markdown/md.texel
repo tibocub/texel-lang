@@ -26,7 +26,7 @@ fn _is_an(c: int): bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 
 # the text with a backslash before what could be read as markup; `ls` says the text starts a line, `cell` that it is in a table cell
 fn _esc(s: str, ls: bool, cell: bool): str
   let sb = StringBuilder.new()
-  let n = s.length()
+  let n = s.len
   var i = 0
   while i < n
     let c = s[i] as int
@@ -75,7 +75,7 @@ fn _esc(s: str, ls: bool, cell: bool): str
 fn _longest_run(s: str, ch: u8): int
   var best = 0
   var run = 0
-  for i in 0..s.length()
+  for i in 0..s.len
     if s[i] == ch
       run += 1
       if run > best
@@ -88,9 +88,9 @@ fn _quote_title(t: str): str
   return "\"" + t.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
 fn _dest(d: str): str
-  var plain = d.length() > 0
+  var plain = d.len > 0
   var depth = 0
-  for i in 0..d.length()
+  for i in 0..d.len
     let c = d[i] as int
     if c <= 32 || c == 127 || c == 60 || c == 62
       plain = false
@@ -111,9 +111,9 @@ fn _dest(d: str): str
 # `flat`: a line break becomes a space (a heading or a table cell is one line); `cell`: pipes are escaped
 fn _wordy(c: int): bool = _is_an(c) || c >= 128
 
-fn _word_start(k: Node): bool = k.kind == Kind.Text && k.text.length() > 0 && _wordy(k.text[0] as int)
+fn _word_start(k: Node): bool = k.kind == Kind.Text && k.text.len > 0 && _wordy(k.text[0] as int)
 
-fn _word_end(k: Node): bool = k.kind == Kind.Text && k.text.length() > 0 && _wordy(k.text[k.text.length() - 1] as int)
+fn _word_end(k: Node): bool = k.kind == Kind.Text && k.text.len > 0 && _wordy(k.text[k.text.len - 1] as int)
 
 # does a line break sit anywhere in these inlines (also inside emphasis and links)?
 fn _has_break(kids: array[Node]): bool
@@ -138,7 +138,7 @@ fn _inlines(kids: array[Node], flat: bool, cell: bool, inem: bool = false): str
     var t = _inline(k, ls, flat, cell, um)
     # a `!` before a link would make it an image
     if k.kind == Kind.Text && i < last && kids[i + 1].kind == Kind.Link && t.ends_with("!")
-      t = t.slice(0, t.length() - 1) + "\\!"
+      t = t.slice(0, t.len - 1) + "\\!"
     sb.add(t)
     ls = k.kind == Kind.SoftBreak || k.kind == Kind.HardBreak
   return sb.to_str()
@@ -151,8 +151,8 @@ fn _inline(n: Node, ls: bool, flat: bool, cell: bool, um: bool = false): str
       if cell
         t = t.replace("|", "\\|")
       let fence = "`".repeat(_longest_run(t, '`') + 1)
-      var pad = t.length() > 0 && (t[0] == '`' || t[t.length() - 1] == '`')
-      if t.length() > 0 && t[0] == ' ' && t[t.length() - 1] == ' ' && t.trim().length() > 0
+      var pad = t.len > 0 && (t[0] == '`' || t[t.len - 1] == '`')
+      if t.len > 0 && t[0] == ' ' && t[t.len - 1] == ' ' && t.trim().len > 0
         pad = true
       return pad ? "#{fence} #{t} #{fence}" : "#{fence}#{t}#{fence}"
     Kind.Emph =>
@@ -237,7 +237,7 @@ fn _block(n: Node, tight: bool, alt: bool): str
       var text = _inlines(n.kids, true, false)
       # a run of `#` at the end would be read as the closing sequence
       if text.ends_with("#") && !text.ends_with("\\#")
-        text = text.slice(0, text.length() - 1) + "\\#"
+        text = text.slice(0, text.len - 1) + "\\#"
       return "#".repeat(n.level) + (n.kids.len > 0 ? " " + text : "")
     Kind.ThematicBreak => return "___"
     Kind.CodeBlock =>
@@ -247,7 +247,7 @@ fn _block(n: Node, tight: bool, alt: bool): str
       let fence = char_str(ch).repeat(_longest_run(n.text, ch) >= 3 ? _longest_run(n.text, ch) + 1 : 3)
       var body = n.text
       if body.ends_with("\n")
-        body = body.slice(0, body.length() - 1)
+        body = body.slice(0, body.len - 1)
       return fence + n.info + "\n" + (n.text == "" ? "" : body + "\n") + fence
     Kind.HtmlBlock => return n.text
     Kind.Quote =>
@@ -265,7 +265,7 @@ fn _block(n: Node, tight: bool, alt: bool): str
           marker = "#{num}" + (alt ? ")" : ".")
           num += 1
         let body = _blocks(it.kids, n.tight)
-        items.push(body == "" ? marker : _hang(body, marker + " ", " ".repeat(marker.length() + 1)))
+        items.push(body == "" ? marker : _hang(body, marker + " ", " ".repeat(marker.len + 1)))
       return items.join(n.tight ? "\n" : "\n\n")
     Kind.Table => return _table(n)
     Kind.Doc => return _blocks(n.kids, false)

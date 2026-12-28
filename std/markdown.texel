@@ -177,7 +177,7 @@ fn _cp_is_punct(c: int): bool
 
 # the code point that starts at byte i (10 past the end)
 fn _cp_at(s: str, i: int): int
-  let n = s.length()
+  let n = s.len
   if i >= n || i < 0
     return 10
   let b = s[i] as int
@@ -228,7 +228,7 @@ var _ent_map: Map[str, str] = Map[str, str].new()
 
 # the text of a named entity, "" when it is not in the table
 fn _entity_text(name: str): str
-  if _ent_map.count == 0
+  if _ent_map.len == 0
     for pair in _ENTITIES.split(" ")
       let at = pair.find(":")
       var text = ""
@@ -245,7 +245,7 @@ class _Ent
   end: int = 0
 
 fn _read_entity(s: str, i: int): _Ent
-  let n = s.length()
+  let n = s.len
   var j = i + 1
   if j < n && s[j] == '#'
     j += 1
@@ -286,7 +286,7 @@ fn _unescape(s: str): str
     return s
   let sb = StringBuilder.new()
   var i = 0
-  let n = s.length()
+  let n = s.len
   while i < n
     let c = s[i] as int
     if c == _BSLASH && i + 1 < n && _is_ascii_punct(s[i + 1] as int)
@@ -310,7 +310,7 @@ const _HEXD = "0123456789ABCDEF"
 # a link address with what is not allowed in one written as %XX (`%` that already starts an escape is kept)
 fn _normalize_uri(s: str): str
   let sb = StringBuilder.new()
-  let n = s.length()
+  let n = s.len
   var i = 0
   while i < n
     let c = s[i] as int
@@ -329,12 +329,12 @@ fn _normalize_uri(s: str): str
 
 # the label of a reference, as it is compared: no outer brackets, spaces collapsed, case folded
 fn _normalize_label(raw: str): str
-  let inner = raw.slice(1, raw.length() - 1)
+  let inner = raw.slice(1, raw.len - 1)
   let sb = StringBuilder.new()
   var space = false
   var started = false
   var i = 0
-  while i < inner.length()
+  while i < inner.len
     let c = _cp_at(inner, i)
     let b = inner[i] as int
     i += b < 128 ? 1 : (b >= 240 ? 4 : (b >= 224 ? 3 : 2))
@@ -377,22 +377,22 @@ fn _is_tag_name_char(c: int): bool = _is_alnum(c) || c == _DASH
 
 # where the tag name that starts at i ends (i when there is none)
 fn _tag_name_end(s: str, i: int): int
-  if i >= s.length() || !_is_alpha(s[i] as int)
+  if i >= s.len || !_is_alpha(s[i] as int)
     return i
   var j = i + 1
-  while j < s.length() && _is_tag_name_char(s[j] as int)
+  while j < s.len && _is_tag_name_char(s[j] as int)
     j += 1
   return j
 
 fn _skip_ws(s: str, i: int): int
   var j = i
-  while j < s.length() && _is_ws(s[j] as int)
+  while j < s.len && _is_ws(s[j] as int)
     j += 1
   return j
 
 # `<name attr="v" ...>` or `<name/>` at i: the position after it, or -1
 fn _open_tag_end(s: str, i: int): int
-  let n = s.length()
+  let n = s.len
   if i >= n || s[i] != '<'
     return -1
   var j = _tag_name_end(s, i + 1)
@@ -443,7 +443,7 @@ fn _open_tag_end(s: str, i: int): int
 
 # `</name >` at i: the position after it, or -1
 fn _close_tag_end(s: str, i: int): int
-  let n = s.length()
+  let n = s.len
   if i + 1 >= n || s[i] != '<' || s[i + 1] != '/'
     return -1
   let j = _tag_name_end(s, i + 2)
@@ -456,7 +456,7 @@ fn _close_tag_end(s: str, i: int): int
 
 # the raw HTML at i that can stand inside a text (a tag, a comment, `<? ?>`, `<! >`, CDATA): the position after it, or -1
 fn _inline_html_end(s: str, i: int): int
-  let n = s.length()
+  let n = s.len
   if i + 1 >= n || s[i] != '<'
     return -1
   let a = _open_tag_end(s, i)
@@ -495,15 +495,15 @@ const _BLOCK_TAGS = ",address,article,aside,base,basefont,blockquote,body,captio
 
 # which kind of HTML block starts at s[i] (the spec's types 1 to 7), or 0; `can7` says whether type 7 may start here
 fn _html_block_type(s: str, i: int, can7: bool): int
-  let n = s.length()
+  let n = s.len
   if i >= n || s[i] != '<'
     return 0
   let rest = s.tail(i)
   let low = rest.to_lower()
   for t in ["script", "pre", "style", "textarea"]
     if low.has_at("<" + t, 0)
-      let after = 1 + t.length()
-      if after >= low.length() || _is_ws(low[after] as int) || low[after] == '>'
+      let after = 1 + t.len
+      if after >= low.len || _is_ws(low[after] as int) || low[after] == '>'
         return 1
   if rest.has_at("<!--", 0)
     return 2
@@ -511,23 +511,23 @@ fn _html_block_type(s: str, i: int, can7: bool): int
     return 3
   if rest.has_at("<![CDATA[", 0)
     return 5
-  if rest.has_at("<!", 0) && rest.length() > 2 && _is_alpha(rest[2] as int)
+  if rest.has_at("<!", 0) && rest.len > 2 && _is_alpha(rest[2] as int)
     return 4
   ## Type 6: a known block tag name.
   var k = 1
-  if rest.length() > 1 && rest[1] == '/'
+  if rest.len > 1 && rest[1] == '/'
     k = 2
   let e = _tag_name_end(rest, k)
   if e > k
     let name = low.slice(k, e)
     if _BLOCK_TAGS.contains("," + name + ",")
-      if e >= rest.length() || _is_ws(rest[e] as int) || rest[e] == '>' || (rest[e] == '/' && e + 1 < rest.length() && rest[e + 1] == '>')
+      if e >= rest.len || _is_ws(rest[e] as int) || rest[e] == '>' || (rest[e] == '/' && e + 1 < rest.len && rest[e + 1] == '>')
         return 6
   if can7
     var end = _open_tag_end(rest, 0)
     if end < 0
       end = _close_tag_end(rest, 0)
-    if end > 0 && _skip_ws(rest, end) >= rest.length()
+    if end > 0 && _skip_ws(rest, end) >= rest.len
       return 7
   return 0
 
@@ -586,12 +586,12 @@ class _I
   next_id: int = 1
 
   fn peek(self): int
-    if self.pos < self.s.length()
+    if self.pos < self.s.len
       return self.s[self.pos] as int
     return -1
 
   fn at(self, i: int): int
-    if i >= 0 && i < self.s.length()
+    if i >= 0 && i < self.s.len
       return self.s[i] as int
     return -1
 
@@ -630,7 +630,7 @@ class _I
     if self.peek() != _LBRACKET
       return 0
     var j = self.pos + 1
-    let n = self.s.length()
+    let n = self.s.len
     while j < n
       let c = self.s[j] as int
       if c == _BSLASH && j + 1 < n
@@ -650,7 +650,7 @@ class _I
   ## The address of a link, or "" with ok false.
   fn parse_link_dest(self, ok: _Flag): str
     ok.v = false
-    let n = self.s.length()
+    let n = self.s.len
     if self.peek() == _LT
       var j = self.pos + 1
       while j < n
@@ -696,7 +696,7 @@ class _I
   ## A title in "", '' or (): its text, with ok false when there is none at pos.
   fn parse_link_title(self, ok: _Flag): str
     ok.v = false
-    let n = self.s.length()
+    let n = self.s.len
     let open = self.peek()
     var close = 0
     if open == _DQUOTE
@@ -774,9 +774,9 @@ class _I
   ## Only spaces up to the end of the line (or of the text) from i.
   fn line_end_after(self, i: int): bool
     var j = i
-    while j < self.s.length() && (self.s[j] == ' ' || self.s[j] == '\t')
+    while j < self.s.len && (self.s[j] == ' ' || self.s[j] == '\t')
       j += 1
-    return j >= self.s.length() || self.s[j] == '\n'
+    return j >= self.s.len || self.s[j] == '\n'
 
   # ---- inlines
 
@@ -786,7 +786,7 @@ class _I
     if last >= 0 && self.items[last].kind == Kind.Text && self.items[last].text.ends_with(" ")
       let t = self.items[last].text
       let hard = t.ends_with("  ")
-      var e = t.length()
+      var e = t.len
       while e > 0 && t[e - 1] == ' '
         e -= 1
       self.items[last].text = t.slice(0, e)
@@ -817,7 +817,7 @@ class _I
       self.pos += 1
       n += 1
     let after = self.pos
-    let len = self.s.length()
+    let len = self.s.len
     var j = after
     while j < len
       if self.s[j] == '`'
@@ -826,8 +826,8 @@ class _I
           m += 1
         if m == n
           var lit = self.s.slice(after, j).replace("\n", " ")
-          if lit.length() > 0 && lit.trim().length() > 0 && lit[0] == ' ' && lit[lit.length() - 1] == ' '
-            lit = lit.slice(1, lit.length() - 1)
+          if lit.len > 0 && lit.trim().len > 0 && lit[0] == ' ' && lit[lit.len - 1] == ' '
+            lit = lit.slice(1, lit.len - 1)
           self.items.push(self.new_node(Kind.Code, lit))
           self.pos = j + m
           return
@@ -840,7 +840,7 @@ class _I
   fn scan_delims(self, cc: int): _Scan
     let start = self.pos
     var j = start
-    while j < self.s.length() && (self.s[j] as int) == cc
+    while j < self.s.len && (self.s[j] as int) == cc
       j += 1
     let num = j - start
     let before = _cp_before(self.s, start)
@@ -1018,8 +1018,8 @@ class _I
       c.num -= use
       let onode = self.items[oi]
       let cnode = self.items[ci]
-      onode.text = onode.text.slice(0, onode.text.length() - use)
-      cnode.text = cnode.text.slice(0, cnode.text.length() - use)
+      onode.text = onode.text.slice(0, onode.text.len - use)
+      cnode.text = cnode.text.slice(0, cnode.text.len - use)
       let em = self.new_node(c.cc == _TILDE ? Kind.Strike : (use == 1 ? Kind.Emph : Kind.Strong), "")
       var k = oi + 1
       while k < ci
@@ -1049,7 +1049,7 @@ class _I
 
   ## `<scheme:...>` or `<name@host>`.
   fn parse_autolink(self): bool
-    let n = self.s.length()
+    let n = self.s.len
     let j = self.pos + 1
     # a URI: a scheme of 2 to 32 characters, a colon, and no spaces or angle brackets
     if j < n && _is_alpha(self.s[j] as int)
@@ -1119,7 +1119,7 @@ class _I
   fn parse_string(self): bool
     let start = self.pos
     var j = start
-    let n = self.s.length()
+    let n = self.s.len
     while j < n
       let c = self.s[j] as int
       if c == _NL || c == _BACKTICK || c == _LBRACKET || c == _RBRACKET || c == _BSLASH || c == _BANG || c == _LT || c == _AMP || c == _STAR || c == _UNDERSCORE || c == _TILDE
@@ -1161,7 +1161,7 @@ class _I
         self.add_text(char_str(c as u8))
 
   fn run(self): array[Node]
-    while self.pos < self.s.length()
+    while self.pos < self.s.len
       self.parse_one()
     self.process_emphasis(-1)
     return _merge_text(self.items)
@@ -1223,7 +1223,7 @@ fn _split_row(line: str): array[str]
   var cells: array[str] = []
   var cur = StringBuilder.new()
   var i = 0
-  let n = text.length()
+  let n = text.len
   if n > 0 && text[0] == '|'
     i = 1
   var ended_with_pipe = false
@@ -1256,7 +1256,7 @@ fn _delimiter_row(line: str): array[str]
     return out
   for cell in _split_row(line)
     var a = 0
-    var b = cell.length()
+    var b = cell.len
     if b == 0
       return []
     let left = cell[0] == ':'
@@ -1297,7 +1297,7 @@ fn _ends_with_blank(b: _Block): bool
 
 # where the text ends when its last lines that hold only spaces are left out (the spaces at the end of the last line with text stay)
 fn _without_blank_tail(text: str): int
-  var e = text.length()
+  var e = text.len
   while e > 0
     var j = e
     while j > 0 && text[j - 1] == ' '
@@ -1334,7 +1334,7 @@ class _P
   fn tip(self): _Block = self.chain[(self.chain.len as int) - 1]
 
   fn ch(self, i: int): int
-    if i >= 0 && i < self.line.length()
+    if i >= 0 && i < self.line.len
       return self.line[i] as int
     return -1
 
@@ -1402,13 +1402,13 @@ class _P
     let parent = self.chain.len > 0 ? self.chain[(self.chain.len as int) - 1] : b
     if b.kind == Kind.Paragraph
       var text = b.content.to_str()
-      while text.length() > 0 && text[0] == '['
+      while text.len > 0 && text[0] == '['
         let p = _I.new(s: text, refs: self.refs)
         let used = p.parse_reference()
         if used == 0
           break
         text = text.tail(used)
-      if text.trim().length() == 0
+      if text.trim().len == 0
         parent.kids.pop()
       else
         b.content = StringBuilder.new()
@@ -1645,7 +1645,7 @@ class _P
         h.level = lv.v
         let rest = self.line.tail(self.offset)
         h.content.add(_atx_clean(rest))
-        self.advance_offset(self.line.length() - self.offset, false)
+        self.advance_offset(self.line.len - self.offset, false)
         return 2
     # fenced code
     if !self.indented
@@ -1694,13 +1694,13 @@ class _P
           self.close_unmatched()
           ## The definitions at the start of the paragraph are not part of the heading.
           var text = container.content.to_str()
-          while text.length() > 0 && text[0] == '['
+          while text.len > 0 && text[0] == '['
             let p = _I.new(s: text, refs: self.refs)
             let used = p.parse_reference()
             if used == 0
               break
             text = text.tail(used)
-          if text.length() > 0
+          if text.len > 0
             let h = _new_block(Kind.Heading, container.line)
             h.level = c == _EQ ? 1 : 2
             h.content.add(text)
@@ -1709,13 +1709,13 @@ class _P
             parent.kids.push(h)
             self.chain.pop()
             self.chain.push(h)
-            self.advance_offset(self.line.length() - self.offset, false)
+            self.advance_offset(self.line.len - self.offset, false)
             return 2
     # thematic break
     if !self.indented && self.thematic_break_here()
       self.close_unmatched()
       self.add_child(Kind.ThematicBreak)
-      self.advance_offset(self.line.length() - self.offset, false)
+      self.advance_offset(self.line.len - self.offset, false)
       return 2
     # list item
     if !self.indented || container.kind == Kind.List
@@ -1753,7 +1753,7 @@ class _P
       return false
     self.close_unmatched()
     let before = lines.sub(0, (lines.len as int) - 1).join("\n")
-    if before.length() > 0
+    if before.len > 0
       container.content = StringBuilder.new()
       container.content.add(before + "\n")
       self.finalize()
@@ -1763,7 +1763,7 @@ class _P
     let t = self.add_child(Kind.Table)
     t.literal = header
     t.info = aligns.join(",")
-    self.advance_offset(self.line.length() - self.offset, false)
+    self.advance_offset(self.line.len - self.offset, false)
     return true
 
   fn add_one_line(self, ln: str)
@@ -1817,7 +1817,7 @@ class _P
       while j <= cidx && j < (self.chain.len as int)
         self.chain[j].last_blank = last_blank
         j += 1
-      if t == Kind.Table && !self.blank && self.offset < self.line.length()
+      if t == Kind.Table && !self.blank && self.offset < self.line.len
         let r = _new_block(Kind.Row, self.line_no)
         r.open = false
         r.content.add(self.line.tail(self.offset))
@@ -1827,7 +1827,7 @@ class _P
         if t == Kind.HtmlBlock && container.html_type >= 1 && container.html_type <= 5
           if _html_block_ends(container.html_type, self.line.tail(self.offset))
             self.finalize()
-      else if self.offset < self.line.length() && !self.blank
+      else if self.offset < self.line.len && !self.blank
         self.add_child(Kind.Paragraph)
         self.advance_next_nonspace()
         self.add_line()
@@ -1845,7 +1845,7 @@ fn copy_list_data(to: _Block, from: _Block)
 
 # the text of an ATX heading without its closing `#`s
 fn _atx_clean(s: str): str
-  var e = s.length()
+  var e = s.len
   while e > 0 && _is_sp(s[e - 1] as int)
     e -= 1
   var t = e
@@ -1915,7 +1915,7 @@ fn _table_row(text: str, aligns: array[str], header: bool, refs: Map[str, _Ref],
 # the first paragraph of a list item: `[ ]` or `[x]` and a space at its start make a task list item
 fn _convert_first(b: _Block, refs: Map[str, _Ref], want_refs: bool): Node
   let text = b.content.to_str()
-  if text.length() > 3 && _is_ws(text[3] as int) && (text.has_at("[ ]", 0) || text.has_at("[x]", 0) || text.has_at("[X]", 0))
+  if text.len > 3 && _is_ws(text[3] as int) && (text.has_at("[ ]", 0) || text.has_at("[x]", 0) || text.has_at("[X]", 0))
     let n = Node.new(kind: Kind.Paragraph, line: b.line)
     n.kids.push(Node.new(kind: Kind.TaskBox, level: text[1] == ' ' ? 1 : 2))
     n.kids.push(Node.new(kind: Kind.Text, text: " "))
@@ -1930,9 +1930,9 @@ fn parse(text: str, refs: bool = false): Node
   let doc = _new_block(Kind.Doc, 1)
   let p = _P.new(chain: [doc], refs: Map[str, _Ref].new(), want_refs: refs, ld: doc)
   var src = text.replace("\r\n", "\n").replace("\r", "\n")
-  if src.length() > 0 && src[src.length() - 1] == '\n'
-    src = src.slice(0, src.length() - 1)
-  if text.length() > 0
+  if src.len > 0 && src[src.len - 1] == '\n'
+    src = src.slice(0, src.len - 1)
+  if text.len > 0
     for ln in src.split("\n")
       p.add_one_line(ln)
   while p.chain.len > 0

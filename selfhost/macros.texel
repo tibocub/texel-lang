@@ -35,7 +35,7 @@ fn node_call(n: Node, sm: SourceMap): Node
     kids.push(node_call(k, sm))
   let f = sm.files[sm.file_at(n.lo)]
   var src = ""
-  if n.hi > n.lo && n.lo >= f.base && n.hi - f.base <= f.src.length()
+  if n.hi > n.lo && n.lo >= f.base && n.hi - f.base <= f.src.len
     src = f.src.slice(n.lo - f.base, n.hi - f.base)
   return mcall("node", [mstr(kind_name(n.kind)), mnum(n.lo), mnum(n.hi), mnum(n.has(FL_WIDE) ? 1 : 0), mstr(n.text), mstr(n.tparams.join(",")), mstr(src), new_node(NodeKind.Array, 0, 0, "", kids)])
 
@@ -110,10 +110,10 @@ class Reader
 
   fn word(self): str
     let start = self.pos
-    while self.pos < self.s.length() && self.s[self.pos] != ' ' && self.s[self.pos] != '\n'
+    while self.pos < self.s.len && self.s[self.pos] != ' ' && self.s[self.pos] != '\n'
       self.pos += 1
     let w = self.s.slice(start, self.pos)
-    if self.pos < self.s.length() && self.s[self.pos] == ' '
+    if self.pos < self.s.len && self.s[self.pos] == ' '
       self.pos += 1                 # a newline ends the tree; the caller skips it
     return w
 
@@ -154,7 +154,7 @@ fn read_node(r: Reader, at: Node): Result[Node, TexelError]
     res.hi = at.hi
   if (flags & 1) != 0
     res.set(FL_WIDE)
-  if extra.length() > 0
+  if extra.len > 0
     res.tparams = extra.split(",")
   var k = 0
   while k < count
@@ -194,7 +194,7 @@ fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node
     else
       rest.push(d)
   let root = new_node(tree.kind, tree.lo, tree.hi, "", rest)
-  if macros.count == 0 && !has_comp(root)
+  if macros.len == 0 && !has_comp(root)
     return ok(root)
   var round = 0
   while round < 32
@@ -242,7 +242,7 @@ fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node
     let r = Reader.new(s: output)
     var done = 0
     var shown = ""
-    while r.pos < output.length()
+    while r.pos < output.len
       let marker = output.find("@@R", r.pos)
       if marker < 0
         shown += output.tail(r.pos)
@@ -252,11 +252,11 @@ fn expand_macros(sm: SourceMap, tree: Node, run: fn(str, str): str): Result[Node
       let idx = int_of(r.word())
       let site = sites[idx]
       let res = read_node(r, site.node)?
-      if r.pos < output.length() && output[r.pos] == '\n'
+      if r.pos < output.len && output[r.pos] == '\n'
         r.pos += 1
       site.parent.kids[site.index] = res
       done += 1
-    if shown.length() > 0
+    if shown.len > 0
       eprint_raw(shown)
     if done != (sites.len as int)
       return err(bad_node(sites[0].node, "a macro did not produce a result"))

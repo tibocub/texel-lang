@@ -427,7 +427,7 @@ fn hash_u64(x0: u64): u64
 fn hash_str(s: str): u64
   var h: u64 = 1469598103934665603ull
   var i = 0
-  while i < s.length()
+  while i < s.len
     h = h ^ (s[i] as u64)
     h = h *% 1099511628211ull
     i += 1
@@ -741,8 +741,8 @@ var cstr_cache: Map[str, u64] = Map[str, u64].new()
 fn cstr_of(s: str): u64
   if cstr_cache.has(s)
     return cstr_cache.at(s)
-  let m = c_calloc(1, s.length() + 1)
-  if s.length() > 0
+  let m = c_calloc(1, s.len + 1)
+  if s.len > 0
     unsafe
       cs.memcpy(m as void*, s.ptr as void*, s.len as usize)
   cstr_cache.set(s, m)
@@ -840,13 +840,13 @@ fn prof_step()
 
 fn prof_pad_r(s: str, n: int): str
   var r = s
-  while r.length() < n
+  while r.len < n
     r += " "
   return r
 
 fn prof_pad_l(s: str, n: int): str
   var r = s
-  while r.length() < n
+  while r.len < n
     r = " " + r
   return r
 
@@ -1101,7 +1101,7 @@ fn trace_at(t: Ty, p: u64)
     if slot_c(t)
       gc_visit(ld64(p))
   else if t.kind == TyKind.Struct
-    if t.cname.length() == 0 && traced_ty(t)
+    if t.cname.len == 0 && traced_ty(t)
       let l = layout_of(t)
       var i = 0
       for f in t.fields
@@ -1244,7 +1244,7 @@ fn retain_at(t: Ty, p: u64)
     | TyKind.Own =>
       internal("an own value was copied")
     | TyKind.Struct =>
-      if t.cname.length() == 0
+      if t.cname.len == 0
         let l = layout_of(t)
         var i = 0
         for f in t.fields
@@ -1272,7 +1272,7 @@ fn release_at(t: Ty, p: u64)
     | TyKind.Own =>
       own_free(t.elem as Ty, ld64(p))
     | TyKind.Struct =>
-      if t.cname.length() == 0
+      if t.cname.len == 0
         let l = layout_of(t)
         var i = 0
         for f in t.fields
@@ -1299,7 +1299,7 @@ fn set_str(dst: u64, data: u64, n: int, own: u64)
 ## Tx_str_new: a counted buffer holding a copy of `s` and a NUL.
 fn new_str(dst: u64, s: str, l: Loc)
   let di = drop_idx(DropKind.Str, NULL)
-  let n = s.length()
+  let n = s.len
   let o = new_obj(OBJ_HEADER + n + 1, di, l)
   if n > 0
     unsafe
@@ -1563,7 +1563,7 @@ fn load_libs(names: array[str], dirs: array[str])
       if found
         break
       for sfx in suffixes
-        let path = (d.length() > 0 ? d + "/" : "") + "lib" + n + ".so" + sfx
+        let path = (d.len > 0 ? d + "/" : "") + "lib" + n + ".so" + sfx
         let h = dl_open(path)
         if h != 0
           lib_handles.push(h)
@@ -1767,7 +1767,7 @@ fn do_call(f: Frame, e: IExpr, dst: u64)
     sp = slot + (sz as u64)
     slots.push(slot)
     i += 1
-  if e.vcls.length() > 0
+  if e.vcls.len > 0
     fn_ = dispatch(e, ld64(slots[0]))
   invoke(fn_, slots, dst)
   sp = sp0
@@ -2081,7 +2081,7 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       let i = wi(eval_w(f, ea(e, 0)))
       if i < 0 || i >= (s_args.len as i64)
         vpanic("argument number out of range", e.loc)
-      set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].length(), 0)
+      set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].len, 0)
     | Builtin.RangeCk =>
       let len = wi(eval_w(f, ea(e, 0)))
       let lo = wi(eval_w(f, ea(e, 1)))
@@ -2328,7 +2328,7 @@ fn eval_into(f: Frame, e: IExpr, dst: u64)
         sp = sp0
       new_str(dst, sinks.pop(), e.loc)
     | ExprKind.Str =>
-      set_str(dst, cstr_of(e.sval), e.sval.length(), 0)
+      set_str(dst, cstr_of(e.sval), e.sval.len, 0)
     | ExprKind.Select =>
       if eval_w(f, ea(e, 0)) != 0
         eval_into(f, ea(e, 1), dst)
@@ -2764,7 +2764,7 @@ fn hex_of(a: u64): str
   var i = 11
   while i >= 0
     let nib = ((a >> (i * 4) as u64) & 15ull) as int
-    if out.length() > 0 || nib != 0
+    if out.len > 0 || nib != 0
       out += "0123456789ABCDEF".slice(nib, nib + 1)
     i -= 1
   return out
@@ -2794,7 +2794,7 @@ fn fmt_val(p: u64, t: Ty, depth: int = 0): str
     let s = str_bytes(p)
     var q = "\""
     var i = 0
-    let n = s.length() < 60 ? s.length() : 60
+    let n = s.len < 60 ? s.len : 60
     while i < n
       let ch = s[i]
       if ch == '"'
@@ -2806,7 +2806,7 @@ fn fmt_val(p: u64, t: Ty, depth: int = 0): str
       else
         q += s.slice(i, i + 1)
       i += 1
-    if s.length() > 60
+    if s.len > 60
       q += "..."
     return q + "\""
   if t.kind == TyKind.Struct
@@ -3080,7 +3080,7 @@ fn run_repl_in(rf: ReplFrame, prog: IProgram, show: str): ReplResult
   var res = ReplResult(ok: true, shown: "")
   if catch_run(unsafe repl_in_body)
     flush_out()
-    if show.length() > 0          # the value of the variable the caller made, as the debugger shows values
+    if show.len > 0          # the value of the variable the caller made, as the debugger shows values
       var k = (f.names.len as int) - 1
       while k >= 0
         if f.names[k].name == show

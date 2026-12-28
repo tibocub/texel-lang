@@ -16,9 +16,9 @@ fn main()
     match read_file(path)
       | err(e) => panic("read failed")
       | ok(back) =>
-        for i in 0..back.length()
+        for i in 0..back.len
           if back[i] == '\n'
             total += 1
-        total += back.length() as i64
+        total += back.len as i64
   let _ = remove_file(path)
   print(total)

@@ -45,7 +45,7 @@ fn jit_available(): bool
   tried = true
   var cands: array[str] = []
   let env = getenv("TEXEL_LIBTCC") ?? ""
-  if env.length() > 0
+  if env.len > 0
     cands.push(env)
   for n in ["libtcc.so", "libtcc.dylib", "libtcc.dll"]
     cands.push(app_dir() + "/" + n)
@@ -56,9 +56,9 @@ fn jit_available(): bool
       loaded = true
       # TinyCC's own headers and runtime library: next to the libtcc we found, or named by TEXEL_TCC_DIR
       tcc_dir = getenv("TEXEL_TCC_DIR") ?? ""
-      if tcc_dir.length() == 0 && file_exists(app_dir() + "/tcc/include/tccdefs.h")
+      if tcc_dir.len == 0 && file_exists(app_dir() + "/tcc/include/tccdefs.h")
         tcc_dir = app_dir() + "/tcc"
-      if tcc_dir.length() == 0 && file_exists(app_dir() + "/tcc/libtcc1.a")
+      if tcc_dir.len == 0 && file_exists(app_dir() + "/tcc/libtcc1.a")
         tcc_dir = app_dir() + "/tcc"
       return true
   return false
@@ -84,7 +84,7 @@ fn new_state(err: fnptr(void*, c.char*), inc_dirs: array[str], lib_dirs: array[s
     if s == 0
       return 0
     tc.tx_tcc_set_err(a, s as void*, err)
-    if tcc_dir.length() > 0
+    if tcc_dir.len > 0
       tc.tx_tcc_set_lib_path(a, s as void*, c_str(tcc_dir))
     tc.tx_tcc_output_memory(a, s as void*)
     for d in inc_dirs
@@ -96,7 +96,7 @@ fn new_state(err: fnptr(void*, c.char*), inc_dirs: array[str], lib_dirs: array[s
       if eq < 0
         tc.tx_tcc_define(a, s as void*, c_str(d), c"1")
       else
-        tc.tx_tcc_define(a, s as void*, c_str(d.slice(0, eq)), c_str(d.slice(eq + 1, d.length())))
+        tc.tx_tcc_define(a, s as void*, c_str(d.slice(0, eq)), c_str(d.slice(eq + 1, d.len)))
     tc.tx_tcc_add_lib(a, s as void*, c"m")
   return s
 
@@ -157,9 +157,9 @@ fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[st
       continue
     var path = ""
     for d in dirs
-      if path.length() == 0 && file_exists(join_path(d, inc.name))
+      if path.len == 0 && file_exists(join_path(d, inc.name))
         path = join_path(d, inc.name)
-    if path.length() == 0
+    if path.len == 0
       return "cannot find the C file `#{inc.name}`"
     if !jit_available()
       return "importing the C file `#{inc.name}` in the interpreter needs libtcc (tools/build-libtcc.sh, or TEXEL_LIBTCC); compiled (`texel run`) it needs nothing extra"

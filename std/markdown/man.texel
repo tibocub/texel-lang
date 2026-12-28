@@ -32,7 +32,7 @@ class Opts
 # `code`: the text is a code span or a code block, where a hyphen is a minus
 fn _esc(s: str, code: bool = false): str
   let sb = StringBuilder.new()
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if c == '\\'
       sb.add("\\e")
@@ -47,7 +47,7 @@ fn _safe_lines(text: str): str
   let lines = text.split("\n")
   var out: array[str] = []
   for l in lines
-    if l.length() > 0 && (l[0] == '.' || l[0] == '\'')
+    if l.len > 0 && (l[0] == '.' || l[0] == '\'')
       out.push("\\&" + l)
     else
       out.push(l)
@@ -63,7 +63,7 @@ fn _inlines(kids: array[Node], o: Opts): str
   var ls = true
   for k in kids
     let t = _inline(k, o)
-    if ls && t.length() > 0 && (t[0] == '.' || t[0] == '\'')
+    if ls && t.len > 0 && (t[0] == '.' || t[0] == '\'')
       sb.add("\\&")
     sb.add(t)
     ls = k.kind == Kind.SoftBreak || k.kind == Kind.HardBreak
@@ -140,7 +140,7 @@ fn _block(n: Node, o: Opts, deep: bool, item: bool): str
     Kind.CodeBlock =>
       var body = n.text
       if body.ends_with("\n")
-        body = body.slice(0, body.length() - 1)
+        body = body.slice(0, body.len - 1)
       return ".RS 4\n.nf\n" + _safe_lines(_esc(body, true)) + "\n.fi\n.RE"
     Kind.HtmlBlock => return ""
     Kind.Quote => return ".RS 4\n" + _blocks(n.kids, o, true, false) + "\n.RE"

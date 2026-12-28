@@ -38,12 +38,12 @@ fn _prefix_len(p: str): int = 0
 
 @windows
 fn _prefix_len(p: str): int
-  if p.length() >= 2 && is_alpha(p[0]) && p[1] == ':'
+  if p.len >= 2 && is_alpha(p[0]) && p[1] == ':'
     return 2
-  if p.length() >= 3 && p[0] == '/' && p[1] == '/' && p[2] != '/'
+  if p.len >= 3 && p[0] == '/' && p[1] == '/' && p[2] != '/'
     var i = 2                                  # //server/share: up to the end of the share name
     var slashes = 0
-    while i < p.length() && slashes < 2
+    while i < p.len && slashes < 2
       if p[i] == '/'
         slashes += 1
       if slashes < 2
@@ -55,23 +55,23 @@ fn _prefix_len(p: str): int
 fn is_absolute(p: str): bool
   let n = _norm(p)
   let k = _prefix_len(n)
-  return n.length() > k && n[k] == '/'
+  return n.len > k && n[k] == '/'
 
 # the path without its trailing separators (the root stays `/`)
 fn _trim_end(p: str): str
-  var n = p.length()
+  var n = p.len
   let k = _prefix_len(p)
   while n > k + 1 && p[n - 1] == '/'
     n -= 1
-  return n == p.length() ? p : p.slice(0, n)
+  return n == p.len ? p : p.slice(0, n)
 
 ## `a` then `b`: `b` itself when it is absolute (or names another drive), `a` when `b` is empty, else the two with one separator between them.
 ## Nothing else is touched (`..` stays), because on a system with symbolic links `a/b/..` is not always `a`: `clean_path` is the separate,
 ## lexical step.
 fn join_path(a: str, b: str): str
-  if a.length() == 0 || is_absolute(b) || _prefix_len(_norm(b)) > 0
+  if a.len == 0 || is_absolute(b) || _prefix_len(_norm(b)) > 0
     return b
-  if b.length() == 0
+  if b.len == 0
     return a
   return a.ends_with("/") || _norm(a).ends_with("/") ? a + b : a + "/" + b
 
@@ -80,7 +80,7 @@ fn path_parts(p: str): array[str]
   let n = _norm(p)
   var out: array[str] = []
   for part in n.tail(_prefix_len(n)).split("/")
-    if part.length() > 0
+    if part.len > 0
       out.push(part)
   return out
 
@@ -90,7 +90,7 @@ fn clean_path(p: str): str
   let n = _norm(p)
   let k = _prefix_len(n)
   let prefix = n.slice(0, k)
-  let rooted = n.length() > k && n[k] == '/'
+  let rooted = n.len > k && n[k] == '/'
   var out: array[str] = []
   for part in path_parts(n)
     if part == "."
@@ -105,7 +105,7 @@ fn clean_path(p: str): str
   let body = out.join("/")
   if rooted
     return prefix + "/" + body
-  if body.length() == 0
+  if body.len == 0
     return prefix + "."
   return prefix + body
 
@@ -137,14 +137,14 @@ fn extension(p: str): str
 ## The last element without its extension (`"a/b.tar.gz"` is `"b.tar"`).
 fn file_stem(p: str): str
   let n = file_name(p)
-  return n.slice(0, n.length() - extension(n).length())
+  return n.slice(0, n.len - extension(n).len)
 
 ## The path with the extension of its last element replaced (`ext` with or without the dot; `""` takes it off); `p` itself if there is no last element.
 fn with_extension(p: str, ext: str): str
   let n = file_name(p)
-  if n.length() == 0
+  if n.len == 0
     return p
   let t = _trim_end(_norm(p))
-  let head = t.slice(0, t.length() - n.length())
-  let dot = ext.length() == 0 || ext[0] == '.' ? ext : "." + ext
+  let head = t.slice(0, t.len - n.len)
+  let dot = ext.len == 0 || ext[0] == '.' ? ext : "." + ext
   return head + file_stem(n) + dot

@@ -73,7 +73,7 @@ fn p_params(w: W, n: Node)
 
 ## An operand, parenthesized when precedence or the operator-mix rule needs it.
 fn p_operand(w: W, n: Node, min_prec: int, parent_op: str = "")
-  if prec_of(n) < min_prec || (parent_op.length() > 0 && n.kind == NodeKind.Binary && ambiguous_mix(parent_op, n.text))
+  if prec_of(n) < min_prec || (parent_op.len > 0 && n.kind == NodeKind.Binary && ambiguous_mix(parent_op, n.text))
     w.put("(")
     p_expr(w, n)
     w.put(")")
@@ -103,7 +103,7 @@ fn p_expr(w: W, n: Node, _min_prec: int = 0)
         else
           w.put("\#{")
           p_expr(w, part.kids[0])
-          if part.text.length() > 0
+          if part.text.len > 0
             w.put(":" + part.text)
           w.put("}")
       w.put("\"")
@@ -180,7 +180,7 @@ fn p_expr(w: W, n: Node, _min_prec: int = 0)
       w.put("]")
     | NodeKind.Field =>
       p_operand(w, n.kids[0], 150)
-      w.put("." + (n.text.length() > 1 && n.text[0] == '_' && is_digit(n.text[1]) ? n.text.tail(1) : n.text))   # t._0 is written t.0
+      w.put("." + (n.text.len > 1 && n.text[0] == '_' && is_digit(n.text[1]) ? n.text.tail(1) : n.text))   # t._0 is written t.0
     | NodeKind.Arrow =>
       p_operand(w, n.kids[0], 150)
       w.put("->" + n.text)

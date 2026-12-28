@@ -60,23 +60,23 @@ class _Parser
     return "json: #{what} at line #{line}, column #{col}"
 
   fn skip_ws(self)
-    while self.pos < self.text.length() && is_space(self.text[self.pos])
+    while self.pos < self.text.len && is_space(self.text[self.pos])
       self.pos += 1
 
   ## The next byte, or -1 at the end.
   fn peek(self): int
-    if self.pos < self.text.length()
+    if self.pos < self.text.len
       return self.text[self.pos] as int
     return -1
 
   fn word(self, w: str, v: Json): Result[Json, str]
     if has_at(self.text, w, self.pos)
-      self.pos += w.length()
+      self.pos += w.len
       return ok(v)
     return err(self.fail("unexpected character"))
 
   fn hex4(self): Result[int, str]
-    if self.pos + 4 > self.text.length()
+    if self.pos + 4 > self.text.len
       return err(self.fail("cut-off \\u escape"))
     var n = 0
     for i in 0..4
@@ -92,19 +92,19 @@ class _Parser
     self.pos += 1
     let start = self.pos
     var i = start
-    while i < self.text.length()
+    while i < self.text.len
       let c = self.text[i]
       if c == '"' || c == '\\' || c < 0x20
         break
       i += 1
     self.pos = i
-    if i < self.text.length() && self.text[i] == '"'
+    if i < self.text.len && self.text[i] == '"'
       self.pos += 1
       return ok(slice(self.text, start, i))      # nothing to decode: the common case, one allocation
     let sb = StringBuilder.new()
     sb.add_slice(self.text, start, i)
     while true
-      if self.pos >= self.text.length()
+      if self.pos >= self.text.len
         return err(self.fail("unterminated string"))
       let c = self.text[self.pos]
       self.pos += 1
@@ -115,7 +115,7 @@ class _Parser
       if c != '\\'
         sb.add_byte(c)
       else
-        if self.pos >= self.text.length()
+        if self.pos >= self.text.len
           return err(self.fail("unterminated string"))
         let e = self.text[self.pos]
         self.pos += 1
@@ -152,7 +152,7 @@ class _Parser
 
   fn digits(self): bool
     let start = self.pos
-    while self.pos < self.text.length() && is_digit(self.text[self.pos])
+    while self.pos < self.text.len && is_digit(self.text[self.pos])
       self.pos += 1
     return self.pos > start
 
@@ -275,7 +275,7 @@ fn parse(text: str): Result[Json, str]
   let p = _Parser.new(text: text)
   let v = p.value()?
   p.skip_ws()
-  if p.pos < text.length()
+  if p.pos < text.len
     return err(p.fail("text after the value"))
   return ok(v)
 
@@ -288,7 +288,7 @@ fn quote_string(s: str): str
 fn _quote(sb: StringBuilder, s: str)
   sb.add_byte('"')
   var done = 0                               # what needs no escape is appended a run at a time
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if c >= 0x20 && c != '"' && c != '\\'
       continue
@@ -313,7 +313,7 @@ fn _quote(sb: StringBuilder, s: str)
       sb.add("\\u00")
       sb.add_byte(hex[(c >> 4) as int])
       sb.add_byte(hex[(c & 15) as int])
-  sb.add_slice(s, done, s.length())
+  sb.add_slice(s, done, s.len)
   sb.add_byte('"')
 
 fn _num_str(n: f64): str

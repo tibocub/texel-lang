@@ -221,7 +221,7 @@ class Parser
     var cut = -1
     var i = 0
     let s = part.text
-    while i < s.length()
+    while i < s.len
       let c = s[i]
       match c
         | '(', '[', '{' =>
@@ -231,13 +231,13 @@ class Parser
         | '"' =>
           ## Skip a nested string literal.
           var k = i + 1
-          while k < s.length() && s[k] != '"'
+          while k < s.len && s[k] != '"'
             if s[k] == '\\'
               k += 1
             k += 1
           i = k
         | '?' =>
-          if depth == 0 && i > 0 && s[i - 1] == ' ' && i + 1 < s.length() && s[i + 1] == ' '
+          if depth == 0 && i > 0 && s[i - 1] == ' ' && i + 1 < s.len && s[i + 1] == ' '
             ternary += 1
         | ':' =>
           if depth == 0
@@ -254,7 +254,7 @@ class Parser
     let e = sub.parse_expr()?
     if sub.tk().kind != TokKind.Eof
       return err(fail_at(sub.tk(), "unexpected #{describe(sub.tk())} in interpolation"))
-    return ok(new_node(NodeKind.Fmt, part.lo, part.lo + s.length(), spec, [e]))
+    return ok(new_node(NodeKind.Fmt, part.lo, part.lo + s.len, spec, [e]))
 
   fn str_node(self, t: Token): Result[Node, TexelError]
     if t.parts.len == 0
@@ -1419,4 +1419,4 @@ fn parse_module(src: str): Result[Node, TexelError]
       if p.tk().kind != TokKind.Eof && !p.tk().first_on_line
         p.take_item(stmts, p.parse_stmt()?)
   let _ = export_listed(stmts)?
-  return ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))
+  return ok(new_node(NodeKind.Block, 0, src.len, "", stmts))

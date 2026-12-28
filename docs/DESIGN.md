@@ -640,7 +640,7 @@ be the answer for hot paths that today need raw pointers. Not started.
 - **Maps (implemented, PROVISIONAL):** `Map[K, V]` is an ordinary generic class in `std/prelude.texel`
   (open addressing, written in texel): iteration is **insertion order, defined, on every target**. Keys
   are integers, bool or str (what the `hash` builtin accepts: splitmix64 / FNV-1a). Methods: `set`,
-  `at` (aborts if missing), `get` (an `Option`), `has`, `remove`, field `count`. Sugar, all rewritten
+  `at` (aborts if missing), `get` (an `Option`), `has`, `remove`, field `len`. Sugar, all rewritten
   to those methods by the checker: `{k: v}` (types from the context or the first pair; `{}` needs a
   type), `m[k]`, `m[k] = v`, `m[k] += v`, `for k, v in m` / `for k in m`. Do not add keys to a map
   while looping over it (growth replaces its arrays; entries could be skipped or repeated). Removed

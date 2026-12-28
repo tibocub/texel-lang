@@ -74,7 +74,7 @@ fn _read_line(): Option[str]
     return none
   var line = sb.to_str()
   if line.ends_with("\r")
-    line = line.slice(0, line.length() - 1)
+    line = line.slice(0, line.len - 1)
   return some(line)
 
 ## Reads one message from stdin: the headers, then as many bytes of JSON as `Content-Length` says.
@@ -94,7 +94,7 @@ fn read_message(): Result[json.Json, str]
           if colon > 0
             let name = line.slice(0, colon).trim()
             if name.to_lower() == "content-length"                  # header names are not case-sensitive
-              match line.slice(colon + 1, line.length()).trim().parse_int()
+              match line.slice(colon + 1, line.len).trim().parse_int()
                 | some(n) =>
                   length = n as int
                 | none =>
@@ -116,14 +116,14 @@ fn read_message(): Result[json.Json, str]
       got += 1
     body = str_from(buf, got)
     free(buf)
-  if body.length() < length
+  if body.len < length
     return err("eof")
   return json.parse(body)
 
 ## Writes one message to stdout, with its header.
 fn write_message(v: json.Json)
   let body = json.stringify(v)
-  let head = "Content-Length: #{body.length()}\r\n\r\n"
+  let head = "Content-Length: #{body.len}\r\n\r\n"
   _binary_io()
   unsafe
     io.printf(c"%s%s", c_str(head), c_str(body))       # a JSON text has no NUL byte (it is written as \u0000)
@@ -223,11 +223,11 @@ fn _hex(c: u8): int
 fn uri_to_path(uri: str): str
   if !uri.starts_with("file://")
     return uri
-  let rest = uri.slice(7, uri.length())
+  let rest = uri.slice(7, uri.len)
   let sb = StringBuilder.new()
   var i = 0
-  while i < rest.length()
-    if rest[i] == '%' && i + 2 < rest.length() && _hex(rest[i + 1]) >= 0 && _hex(rest[i + 2]) >= 0
+  while i < rest.len
+    if rest[i] == '%' && i + 2 < rest.len && _hex(rest[i + 1]) >= 0 && _hex(rest[i + 2]) >= 0
       sb.add_byte((_hex(rest[i + 1]) * 16 + _hex(rest[i + 2])) as u8)
       i += 3
     else
@@ -235,8 +235,8 @@ fn uri_to_path(uri: str): str
       i += 1
   var path = sb.to_str()
   # `/C:/dir/x` is a Windows path: the slash before the drive letter is not part of it
-  if path.length() > 2 && path[0] == '/' && path[2] == ':'
-    path = path.slice(1, path.length())
+  if path.len > 2 && path[0] == '/' && path[2] == ':'
+    path = path.slice(1, path.len)
   return path
 
 ## The `file:` URI of a path, with the characters a URI cannot hold written as `%XX`. A backslash path (Windows) becomes slashes.
@@ -247,7 +247,7 @@ fn path_to_uri(path: str): str
   let p = path.replace("\\", "/")
   if !p.starts_with("/")
     sb.add("/")                          # `C:/dir/x` is `file:///C:/dir/x`
-  for i in 0..p.length()
+  for i in 0..p.len
     let ch = p[i]
     let plain = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_' || ch == '~' || ch == '/' || ch == ':'
     if plain
@@ -282,16 +282,16 @@ class LineIndex
 
   ## Where line `line` ends: before its line end, `\r\n` included.
   fn line_end(self, line: int): int
-    var e = line + 1 < self.starts.len as int ? self.starts[line + 1] - 1 : self.text.length()
-    if e > self.starts[line] && e <= self.text.length() && self.text[e - 1] == '\r'
+    var e = line + 1 < self.starts.len as int ? self.starts[line + 1] - 1 : self.text.len
+    if e > self.starts[line] && e <= self.text.len && self.text[e - 1] == '\r'
       e -= 1
     return e
 
   ## The (line, column) of a byte offset; an offset past the end is the end.
   fn position(self, offset: int): (int, int)
     var off = offset
-    if off > self.text.length()
-      off = self.text.length()
+    if off > self.text.len
+      off = self.text.len
     if off < 0
       off = 0
     let line = self.line_of(off)
@@ -311,7 +311,7 @@ class LineIndex
     if line < 0
       return 0
     if line >= self.starts.len as int
-      return self.text.length()
+      return self.text.len
     let start = self.starts[line]
     let stop = self.line_end(line)
     if self.bytes_cols
@@ -346,7 +346,7 @@ class LineIndex
 ## The line index of a text. `bytes_cols` is true when the editor counts columns in UTF-8 bytes.
 fn line_index(text: str, bytes_cols: bool = false): LineIndex
   var starts: array[int] = [0]
-  for i in 0..text.length()
+  for i in 0..text.len
     if text[i] == '\n'
       starts.push(i + 1)
   return LineIndex.new(text: text, starts: starts, bytes_cols: bytes_cols)

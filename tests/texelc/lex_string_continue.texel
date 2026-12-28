@@ -19,4 +19,4 @@ fn main()
           x")
   let u = "xx\
 yy" + "z"
-  print("#{u.length() + 6}")
+  print("#{u.len + 6}")

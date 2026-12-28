@@ -90,7 +90,7 @@ fn host_tags(interp: bool): array[str]
 ## folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here (and in compiler/modules.nim, unless it uses what only texelc has: std/async and std/time).
 fn std_source(name: str): Result[str, str]
   let dir = getenv("TEXEL_STD") ?? ""
-  if dir.length() > 0
+  if dir.len > 0
     return read_file("#{dir}/#{name}.texel")
   if name == "prelude"
     return ok(embed("../std/prelude.texel"))
@@ -178,11 +178,11 @@ fn std_source(name: str): Result[str, str]
 
 fn edit_distance(a: str, b: str): int
   var prev: array[int] = []
-  for j in 0..b.length() + 1
+  for j in 0..b.len + 1
     prev.push(j)
-  for i in 1..a.length() + 1
+  for i in 1..a.len + 1
     var cur: array[int] = [i]
-    for j in 1..b.length() + 1
+    for j in 1..b.len + 1
       var best = prev[j] + 1
       if cur[j - 1] + 1 < best
         best = cur[j - 1] + 1
@@ -191,17 +191,17 @@ fn edit_distance(a: str, b: str): int
         best = sub_cost
       cur.push(best)
     prev = cur
-  return prev[b.length()]
+  return prev[b.len]
 
 # ---- file names (strings: `a/b.texel`)
 
 fn join_path(dir: str, name: str): str
-  if dir.length() == 0
+  if dir.len == 0
     return name
   return dir + "/" + name
 
 fn last_slash(p: str): int
-  var i = p.length() - 1
+  var i = p.len - 1
   while i >= 0
     if p[i] == '/'
       return i
@@ -217,7 +217,7 @@ fn parent_dir(p: str): str
 ## The file name without its last extension: `lexer` for `a/lexer.texel`.
 fn file_stem(p: str): str
   let b = base_name(p)
-  var i = b.length() - 1
+  var i = b.len - 1
   while i > 0
     if b[i] == '.'
       return b.slice(0, i)
@@ -315,7 +315,7 @@ class Loader
   fn name_holds(self, name: str, at: Node): Result[bool, TexelError]
     if !self.tags.has(name)
       for b in builtin_tags()           # a typo of a built-in tag would silently disable the code: refuse it
-        if name != b && name.length() > 2 && edit_distance(name, b) <= 1
+        if name != b && name.len > 2 && edit_distance(name, b) <= 1
           return err(new_err("unknown tag `#{name}`", at.lo, at.hi,
                              "did you mean `#{b}`? (a tag of your own is switched on with --tag #{name})"))
     return ok(self.tags.has(name))
@@ -463,7 +463,7 @@ class Loader
     let mine = Map[str, bool].new()
     for n in tree.kids
       let dn = decl_name(n)
-      if dn.length() > 0
+      if dn.len > 0
         mine.set(dn, true)
     self.declared.set(key, mine)
     self.mods.push(Mod.new(key: key, tree: tree, aliases: aliases))
@@ -479,14 +479,14 @@ class Loader
           continue
         self.c_imports.set(id, n)
       let nm = decl_name(n)
-      if nm.length() > 0 && self.owner.has(nm)
+      if nm.len > 0 && self.owner.has(nm)
         if self.owner.at(nm) == "std:prelude" && !is_prelude
           var keep: array[Node] = []            # your declaration replaces the prelude's
           for d in self.decls
             if decl_name(d) != nm
               keep.push(d)
           self.decls = keep
-      if nm.length() > 0
+      if nm.len > 0
         if !self.dups.has(nm)
           self.dups.set(nm, [])
         let lst = self.dups.at(nm)
@@ -500,7 +500,7 @@ class Loader
   fn stem_of(self, key: str): str
     var out = ""
     let s = file_stem(self.shown_as.at(key))
-    for i in 0..s.length()
+    for i in 0..s.len
       let ch = s[i]
       out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
     return out
@@ -687,7 +687,7 @@ class Loader
 
 ## `_x`, but not a tuple member (`_0`).
 fn is_private_field(name: str): bool
-  return name.length() > 1 && name[0] == '_' && !(name[1] >= '0' && name[1] <= '9')
+  return name.len > 1 && name[0] == '_' && !(name[1] >= '0' && name[1] <= '9')
 
 fn collect_private_fields(d: Node, out: Map[str, bool])
   var dd = d
@@ -734,7 +734,7 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
       prelude = s
   l.visit("std:prelude", "std/prelude.texel", "std/prelude.texel", prelude, "")?
   var src = text
-  if src.length() == 0
+  if src.len == 0
     match read_file(path)
       | err(msg) =>
         return err(new_err(msg, 0, 0))

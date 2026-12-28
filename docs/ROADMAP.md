@@ -47,9 +47,6 @@ Next, in order: the same for loops that call pure functions (`sqrt`, as in `nbod
 
 ## Design debts (found 2026-12-28)
 
-Decide soon, since code written now depends on it:
-- **Two spellings of size:** `.len` on arrays and `str`, `.length()` on other types, `.count` on `Map`.
-
 Can wait:
 - A missing method says "a method call on a array[T] is not supported by the compiler yet"; it should name the method.
 - In the interpreter and the JIT a thread shares the starter's globals; compiled, it gets its own copies.

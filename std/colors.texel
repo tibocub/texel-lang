@@ -72,10 +72,10 @@ fn parse(text: str): Option[Color]
     return some(from_int(_VALUES[i]))
   if s.starts_with("#")
     s = s.tail(1)
-  if s.length() != 3 && s.length() != 6
+  if s.len != 3 && s.len != 6
     return none
   var digits: array[int] = []
-  for k in 0..s.length()
+  for k in 0..s.len
     let c = s[k]
     if !(is_digit(c) || (c >= 'a' && c <= 'f'))
       return none

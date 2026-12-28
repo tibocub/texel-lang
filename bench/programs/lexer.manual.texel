@@ -5,7 +5,7 @@ fn main()
   let n = (parse_int(arg(1)) ?? 100) as int
   let snippet = "fn compute_total(items, rate) { let x1 = items[i] * 3.14 + rate; if (x1 >= 100) return x1 - 42; }\n"
   let text = snippet.repeat(n)
-  let len = text.length() as usize
+  let len = text.len as usize
   var i = 0 as usize
   var idents = 0
   var numbers = 0

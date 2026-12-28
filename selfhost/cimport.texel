@@ -274,7 +274,7 @@ fn field_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
       fa_why = "the layout of `" + name + "` is not known"
     else if cl.tx_clang_Cursor_isBitField(cur) != 0
       let w = cl.tx_clang_getFieldDeclBitWidth(cur) as int
-      if name.length() == 0
+      if name.len == 0
         return cl.CXChildVisit_Continue            # `int : 3;` is padding
       if w <= 0 || bitoff % 8 + w > 64
         fa_ok = false
@@ -334,18 +334,18 @@ fn record_ty(h: Header, t: cl.CXType, hint: str, unnamed: bool = false): Result[
     align = cl.tx_clang_Type_getAlignOf(t) as int
   # `const struct tm`: the qualifiers are not part of the type's name (a `const T *` parameter is still a pointer to T)
   while sp.starts_with("const ") || sp.starts_with("volatile ")
-    sp = sp.slice(sp.starts_with("const ") ? 6 : 9, sp.length())
+    sp = sp.slice(sp.starts_with("const ") ? 6 : 9, sp.len)
   let key = anon ? "anon:#{hint}:#{canon}" : canon
   if h.records.has(key)
     return ok(h.records.at(key))
   ## `struct tm` for a tagged record; the typedef name for `typedef struct {...} div_t`.
   var cname = hint
   # (a typedef name is kept when there is one: `FILE` and `DIR` are `struct _IO_FILE` and `struct __dirstream` only on glibc)
-  if hint.length() == 0 && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
+  if hint.len == 0 && (sp.starts_with("struct ") || sp.starts_with("union ")) && !sp.contains("unnamed") && !sp.contains("anonymous")
     cname = sp
-  if cname.length() == 0 && !unnamed
+  if cname.len == 0 && !unnamed
     return err("an anonymous C struct without a typedef name cannot be used")
-  let r = Ty.new(kind: TyKind.Struct, sname: unnamed ? canon : (hint.length() > 0 ? hint : tag), cname: cname)
+  let r = Ty.new(kind: TyKind.Struct, sname: unnamed ? canon : (hint.len > 0 ? hint : tag), cname: cname)
   h.records.set(key, r)
   if size < 0
     r.opaque = true
@@ -439,8 +439,8 @@ fn cvt(h: Header, t: cl.CXType, hint: str): Result[Ty, str]
       unsafe
         under = cl.tx_clang_Type_getNamedType(under)
     if type_kind(under) == 105
-      return record_ty(h, under, hint.length() > 0 ? hint : name)       # the outermost typedef name: `FILE`, not glibc's `__FILE`
-    let r = cvt(h, under, hint.length() > 0 ? hint : name)?
+      return record_ty(h, under, hint.len > 0 ? hint : name)       # the outermost typedef name: `FILE`, not glibc's `__FILE`
+    let r = cvt(h, under, hint.len > 0 ? hint : name)?
     if r.kind == TyKind.Fn
       r.cname = name
     return ok(r)
@@ -498,9 +498,9 @@ fn digit_value(ch: u8): int
 fn parse_digits(s: str, from0: int, base: int, bad: Map[str, bool]): i64
   var v: u64 = 0
   let b = base as u64
-  if from0 >= s.length()
+  if from0 >= s.len
     bad.set("x", true)
-  for i in from0..s.length()
+  for i in from0..s.len
     let d = digit_value(s[i])
     if d < 0 || d >= base
       bad.set("x", true)
@@ -540,18 +540,18 @@ class ConstParser
       return ok(r)
     if is_digit(t[0])
       var s = t
-      let hex = s.length() > 1 && (s[1] == 'x' || s[1] == 'X')
-      while s.length() > 1 && (s[s.length() - 1] == 'u' || s[s.length() - 1] == 'U' || s[s.length() - 1] == 'l' || s[s.length() - 1] == 'L')
-        s = s.slice(0, s.length() - 1)
+      let hex = s.len > 1 && (s[1] == 'x' || s[1] == 'X')
+      while s.len > 1 && (s[s.len - 1] == 'u' || s[s.len - 1] == 'U' || s[s.len - 1] == 'l' || s[s.len - 1] == 'L')
+        s = s.slice(0, s.len - 1)
       if !hex && (s.contains(".") || s.contains("e") || s.contains("E"))
-        if s[s.length() - 1] == 'f' || s[s.length() - 1] == 'F'
-          s = s.slice(0, s.length() - 1)
+        if s[s.len - 1] == 'f' || s[s.len - 1] == 'F'
+          s = s.slice(0, s.len - 1)
         return ok(ConstVal.new(is_float: true, f: parse_float(s)))
       let bad = Map[str, bool].new()
       var v: i64 = 0
       if hex
         v = parse_digits(s, 2, 16, bad)
-      else if s.length() > 1 && s[0] == '0'
+      else if s.len > 1 && s[0] == '0'
         v = parse_digits(s, 1, 8, bad)
       else
         v = parse_digits(s, 0, 10, bad)
@@ -646,7 +646,7 @@ fn index_visitor(cur: cl.CXCursor, parent: cl.CXCursor, data: void*): cl.CXChild
   unsafe
     let k = cl.tx_clang_getCursorKind(cur) as int
     let name = spell(cl.tx_clang_getCursorSpelling(cur))
-    if name.length() == 0
+    if name.len == 0
       return cl.CXChildVisit_Continue
     if k == CK_FUNCTION
       if !h.funcs.has(name)
@@ -691,7 +691,7 @@ fn parse_header(name: str, src: str, args: array[str]): Parsed
       let nd = cl.tx_clang_getNumDiagnostics(tu) as int
       for i in 0..nd
         let d = cl.tx_clang_getDiagnostic(tu, i as c.uint)
-        if (cl.tx_clang_getDiagnosticSeverity(d) as int) >= 3 && failure.length() == 0
+        if (cl.tx_clang_getDiagnosticSeverity(d) as int) >= 3 && failure.len == 0
           failure = "while reading #{name}: #{spell(cl.tx_clang_formatDiagnostic(d, 0))}"
   return Parsed.new(tu: tu, failure: failure)
 
@@ -719,11 +719,11 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
     args.push(d)
   let src = "#include " + (quoted ? "\"#{name}\"" : "<#{name}>") + "\n"
   let known = installed_resource_dir()
-  if known.length() > 0
+  if known.len > 0
     args.push("-resource-dir")
     args.push(known)
   var parsed = parse_header(name, src, args)
-  if known.length() == 0 && (parsed.tu == NULL || parsed.failure.length() > 0) && ask_resource_dir().length() > 0
+  if known.len == 0 && (parsed.tu == NULL || parsed.failure.len > 0) && ask_resource_dir().len > 0
     args.push("-resource-dir")
     args.push(resource_dir)
     parsed = parse_header(name, src, args)
@@ -731,7 +731,7 @@ fn open_header(name: str, quoted: bool, include_dirs: array[str], target: Target
   let failure = parsed.failure
   if tu == NULL
     return err("libclang could not read #{name}")
-  if failure.length() > 0
+  if failure.len > 0
     return err(failure)
   let h = Header.new(name: name, target: target, tu: tu)
   ix_h = h

@@ -14,7 +14,7 @@ fn main()
   words["fig"] = 7
   for k, v in words
     print("#{k}: #{v}")
-  print("#{words.count} #{words["fig"]} #{words.has("pear")}")
+  print("#{words.len} #{words["fig"]} #{words.has("pear")}")
   words["apple"] += 1
   words.remove("pear")
   for k, v in words
@@ -31,7 +31,7 @@ fn main()
   var sum = 0
   for k, v in words
     sum += v
-  print("sum #{sum + 6} count #{words.count}")
+  print("sum #{sum + 6} count #{words.len}")
   let big = Map[int, int].new()
   for i in 0..100
     big[i] = i * 2
@@ -40,5 +40,5 @@ fn main()
     total += k
     if v < 0
       break
-  print("#{big.count} #{total}")
+  print("#{big.len} #{total}")
   print("hi #{counts["hi"]}")

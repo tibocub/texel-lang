@@ -18,7 +18,6 @@
 ## ```
 
 ## The number of bytes of `s` as an `int` (`s.len` is the same as a `usize`).
-fn length(self: str): int = self.len as int
 
 ## Bytes `lo` up to but not including `hi`, as a new string. Aborts when the range is outside `s`.
 fn slice(self: str, lo: int, hi: int): str = str_slice(self, lo as i64, hi as i64)
@@ -53,16 +52,16 @@ fn to_upper_char(self: u8): u8 = is_lower(self) ? self - 32 : self
 
 ## Is `p` at byte `at` of `s`? False when `at` is negative or `p` would run past the end.
 fn has_at(self: str, p: str, at: int): bool
-  if at < 0 || at + p.length() > self.length()
+  if at < 0 || at + p.len > self.len
     return false
-  for i in 0..p.length()
+  for i in 0..p.len
     if self[at + i] != p[i]
       return false
   return true
 
 ## Does `s` begin (or end) with `p`? An empty `p` always does.
 fn starts_with(self: str, p: str): bool = has_at(self, p, 0)
-fn ends_with(self: str, p: str): bool = has_at(self, p, self.length() - p.length())
+fn ends_with(self: str, p: str): bool = has_at(self, p, self.len - p.len)
 
 ## The first position of `p` in `s` at or after `from`, or -1. An empty `p` is found at `from`.
 fn find(self: str, p: str, from: int = 0): int
@@ -79,18 +78,18 @@ fn contains(self: str, p: str): bool = find(self, p) >= 0
 
 ## How many times `p` occurs in `s`, not overlapping (`"aaa".count("aa")` is 1). An empty `p` counts 0.
 fn count(self: str, p: str): int
-  if p.length() == 0
+  if p.len == 0
     return 0
   var n = 0
   var i = find(self, p)
   while i >= 0
     n += 1
-    i = find(self, p, i + p.length())
+    i = find(self, p, i + p.len)
   return n
 
 ## `s` with every non-overlapping `a` replaced by `b`, looking left to right. An empty `a` leaves `s` as it is.
 fn replace(self: str, a: str, b: str): str
-  if a.length() == 0
+  if a.len == 0
     return self
   let out = StringBuilder.new()      # not `out = out + ...`: that copies the whole text per match (quadratic; found by bench/scaling.py)
   var from = 0
@@ -98,7 +97,7 @@ fn replace(self: str, a: str, b: str): str
   while i >= 0
     out.add(slice(self, from, i))
     out.add(b)
-    from = i + a.length()
+    from = i + a.len
     i = find(self, a, from)
   out.add(tail(self, from))
   return out.to_str()
@@ -107,14 +106,14 @@ fn replace(self: str, a: str, b: str): str
 ## and an empty `s` gives `[""]`. An empty separator gives `[s]`.
 fn split(self: str, sep: str): array[str]
   var parts: array[str] = []
-  if sep.length() == 0
+  if sep.len == 0
     parts.push(self)
     return parts
   var from = 0
   var i = find(self, sep)
   while i >= 0
     parts.push(slice(self, from, i))
-    from = i + sep.length()
+    from = i + sep.len
     i = find(self, sep, from)
   parts.push(tail(self, from))
   return parts
@@ -125,12 +124,12 @@ fn lines(self: str): array[str] = self.split("\n")
 ## `s` without leading (`trim_start`), trailing (`trim_end`) or both (`trim`) space, tab, newline and carriage return.
 fn trim_start(self: str): str
   var i = 0
-  while i < self.length() && is_space(self[i])
+  while i < self.len && is_space(self[i])
     i += 1
   return tail(self, i)
 
 fn trim_end(self: str): str
-  var j = self.length()
+  var j = self.len
   while j > 0 && is_space(self[j - 1])
     j -= 1
   return slice(self, 0, j)
@@ -145,13 +144,13 @@ fn repeat(self: str, n: int): str
 ## `s` with its ASCII letters in lower (or upper) case; other bytes, such as the bytes of `é`, are unchanged.
 fn to_lower(self: str): str
   var b = StringBuilder.new()
-  for i in 0..self.length()
+  for i in 0..self.len
     b.add_byte(to_lower_char(self[i]))
   return b.to_str()
 
 fn to_upper(self: str): str
   var b = StringBuilder.new()
-  for i in 0..self.length()
+  for i in 0..self.len
     b.add_byte(to_upper_char(self[i]))
   return b.to_str()
 
@@ -160,13 +159,13 @@ fn to_upper(self: str): str
 fn parse_int(self: str): Option[i64]
   var i = 0
   var neg = false
-  if self.length() > 0 && self[0] == '-'
+  if self.len > 0 && self[0] == '-'
     neg = true
     i = 1
-  if i >= self.length()
+  if i >= self.len
     return none
   var v: i64 = 0
-  while i < self.length()
+  while i < self.len
     if !is_digit(self[i])
       return none
     let d = (self[i] - '0') as i64
@@ -195,7 +194,7 @@ class StringBuilder
 
   ## Appends bytes `lo` up to `hi` of `s`, without making a slice first. Aborts when the range is outside `s`.
   fn add_slice(self, s: str, lo: int, hi: int)
-    if lo < 0 || hi < lo || hi > s.length()
+    if lo < 0 || hi < lo || hi > s.len
       panic("add_slice: range outside the text")
     unsafe
       rt_call(c.void, "tx_bytes_add", self.bytes, (s.ptr + lo) as c.void*, (hi - lo) as usize)
@@ -204,7 +203,7 @@ class StringBuilder
   fn add_byte(self, c: u8)
     self.bytes.push(c)
 
-  fn length(self): int = self.bytes.len as int
+  fn len(self): int = self.bytes.len
 
   fn to_str(self): str
     if self.bytes.len == 0

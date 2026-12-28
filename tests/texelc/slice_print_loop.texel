@@ -17,7 +17,7 @@ fn main()
   for i in 0..2000
     let s = a[i % 3..]
     let t = "#{s}"
-    total += t.length() as int + show(a, i % 3).length() as int
+    total += t.len as int + show(a, i % 3).len as int
     if i % 500 == 0
       print("#{s} #{show(a, 0)} #{show(a, 2)}")
   print("#{total}")

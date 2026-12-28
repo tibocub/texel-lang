@@ -72,7 +72,7 @@ fn show_node(src: str, n: Node, depth: int)
   var s = "  ".repeat(depth) + kind_name(n.kind)
   if n.kind == NodeKind.Str || n.kind == NodeKind.CStr || n.kind == NodeKind.Char
     s = s + " \"" + escape_str(n.text) + "\""
-  else if n.text.length() > 0
+  else if n.text.len > 0
     s = s + " " + n.text
   if n.tparams.len > 0
     s = s + " <" + n.tparams.join(", ") + ">"

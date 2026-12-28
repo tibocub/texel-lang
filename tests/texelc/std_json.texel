@@ -69,4 +69,4 @@ fn main()
     parts.push("#{i}")
   let big = "[" + parts.join(",") + "]"
   let back = stringify(must(big))
-  print("#{back == big} #{back.length()}")
+  print("#{back == big} #{back.len}")

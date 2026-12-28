@@ -11,7 +11,7 @@ import std/str
 
 fn main()
   let s = "hello,world"
-  print("#{s.slice(1, 4)} #{s.slice(0, 9)} #{"hello".length()} #{s.starts_with("hell") ? "yes" : "no"}")
+  print("#{s.slice(1, 4)} #{s.slice(0, 9)} #{"hello".len} #{s.starts_with("hell") ? "yes" : "no"}")
   print("#{s.find("l")} #{s.find("z")} #{s.rfind("l")} #{s.contains("world")} #{s.ends_with("x")}")
   let parts = "1,bb,c,".split(",")
   var line = ""
@@ -25,5 +25,5 @@ fn main()
   b.add_byte('b')
   b.add("c")
   print("#{"a b c".split(" ")} #{"a b c".count(" ") + 1}")
-  print("#{b.to_str()} #{b.length()} #{"abcabc".count("bc") * 3}")
+  print("#{b.to_str()} #{b.len} #{"abcabc".count("bc") * 3}")
   print("#{"apple" < "banana"} #{"abc" < "abd" && "ab" < "abc"} #{"b" < "a"}")

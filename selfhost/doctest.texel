@@ -32,7 +32,7 @@ fn has_main(code: str): bool
 fn indent_code(code: str): str
   var out: array[str] = []
   for line in code.split("\n")
-    out.push(line.length() == 0 ? "" : "  " + line)
+    out.push(line.len == 0 ? "" : "  " + line)
   return out.join("\n")
 
 ## The lines of what a program printed, without the empty line a final newline leaves.
@@ -107,7 +107,7 @@ fn doctest_main(files: array[str], texelc: str): int
           failed += 1
           continue
         program = src + "\n\nfn main()\n" + indent_code(c.ex.code) + "\n"
-      let file = (dir.length() > 0 ? dir + "/" : "") + ".doctest_#{process_id()}_#{n}.texel"
+      let file = (dir.len > 0 ? dir + "/" : "") + ".doctest_#{process_id()}_#{n}.texel"
       var wrote = false
       match write_file(file, program)
         | err(e) =>

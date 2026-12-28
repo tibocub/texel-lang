@@ -11,6 +11,6 @@ fn main()
   var n = 0
   for i in 0..100
     match (i % 2 == 0 ? a() : b())
-      | ok(t) => n += t.name.length()
-      | err(e) => n += e.length()
+      | ok(t) => n += t.name.len
+      | err(e) => n += e.len
   print("#{n}")

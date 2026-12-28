@@ -100,8 +100,8 @@ fn main()
       | err(e) => got = e.msg + " " + e.hint
       | ok(n) => tree = n
     let shown = src.replace("\n", "\\n")
-    if want.length() == 0
-      if got.length() > 0
+    if want.len == 0
+      if got.len > 0
         t.check(shown, false, "expected to parse, got: #{got}")
         continue
       let printed = print_node(tree as Node)
@@ -109,5 +109,5 @@ fn main()
         | err(e) => t.check(shown, false, "the printed text does not parse: #{e.msg}")
         | ok(again) => t.check(shown, dump(again) == dump(tree as Node), "the tree changed after print and parse")
     else
-      t.check(shown, got.contains(want), "expected an error containing \"#{want}\", got: #{got.length() == 0 ? "no error" : got}")
+      t.check(shown, got.contains(want), "expected an error containing \"#{want}\", got: #{got.len == 0 ? "no error" : got}")
   exit(t.finish())

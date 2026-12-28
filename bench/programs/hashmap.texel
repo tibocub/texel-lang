@@ -12,4 +12,4 @@ fn main()
   var sum = 0 as i64
   for k, v in m
     sum += (v as i64) * (v as i64)
-  print("#{sum} #{m.count}")
+  print("#{sum} #{m.len}")

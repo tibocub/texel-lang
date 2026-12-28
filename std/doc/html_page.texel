@@ -39,7 +39,7 @@ fn _is_word(c: u8): bool = is_alnum(c) || c == '_'
 # a signature as HTML: the leading keyword and the name after it, and the types (after a `:` and inside `[ ]`), which link to the module's own types
 fn _sig(sig: str, types: Map[str, str]): str
   let sb = StringBuilder.new()
-  let n = sig.length()
+  let n = sig.len
   var i = 0
   var depth = 0
   var in_ty = false
@@ -97,7 +97,7 @@ fn _blocks(text: str, d: doc.DocText): str
 fn _inline(text: str, d: doc.DocText): str
   let s = _blocks(text, d)
   if s.starts_with("<p>") && s.ends_with("</p>") && s.find("<p>", 3) < 0
-    return s.slice(3, s.length() - 4)
+    return s.slice(3, s.len - 4)
   return s
 
 fn _public(kids: array[doc.Item], kind: str): array[doc.Item]

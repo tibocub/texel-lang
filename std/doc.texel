@@ -134,7 +134,7 @@ fn parse_doc(text: str): DocText
     else if sec >= 0
       d.sections[sec].body += line + "\n"
     else if in_summary
-      if line.trim().length() == 0
+      if line.trim().len == 0
         if para.len > 0
           in_summary = false
       else
@@ -161,35 +161,35 @@ fn param_doc(d: DocText, name: str): str
     let t = line.trim()
     let head = "- " + name + ":"
     if t.starts_with(head)
-      return t.tail(head.length()).trim()
+      return t.tail(head.len).trim()
     let quoted = "- `" + name + "`:"
     if t.starts_with(quoted)
-      return t.tail(quoted.length()).trim()
+      return t.tail(quoted.len).trim()
   return ""
 
 ## An item as terminal text: the head, then its summary and body, the sections, then what it contains.
 fn render_text(it: Item): str
-  var out = it.sig.length() > 0 ? it.sig : it.kind + " " + it.name
+  var out = it.sig.len > 0 ? it.sig : it.kind + " " + it.name
   out += "\n"
-  if it.doc.summary.length() > 0
+  if it.doc.summary.len > 0
     out += "\n  " + it.doc.summary + "\n"
-  if it.doc.body.length() > 0
+  if it.doc.body.len > 0
     out += "\n" + indent(it.doc.body, "  ") + "\n"
   for s in it.doc.sections
     out += "\n  " + s.title + ":\n" + indent(s.body, "    ") + "\n"
   if it.children.len > 0
     out += "\n"
     for c in it.children
-      out += "  " + (c.sig.length() > 0 ? c.sig : c.kind + " " + c.name) + (c.doc.summary.length() > 0 ? "    " + c.doc.summary : "") + "\n"
+      out += "  " + (c.sig.len > 0 ? c.sig : c.kind + " " + c.name) + (c.doc.summary.len > 0 ? "    " + c.doc.summary : "") + "\n"
   return out
 
 ## An item as Markdown. `depth` is the heading level of the item (1 to 6).
 fn render_md(it: Item, depth: int = 2): str
   let hashes = "#".repeat(depth > 6 ? 6 : depth)
-  var out = hashes + " `" + (it.sig.length() > 0 ? it.sig : it.kind + " " + it.name) + "`\n\n"
-  if it.doc.summary.length() > 0
+  var out = hashes + " `" + (it.sig.len > 0 ? it.sig : it.kind + " " + it.name) + "`\n\n"
+  if it.doc.summary.len > 0
     out += it.doc.summary + "\n\n"
-  if it.doc.body.length() > 0
+  if it.doc.body.len > 0
     out += it.doc.body + "\n\n"
   for s in it.doc.sections
     out += "#".repeat(depth + 1 > 6 ? 6 : depth + 1) + " " + s.title + "\n\n" + s.body + "\n\n"
@@ -200,7 +200,7 @@ fn render_md(it: Item, depth: int = 2): str
 fn indent(text: str, pad: str): str
   var out: array[str] = []
   for line in text.split("\n")
-    out.push(line.length() > 0 ? pad + line : line)
+    out.push(line.len > 0 ? pad + line : line)
   return out.join("\n")
 
 # ---- the model as JSON (`texelc doc --json`; an editor or another tool reads this)

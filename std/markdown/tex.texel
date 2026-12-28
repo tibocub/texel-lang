@@ -35,7 +35,7 @@ class Opts
 # `code`: the text goes in \texttt, where a quote mark can be written as it is
 fn _esc(s: str, code: bool = false): str
   let sb = StringBuilder.new()
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if code && (c == '\\' || c == '{' || c == '}' || c == '^' || c == '~' || c == '_')
       # the typewriter font has them at their ASCII codes; the usual commands would need a math font
@@ -148,7 +148,7 @@ fn _block(n: Node, o: Opts, deep: bool): str
     Kind.CodeBlock =>
       var body = n.text
       if body.ends_with("\n")
-        body = body.slice(0, body.length() - 1)
+        body = body.slice(0, body.len - 1)
       return "\\begin{verbatim}\n" + (n.text == "" ? "" : body + "\n") + "\\end{verbatim}"
     Kind.HtmlBlock => return ""
     Kind.Quote => return "\\begin{quote}\n" + _blocks(n.kids, o, true) + "\n\\end{quote}"

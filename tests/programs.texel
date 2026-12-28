@@ -45,7 +45,7 @@ class Spec
 fn words(s: str): array[str]
   var out: array[str] = []
   for w in s.split(" ")
-    if w.length() > 0
+    if w.len > 0
       out.push(w)
   return out
 
@@ -91,7 +91,7 @@ fn spec_of(src: str): Spec
 fn out_lines(s: str): array[str]
   var out: array[str] = []
   for l in s.split("\n")
-    out.push(l.ends_with("\r") ? l.slice(0, l.length() - 1) : l)
+    out.push(l.ends_with("\r") ? l.slice(0, l.len - 1) : l)
   if out.len > 0 && out[(out.len as int) - 1] == ""
     out.pop()
   return out
@@ -135,12 +135,12 @@ fn main()
     let runs = ["aarch64-linux-musl:qemu-aarch64", "arm-linux-musleabihf:qemu-arm", "riscv64-linux-musl:qemu-riscv64", "powerpc64-linux-musl:qemu-ppc64", "s390x-linux-musl:qemu-s390x", "x86-linux-musl:"]
     for r in runs
       let parts = r.split(":")
-      if parts[1].length() == 0 || on_path(parts[1])
+      if parts[1].len == 0 || on_path(parts[1])
         var fl = ["-O", "1", "--werror", "-D", "TX_LEAKCHECK"]
-        if parts[1].length() > 0
+        if parts[1].len > 0
           fl.push("--runner")
           fl.push(parts[1])
-        let under = parts[1].length() > 0 ? " under " + parts[1] : ""
+        let under = parts[1].len > 0 ? " under " + parts[1] : ""
         configs.push(Config.new(name: "zig cc " + parts[0] + under + " +leakcheck", kind: "cross", mode: "cc", cc: zig_wrapper(parts[0], true), flags: fl))
     for target in ["x86_64-macos", "aarch64-macos", "x86_64-freebsd", "aarch64-freebsd"]
       configs.push(Config.new(name: "zig cc #{target} (build only)", kind: "crossbuild", mode: "cc", cc: zig_wrapper(target, false), flags: ["-O", "1", "--werror"], build_only: true))
@@ -148,9 +148,9 @@ fn main()
   var emcc = ""
   if on_path("emcc")
     emcc = "emcc"
-  else if (getenv("EMSDK") ?? "").length() > 0
+  else if (getenv("EMSDK") ?? "").len > 0
     emcc = (getenv("EMSDK") ?? "") + "/upstream/emscripten/emcc"
-  if (getenv("TEXEL_WASM") ?? "") == "1" && emcc.length() > 0 && on_path("node")
+  if (getenv("TEXEL_WASM") ?? "") == "1" && emcc.len > 0 && on_path("node")
     configs.push(Config.new(name: "emcc wasm32 -O1 under node +leakcheck", kind: "emcc", mode: "cc", cc: emcc, flags: ["-O", "1", "--werror", "-D", "TX_LEAKCHECK", "--runner", "node"]))
   # the interpreter runs the same programs and must give the same answers (it is the other backend), also with the optimizer
   configs.push(Config.new(name: "interpreter +leakcheck", kind: "interp", mode: "interp", flags: leak))
@@ -173,7 +173,7 @@ fn main()
       only = a.tail(7)
     else
       files.push(a)
-  if only.length() > 0
+  if only.len > 0
     var keep: array[Config] = []
     for c in configs
       if c.kind == only || (only == "cross" && c.kind == "crossbuild")
@@ -196,7 +196,7 @@ fn main()
       for e in sp.expect_compile_err
         if !r.err.contains(e)
           bad = "message lacks \"#{e}\":\n#{r.err}"
-      t.check(shown, bad.length() == 0, bad)
+      t.check(shown, bad.len == 0, bad)
       continue
     for cfg in configs
       let host_c_less = cfg.kind == "mingw" || cfg.kind == "emcc"
@@ -242,7 +242,7 @@ fn main()
       if cfg.build_only
         if r.code != 0
           bad = "did not build: " + r.err.trim()
-        t.check("#{shown} [#{cfg.name}]", bad.length() == 0, bad)
+        t.check("#{shown} [#{cfg.name}]", bad.len == 0, bad)
         continue
       let got = out_lines(r.out)
       if !same_lines(got, sp.expect_out)
@@ -254,7 +254,7 @@ fn main()
           bad += "\n  stderr lacks \"#{e}\"; it is: #{r.err.trim()}"
       if r.code == 3 || r.err.contains("internal error")
         bad += "\n  " + r.err.trim()
-      if bad.length() > 0 && r.err.length() > 0 && !bad.contains(r.err.trim())
-        bad += "\n  stderr: " + (r.err.length() > 700 ? r.err.slice(0, 700) + "..." : r.err.trim())     # a failure without its message is a blind one
-      t.check("#{shown} [#{cfg.name}]", bad.length() == 0, bad)
+      if bad.len > 0 && r.err.len > 0 && !bad.contains(r.err.trim())
+        bad += "\n  stderr: " + (r.err.len > 700 ? r.err.slice(0, 700) + "..." : r.err.trim())     # a failure without its message is a blind one
+      t.check("#{shown} [#{cfg.name}]", bad.len == 0, bad)
   exit(t.finish())

@@ -36,7 +36,7 @@ class Ctx
 ## Where each line of `src` starts (byte offsets); a position is turned into a line by searching these, not by rescanning the text.
 fn line_starts(src: str): array[int]
   var out: array[int] = [0]
-  for i in 0..src.length()
+  for i in 0..src.len
     if src[i] == '\n'
       out.push(i + 1)
   return out
@@ -67,7 +67,7 @@ fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
   for t in toks
     gaps.push((prev, t.lo))
     prev = t.hi
-  gaps.push((prev, src.length()))
+  gaps.push((prev, src.len))
   for g in gaps
     let (a, b) = g
     if b <= a
@@ -79,10 +79,10 @@ fn find_blocks(src: str, toks: array[Token]): array[DocBlock]
       let at_line_start = i > 0 || a == 0 || src[a - 1] == '\n'
       let t = part.trim_start()
       var is_doc = false
-      if at_line_start && t.starts_with("##") && (t.length() == 2 || t[2] == ' ')
+      if at_line_start && t.starts_with("##") && (t.len == 2 || t[2] == ' ')
         is_doc = true
       if is_doc
-        let text = t.length() > 3 ? t.tail(3) : ""
+        let text = t.len > 3 ? t.tail(3) : ""
         if open && cur.last == line - 1
           cur.last = line
           cur.text += "\n" + text
@@ -128,7 +128,7 @@ fn read_doc(c: Ctx, text: str): doc.DocText
 
 fn head_name(ty: str): str
   var i = 0
-  while i < ty.length() && (is_alnum(ty[i]) || ty[i] == '_' || ty[i] == '.')
+  while i < ty.len && (is_alnum(ty[i]) || ty[i] == '_' || ty[i] == '.')
     i += 1
   return ty.slice(0, i)
 
@@ -256,11 +256,11 @@ fn scope_names(c: Ctx, stmts: array[ast.Node])
 fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
   let toks = lex(src)?
   let tree = parse_module(src)?
-  let name = base_name(file).ends_with(".texel") ? base_name(file).slice(0, base_name(file).length() - 6) : base_name(file)
+  let name = base_name(file).ends_with(".texel") ? base_name(file).slice(0, base_name(file).len - 6) : base_name(file)
   let c = Ctx.new(src: src, file: file, module: name, blocks: find_blocks(src, toks), starts: line_starts(src))
   scope_names(c, tree.kids)
   let m = doc.Item.new(kind: "module", name: name, path: name)
-  m.at = doc.Span(file: file, line: 1, col: 1, end_line: line_at(c.starts, src.length() > 0 ? src.length() - 1 : 0))
+  m.at = doc.Span(file: file, line: 1, col: 1, end_line: line_at(c.starts, src.len > 0 ? src.len - 1 : 0))
   # the block before the first token is the module's doc when a blank line follows it or the first token is an import
   if c.blocks.len > 0 && toks.len > 0
     let b = c.blocks[0]

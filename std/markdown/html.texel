@@ -20,9 +20,9 @@ class _W
   last: int = 10
 
   fn lit(self, s: str)
-    if s.length() > 0
+    if s.len > 0
       self.sb.add(s)
-      self.last = s[s.length() - 1] as int
+      self.last = s[s.len - 1] as int
 
   ## A line ends here, if one does not already.
   fn cr(self)
@@ -33,7 +33,7 @@ fn esc(s: str): str
   if !s.contains("&") && !s.contains("<") && !s.contains(">") && !s.contains("\"")
     return s
   let sb = StringBuilder.new()
-  for i in 0..s.length()
+  for i in 0..s.len
     let c = s[i]
     if c == '&'
       sb.add("&amp;")
@@ -115,7 +115,7 @@ fn _node(w: _W, n: markdown.Node, tight: bool)
       w.cr()
       var cls = ""
       let words = n.info.split(" ")
-      if words.len > 0 && words[0].length() > 0
+      if words.len > 0 && words[0].len > 0
         cls = " class=\"language-#{esc(words[0])}\""
       w.lit("<pre><code#{cls}>")
       w.lit(esc(n.text))

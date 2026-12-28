@@ -85,7 +85,7 @@ fn _wrap(text: str, width: int): array[str]
     var cur = ""
     var cur_w = 0
     for word in part.split(" ")
-      if word.length() == 0
+      if word.len == 0
         continue
       let w = terminal.width(word)
       if cur_w == 0
@@ -105,7 +105,7 @@ fn _prefixed(lines: array[str], first: str, rest: str): array[str]
   var out: array[str] = []
   var i = 0
   for l in lines
-    if l.length() == 0
+    if l.len == 0
       out.push(i == 0 ? first.trim_end() : rest.trim_end())
     else
       out.push((i == 0 ? first : rest) + l)
@@ -169,7 +169,7 @@ fn _block(n: Node, o: Opts, width: int): array[str]
     Kind.CodeBlock =>
       var body = n.text
       if body.ends_with("\n")
-        body = body.slice(0, body.length() - 1)
+        body = body.slice(0, body.len - 1)
       if n.text == ""
         return []
       return _prefixed(body.split("\n"), " ".repeat(o.code_indent), " ".repeat(o.code_indent))
@@ -178,7 +178,7 @@ fn _block(n: Node, o: Opts, width: int): array[str]
       let bar = o.color ? terminal.dim(">") + " " : "> "
       var out: array[str] = []
       for l in _blocks(n.kids, o, width - 2, false)
-        out.push(l.length() == 0 ? (o.color ? terminal.dim(">") : ">") : bar + l)
+        out.push(l.len == 0 ? (o.color ? terminal.dim(">") : ">") : bar + l)
       return out
     Kind.List =>
       var out: array[str] = []
@@ -190,8 +190,8 @@ fn _block(n: Node, o: Opts, width: int): array[str]
         if !first && !n.tight
           out.push("")
         first = false
-        let body = _blocks(it.kids, o, width - marker.length(), n.tight)
-        for l in _prefixed(body, marker, " ".repeat(marker.length()))
+        let body = _blocks(it.kids, o, width - marker.len, n.tight)
+        for l in _prefixed(body, marker, " ".repeat(marker.len))
           out.push(l)
       return out
     Kind.Table => return _table(n, o)
@@ -238,5 +238,5 @@ fn to_text_with(doc: Node, opts: Opts): str
   var out: array[str] = []
   let pad = " ".repeat(opts.indent)
   for l in lines
-    out.push(l.length() == 0 ? "" : pad + l)
+    out.push(l.len == 0 ? "" : pad + l)
   return out.join("\n") + "\n"
