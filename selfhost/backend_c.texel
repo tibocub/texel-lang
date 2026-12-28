@@ -43,6 +43,21 @@ var own_elems: array[Ty] = []                     # element types of `own[T]` me
 var arr_tags_seen: Map[str, bool] = Map[str, bool].new()
 var arr_types: array[Ty] = []                     # array element types met so far (one set of generated functions each)
 var fn_types: array[Ty] = []                      # function-pointer types met so far; each gets a typedef `tx_fn_` and a hash of the type
+var units_on: bool = false                        # emit_units is running: emit_c then writes only the header and keeps the rest in the `unit_*` variables below
+class UnitFn
+  f: IFunc
+  text: str                                       # the function's C definition, `#line` directives included
+var unit_fns: array[UnitFn] = []
+## A piece of C that is not in the header but in every unit that uses one of its `names`: a function's prototype, or a closure's environment type and helpers.
+## A unit then changes when its own text does or when what it uses does, not when some other module gains a function.
+class Snip
+  names: array[str]
+  text: str
+var unit_snips: array[Snip] = []
+var unit_drops: str = ""                          # the definitions of the classes' drop functions: they have to exist once, their address says what class an object is of
+var unit_globals: str = ""                        # the definitions of the top-level `var`s
+var unit_main: str = ""
+var unit_layout: str = ""
 var closure_ids: array[str] = []                  # per closure (numbered from 1): the part of its C names after `tx_env_`, made from its lambda's name
 
 fn arg_of(e: IExpr, i: int): IExpr = e.args[i] as IExpr
@@ -1226,7 +1241,10 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   let protos = StringBuilder.new()
   for f in prog.funcs
     if !f.abstract
-      protos.add(fn_sig(f) + ";\n")
+      if units_on
+        unit_snips.push(Snip.new(names: [f.cname.len > 0 ? f.cname : c_fn(f.name)], text: fn_sig(f) + ";\n"))
+      else
+        protos.add(fn_sig(f) + ";\n")
   # virtual calls: for each class and method that a derived class overrides, one function that picks
   # the version by the object's drop function (which is unique to its class). Closed world: every class is known.
   let vc_protos = StringBuilder.new()
@@ -1362,20 +1380,22 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       for f in field_list(st)
         ps.push(c_type(f.ty) + " " + c_name(f.name))
       ps.push("const char *tx_loc")               # not `loc` or `o`: a field may have that name
-      rc_defs.add("TX_UNUSED static inline void tx_drop_" + tag + "(void *p);\n")
+      rc_defs.add((units_on ? "void" : "TX_UNUSED static inline void") + " tx_drop_" + tag + "(void *p);\n")
       if func_names.has(st.sname + "__drop")
         rc_defs.add("void " + c_fn(st.sname + "__drop") + "(" + tag + " *self);\n")
       rc_defs.add("TX_UNUSED static inline " + tag + " *tx_new_" + tag + "(" + ps.join(", ") + ") {\n")
       rc_defs.add("  " + tag + " *tx_o = (" + tag + " *)tx_new_cls(sizeof(" + tag + "), tx_drop_" + tag + ", #{class_no(st)}, tx_loc);\n")
       for f in field_list(st)
         rc_defs.add("  tx_o->" + fpath(st, f.name) + " = " + c_name(f.name) + ";\n")
-      rc_defs.add("  return tx_o;\n}\nTX_UNUSED static inline void tx_drop_" + tag + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+      rc_defs.add("  return tx_o;\n}\n")
+      let dd = units_on ? StringBuilder.new() : rc_defs      # in a program built in pieces the definition is in one unit, with external linkage
+      dd.add((units_on ? "void" : "TX_UNUSED static inline void") + " tx_drop_" + tag + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
       if class_tracing(st)
-        rc_defs.add("  if (TX_UNLIKELY(tx_trace)) {\n")
+        dd.add("  if (TX_UNLIKELY(tx_trace)) {\n")
         for f in field_list(st)
           if traced_ty(f.ty)
-            rc_defs.add("    " + visit_text(f.ty, "o->" + fpath(st, f.name)) + "\n")
-        rc_defs.add("    return;\n  }\n")
+            dd.add("    " + visit_text(f.ty, "o->" + fpath(st, f.name)) + "\n")
+        dd.add("    return;\n  }\n")
       ## User `fn drop(self)` hooks, most derived first; the object counts as alive (rc 1) while they run.
       var hooks = ""
       var anc2: Ty? = st
@@ -1385,41 +1405,48 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
           hooks += "  " + c_fn(a2.sname + "__drop") + "((s_" + a2.sname + " *)o);\n"
         anc2 = a2.super
       if hooks.len > 0
-        rc_defs.add("  ((tx_obj *)o)->rc = 1;\n" + hooks + "  if (((tx_obj *)o)->rc != 1) tx_panic(\"an object was kept alive by its drop method\", \"drop\");\n  ((tx_obj *)o)->rc = 0;\n")
+        dd.add("  ((tx_obj *)o)->rc = 1;\n" + hooks + "  if (((tx_obj *)o)->rc != 1) tx_panic(\"an object was kept alive by its drop method\", \"drop\");\n  ((tx_obj *)o)->rc = 0;\n")
       for f in field_list(st)
         if needs_rc(f.ty)
-          rc_defs.add("  " + release_text(f.ty, "o->" + fpath(st, f.name)) + ";\n")
-      rc_defs.add("}\n")
-  let env_defs = StringBuilder.new()
+          dd.add("  " + release_text(f.ty, "o->" + fpath(st, f.name)) + ";\n")
+      dd.add("}\n")
+      if units_on
+        unit_drops += dd.to_str()
+  let env_all = StringBuilder.new()
   for i in 0..(prog.closures.len as int)
     let cl = prog.closures[i]
     let id = closure_ids[i]
     let tag = "tx_env_" + id
-    env_defs.add("typedef struct " + tag + " { tx_clo base;")
+    let eb = StringBuilder.new()                 # this closure's block: a snippet, or part of the header
+    eb.add("typedef struct " + tag + " { tx_clo base;")
     for k in 0..(cl.captures.len as int)
-      env_defs.add(" " + c_type(cl.captures[k].ty) + " c#{k};")
-    env_defs.add(" } " + tag + ";\n")
-    env_defs.add("TX_UNUSED static void tx_drop_env_" + id + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
+      eb.add(" " + c_type(cl.captures[k].ty) + " c#{k};")
+    eb.add(" } " + tag + ";\n")
+    eb.add("TX_UNUSED static void tx_drop_env_" + id + "(void *p) {\n  " + tag + " *o = (" + tag + " *)p;\n")
     if g_cycles.on && g_cycles.cyc.has("F")
-      env_defs.add("  if (TX_UNLIKELY(tx_trace)) {\n")
+      eb.add("  if (TX_UNLIKELY(tx_trace)) {\n")
       for k in 0..(cl.captures.len as int)
         if traced_ty(cl.captures[k].ty)
-          env_defs.add("    " + visit_text(cl.captures[k].ty, "o->c#{k}") + "\n")
-      env_defs.add("    return;\n  }\n")
+          eb.add("    " + visit_text(cl.captures[k].ty, "o->c#{k}") + "\n")
+      eb.add("    return;\n  }\n")
     for k in 0..(cl.captures.len as int)
       if needs_rc(cl.captures[k].ty)
-        env_defs.add("  " + release_text(cl.captures[k].ty, "o->c#{k}") + ";\n")
-    env_defs.add("}\n")
+        eb.add("  " + release_text(cl.captures[k].ty, "o->c#{k}") + ";\n")
+    eb.add("}\n")
     var ps: array[str] = []
     for k in 0..(cl.captures.len as int)
       ps.push(c_type(cl.captures[k].ty) + " c#{k}")
     ps.push("const char *loc")
-    env_defs.add("TX_UNUSED static tx_clo *tx_mk_env_" + id + "(" + ps.join(", ") + ") {\n")
-    env_defs.add("  " + tag + " *o = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_env_" + id + ", loc);\n")
-    env_defs.add("  o->base.fn = (void (*)(void))" + c_fn(cl.lambda) + ";\n")
+    eb.add("TX_UNUSED static tx_clo *tx_mk_env_" + id + "(" + ps.join(", ") + ") {\n")
+    eb.add("  " + tag + " *o = (" + tag + " *)tx_new_obj(sizeof(" + tag + "), tx_drop_env_" + id + ", loc);\n")
+    eb.add("  o->base.fn = (void (*)(void))" + c_fn(cl.lambda) + ";\n")
     for k in 0..(cl.captures.len as int)
-      env_defs.add("  o->c#{k} = c#{k};\n")
-    env_defs.add("  return &o->base;\n}\n")
+      eb.add("  o->c#{k} = c#{k};\n")
+    eb.add("  return &o->base;\n}\n")
+    if units_on
+      unit_snips.push(Snip.new(names: [tag, "tx_mk_env_" + id], text: eb.to_str()))
+    else
+      env_all.add(eb.to_str())
   let bodies = StringBuilder.new()
   for f in prog.funcs
     if f.abstract
@@ -1432,7 +1459,10 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       nn_globals.set(g.name, true)
     nn_function(f)
     stmts(em, f.body)
-    bodies.add(fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n")
+    if units_on
+      unit_fns.push(UnitFn.new(f: f, text: fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n"))
+    else
+      bodies.add(fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n")
   let fn_defs = StringBuilder.new()
   var kk = 0
   while kk < (fn_types.len as int)           # a typedef's own parameter types may add more
@@ -1484,6 +1514,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     arr_defs.add("  tx_arr_check(i, a->len, loc);\n  return &a->data[i];\n}\n")
   let result = StringBuilder.new()
   result.add("/* generated by texel from " + prog.file + " - do not edit */\n")
+  if units_on
+    result.add("#ifndef TX_PROGRAM_H\n#define TX_PROGRAM_H\n#define TX_RT_SPLIT 1\n")
   # before every include: an imported C header may itself include rt.h
   if uses_console
     result.add("#define TX_WIN_CONSOLE 1\n")
@@ -1586,28 +1618,165 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add(is_protos.to_str() + is_defs.to_str() + "\n")
   if prog.globals.len > 0
     for g in prog.globals
-      result.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+      if units_on
+        result.add("extern TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+        unit_globals += "TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n"
+      else
+        result.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
     result.add("\n")
-  result.add(protos.to_str() + "\n")
+  if units_on
+    result.add("/* @prototypes */\n")          # emit_units puts here the prototypes the header's own code calls
+  else
+    result.add(protos.to_str() + "\n")
   if vc_protos.len > 0
     result.add(vc_protos.to_str() + "\n")
-  if env_defs.len > 0
-    result.add(env_defs.to_str() + "\n")
+  if env_all.len > 0
+    result.add(env_all.to_str() + "\n")
   result.add(bodies.to_str())
-  result.add(vc_bodies.to_str())
+  result.add(vc_bodies.to_str())          # in a program built in pieces these are in the header (they are `static inline`): `bodies` is empty then
+  let mainout = units_on ? StringBuilder.new() : result
   for f in prog.funcs
     if f.name == "main" && !lib
-      result.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n  tx_crash_guard();\n#ifdef TX_MEASURE\n  tx_m_begin();\n#endif\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
+      mainout.add("int main(int argc, char **argv) {\n  tx_argc = argc;\n  tx_argv = argv;\n  tx_crash_guard();\n#ifdef TX_MEASURE\n  tx_m_begin();\n#endif\n#ifdef TX_LEAKCHECK\n  atexit(tx_leakcheck);\n#endif\n")
       # wasm built for tasks never reaches the exit handlers: `--measure` reports here there
       let report = "#if defined(TX_MEASURE) && defined(__EMSCRIPTEN__)\n  tx_m_report();\n#endif\n"
       if f.ret.kind == TyKind.Void
-        result.add("  " + c_fn("main") + "();\n" + report + "  return 0;\n")
+        mainout.add("  " + c_fn("main") + "();\n" + report + "  return 0;\n")
       else
-        result.add("  int code = " + c_fn("main") + "();\n" + report + "  return code;\n")
-      result.add("}\n")
+        mainout.add("  int code = " + c_fn("main") + "();\n" + report + "  return code;\n")
+      mainout.add("}\n")
+  if units_on
+    unit_main = mainout.to_str()
+    if layout_checks
+      unit_layout = layout_check_text(prog)
+    return result.to_str()                  # the guard is closed by emit_units, after the prototypes the header itself needs
   if layout_checks
     result.add("\n" + layout_check_text(prog))
   return result.to_str()
+
+## One file of a program built in pieces: its name (without `.c`) and its text.
+class Unit
+  name: str
+  text: str
+
+## A program built in pieces: `header` is what every unit includes (types, helpers, declarations, the closure helpers and virtual-call dispatchers, which
+## are `static inline`), and `units` are the C files. A module's functions go to a unit named after its source file, so that editing one module changes
+## the text of its own unit only; a module longer than `unit_lines` lines of C is cut into several, each function going to the one its name's hash says.
+## The class drop functions, the top-level variables and `main` are in the unit `program`.
+class Units
+  header: str
+  units: array[Unit] = []
+
+## `mod` as part of a file name: `std/str.texel` is `std_str`.
+fn unit_stem(file: str): str
+  var out = ""
+  var base = file
+  if base.ends_with(".texel")
+    base = base.slice(0, base.len - 6)
+  for i in 0..base.len
+    let c = base[i]
+    out += c.is_alnum() ? c.char_str() : "_"
+  return out.len == 0 ? "program" : out
+
+## Every identifier in `text`, once each, pushed to `out`'s set.
+fn idents_into(text: str, seen: Map[str, bool], out: array[str])
+  var i = 0
+  let n = text.len
+  while i < n
+    let c = text[i]
+    if c.is_alpha() || c == '_'
+      var j = i + 1
+      while j < n && (text[j].is_alnum() || text[j] == '_')
+        j += 1
+      let w = text.slice(i, j)
+      if !seen.has(w)
+        seen.set(w, true)
+        out.push(w)
+      i = j
+    else if c.is_digit()
+      i += 1
+      while i < n && (text[i].is_alnum() || text[i] == '.')
+        i += 1                              # a number, its suffix and a hex digit are no names
+    else
+      i += 1
+
+## The snippets (indices into `unit_snips`, in the order they were made) that `text` uses, and those they use in turn.
+fn snips_used(text: str, by_name: Map[str, int]): array[int]
+  let taken = Map[int, bool].new()
+  var order: array[int] = []
+  var work: array[str] = [text]
+  var w = 0
+  while w < (work.len as int)
+    let names: array[str] = []
+    idents_into(work[w], Map[str, bool].new(), names)
+    w += 1
+    for nm in names
+      let k = by_name.get(nm) ?? -1
+      if k >= 0 && !taken.has(k)
+        taken.set(k, true)
+        order.push(k)
+        work.push(unit_snips[k].text)
+  order.sort()
+  return order
+
+fn emit_units(prog: IProgram, line_directives: bool = true, layout_checks: bool = false, cycles: bool = true, unit_lines: int = 6000): Units
+  units_on = true
+  unit_snips = []
+  unit_fns = []
+  unit_drops = ""
+  unit_globals = ""
+  unit_main = ""
+  unit_layout = ""
+  var header = emit_c(prog, line_directives, false, layout_checks, cycles)
+  units_on = false
+  let by_name = Map[str, int].new()
+  for k in 0..(unit_snips.len as int)
+    for nm in unit_snips[k].names
+      by_name.set(nm, k)
+  # what the header's own code (the virtual-call dispatchers) calls is declared in the header; every other unit declares for itself what it uses
+  var hp = ""
+  for k in snips_used(header, by_name)
+    hp += unit_snips[k].text
+  header = header.replace("/* @prototypes */\n", hp) + "\n#endif\n"
+  let res = Units.new(header: header)
+  # which module each function is of, and how long each module's C is
+  var stems: array[str] = []
+  let lines = Map[str, int].new()
+  for u in unit_fns
+    var stem = u.f.name == "__init_globals" ? "program" : unit_stem(u.f.loc.file)
+    stems.push(stem)
+    lines.set(stem, (lines.get(stem) ?? 0) + u.text.count("\n"))
+  let texts = Map[str, StringBuilder].new()
+  var order: array[str] = []
+  var i = 0
+  for u in unit_fns
+    let stem = stems[i]
+    i += 1
+    let n = lines.get(stem) ?? 0
+    let k = n > unit_lines ? (n + unit_lines - 1) / unit_lines : 1
+    var name = stem
+    if k > 1
+      name = stem + "_" + "#{(xxh32(u.f.name) as int) % k}"
+    if !texts.has(name)
+      texts.set(name, StringBuilder.new())
+      order.push(name)
+    texts[name].add(u.text)
+  var program = unit_drops + unit_globals + unit_main
+  if layout_checks
+    program += "\n" + unit_layout
+  if !texts.has("program")
+    texts.set("program", StringBuilder.new())
+    order.push("program")
+  order.sort()
+  for name in order
+    var body = texts[name].to_str()
+    if name == "program"
+      body = program + "\n" + body
+    var pre = ""
+    for k in snips_used(body, by_name)
+      pre += unit_snips[k].text
+    res.units.push(Unit.new(name: name, text: "/* generated by texel from " + prog.file + " - do not edit */\n#include \"program.h\"\n\n" + pre + "\n" + body))
+  return res
 
 ## The C header other languages include (or read) for a library built with `texelc build --lib`.
 fn emit_header(prog: IProgram, lib_name: str): str
