@@ -10,8 +10,9 @@ Nothing below is built. `MEMORY_MODEL.md` is the study that came before; where t
 
 For threads: copy by default, `move` and `freeze` (`CONCURRENCY.md`).
 
-## The warning
-`alloc` memory, and what a C function returns that must be given back, warn when the function can end without it being freed:
+## The warnings
+
+**1. Never freed.** `alloc` memory, and what a C function returns that must be given back, warn when the function can end without it being freed:
 
 ```
 unsafe
@@ -24,11 +25,19 @@ import c "stdio.h" as io
 Quiet when it is freed (`free`, `defer`), returned, stored, or passed to a function: fewer false alarms, at the price of missing a
 function that only reads it. std declares the common libc pairs.
 
-Left out: a warning for a written file that is dropped without `close` (its write error goes unreported).
+**2. Write errors lost.** A file that was written to and is dropped without `close` still closes, but a failure at that last step
+goes unreported:
+
+```
+let f = fs.open("save.dat", "w")?
+f.write(data)?                             # warning: call `f.close()?` to see whether the write succeeded
+```
+
+Both cost nothing when the program runs.
 
 ## Order of work
 1. The `not-freed` warning for `alloc` (checker only).
-2. `closed by` under an import, and the libc pairs in std.
+2. `closed by` under an import, and the libc pairs in std; then the lost-write-error warning for files.
 3. Pools: checker and C backend, then interpreter and JIT, then the `ref`-into-a-removed-node case (`POOLS.md`).
 4. `move(x)`.
 5. `freeze(x)`, after measuring what thread-safe counts cost.
