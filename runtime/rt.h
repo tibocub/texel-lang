@@ -1532,6 +1532,7 @@ static inline int32_t tx_net_poll(const void *fds, const void *writing, void *re
       return tx_net_poll_pipes((const int64_t *)fds, (const uint8_t *)writing, (uint8_t *)ready, n, ms);
     }
 #endif
+  if (n <= 0) return 0;
 #ifdef _WIN32
   WSAPOLLFD *p = (WSAPOLLFD *)malloc((size_t)n * sizeof *p);
 #else
