@@ -10,7 +10,7 @@
 # expect: vec3 1.5 2.5 3 2.5 7
 # expect: deep 1 2 772 3
 # expect: deep2 2574 10
-# expect: sizes 8 4 4 8 12 6
+# expect: sizes 8 4 true 8 12 6
 # C bit-fields (`unsigned a : 3;`) and nameless struct or union members (`struct { int kind; union { int i; float f; }; }`) of imported
 # structs: read and written like any member (a bit-field wraps to its width, as in C; its address cannot be taken), inside literals, by pointer
 # and by value. The interpreter takes every offset from the C compiler (libclang) and does the shifting and masking itself; compiled code uses
@@ -51,4 +51,4 @@ fn main()
     print("deep #{d.tag} #{d.a} #{d.w} #{b.deep_byte1(&d)}")
     d.w = 0x0a0b
     print("deep2 #{b.deep_total(&d)} #{d.b[1]}")
-    print("sizes #{sizeof(b.Flags)} #{sizeof(b.Sgn)} #{sizeof(b.Mix)} #{sizeof(b.Tagged)} #{sizeof(b.Vec3)} #{sizeof(b.Deep)}")
+    print("sizes #{sizeof(b.Flags)} #{sizeof(b.Sgn)} #{sizeof(b.Mix) == b.mix_size() as usize} #{sizeof(b.Tagged)} #{sizeof(b.Vec3)} #{sizeof(b.Deep)}")

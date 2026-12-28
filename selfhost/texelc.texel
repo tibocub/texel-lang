@@ -472,7 +472,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
   # compile flags (cf) and link flags (lf). With ccache installed the two steps run apart, because a compile-and-link command is not cached: the
   # compile runs inside the temp dir on relative names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
   let cached = (getenv("TEXEL_NO_CCACHE") ?? "").length() == 0 && run("command -v ccache >/dev/null 2>&1") == 0
-  var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
+  var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-result -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
   var lf = ""
   if o.sanitize
     # -fno-builtin-*: or the C compiler removes a malloc/free pair nobody reads, and a double free with it

@@ -43,3 +43,4 @@ int boxed_set(struct Boxed *b, int x) { b->inner.x = x; return b->inner.x; }
 /* A pointer to a struct without a name cannot be written in texel (nor in C, outside this declaration), so the struct stays opaque. */
 struct Linked { int32_t kind; struct { int32_t x; } *next; };
 int linked_kind(const struct Linked *l) { return l->kind; }
+int mix_size(void) { return (int)sizeof(struct Mix); }   /* 4, or 12 where bit-fields are laid out as Windows does */

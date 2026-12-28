@@ -1309,6 +1309,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add("#define TX_NET 1\n#if !defined(_WIN32) && !defined(__FreeBSD__) && !defined(_DEFAULT_SOURCE)\n#define _DEFAULT_SOURCE 1\n#endif\n")
   if uses_threads
     result.add("#define TX_THREADS 1\n")             # the runtime then keeps its state per thread, and has tx_thread_start/join
+  if prog.includes.len > 0          # an imported header may include stdio.h before rt.h can say this
+    result.add("#if defined(__MINGW32__) && !defined(__USE_MINGW_ANSI_STDIO)\n#define __USE_MINGW_ANSI_STDIO 1\n#endif\n")
   for inc in prog.includes
     result.add("#include " + (inc.quoted ? "\"" + inc.name + "\"" : "<" + inc.name + ">") + "\n")
   result.add("#include \"rt.h\"\n\n")
