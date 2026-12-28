@@ -73,6 +73,8 @@ struct SourceFile
 
 class SourceMap
   files: array[SourceFile] = []
+  short_of: Map[str, str] = Map[str, str].new()             # a name the loader had to change (two modules define it) -> as written
+  sees: Map[str, array[str]] = Map[str, array[str]].new()   # a file -> the files it imports
 
   ## Registers a file; returns its base offset.
   fn add(self, name: str, shown: str, src: str): int

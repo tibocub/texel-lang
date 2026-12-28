@@ -39,6 +39,11 @@ class VarInfo
   used: bool = false            # read, assigned or captured somewhere
   decl: Node? = NULL            # the name in the `let` or `var` that a user wrote, for the unused warning
 
+## A function whose first parameter is `self`: `x.name()` can call it.
+class Extension
+  key: str
+  file: str
+
 ## A method with type parameters of its own, `fn to[U](self, ...)`: kept as written until a call says what U is.
 class GenMethod
   decl: Node
@@ -296,6 +301,7 @@ class Checker
   generics: Map[str, Node] = Map[str, Node].new()       # generic type declarations
   generic_fns: Map[str, Node] = Map[str, Node].new()    # generic function declarations
   generic_methods: Map[str, GenMethod] = Map[str, GenMethod].new()    # by `Class__name`
+  extensions: Map[str, array[Extension]] = Map[str, array[Extension]].new()    # by the name as written
   tp: Map[str, Ty] = Map[str, Ty].new()                 # type parameters in scope (while resolving an instance)
   sig_params: Map[str, Ty] = Map[str, Ty].new()         # the parameters of the signature being read, for `typeof(x)` in its result type
   lambdas: array[IFunc] = []                    # helper functions made while lowering (array printers)
@@ -3069,12 +3075,86 @@ class Checker
     return ""
 
   ## `x.f(args)` where x has no method `f` but a function `f` exists: that is `f(x, args)`.
+  fn add_extension(self, n: Node)
+    let name = self.sm.short_of.has(n.text) ? self.sm.short_of.at(n.text) : n.text
+    var all: array[Extension] = []
+    if self.extensions.has(name)
+      all = self.extensions.at(name)
+    let (file, _line) = self.sm.line_at(n.lo)
+    all.push(Extension.new(key: n.text, file: file))
+    self.extensions.set(name, all)
+
+  ## Can a value of type `t` be the first argument, written `p` in a generic function?
+  fn receiver_like(self, p: Node, t: Ty, tps: array[str]): bool
+    match p.kind
+      | NodeKind.Name =>
+        if tps.has(p.text)
+          return true
+        match self.type_of(p)
+          | ok(want) => return ty_eq(plain_class(t), plain_class(want)) || (t.kind == TyKind.Class && want.kind == TyKind.Class && is_subclass(t, want))
+          | err(_e) => return true
+      | NodeKind.TyGeneric =>
+        let base = p.kids[0].text
+        if base == "array"
+          return t.kind == TyKind.Array
+        if t.gname == base || (base == "slice" && t.gname == "Slice")
+          return true
+        if t.kind == TyKind.Class
+          for i in iface_closure(t)
+            if i.gname == base
+              return true
+        return false
+      | NodeKind.TyPtr => return t.kind == TyKind.Ptr
+      | _ => return true
+
+  fn extension_fits(self, key: str, obj: IExpr): bool
+    let t = obj.ty as Ty
+    if self.generic_fns.has(key)
+      let decl = self.generic_fns.at(key)
+      return self.receiver_like(decl.kids[0].kids[0].kids[0], t, decl.tparams)
+    if !self.funcs.has(key)
+      return false
+    let sig = self.funcs.at(key)
+    let want = sig.refs[0] ? elem_of(sig.params[0].ty) : sig.params[0].ty
+    if t.kind == TyKind.Class && want.kind == TyKind.Class
+      return is_subclass(t, want)
+    return self.coerce(obj, want) != NULL
+
+  ## The method `x.name()` means for this `x`; "" if none. One of this file wins over one of an imported module.
+  fn extension_for(self, at: Node, name: str, obj: IExpr): Result[str, TexelError]
+    if !self.extensions.has(name)
+      return ok("")
+    let (here, _line) = self.sm.line_at(at.lo)
+    var best = 3
+    var found: array[Extension] = []
+    for x in self.extensions.at(name)
+      if !self.extension_fits(x.key, obj)
+        continue
+      var rank = 2
+      if x.file == here
+        rank = 0
+      else if self.sm.sees.has(here) && self.sm.sees.at(here).has(x.file)
+        rank = 1
+      if rank < best
+        best = rank
+        found = []
+      if rank == best
+        found.push(x)
+    if found.len == 0
+      return ok("")
+    if found.len > 1
+      return err(bad(at, "`.#{name}()` could be the one in #{found[0].file} or in #{found[1].file}", "call it by its module: `module.#{name}(x)`"))
+    return ok(found[0].key)
+
   fn ufcs(self, n: Node, obj: IExpr): Result[IExpr?, TexelError]
     let callee = n.kids[0]
-    if !self.funcs.has(callee.text) && !self.generic_fns.has(callee.text)
-      return ok(NULL)
+    var key = self.extension_for(callee, callee.text, obj)?
+    if key.length() == 0
+      if !self.funcs.has(callee.text) && !self.generic_fns.has(callee.text)
+        return ok(NULL)
+      key = callee.text
     let me = self.park_name(obj, callee.kids[0].lo, callee.kids[0].hi)
-    var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, callee.text), me]
+    var kids: array[Node] = [new_node(NodeKind.Name, callee.lo, callee.hi, key), me]
     for i in 1..(n.kids.len as int)
       kids.push(n.kids[i])
     let r = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", kids), NULL)?
@@ -4964,8 +5044,8 @@ class Checker
         i += 1
         continue
       i += 1
-      if p.text == "self"
-        return err(bad(p, "`self` can only be the first parameter of a method"))
+      if p.text == "self" && i != 1
+        return err(bad(p, "`self` can only be the first parameter"))
       if p.kids[0].kind == NodeKind.Empty
         return err(bad(p, "parameter `#{p.text}` needs a type"))
       if p.kids[1].kind != NodeKind.Empty
@@ -6941,6 +7021,8 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
       c.generic_params(n)?
       if n.tparams.len > 0
         c.generic_fns.set(n.text, n)
+      if n.kids[0].kids.len > 0 && n.kids[0].kids[0].text == "self"
+        c.add_extension(n)
   # 2. struct fields, in dependency order (a struct holds earlier structs by value)
   for n in tree.kids
     if (n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface) && n.tparams.len == 0

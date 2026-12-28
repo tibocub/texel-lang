@@ -650,6 +650,7 @@ class Loader
       let by_mod = Map[str, str].new()
       for k in real
         by_mod.set(k, self.stem_of(k) + "__" + nm)
+        self.sm.short_of.set(self.stem_of(k) + "__" + nm, nm)
       clash.set(nm, by_mod)
     # the definitions, and every mention inside the module that defines them
     for m in self.mods
@@ -689,6 +690,10 @@ class Loader
       for a, target in m.aliases
         if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
+      var seen_files: array[str] = []
+      for _a, target in m.aliases
+        seen_files.push(self.shown_as.at(target))
+      self.sm.sees.set(self.shown_as.at(m.key), seen_files)
       self.cur_vars = bound
       self.walk_names(m.key, aliases, m.aliases, private_owner, clash, fields, m.tree)?
     return ok(true)
