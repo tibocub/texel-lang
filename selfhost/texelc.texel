@@ -1,5 +1,5 @@
 ## The texel compiler written in texel: `texelc emit-c|build|run|ir FILE [options]`, the part of compiler/texel.nim that turns a
-## program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --split-rt, --werror, --keep-c, --no-line,
+## program into C and runs the C compiler. Same options as `texel`: -o, -l, -L, -I, -D, --cc, -O, --sanitize, --split-rt, --units, --unit-lines=N, --werror, --keep-c, --no-line,
 ## --lib (a shared library plus its header, see tests/export.sh), --stats (counters; with --interp a per-function profile), `prof` (perf), --tag NAME, `layout-check`, `run --interp` (selfhost/vm.texel) and `run --jit` (selfhost/tcc.texel, needs libtcc). Macros are expanded (selfhost/macros.texel).
 ##
 ## shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
@@ -51,6 +51,8 @@ class Opts
   all_files: bool = false       # ... including the ones in std/
   safe_note: str = ""           # what --safe had to leave out for this target
   lib: bool = false
+  units: bool = false           # --units: the program as a header and several C files (one per module, a long one cut up), each compiled only when its text changed
+  unit_lines: int = 6000        # ... a module whose C is longer than this many lines is cut into several files
   split_rt: bool = false        # --split-rt: the runtime is its own object, built once per set of flags and kept (rt.h `TX_RT_SPLIT`), not part of every program's C file
   interp: bool = false
   jit: bool = false
@@ -156,6 +158,10 @@ fn parse_opts(first: int): Opts
       o.sanitize = true
     else if a == "--split-rt"
       o.split_rt = true
+    else if a == "--units"
+      o.units = true
+    else if a.starts_with("--unit-lines=")
+      o.unit_lines = (parse_int(a.tail(13)) ?? 6000) as int
     else if a == "--deny-warnings"
       o.deny_warnings = true
     else if a == "--werror"
@@ -490,22 +496,19 @@ fn runtime_object(rt: str, o: Opts, cf: str, feat: str, dir: str): str
     die("cannot keep the runtime object in #{cache}")
   return obj
 
-## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
-fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
-  let made = capture("mktemp -d")
-  var dir = ""
-  match made
-    | err(e) =>
-      die("cannot make a temp directory: #{e}")
-    | ok(d) =>
-      dir = d.trim()
-  write_or_die("#{dir}/rt.h", runtime_header())
-  let cfile = "#{dir}/#{stem}.c"
-  write_or_die(cfile, csrc)
-  # compile flags (cf) and link flags (lf). With ccache installed the two steps run apart, because a compile-and-link command is not cached: the
-  # compile runs inside the temp dir on relative names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
-  let cached = (getenv("TEXEL_NO_CCACHE") ?? "").len == 0 && run("command -v ccache >/dev/null 2>&1") == 0
-  var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-result -O#{o.opt} -I " + (cached ? "." : quote_shell(dir))
+## The flags a program is built with: `core` (the language level, warnings, -O, sanitizers and what the features of the program need), `incs` (where to find
+## headers), `defs` (the -D options: the program's features, then the user's), and `lf` for the link. `csrc` is the generated C (or its header) to read the
+## features from; `inc` is the folder holding rt.h, as the compiler is to find it.
+class CFlags
+  core: str = ""
+  incs: str = ""
+  defs: str = ""
+  feat: str = ""        # the part of `defs` that changes what rt.h holds: the runtime object is built with these and the user's -Ds
+  lf: str = ""
+
+fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
+  let f = CFlags.new()
+  var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-result -O#{o.opt}"
   var lf = ""
   if o.sanitize
     # -fno-builtin-*: or the C compiler removes a malloc/free pair nobody reads, and a double free with it
@@ -536,26 +539,47 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     cf += " -Wno-format"        # some MinGW GCCs reject C99's %zu in a format they declare they accept; texel checks formats itself
   if o.werror
     cf += " -Werror"
-  var rt_obj = ""
-  if o.split_rt && !o.lib
-    var feat = ""
-    for name in ["TX_WIN_CONSOLE", "TX_TASKS", "TX_NET", "TX_THREADS"]
-      if csrc.contains("#define " + name)
-        feat += " -D" + name + "=1"
-    for d in o.defines
-      feat += " -D" + quote_shell(d)
-    rt_obj = " " + quote_shell(runtime_object(runtime_header(), o, cf.replace(" -I " + (cached ? "." : quote_shell(dir)), ""), feat, dir))
-    cf += " -DTX_RT_SPLIT=1"
+  f.core = cf
+  f.incs = " -I " + (cached ? "." : quote_shell(inc))
   for d in o.inc_dirs
-    cf += " -I " + quote_shell(cached ? absolute_dir(d) : d)       # the cached compile runs inside the temp dir, so a relative folder must be made absolute here
+    f.incs += " -I " + quote_shell(absolute_dir(d))       # the compile may run inside another folder (the temp dir, a unit folder): a relative folder must be made absolute here
   for d in o.lib_dirs
     lf += " -L" + quote_shell(d)
   for l in o.libs
     lf += " -l" + quote_shell(l)
   if !o.cc.contains("mingw") && !o.cc.ends_with(".exe")
     lf += " -lm"                           # std/math; mingw has it in libc
+  for name in ["TX_WIN_CONSOLE", "TX_TASKS", "TX_NET", "TX_THREADS"]
+    if csrc.contains("#define " + name)
+      f.feat += " -D" + name + "=1"
+  f.defs = f.feat
   for d in o.defines
-    cf += " -D" + quote_shell(d)
+    f.defs += " -D" + quote_shell(d)
+  f.lf = lf
+  return f
+
+## Write the generated C and the runtime header to a temp dir and invoke the C compiler.
+fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
+  let made = capture("mktemp -d")
+  var dir = ""
+  match made
+    | err(e) =>
+      die("cannot make a temp directory: #{e}")
+    | ok(d) =>
+      dir = d.trim()
+  write_or_die("#{dir}/rt.h", runtime_header())
+  let cfile = "#{dir}/#{stem}.c"
+  write_or_die(cfile, csrc)
+  # With ccache installed the two steps run apart, because a compile-and-link command is not cached: the compile runs inside the temp dir on relative
+  # names, so the cache key does not depend on the random directory (TEXEL_NO_CCACHE turns this off).
+  let cached = (getenv("TEXEL_NO_CCACHE") ?? "").len == 0 && run("command -v ccache >/dev/null 2>&1") == 0
+  let fl = c_flags(csrc, o, dir, cached)
+  var cf = fl.core + fl.incs + fl.defs
+  let lf = fl.lf
+  var rt_obj = ""
+  if o.split_rt && !o.lib
+    rt_obj = " " + quote_shell(runtime_object(runtime_header(), o, fl.core, fl.defs, dir))
+    cf += " -DTX_RT_SPLIT=1"
   var code = 0
   if cached
     let obj = "#{dir}/#{stem}.o"
@@ -568,6 +592,67 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
     print("texelc: generated C kept in #{cfile}")
   else
     let _ = run("rm -rf " + quote_shell(dir))
+  if code != 0
+    print("texelc: internal error: the generated C did not compile (exit #{code})")
+  return code == 0
+
+## Write `text` to `path` unless the file already holds exactly that: a build that looks at modification times then sees an unchanged unit as unchanged.
+fn write_if_changed(path: str, text: str): bool
+  if (read_file(path) ?? "\0") == text
+    return false
+  write_or_die(path, text)
+  return true
+
+## Build a program that was written as a header and several C files (`--units`): in `dir` (kept between builds when it is `exe`.units, thrown away after a
+## `run`), every unit is compiled to an object once for each text of it, the header and the flags, and the objects are linked with the runtime object.
+## Only the units whose text, or whose header, changed are compiled again, as many at a time as the machine has cores (TEXEL_JOBS to say otherwise).
+fn compile_units(us: Units, o: Opts, exe: str, dir0: str): bool
+  let _ = run("mkdir -p " + quote_shell(dir0))
+  let dir = absolute_dir(dir0)                     # the compile jobs run inside it
+  let rt = runtime_header()
+  write_or_die("#{dir}/rt.h", rt)
+  let fl = c_flags(us.header, o, dir, false)
+  let cf = fl.core + fl.incs + fl.defs
+  let _ = write_if_changed("#{dir}/program.h", us.header)
+  let rt_obj = runtime_object(rt, o, fl.core, fl.defs, dir)
+  let hkey = xxh3_64(us.header + "\n" + o.cc + "\n" + cf)
+  var jobs = ""
+  var objs = ""
+  var keys = ""
+  var stale = 0
+  var live = Map[str, bool].new()
+  for u in us.units
+    let cfile = "#{dir}/#{u.name}.c"
+    let obj = "#{dir}/#{u.name}.o"
+    let keyf = "#{dir}/#{u.name}.key"
+    let key = hex64(xxh3_64(u.text) ^ hkey)
+    let _ = write_if_changed(cfile, u.text)
+    live.set("#{u.name}.c", true)
+    objs += " " + quote_shell(obj)
+    keys += key
+    var fresh = false
+    if run("test -f " + quote_shell(obj)) == 0
+      fresh = (read_file(keyf) ?? "") == key
+    if !fresh
+      stale += 1
+      # the key is written after the compile, by the same job, so a compile that fails leaves the unit stale
+      jobs += quote_shell(o.cc) + cf + " -c " + quote_shell(cfile) + " -o " + quote_shell(obj) + " && printf %s " + quote_shell(key) + " > " + quote_shell(keyf) + "\0"
+  var code = 0
+  if stale > 0
+    write_or_die("#{dir}/jobs.txt", jobs)
+    var n = getenv("TEXEL_JOBS") ?? ""
+    if n.len == 0
+      n = (capture("nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4") ?? "4").trim()
+    code = run("cd " + quote_shell(dir) + " && xargs -0 -P " + quote_shell(n) + " -n 1 sh -c 'eval \"$0\"' < jobs.txt")
+    if o.time
+      eprint("texelc: compiled #{stale} of #{us.units.len} units")
+  if code == 0
+    let lkey = hex64(xxh3_64(objs + keys + rt_obj + fl.lf + o.cc) ^ hkey)
+    var linked = run("test -f " + quote_shell(exe)) == 0 && (read_file("#{dir}/link.key") ?? "") == lkey
+    if !linked
+      code = run(quote_shell(o.cc) + objs + " " + quote_shell(rt_obj) + " -o " + quote_shell(exe) + fl.lf)
+      if code == 0
+        write_or_die("#{dir}/link.key", lkey)
   if code != 0
     print("texelc: internal error: the generated C did not compile (exit #{code})")
   return code == 0
@@ -927,8 +1012,30 @@ fn main()
   if cmd == "layout-check"
     print(emit_c(prog, false, false, true, false))        # the C text plus a _Static_assert for every size and offset the interpreter assumes
     return
-  var csrc = emit_c(prog, !o.no_line, o.lib, false, !o.no_cycles)
+  var us = Units.new(header: "")
+  var csrc = ""
+  var in_units = o.units && !o.lib && !o.jit && (cmd == "emit-c" || cmd == "build" || cmd == "run")
+  for inc in prog.includes
+    if in_units && inc.name.ends_with(".c")
+      # a C source file is #included into the generated C: in pieces every unit would hold its own copy of its functions (or of its `static` ones, which only
+      # that copy can call), so a program that imports one is written as one file
+      eprint("texelc: --units does not apply: the program imports the C source file #{inc.name}, which is #included into the one C file")
+      in_units = false
+  if in_units
+    us = emit_units(prog, !o.no_line, false, !o.no_cycles, o.unit_lines)
+    csrc = us.header
+  else
+    csrc = emit_c(prog, !o.no_line, o.lib, false, !o.no_cycles)
   phase("emit C:                   ")
+  if cmd == "emit-c" && in_units
+    if o.output.len == 0
+      die("error: emit-c --units needs -o DIR (the folder the files are written to)")
+    let _ = run("mkdir -p " + quote_shell(o.output))
+    let _ = write_if_changed("#{o.output}/program.h", us.header)
+    for u in us.units
+      let _ = write_if_changed("#{o.output}/#{u.name}.c", u.text)
+    print("texelc: wrote program.h and #{us.units.len} units to #{o.output}")
+    return
   if cmd == "emit-c"
     if o.output.len > 0
       write_or_die(o.output, csrc)
@@ -987,7 +1094,11 @@ fn main()
     let jcode = jit_run(csrc, jdir, o.inc_dirs, o.lib_dirs, o.libs, o.defines, jargs)
     let _ = run("rm -rf " + quote_shell(jdir))
     exit(jcode)
-  if !compile_c(csrc, stem, o, exe)
+  if in_units
+    let udir = cmd == "build" ? exe + ".units" : run_dir + "/units"
+    if !compile_units(us, o, exe, udir)
+      exit(3)
+  else if !compile_c(csrc, stem, o, exe)
     exit(3)
   phase("C compiler (and link):    ")
   if o.lib

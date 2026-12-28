@@ -59,6 +59,35 @@ flags (compiler, `-O`, sanitizers, `-D`s, the features the program uses: tasks, 
 `rt-<hash>.o`; the hash covers rt.h's text, so a new runtime never meets an old object. Speed: no difference measured on 7 benchmarks at `-O2` (fib, sort,
 hashmap, strings, binary_trees, lexer, dispatch). `tests/programs.texel` runs every test program in this form too (`--only=split`).
 
+## A program built in pieces (`--units`)
+
+`texelc build --units` (also `run`, and `emit-c --units -o DIR`) writes the program as a header, `program.h`, and C files, and compiles each file to an object
+only when it changed. It is what makes a rebuild of a large program take seconds: the compiler built from its own sources at `-O1` takes 94 s as one file;
+as 65 pieces it takes 70 s cold (4 cores), 3.7 s when nothing changed (the front end, 3.4 s of it), 4.7 s after adding a function with a lambda, and 9 s
+after editing a function of its largest module. `--time` prints how many units were compiled. The pieces of `build -o app` are kept in `app.units/`.
+
+| file | holds |
+|---|---|
+| `program.h` | the types and their helpers, the array and `own` helpers, the `static inline` virtual-call dispatchers, declarations of the variables |
+| one per module (`check.c`, `std_prelude.c`) | the function bodies of that module; a module whose C is longer than `--unit-lines` (6000) is cut into `check_0.c`, `check_1.c`, ... and a function goes to the one its name's hash says |
+| `program.c` | the class drop functions (their address says what class an object is of, so each exists once), the top-level variables, `main`, and `__init_globals` |
+| `rt.h` and the runtime object | as with `--split-rt`: one runtime for every piece |
+
+What a unit needs is not in the header but in the unit: the prototypes of the functions it uses and the environment type and helpers of the closures it uses are
+found by reading its text for names (`snips_used`), so a new function or lambda changes its own module's unit and no other. The header changes when a type
+does (adding a class, a field, or the first use of an `array[T]` for a new `T` rebuilds every unit); that is the price of one shared header, and a header per
+module is the way out if it hurts. A unit is compiled when its key, a hash of its text, the header and the flags, differs from the key written after its last
+compile (`<unit>.key`); the link is redone when any key changed. The compiles run `TEXEL_JOBS` at a time (default: the number of cores) through `xargs -P`.
+
+Editing a function without changing the number of lines rebuilds one unit. Adding or removing a line shifts every `#line` and every `"file.texel:LINE"` location
+below it, so it rebuilds the units of that module (the same as a C file). The names that make this hold are described in "Names in the generated C are stable".
+
+A program that imports a C source file (`import c "x.c"`) is built as one file even with `--units`: the file is `#include`d into the C, so each unit would hold its
+own copy of its functions, and of its `static` ones, which only that copy can call. The driver says so on stderr.
+
+`tests/units.sh` holds all this (the unit counts above, and that the compiler built in pieces writes the same C for itself as the one-file compiler), and
+`tests/programs.texel` runs every test program built in pieces, cut every 40 lines to exercise the cutting.
+
 ## Names in the generated C are stable
 
 Editing one function may change the C of that function and of nothing else; this is what a split build needs (`txpm/design/incremental.md`), so no generated
