@@ -1,5 +1,9 @@
 # LuaJIT, and what Texel's own interpreter and JIT should take from it (2026-12-29)
 
+**Decided 2026-12-29: no new JIT or interpreter yet.** The C backend, the TinyCC `--jit` and the tree-walker are already three
+things to keep up with a changing language. Come back when the language changes little, or when the speed of running without
+compiling holds back real use. Meanwhile, prefer features that lower to the existing typed IR, so every backend gets them.
+
 Read from LuaJIT `b82d612f` (MIT licence). A study: nothing is built. Today's `--jit` is TinyCC compiling the generated C in
 memory; it does not watch the program run.
 
