@@ -1,0 +1,7 @@
+# print against printf: one formatted line at a time.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  for i in 0..n
+    print("line #{i}")

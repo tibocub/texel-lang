@@ -1,0 +1,32 @@
+# strings without the GC: a buffer grown with realloc and filled with snprintf, as the C version does.
+import std/str
+import c "stdio.h" as io
+import c "stdlib.h" as lc
+import c "string.h" as cs
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  var len = 0 as usize
+  var words = 0 as i64
+  var digits = 0 as i64
+  unsafe
+    var cap = 16 as usize
+    var s = alloc(u8, cap)
+    let tmp = alloc(u8, 16)
+    for i in 0..n
+      let m = io.snprintf(tmp as c.char*, 16, "%d ", i) as usize
+      if len + m > cap
+        while len + m > cap
+          cap *= 2
+        s = lc.realloc(s as c.void*, cap) as u8*
+      let _ = cs.memcpy(&s[len] as c.void*, tmp as c.void*, m)
+      len += m
+    for i in 0 as usize..len
+      let c = s[i]
+      if c >= '0' && c <= '9'
+        digits += (c - '0') as i64
+      else if c == ' '
+        words += 1
+    free(tmp)
+    free(s)
+  print("#{len} #{words} #{digits}")

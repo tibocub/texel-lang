@@ -9,6 +9,10 @@
   python3 bench/run.py --resume           # reuse the measurements saved by an earlier (maybe stopped) run
   python3 bench/run.py --drop texel,nim   # forget the saved measurements of these implementations first
 
+`texel-manual` is the same program in texel without its GC (NAME.manual.texel: alloc, free and raw pointers), and the
+`std_*` programs do one job with a std module and with the C library (std_json needs cJSON; it is skipped without it).
+A program is skipped for an implementation that has no source for it.
+
 Every implementation of a program must print exactly what the C one prints at the same size, or the run stops:
 a fast wrong answer is not a result. Times are the best of several runs of the whole process (wall clock),
 so for `texel-jit` and `texel-interp` they include start-up and, for the jit, compiling the program.
@@ -36,6 +40,11 @@ SIZES = {
     "strings": (3000000, 100000),
     "lexer": (1000000, 10000),
     "dispatch": (50000, 1000),
+    "std_print": (1000000, 50000),
+    "std_sqrt": (20000000, 1000000),
+    "std_find": (20000, 100),
+    "std_file": (20000, 1000),
+    "std_json": (100000, 2000),
 }
 
 # name: (source extension, build command or None, run command; {exe} {src} {n} are filled in)
@@ -43,6 +52,7 @@ IMPLS = {
     "c": ("c", "gcc -std=c11 -O2 -o {exe} {src} -lm", "{exe} {n}"),
     "nim": ("nim", "nim c -d:release --hints:off --warnings:off --nimcache:{exe}.cache -o:{exe} {src}", "{exe} {n}"),
     "texel": ("texel", TEXELC + " build -O 2 {src} -o {exe}", "{exe} {n}"),
+    "texel-manual": ("manual.texel", TEXELC + " build -O 2 {src} -o {exe}", "{exe} {n}"),
     "texel-jit": ("texel", None, TEXELC + " run --jit {src} {n}"),
     "texel-interp": ("texel", None, TEXELC + " run --interp {src} {n}"),
     "luajit": ("lua", None, "luajit {src} {n}"),
@@ -53,8 +63,18 @@ SLOW = {"texel-interp"}  # run only at the small size in --small, and never repe
 
 def sh(cmd, timeout=600):
     t0 = time.perf_counter()
-    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout, cwd=ROOT)
     return p, time.perf_counter() - t0
+
+
+def cjson_flags():
+    """How to compile against cJSON, from Homebrew or the system; None when its header is not there."""
+    brew = subprocess.run("brew --prefix cjson", shell=True, capture_output=True, text=True).stdout.strip()
+    for p in (brew, "/usr"):
+        if p and os.path.exists(f"{p}/include/cjson/cJSON.h"):
+            static = f"{p}/lib/libcjson.a"
+            return f" -I{p}/include " + (static if os.path.exists(static) else "-lcjson")
+    return None
 
 
 def build(impl, name):
@@ -64,9 +84,10 @@ def build(impl, name):
     if bcmd is None:
         return src, None
     os.makedirs(os.path.dirname(exe), exist_ok=True)
-    if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(src), os.path.getmtime(TEXELC) if impl == "texel" else 0):
+    if os.path.exists(exe) and os.path.getmtime(exe) > max(os.path.getmtime(src), os.path.getmtime(TEXELC) if impl.startswith("texel") else 0):
         return src, exe
-    p, secs = sh(bcmd.format(exe=exe, src=src))
+    flags = cjson_flags() if impl == "c" and name == "std_json" else ""
+    p, secs = sh(bcmd.format(exe=exe, src=src) + flags)
     if p.returncode != 0:
         sys.exit(f"build failed: {impl} {name}\n{p.stdout}{p.stderr}")
     return src, exe
@@ -124,7 +145,8 @@ def main():
     ap.add_argument("--rebuild", action="store_true", help="build the texel programs again (the runtime or the compiler changed)")
     a = ap.parse_args()
     if a.rebuild:
-        shutil.rmtree(os.path.join(OUT, "texel"), ignore_errors=True)
+        for d in ("texel", "texel-manual"):
+            shutil.rmtree(os.path.join(OUT, d), ignore_errors=True)
     cache = load_cache() if (a.resume or a.drop) else {}
     for k in [k for k in cache if k[1] in a.drop.split(",")]:
         del cache[k]
@@ -132,6 +154,9 @@ def main():
     impls = [i for i in IMPLS if not a.impls or i in a.impls.split(",")]
     if a.small is False and not a.impls:
         impls = [i for i in impls if i not in SLOW]  # the interpreter does not finish the big sizes
+    if "std_json" in names and cjson_flags() is None:
+        print("skipping std_json: cJSON's header is not installed")
+        names.remove("std_json")
     for t in ("gcc", "nim", "lua", "luajit"):
         if shutil.which(t) is None and any(IMPLS[i][2].startswith(t) or (IMPLS[i][1] or "").startswith(t) for i in impls):
             sys.exit(f"missing tool: {t}")
@@ -140,6 +165,8 @@ def main():
         n = SIZES[name][1 if a.small else 0]
         expected = None
         for impl in (["c"] + [i for i in impls if i != "c"]):
+            if not os.path.exists(os.path.join(PROG, f"{name}.{IMPLS[impl][0]}")):
+                continue
             hit = cache.get((name, impl, n))
             if hit:
                 if impl == "c":

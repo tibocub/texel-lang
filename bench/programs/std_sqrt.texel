@@ -1,0 +1,10 @@
+# std/math's sqrt against libm's: what a thin wrapper costs.
+import std/math
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  var s = 0.0
+  for i in 0..n
+    s += sqrt(i as f64)
+  print("#{s:.3}")

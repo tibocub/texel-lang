@@ -1,0 +1,23 @@
+# std/json against cJSON: parse an array of small objects, sum a field, write it out again.
+import std/json
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 100) as int
+  let sb = StringBuilder.new()
+  sb.add("[")
+  for i in 0..n
+    if i > 0
+      sb.add(",")
+    sb.add("{\"id\":#{i},\"name\":\"item #{i}\",\"score\":#{i % 100}}")
+  sb.add("]")
+  match parse(sb.to_str())
+    | err(e) => panic(e)
+    | ok(doc) =>
+      var sum = 0 as i64
+      match doc
+        | Arr(items) =>
+          for item in items
+            sum += ((item.get("score") ?? Json.Null).as_num() ?? 0.0) as i64
+        | _ => ()
+      print("#{sum} #{doc.stringify().length()}")

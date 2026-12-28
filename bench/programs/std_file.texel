@@ -1,0 +1,24 @@
+# std/fs against stdio: write a file of short lines, read it back, count them. 20 times.
+import std/fs
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  let path = "build/bench/std_file_texel.tmp"
+  var total = 0 as i64
+  for round in 0..20
+    let sb = StringBuilder.new()
+    for i in 0..n
+      sb.add("row #{i}\n")
+    match write_file(path, sb.to_str())
+      | err(e) => panic("write failed")
+      | ok(_) => ()
+    match read_file(path)
+      | err(e) => panic("read failed")
+      | ok(back) =>
+        for i in 0..back.length()
+          if back[i] == '\n'
+            total += 1
+        total += back.length() as i64
+  let _ = remove_file(path)
+  print(total)

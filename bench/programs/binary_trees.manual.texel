@@ -1,0 +1,47 @@
+# binary_trees without the GC: structs allocated and freed by hand, as the C version does.
+import std/str
+
+struct Node
+  left: Node*
+  right: Node*
+
+fn build(d: int): Node*
+  unsafe
+    let n = alloc(Node, 1)
+    if d == 0
+      n->left = NULL
+      n->right = NULL
+      return n
+    n->left = build(d - 1)
+    n->right = build(d - 1)
+    return n
+
+fn check(n: Node*, d: int): int
+  unsafe
+    if d == 0
+      return 1
+    return 1 + check(n->left, d - 1) + check(n->right, d - 1)
+
+fn release(n: Node*)
+  unsafe
+    if n->left != NULL
+      release(n->left)
+      release(n->right)
+    free(n)
+
+fn main()
+  let max_depth = (parse_int(arg(1)) ?? 10) as int
+  var total = 0 as i64
+  var d = 4
+  while d <= max_depth
+    let iters = 1 << (max_depth - d + 4)
+    for i in 0..iters
+      unsafe
+        let t = build(d)
+        total += check(t, d) as i64
+        release(t)
+    d += 4
+  unsafe
+    let long_lived = build(max_depth)
+    print("#{total} #{check(long_lived, max_depth)}")
+    release(long_lived)

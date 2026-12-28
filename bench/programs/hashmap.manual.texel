@@ -1,0 +1,33 @@
+# hashmap without the GC or std's Map: the same open addressing table as the C version, on raw memory.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 1000) as int
+  var cap = 8 as usize
+  while cap < (n as usize) * 2
+    cap *= 2
+  var x = 12345 as i64
+  var distinct = 0 as usize
+  var sum = 0 as i64
+  unsafe
+    let keys = alloc(int, cap)
+    let vals = alloc(int, cap)
+    for i in 0 as usize..cap
+      keys[i] = -1
+      vals[i] = 0
+    for i in 0..n
+      x = (x * 48271) % 2147483647
+      let k = ((x / 8) % (n as i64)) as int
+      var h = (((k as u64 *% 0x9E3779B97F4A7C15) >> 20) as usize) & (cap - 1)
+      while keys[h] != -1 && keys[h] != k
+        h = (h + 1) & (cap - 1)
+      if keys[h] == -1
+        keys[h] = k
+        distinct += 1
+      vals[h] += 1
+    for i in 0 as usize..cap
+      if keys[i] != -1
+        sum += (vals[i] as i64) * (vals[i] as i64)
+    free(keys)
+    free(vals)
+  print("#{sum} #{distinct}")

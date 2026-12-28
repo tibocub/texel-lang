@@ -1,0 +1,10 @@
+# str.find against strstr: a needle at the end of a 9 KB text.
+import std/str
+
+fn main()
+  let n = (parse_int(arg(1)) ?? 100) as int
+  let s = "abcdefgh ".repeat(1000) + "needle"
+  var t = 0 as i64
+  for i in 0..n
+    t += s.find("needle", i % 7) as i64
+  print(t)
