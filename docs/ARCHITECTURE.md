@@ -87,6 +87,10 @@ moved, so two builds at once never see half of one. A build touches the objects 
 links. The link is redone when the list of objects, the runtime object or the link flags changed. The jobs run `TEXEL_JOBS` at a time (default: the number of
 cores) through `xargs -P`, the biggest unit first so the last one does not start late.
 
+In practice: `make self` rebuilds `build/texelc` from the sources in pieces (a one-function edit compiles one unit, about 9 s, plus 4 s of front end). The test
+suite builds the compiler, the leak-check compiler and the golden dump tools this way, so on a warm cache the quick suite takes about 3.5 minutes instead of 6 to
+8. A cold build is bounded by the machine: on a 2-core laptop the pieces compile 1.3 times faster than one file, not 4 times.
+
 Editing a function without changing the number of lines rebuilds one unit. Adding or removing a line shifts every `#line` and every `"file.texel:LINE"` location
 below it, so it rebuilds the units of that module (the same as a C file). The names that make this hold are described in "Names in the generated C are stable".
 
