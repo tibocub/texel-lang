@@ -16,7 +16,7 @@ fn std_names(): array[str]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
-          "x86_64", "x86", "aarch64", "arm", "riscv64", "wasm32", "bits32", "bits64", "interp", "compiled", "threads"]
+          "x86_64", "x86", "aarch64", "arm", "riscv64", "wasm32", "bits32", "bits64", "little_endian", "big_endian", "interp", "compiled", "threads"]
 
 ## Attributes that are not tags.
 fn real_attrs(): array[str]
@@ -81,6 +81,14 @@ fn host_tags(interp: bool): array[str]
       arch = host_cstr(hs.tx_host_arch())
   out.push(arch)
   out.push(arch == "x86" || arch == "arm" || arch == "wasm32" ? "bits32" : "bits64")
+  # the byte order: a cross compiler named after its CPU says it by the name, otherwise the C compiler that built texelc does
+  var big = false
+  if zig_target(host_cc).len > 0
+    big = arch == "powerpc64" || arch == "powerpc" || arch == "s390x" || arch == "mips" || arch == "mips64" || arch == "sparc64"
+  else
+    unsafe
+      big = hs.tx_host_big_endian() != 0
+  out.push(big ? "big_endian" : "little_endian")
   out.push(interp ? "interp" : "compiled")
   if !interp && !host_jit && os != "wasm"
     out.push("threads")

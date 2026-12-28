@@ -23,6 +23,15 @@ static inline char *tx_host_os(void) {
 #endif
 }
 
+/* 1 when this machine stores the high byte of a number first (PowerPC64, s390x, ...), as the C compiler reports it. */
+static inline int tx_host_big_endian(void) {
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  return 1;
+#else
+  return 0;
+#endif
+}
+
 static inline char *tx_host_arch(void) {
 #if defined(__x86_64__) || defined(_M_X64)
   return (char *)"x86_64";

@@ -1701,6 +1701,12 @@ fn addr_of_expr(f: Frame, e: IExpr): u64
   eval_into(f, e, r)
   return r
 
+## The address of `p[i]`, not looked at: a pointer may point one element past the end of its block (`p + n`), as in C; only a load or store there is an error.
+fn index_addr(f: Frame, e: IExpr): u64
+  let p = eval_w(f, ea(e, 0))
+  let n = wi(eval_w(f, ea(e, 1)))
+  return p + ((n * (size_of_t(ety(e)) as% i64)) as% u64)
+
 fn place(f: Frame, e: IExpr): u64
   if e.kind == ExprKind.Var
     return lookup(f, e.sval)
@@ -1718,9 +1724,7 @@ fn place(f: Frame, e: IExpr): u64
     check_access(p, n > 1 ? n : 1, e.loc)
     return p
   if e.kind == ExprKind.Index
-    let p = eval_w(f, ea(e, 0))
-    let n = wi(eval_w(f, ea(e, 1)))
-    let a = p + ((n * (size_of_t(ety(e)) as% i64)) as% u64)
+    let a = index_addr(f, e)
     let sz = size_of_t(ety(e))
     check_access(a, sz > 1 ? sz : 1, e.loc)
     return a
@@ -2203,6 +2207,8 @@ fn eval_w(f: Frame, e: IExpr): u64
       return eval_w(f, ea(e, 0))
     return iw(ldi32(addr_of_expr(f, ea(e, 0))) as i64)
   if k == ExprKind.Addr
+    if ea(e, 0).kind == ExprKind.Index && ety(ea(ea(e, 0), 0)).kind == TyKind.Ptr
+      return index_addr(f, ea(e, 0))
     return place(f, ea(e, 0))
   if k == ExprKind.Null
     return 0

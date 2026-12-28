@@ -1,0 +1,18 @@
+# expect: 8
+# expect: true
+# expect: 24
+# One element past the end of a block is a valid address in C (loops walk a pointer up to it); only reading or writing there is an error.
+# The interpreter used to refuse the address itself, which broke std/xxhash's stripe loop at the end of a 64-byte buffer.
+fn main()
+  unsafe
+    let b = alloc(u8, 8 as usize)
+    let end = b + 8
+    print("#{(end as u64) - (b as u64)}")
+    print("#{((end - 8) as u64) == (b as u64)}")
+    var p = b
+    var sum = 0
+    while p != end
+      sum += 3
+      p = p + 1
+    print("#{sum}")
+    free(b)

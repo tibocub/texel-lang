@@ -194,6 +194,37 @@ retain/release pairs around `self.slots[i]`, `self.alive[e]` and `self.keys[e]`.
 drop them itself, because the same lowering also serves `&a[i]`, `var` arguments and assignment targets, where the hold protects a pointer.
 That is another reason `--opt` is worth making the default once it has had time.
 
+## Writing texel for speed: what `std/xxhash` taught (December 2026)
+
+`std/xxhash` was written twice: first in ordinary texel (`str`, arrays, slices, classes), then the way a C programmer writes a hash (raw pointers,
+`@nogc`, values in locals). Both give the reference C's output exactly; 64 MiB, best of five, same machine:
+
+| | ordinary texel (gcc / clang) | C-style texel (gcc / clang) | reference C, scalar (gcc / clang) |
+|---|---|---|---|
+| XXH3 | 52 / 18 ms | 10 / 7 ms | 16 / 7 ms |
+| XXH64 | 8 / 6 ms | 6 / 6 ms | 6 / 6 ms |
+| XXH32 | 13 / 12 ms | 11 / 11 ms | 11 / 11 ms |
+
+So texel written for speed is as fast as C here, with no change to the language, and the generated C gives the C compiler everything it needs. What
+cost time in the first version, in order of size:
+
+1. **`str` slices copy** (`d[i..j]` is a new string): the streaming `update` allocated 767 times per 256 calls. Raw pointers and a `memcpy` removed it.
+2. **Checked integer arithmetic in index math** (`tx_add_i64` for every `i + 8`): fine for correctness, wasteful in a hot loop. Pointer arithmetic
+   (`p + 8`) and the wrapping operators (`+%`, `-%=`) compile to plain C.
+3. **The reference-counting calls** that surround values held in classes or arrays: `@nogc` functions work on locals and raw memory and have none.
+4. **A run-time flag in a hot helper.** The first C-style version passed `le: bool` ("is this a little-endian machine") to every word load.
+   gcc folded it; clang did not, and ran XXH64 and XXH32 at half speed (12 and 24 ms). Telling clang to inline harder (`-mllvm -inline-threshold=2000`)
+   closed that gap, and `always_inline` on the helpers helped XXH3 only, so the flag was the cause. The fix was in the language: the tags
+   `@little_endian` / `@big_endian` (decided by the C compiler's `__BYTE_ORDER__`) select the load, so nothing is tested at run time. **Open item for the
+   compiler:** the generated C defines every function as an ordinary `extern` function; small hot ones should be `static inline`, and the runtime's
+   `tx_shl_*`/`tx_shr_*` `always_inline`, so the result does not depend on one compiler's heuristics.
+5. **The `tx_nn` null checks** on every pointer arithmetic step looked costly in the generated C but cost nothing measurable (both compilers
+   remove them in a loop whose pointer is never null).
+
+Two other findings: an `if ... else if ...` that is the last statement of a function gives "one branch has a value and the other does not" (use two
+`if`s), and calling a raw-pointer function needs `unsafe` even from a `@nogc` function (the checker is right, but wrapping every call in the hot
+paths makes them noisy).
+
 ## The tools
 
 | tool | what it tells you |
