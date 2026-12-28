@@ -1,0 +1,6 @@
+# expect-error: interface cannot hold a generic method
+interface I
+  fn f[U](self, x: U): U
+
+fn main()
+  return

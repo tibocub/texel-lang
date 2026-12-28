@@ -1,0 +1,69 @@
+# methods with type parameters of their own: on classes, structs and generic classes, inferred from arguments, functions and the
+# expected result; inherited; waiting ones; a `var self` one on a struct
+# expect: 5 n5 true
+# expect: 42 x7
+# expect: (1, two) 3
+# expect: hi 5
+# expect: inherited 9
+# expect: swapped 2 1
+# expect: waited 6
+import std/task
+
+class Box[T]
+  v: T
+
+  fn to[U](self, f: fn(T): U): Box[U]
+    return Box[U].new(v: f(self.v))
+
+  fn with(self, other: U): (T, U) = (self.v, other)
+
+class Maker
+  n: int = 0
+
+  fn same[U](self, x: U): U
+    self.n += 1
+    return x
+
+  fn fresh[U](self): array[U]
+    self.n += 1
+    let out: array[U] = []
+    return out
+
+class Child < Maker
+  extra: int = 1
+
+struct Pair
+  a: int
+  b: int
+
+  fn map[U](self, f: fn(int): U): U = f(self.a + self.b)
+
+  fn swap_and[U](var self, x: U): U
+    let t = self.a
+    self.a = self.b
+    self.b = t
+    return x
+
+class Runner
+  fn after[U](self, x: U): U
+    let _ = await task.sleep(1)
+    return x
+
+fn main()
+  let b = Box[int].new(v: 5)
+  let s = b.to(fn(x) "n#{x}")
+  print("#{b.v} #{s.v} #{s.to(fn(t) t == "n5").v}")
+  print("#{Box[int].new(v: 41).to(fn(x) x + 1).v} #{Box[str].new(v: "x").to(fn(t) t + "7").v}")
+  let both = Box[int].new(v: 1).with("two")
+  let m = Maker.new()
+  let _ = m.same(1)
+  let _ = m.same("s")
+  let _ = m.same(2)
+  print("(#{both.0}, #{both.1}) #{m.n}")
+  let empty: array[str] = m.fresh()
+  print("#{m.same("hi")} #{m.n - empty.len as int}")
+  print("inherited #{Child.new().same(9)}")
+  var p = Pair(a: 1, b: 2)
+  let got = p.swap_and("swapped")
+  print("#{got} #{p.a} #{p.b}")
+  print("waited #{await Runner.new().after(p.map(fn(x) x * 2))}")

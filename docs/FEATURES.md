@@ -336,6 +336,23 @@ for await chunk in child?                            # its output as it arrives
 - POSIX and Windows (there `.bat` and `.cmd` files are refused); not in WebAssembly. No working folder or environment options yet.
   Writes to a child's input on Windows are retried every 10 ms when it is not keeping up.
 
+## Generic methods
+
+A method of a `struct` or `class` may have type parameters of its own, written like a generic function's:
+
+```
+class Box[T]
+  v: T
+
+  fn to[U](self, f: fn(T): U): Box[U] = Box[U].new(v: f(self.v))
+
+let label = Box[int].new(v: 5).to(fn(x) "n#{x}")
+```
+
+- The types are worked out from the arguments and the expected result, and a copy is made for each: calls are direct.
+- A subclass inherits them but cannot override them, and an interface cannot hold one.
+- Like generic functions, they take no `var`/`ref` parameters, defaults or named arguments.
+
 ## `for await`
 
 `for await x in thing` takes `thing.next()` each turn, waiting for it, until there is no more. A connection gives its chunks,

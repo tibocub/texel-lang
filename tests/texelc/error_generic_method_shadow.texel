@@ -1,0 +1,7 @@
+# expect-error: already a type parameter of the class
+class Box[T]
+  v: T
+  fn f[T](self, x: T): T = x
+
+fn main()
+  print(Box[int].new(v: 1).f(2))

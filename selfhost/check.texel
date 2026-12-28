@@ -39,6 +39,13 @@ class VarInfo
   used: bool = false            # read, assigned or captured somewhere
   decl: Node? = NULL            # the name in the `let` or `var` that a user wrote, for the unused warning
 
+## A method with type parameters of its own, `fn to[U](self, ...)`: kept as written until a call says what U is.
+class GenMethod
+  decl: Node
+  self_ty: Ty
+  tp: Map[str, Ty]          # what the class's own type parameters are, for a method of a generic class
+  key: str
+
 class Sig
   params: array[Param] = []
   ret: Ty
@@ -288,6 +295,7 @@ class Checker
   self_ty: Ty? = NULL
   generics: Map[str, Node] = Map[str, Node].new()       # generic type declarations
   generic_fns: Map[str, Node] = Map[str, Node].new()    # generic function declarations
+  generic_methods: Map[str, GenMethod] = Map[str, GenMethod].new()    # by `Class__name`
   tp: Map[str, Ty] = Map[str, Ty].new()                 # type parameters in scope (while resolving an instance)
   sig_params: Map[str, Ty] = Map[str, Ty].new()         # the parameters of the signature being read, for `typeof(x)` in its result type
   lambdas: array[IFunc] = []                    # helper functions made while lowering (array printers)
@@ -3021,7 +3029,7 @@ class Checker
     let r = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", kids), NULL)?
     return ok(r)
 
-  fn method_call(self, n: Node): Result[IExpr, TexelError]
+  fn method_call(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let callee = n.kids[0]
     let l = self.loc_of(n)
     let obj_node = callee.kids[0]
@@ -3106,6 +3114,9 @@ class Checker
       return ok(cast_to(ptr_to(at), call("Arena__take", ptr_to(int_ty(8, false)), aopt, l), l))
     let key = self.find_method(rt, callee.text)
     if key.length() == 0
+      let gm = self.find_generic_method(rt, callee.text)
+      if gm != NULL
+        return self.generic_call(n, hint, gm as GenMethod, obj)
       let u = self.ufcs(n, obj)?
       if u != NULL
         return ok(u as IExpr)
@@ -3269,35 +3280,73 @@ class Checker
     return ok(true)
 
   ## One-letter capitals in a type that are no declared type are type parameters of `fn`.
+  fn register_generic_method(self, n: Node, key: str, self_ty: Ty): Result[bool, TexelError]
+    if self.funcs.has(key) || self.generic_methods.has(key)
+      return err(bad(n, "`#{n.text}` is declared twice"))
+    if self_ty.iface
+      return err(bad(n, "an interface cannot hold a generic method", "it would need a copy of every implementation for every type it is called with"))
+    if n.text == "drop"
+      return err(bad(n, "`drop` cannot be generic"))
+    let params = n.kids[0].kids
+    if params.len == 0 || params[0].text != "self"
+      return err(bad(n, "the first parameter of a method must be `self`"))
+    for t in n.tparams
+      if self.tp.has(t)
+        return err(bad(n, "`#{t}` is already a type parameter of the class", "give the method's own type parameter another name"))
+    let tp = Map[str, Ty].new()
+    for k, v in self.tp
+      tp.set(k, v)
+    self.generic_methods.set(key, GenMethod.new(decl: n, self_ty: self_ty, tp: tp, key: key))
+    return ok(true)
+
+  ## The generic method `name` that a value of type `t` has, its own or an inherited one.
+  fn find_generic_method(self, t: Ty, name: str): GenMethod?
+    var cur: Ty? = plain_class(t)
+    while cur != NULL
+      let key = (cur as Ty).sname + "__" + name
+      if self.generic_methods.has(key)
+        return self.generic_methods.at(key)
+      cur = (cur as Ty).super
+    return NULL
+
   fn placeholders(self, t: Node, fn_node: Node)
     if t.kind == NodeKind.Call
       return
     if t.kind == NodeKind.Name
       let nm = t.text
-      if nm.length() == 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(nm) && !fn_node.tparams.has(nm) && !self.struct_nodes.has(nm) && !self.generics.has(nm) && !self.aliases.has(nm)
+      if nm.length() == 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(nm) && !self.tp.has(nm) && !fn_node.tparams.has(nm) && !self.struct_nodes.has(nm) && !self.generics.has(nm) && !self.aliases.has(nm)
         fn_node.tparams.push(nm)
       return
     for k in t.kids
       self.placeholders(k, fn_node)
 
-  fn generic_call(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
-    let decl = self.generic_fns.at(n.kids[0].text)
+  ## For a generic method, `method` says which and `recv` is the object; `self` is then the first parameter and not written.
+  fn generic_call(self, n: Node, hint: Ty?, method: GenMethod? = NULL, recv: IExpr? = NULL): Result[IExpr, TexelError]
+    let gm = method
+    let decl = gm != NULL ? (gm as GenMethod).decl : self.generic_fns.at(n.kids[0].text)
+    let first = gm != NULL ? 1 : 0
     let l = self.loc_of(n)
     let params = decl.kids[0].kids
     let tcount = decl.tpos.len as int
-    if (n.kids.len as int) - 1 != (params.len as int) + tcount
-      return err(bad(n, "`#{decl.text}` takes #{(params.len as int) + tcount} argument(s), found #{(n.kids.len as int) - 1}"))
+    let wanted = (params.len as int) + tcount - first
+    if (n.kids.len as int) - 1 != wanted
+      return err(bad(n, "`#{decl.text}` takes #{wanted} argument(s), found #{(n.kids.len as int) - 1}"))
     # the written position of each argument: the `T: type` parameters took their places out of the list
     var arg_at: array[int] = []
     var tk = 0
-    for w in 0..((params.len as int) + tcount)
-      if tk < tcount && decl.tpos[tk] == w
+    for _ in 0..first
+      arg_at.push(0)                          # `self` is not written
+    for w in 0..wanted
+      if tk < tcount && decl.tpos[tk] - first == w
         tk += 1
       else
         arg_at.push(w + 1)
     let binding = Map[str, Ty].new()
+    if gm != NULL
+      for k, v in (gm as GenMethod).tp
+        binding.set(k, v)
     for k in 0..tcount
-      var ta = n.kids[(decl.tpos[k] as int) + 1]
+      var ta = n.kids[(decl.tpos[k] as int) + 1 - first]
       if ta.kind == NodeKind.NamedArg
         if ta.text != decl.tnames[k]
           return err(bad(ta, "this parameter is called `#{decl.tnames[k]}`, not `#{ta.text}`"))
@@ -3309,7 +3358,7 @@ class Checker
     for i in 0..(params.len as int)
       pre.push(NULL)
     var deferred: array[int] = []            # function arguments: their types depend on what the others say
-    for i in 0..(params.len as int)
+    for i in first..(params.len as int)
       let p = params[i]
       if p.kids[0].kind == NodeKind.Empty
         return err(bad(p, "parameter `#{p.text}` needs a type"))
@@ -3350,7 +3399,7 @@ class Checker
       let fe = self.expr(n.kids[arg_at[i]], want)?
       pre[i] = fe
       self.unify(ft, fe.ty as Ty, binding, decl.tparams)
-    var key = decl.text
+    var key = gm != NULL ? (gm as GenMethod).key : decl.text
     for tn in decl.tparams
       if !binding.has(tn)
         return err(bad(n, "cannot tell what `#{tn}` is in #{decl.text}", "give the expected type of the result"))
@@ -3358,11 +3407,27 @@ class Checker
     if !self.funcs.has(key)
       let saved = self.tp
       self.tp = binding
-      self.register_fn(decl, key, NULL)?
+      if gm != NULL
+        self.register_fn(decl, key, (gm as GenMethod).self_ty, true)?
+      else
+        self.register_fn(decl, key, NULL)?
       self.tp = saved
     let sig = self.funcs.at(key)
     var args: array[IExpr] = []
-    for i in 0..(pre.len as int)
+    if gm != NULL
+      let me = recv as IExpr
+      if sig.mut_self
+        if !self.is_lvalue(me)
+          return err(bad(n.kids[0].kids[0], "`#{n.kids[0].text}` changes its receiver, which must be a variable or a field"))
+        self.check_mutable(me, n.kids[0].kids[0])?
+        args.push(lend(me, "lent-var"))
+      else
+        let base = (gm as GenMethod).self_ty
+        if base.kind == TyKind.Class && (me.ty as Ty).sname != base.sname       # an inherited method takes its own class
+          args.push(IExpr.new(kind: ExprKind.Cast, ty: base, args: [me], loc: l))
+        else
+          args.push(me)
+    for i in first..(pre.len as int)
       let e = pre[i] as IExpr
       let cv = self.coerce(e, sig.params[i].ty)
       if cv == NULL
@@ -3617,7 +3682,7 @@ class Checker
         for i in 1..(n.kids.len as int)
           rest.push(n.kids[i])
         return self.variant_value(n, et, vi, rest)
-      return self.method_call(n)
+      return self.method_call(n, hint)
     if callee.kind != NodeKind.Name
       return err(unsupported(callee, "calling this kind of expression"))
     let local = self.lookup(callee.text)
@@ -4801,8 +4866,12 @@ class Checker
   # ---------------------------------------------------------------- functions
 
   @discardable
-  fn register_fn(self, n: Node, key: str, self_ty: Ty?): Result[bool, TexelError]
+  fn register_fn(self, n: Node, key: str, self_ty: Ty?, instance: bool = false): Result[bool, TexelError]
     reserved(n, n.text)?
+    if self_ty != NULL && !instance
+      self.generic_params(n)?
+      if n.tparams.len > 0
+        return self.register_generic_method(n, key, self_ty as Ty)
     if (n.has(FL_AWAITS) || body_waits(n.kids[2]))
       self.waiting.set(key, true)
     if n.has(FL_DISCARDABLE)
@@ -5025,7 +5094,10 @@ class Checker
         let m = n.kids[i]
         if m.kind != NodeKind.Fn
           continue
+        let generic_here = m.tparams.len > 0
         let up = self.find_method(ct.super as Ty, m.text)
+        if (generic_here && up.length() > 0) || self.find_generic_method(ct.super as Ty, m.text) != NULL
+          return err(bad(m, "a generic method cannot be overridden, nor override one", "which one runs would depend on the written type of the object; rename it"))
         if up.length() == 0
           continue
         let mine = self.funcs.at(n.text + "__" + m.text)

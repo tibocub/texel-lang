@@ -1,0 +1,9 @@
+# expect-error: cannot be overridden
+class A
+  fn f[U](self, x: U): U = x
+
+class B < A
+  fn f[U](self, x: U): U = x
+
+fn main()
+  return
