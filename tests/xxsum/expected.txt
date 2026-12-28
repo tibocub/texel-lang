@@ -1,0 +1,401 @@
+$ xxsum a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+e4c191d091bd8853  a.txt
+ef46db3751d8e999  empty.txt
+5c80c09683041123  sp ace.txt
+\a9ef297d730c9728  back\\slash.txt
+\70435012eeae3c4b  new\nline.txt
+b78c958b31ffd959  big.txt
+da3855523fdec26f  d/f.txt
+rc=0
+$ xxsum -H0 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+946b5bf9  a.txt
+02cc5d05  empty.txt
+2ec430ea  sp ace.txt
+\7fed5d4a  back\\slash.txt
+\1e3e2c4a  new\nline.txt
+437ffb78  big.txt
+8332c314  d/f.txt
+rc=0
+$ xxsum -H1 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+e4c191d091bd8853  a.txt
+ef46db3751d8e999  empty.txt
+5c80c09683041123  sp ace.txt
+\a9ef297d730c9728  back\\slash.txt
+\70435012eeae3c4b  new\nline.txt
+b78c958b31ffd959  big.txt
+da3855523fdec26f  d/f.txt
+rc=0
+$ xxsum -H3 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+XXH3_99fc819aaba2462a  a.txt
+XXH3_2d06800538d394c2  empty.txt
+XXH3_eaf06c6480b2cd11  sp ace.txt
+\XXH3_909615e5554bb33c  back\\slash.txt
+\XXH3_34e39687b247d12b  new\nline.txt
+XXH3_380bedf8eb919e42  big.txt
+XXH3_ecd2f72983ca679b  d/f.txt
+rc=0
+$ xxsum -H32 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+946b5bf9  a.txt
+02cc5d05  empty.txt
+2ec430ea  sp ace.txt
+\7fed5d4a  back\\slash.txt
+\1e3e2c4a  new\nline.txt
+437ffb78  big.txt
+8332c314  d/f.txt
+rc=0
+$ xxsum -H64 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+e4c191d091bd8853  a.txt
+ef46db3751d8e999  empty.txt
+5c80c09683041123  sp ace.txt
+\a9ef297d730c9728  back\\slash.txt
+\70435012eeae3c4b  new\nline.txt
+b78c958b31ffd959  big.txt
+da3855523fdec26f  d/f.txt
+rc=0
+$ xxsum --tag a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+XXH64 (a.txt) = e4c191d091bd8853
+XXH64 (empty.txt) = ef46db3751d8e999
+XXH64 (sp ace.txt) = 5c80c09683041123
+\XXH64 (back\\slash.txt) = a9ef297d730c9728
+\XXH64 (new\nline.txt) = 70435012eeae3c4b
+XXH64 (big.txt) = b78c958b31ffd959
+XXH64 (d/f.txt) = da3855523fdec26f
+rc=0
+$ xxsum --tag -H0 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+XXH32 (a.txt) = 946b5bf9
+XXH32 (empty.txt) = 02cc5d05
+XXH32 (sp ace.txt) = 2ec430ea
+\XXH32 (back\\slash.txt) = 7fed5d4a
+\XXH32 (new\nline.txt) = 1e3e2c4a
+XXH32 (big.txt) = 437ffb78
+XXH32 (d/f.txt) = 8332c314
+rc=0
+$ xxsum --tag -H3 a.txt empty.txt sp ace.txt back\slash.txt new
+line.txt big.txt d/f.txt
+XXH3 (a.txt) = 99fc819aaba2462a
+XXH3 (empty.txt) = 2d06800538d394c2
+XXH3 (sp ace.txt) = eaf06c6480b2cd11
+\XXH3 (back\\slash.txt) = 909615e5554bb33c
+\XXH3 (new\nline.txt) = 34e39687b247d12b
+XXH3 (big.txt) = 380bedf8eb919e42
+XXH3 (d/f.txt) = ecd2f72983ca679b
+rc=0
+$ xxsum -s0 a.txt big.txt
+e4c191d091bd8853  a.txt
+b78c958b31ffd959  big.txt
+rc=0
+$ xxsum -H0 -s0 a.txt
+946b5bf9  a.txt
+rc=0
+$ xxsum -H3 -s0 a.txt big.txt
+XXH3_99fc819aaba2462a  a.txt
+XXH3_380bedf8eb919e42  big.txt
+rc=0
+$ xxsum -s1 a.txt big.txt
+c3196d5bc6356e3b  a.txt
+99ddc5e12a924687  big.txt
+rc=0
+$ xxsum -H0 -s1 a.txt
+fd1c469c  a.txt
+rc=0
+$ xxsum -H3 -s1 a.txt big.txt
+XXH3_95c0c9f3cd779e85  a.txt
+XXH3_0b9e5827ca811d13  big.txt
+rc=0
+$ xxsum -s7 a.txt big.txt
+126434d6fdd75034  a.txt
+a8f392580cc42d39  big.txt
+rc=0
+$ xxsum -H0 -s7 a.txt
+a2fbea30  a.txt
+rc=0
+$ xxsum -H3 -s7 a.txt big.txt
+XXH3_68a6926690ae8662  a.txt
+XXH3_151200845f7b3591  big.txt
+rc=0
+$ xxsum -s4294967295 a.txt big.txt
+6a62fdea750aac2c  a.txt
+480d4be80d95e07b  big.txt
+rc=0
+$ xxsum -H0 -s4294967295 a.txt
+d078b48a  a.txt
+rc=0
+$ xxsum -H3 -s4294967295 a.txt big.txt
+XXH3_d8f0488204dee658  a.txt
+XXH3_67851e4bc04fc70b  big.txt
+rc=0
+$ xxsum -s123456789012 a.txt big.txt
+16d7713bef0f7dea  a.txt
+236723b382e5ec42  big.txt
+rc=0
+$ xxsum -H0 -s123456789012 a.txt
+6a023a9b  a.txt
+rc=0
+$ xxsum -H3 -s123456789012 a.txt big.txt
+XXH3_4d9e715a41cbb279  a.txt
+XXH3_7f3c9f473ac5e8db  big.txt
+rc=0
+$ printf abc | xxsum 
+44bc2cf5ad770999  stdin
+rc=0
+$ printf abc | xxsum -
+44bc2cf5ad770999  stdin
+rc=0
+$ printf abc | xxsum -H3
+XXH3_78af5f94892f3950  stdin
+rc=0
+$ printf abc | xxsum --tag -H0
+XXH32 (stdin) = 32d153ff
+rc=0
+$ xxsum a.txt nosuchfile.txt
+e4c191d091bd8853  a.txt
+rc=1
+$ xxsum nosuchfile.txt
+rc=1
+$ xxsum d
+rc=1
+$ xxsum -H5 a.txt
+fails
+$ xxsum --nosuchoption a.txt
+fails
+$ xxsum -s12x a.txt
+fails
+$ xxsum -s18446744073709551616 a.txt
+fails
+$ xxsum -c list-H0.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list-H0.sum
+rc=0
+$ xxsum -c --status list-H0.sum
+rc=0
+$ xxsum -c list-H0--tag.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list-H0--tag.sum
+rc=0
+$ xxsum -c --status list-H0--tag.sum
+rc=0
+$ xxsum -c list-H3.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list-H3.sum
+rc=0
+$ xxsum -c --status list-H3.sum
+rc=0
+$ xxsum -c list-H3--tag.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list-H3--tag.sum
+rc=0
+$ xxsum -c --status list-H3--tag.sum
+rc=0
+$ xxsum -c list.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list.sum
+rc=0
+$ xxsum -c --status list.sum
+rc=0
+$ xxsum -c list--tag.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list--tag.sum
+rc=0
+$ xxsum -c --status list--tag.sum
+rc=0
+$ xxsum -c list.sum
+a.txt: FAILED
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+1 computed checksum did NOT match
+rc=1
+$ xxsum -c --quiet list.sum
+a.txt: FAILED
+1 computed checksum did NOT match
+rc=1
+$ xxsum -c --status list.sum
+rc=1
+$ xxsum -c list-H3--tag.sum
+a.txt: FAILED
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+1 computed checksum did NOT match
+rc=1
+$ xxsum -c list.sum
+a.txt: OK
+list.sum:2: Could not open or read 'empty.txt': REASON.
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+1 listed file could not be read
+rc=1
+$ xxsum -c --ignore-missing list.sum
+a.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c --status list.sum
+rc=1
+$ xxsum -c bad.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+4 lines are improperly formatted
+rc=0
+$ xxsum -c --warn bad.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+4 lines are improperly formatted
+stderr: bad.sum:8: Error: Improperly formatted checksum line.
+stderr: bad.sum:9: Error: Improperly formatted checksum line.
+stderr: bad.sum:10: Error: Improperly formatted checksum line.
+stderr: bad.sum:11: Error: Improperly formatted checksum line.
+rc=0
+$ xxsum -c --strict bad.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+4 lines are improperly formatted
+rc=1
+$ xxsum -c -w --strict bad.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+4 lines are improperly formatted
+stderr: bad.sum:8: Error: Improperly formatted checksum line.
+stderr: bad.sum:9: Error: Improperly formatted checksum line.
+stderr: bad.sum:10: Error: Improperly formatted checksum line.
+stderr: bad.sum:11: Error: Improperly formatted checksum line.
+rc=1
+$ xxsum -c junk.sum
+stderr: junk.sum: no properly formatted xxHash checksum lines found
+rc=1
+$ xxsum -c nothing.sum
+stderr: nothing.sum: no properly formatted xxHash checksum lines found
+rc=1
+$ xxsum -c nosuchlist.sum
+rc=1
+$ xxsum -c list.sum list-H3.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c list.sum nosuchlist.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=1
+$ xxsum -c wrong.sum
+a.txt: FAILED
+1 computed checksum did NOT match
+rc=1
+$ xxsum -c upper.sum
+a.txt: OK
+rc=0
+$ xxsum -c one.sum
+a.txt: OK
+rc=0
+$ xxsum -c star.sum
+a.txt: OK
+rc=0
+$ xxsum -c mixed.sum
+a.txt: OK
+a.txt: OK
+a.txt: OK
+rc=0
+$ xxsum -c crlf.sum
+crlf.sum:1: Could not open or read 'a.txt': REASON.
+1 listed file could not be read
+rc=1
+$ printf abc | xxsum -c
+rc=1

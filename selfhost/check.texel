@@ -271,6 +271,20 @@ fn name_in(xs: array[str], s: str): bool
       return true
   return false
 
+## `key` as a part of a C identifier, one to one: letters and digits stay, `_` becomes `__`, anything else `_` and two hex digits (`max[int]` is `max_5bint_5d`).
+fn ident_of(key: str): str
+  let hex = "0123456789abcdef"
+  var out = ""
+  for i in 0..key.len
+    let c = key[i]
+    if c.is_alnum()
+      out += c.char_str()
+    else if c == '_'
+      out += "__"
+    else
+      out += "_" + hex[(c >> 4) as int].char_str() + hex[(c & 15) as int].char_str()
+  return out
+
 class Checker
   spawn_count: int = 0                           # to name what each `spawn` holds
   awaited: Map[str, Loc] = Map[str, Loc].new()   # where `await` marks a call, for check_await
@@ -338,6 +352,8 @@ class Checker
   captures: array[CaptureCtx] = []              # lambdas being lowered, outermost first
   closures: array[IClosure] = []
   lam_n: int = 0
+  fn_key: str = ""                              # the function (or method, or instance) being lowered: its lambdas are named after it
+  lam_in_fn: int = 0                            # lambdas met so far in that function, in the order they are written
   user_ops: Map[str, array[OpFn]] = Map[str, array[OpFn]].new()   # operator symbol -> its definitions (overloaded by operand types)
   out_ifaces: array[Ty] = []                    # every interface
   iface_fns: array[IFunc] = []                  # their methods (signatures only)
@@ -349,6 +365,16 @@ class Checker
 
   fn emit(self, s: IStmt)
     self.outp.push(s)
+
+  ## The C name of the next lambda. In a program it is made of the function it is written in and its place there (`tx_lam_main_2`), so that editing one
+  ## function renames no lambda of another and the C of every other module stays as it was. The REPL numbers them in one run (`tx_lam_0_7`: every input
+  ## is `repl_input`, and the lambdas of the earlier inputs stay in every later program), and so does a lambda outside any function.
+  fn lam_name(self): str
+    self.lam_n += 1
+    if self.repl != NULL || self.fn_key.len == 0
+      return "tx_lam_0_#{self.lam_n}"
+    self.lam_in_fn += 1
+    return "tx_lam_" + ident_of(self.fn_key) + "_#{self.lam_in_fn}"
 
   fn new_tmp(self): str
     self.tmp_n += 1
@@ -5572,7 +5598,7 @@ class Checker
       i += 1
     if want.ret != NULL && !ty_eq(sig.ret, want.ret as Ty)
       return err(mismatch(n, "the result of `#{name}`", want.ret as Ty, sig.ret))
-    self.lam_n += 1
+    let lam = self.lam_name()
     var args: array[IExpr?] = []
     for p in sig.params
       args.push(var_ref(p.name, p.ty, l))
@@ -5582,7 +5608,7 @@ class Checker
       body.push(stmt(StmtKind.Expr, l, a: call_e))
     else
       body.push(stmt(StmtKind.Return, l, a: call_e))
-    let id = self.add_closure("tx_lam#{self.lam_n}", [], sig.params, sig.ret, body, l)
+    let id = self.add_closure(lam, [], sig.params, sig.ret, body, l)
     self.spawned.set("#{l.lo}:#{l.hi}", true)          # the wrapper's call: whoever calls the value writes the `await`
     let cl = Ty.new(kind: TyKind.Closure, ret: sig.ret, waits: self.waiting.has(name))
     for p in sig.params
@@ -5699,14 +5725,14 @@ class Checker
     self.tmp_n = s_tmp
     self.unsafe_depth = s_unsafe
     self.gen_elem = s_gen
-    self.lam_n += 1
+    let lam = self.lam_name()
     if as_ptr
       if caps.len > 0
         return err(bad(n, "this function uses `#{caps[0].name}` from outside, so it cannot be a C function pointer", "a fnptr has nowhere to keep data: write a `fn(...)` closure, or pass the data through the C library's user-data argument"))
-      let fname = "tx_lam#{self.lam_n}"
+      let fname = lam
       self.lambdas.push(IFunc.new(name: fname, params: ptypes, ret: ret as Ty, body: stmts, loc: l))
       return ok(IExpr.new(kind: ExprKind.FnRef, ty: hint, sval: fname, loc: l))
-    let id = self.add_closure("tx_lam#{self.lam_n}", caps, ptypes, ret as Ty, cat(entry, stmts), l)
+    let id = self.add_closure(lam, caps, ptypes, ret as Ty, cat(entry, stmts), l)
     for e in cx.env_refs
       e.ival = id as i64
     let cl = Ty.new(kind: TyKind.Closure, ret: ret, waits: body_waits(n.kids[1]))
@@ -5998,6 +6024,8 @@ class Checker
     self.ret_ty = rt
     self.gen_elem = sig.gen_elem
     self.tmp_n = 0
+    self.fn_key = item.key
+    self.lam_in_fn = 0
     self.loops = 0
     let is_repl = self.repl != NULL && item.key == "repl_input"
     if is_repl
@@ -6102,8 +6130,7 @@ class Checker
     self.lambdas.push(IFunc.new(name: fname + "__drop", params: [Param(name: "tx_f", ty: frame)], ret: t_void(), body: low.drop_body, loc: l))
     # the closure `Gen[T]` calls to step: it holds the frame and calls `resume` on it
     let env = IExpr.new(kind: ExprKind.EnvField, ty: frame, sval: "0", loc: l)
-    self.lam_n += 1
-    let lam = "tx_lam#{self.lam_n}"
+    let lam = self.lam_name()
     let id = self.add_closure(lam, [Field(name: "frame", ty: frame)], [], opt, [stmt(StmtKind.Return, l, a: call(resume, opt, [env], l))], l)
     env.ival = id as i64
     let cl = Ty.new(kind: TyKind.Closure, ret: opt)

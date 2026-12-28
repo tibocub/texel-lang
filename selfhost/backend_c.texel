@@ -2,6 +2,7 @@
 ## about the parser or the AST. Output must equal the Nim backend's byte for byte (tests/backend_same.sh).
 import std/str
 import std/fmt
+import std/xxhash
 import ir
 import layout
 import cycles
@@ -41,7 +42,8 @@ var move_tys: array[Ty] = []                      # enum types moved out of a va
 var own_elems: array[Ty] = []                     # element types of `own[T]` met so far (each gets box/take/free helpers)
 var arr_tags_seen: Map[str, bool] = Map[str, bool].new()
 var arr_types: array[Ty] = []                     # array element types met so far (one set of generated functions each)
-var fn_types: array[Ty] = []                      # function-pointer types met so far; each gets a typedef `tx_fn_N`
+var fn_types: array[Ty] = []                      # function-pointer types met so far; each gets a typedef `tx_fn_` and a hash of the type
+var closure_ids: array[str] = []                  # per closure (numbered from 1): the part of its C names after `tx_env_`, made from its lambda's name
 
 fn arg_of(e: IExpr, i: int): IExpr = e.args[i] as IExpr
 fn ty_of(e: IExpr): Ty = e.ty as Ty
@@ -69,12 +71,24 @@ fn impl_of(k: Ty, m: str): str
     cur = c.super
   return ""
 
-## The number a class's objects carry, which interface and virtual calls switch on; 0 is every other object.
+var class_nos: Map[str, int] = Map[str, int].new()      # the numbers below, made when first asked for and again if `classes` grew
+
+## The number a class's objects carry, which interface and virtual calls switch on; 0 is every other object. It comes from a hash of the class's name,
+## so that adding or moving another class never renumbers this one (the C of every other module stays as it was); two classes whose hashes agree
+## (about one program in a thousand with a thousand classes) are told apart by the one met later taking the next free number.
 fn class_no(t: Ty): int
-  for i in 0..(classes.len as int)
-    if classes[i].sname == t.sname
-      return i + 1
-  return 0
+  if class_nos.len != (classes.len as int)
+    class_nos = Map[str, int].new()
+    let taken = Map[int, bool].new()
+    for c in classes
+      var n = (xxh32(c.sname) & 0x7FFFFFFF) as int
+      if n == 0
+        n = 1
+      while taken.has(n)
+        n = n >= 0x7FFFFFFF ? 1 : n + 1
+      taken.set(n, true)
+      class_nos.set(c.sname, n)
+  return class_nos.get(t.sname) ?? 0
 
 ## Run `cases[i]` when the object `obj` is of class `ks[i]`; falls through when it is none of them.
 fn dispatch(obj: str, ks: array[Ty], cases: array[str]): str
@@ -129,6 +143,13 @@ fn tag_of(t: Ty): str = "s_" + t.sname       # the C struct name of a texel stru
 
 fn arr_tag(elem: Ty): str = "s_arr_" + mangle(c_type(elem))
 
+## The C name of a function-pointer type: a hash of how texel spells it, so the same type has the same name in every program and in every unit, wherever it is first met.
+fn fn_tag(t: Ty): str
+  return "tx_fn_" + hex64(xxh3_64(ty_name(t) + "|" + t.cname))
+
+fn env_id(ival: i64): str
+  return closure_ids[(ival as int) - 1]
+
 fn c_type(t: Ty): str
   let k = t.kind
   if k == TyKind.Array
@@ -169,7 +190,7 @@ fn c_type(t: Ty): str
     if idx < 0
       fn_types.push(t)
       idx = (fn_types.len as int) - 1
-    return "tx_fn_#{idx}"
+    return fn_tag(t)
   if t.dname.len > 0
     return c_type(base_of(t))
   if k == TyKind.Int
@@ -748,7 +769,7 @@ fn ex(e: IExpr): str
   if k == ExprKind.Closure
     var parts = ex_list(e.args)
     parts.push(loc_str(e.loc))
-    return "tx_mk_env_#{e.ival}(" + parts.join(", ") + ")"
+    return "tx_mk_env_" + env_id(e.ival) + "(" + parts.join(", ") + ")"
   if k == ExprKind.CallClosure
     var ps: array[str] = ["tx_clo*"]
     var cargs: array[str] = [ex(arg_of(e, 0))]
@@ -757,7 +778,7 @@ fn ex(e: IExpr): str
       cargs.push(ex(arg_of(e, i)))
     return "((" + c_type(ty_of(e)) + " (*)(" + ps.join(", ") + "))(" + ex(arg_of(e, 0)) + ")->fn)(" + cargs.join(", ") + ")"
   if k == ExprKind.EnvField
-    return "((tx_env_#{e.ival} *)tx_env)->c" + e.sval
+    return "((tx_env_" + env_id(e.ival) + " *)tx_env)->c" + e.sval
   if k == ExprKind.ArrAt
     if rng_var.len > 0 && rng_access(e, rng_var)
       return "(" + ex(arg_of(e, 0)) + ")->data[" + rng_value(arg_of(e, 1), rng_var, c_name(rng_var), [], false) + "]"
@@ -1183,6 +1204,10 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   uses_console = false
   uses_net = false
   fn_types = []
+  class_nos = Map[str, int].new()
+  closure_ids = []
+  for cl in prog.closures
+    closure_ids.push(cl.lambda.tail(7))
   arr_types = []
   arr_tags_seen = Map[str, bool].new()
   classes = []
@@ -1368,7 +1393,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   let env_defs = StringBuilder.new()
   for i in 0..(prog.closures.len as int)
     let cl = prog.closures[i]
-    let id = "#{i + 1}"
+    let id = closure_ids[i]
     let tag = "tx_env_" + id
     env_defs.add("typedef struct " + tag + " { tx_clo base;")
     for k in 0..(cl.captures.len as int)
@@ -1420,9 +1445,9 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     if ps.len == 0
       ps.push("void")
     if ft.cname.contains("(*)")                  # keep C's own spelling so `const` parameters match
-      fn_defs.add("typedef " + ft.cname.replace("(*)", "(*tx_fn_#{kk})") + ";\n")
+      fn_defs.add("typedef " + ft.cname.replace("(*)", "(*" + fn_tag(ft) + ")") + ";\n")
     else
-      fn_defs.add("typedef " + c_type(ft.ret as Ty) + " (*tx_fn_#{kk})(" + ps.join(", ") + ");\n")
+      fn_defs.add("typedef " + c_type(ft.ret as Ty) + " (*" + fn_tag(ft) + ")(" + ps.join(", ") + ");\n")
     kk += 1
   let arr_defs = StringBuilder.new()
   var ak = 0
@@ -1684,7 +1709,7 @@ fn layout_check_text(prog: IProgram): str
     o += lc_eq("#{tag}.data", "offsetof(#{tag}, data)", ARR_DATA)
   var k = 0
   for cl in prog.closures
-    let id = "#{k + 1}"
+    let id = closure_ids[k]
     let l = closure_layout(cl.captures)
     o += lc_eq("tx_env_#{id} size", "sizeof(tx_env_#{id})", l.size)
     var j = 0

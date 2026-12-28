@@ -214,10 +214,12 @@ cost time in the first version, in order of size:
 3. **The reference-counting calls** that surround values held in classes or arrays: `@nogc` functions work on locals and raw memory and have none.
 4. **A run-time flag in a hot helper.** The first C-style version passed `le: bool` ("is this a little-endian machine") to every word load.
    gcc folded it; clang did not, and ran XXH64 and XXH32 at half speed (12 and 24 ms). Telling clang to inline harder (`-mllvm -inline-threshold=2000`)
-   closed that gap, and `always_inline` on the helpers helped XXH3 only, so the flag was the cause. The fix was in the language: the tags
-   `@little_endian` / `@big_endian` (decided by the C compiler's `__BYTE_ORDER__`) select the load, so nothing is tested at run time. **Open item for the
-   compiler:** the generated C defines every function as an ordinary `extern` function; small hot ones should be `static inline`, and the runtime's
-   `tx_shl_*`/`tx_shr_*` `always_inline`, so the result does not depend on one compiler's heuristics.
+   closed that gap, and `always_inline` on the helpers helped XXH3 only, so the flag was the cause. The fix is to ask inside the helper, with no
+   parameter: `_big_endian()` looks at how a 16-bit 1 is stored, and both compilers fold it (interleaved runs against the compile-time-tag version show no
+   difference). The tags `@little_endian` / `@big_endian` were tried first and were wrong for a cross compiler texelc cannot identify, which gave
+   wrong hashes on big-endian CPUs: a run-time look at memory is right everywhere. **Open item for the compiler:** the generated C defines every
+   function as an ordinary `extern` function; small hot ones should be `static inline`, and the runtime's `tx_shl_*`/`tx_shr_*` `always_inline`, so the
+   result does not depend on one compiler's heuristics.
 5. **The `tx_nn` null checks** on every pointer arithmetic step looked costly in the generated C but cost nothing measurable (both compilers
    remove them in a loop whose pointer is never null).
 

@@ -127,7 +127,7 @@ if [ "$(cat "$T/wr.out")" = "21000000" ] && grep -qxF '      6000000)    # a com
 cp "$T/wr.texel" "$T/wr1.texel"; $TEXELC fmt --wrap 70 "$T/wr.texel" > /dev/null 2>&1
 if cmp -s "$T/wr.texel" "$T/wr1.texel"; then ok "fmt --wrap (idempotent)"; else bad "fmt --wrap not idempotent"; fi
 # the repository's own sources are in style (the error tests are skipped: some do not lex on purpose)
-if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
+if $TEXELC fmt --check std/*.texel selfhost/*.texel docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') bench/*.texel bench/programs/*.texel apps/*/*.texel > "$T/out" 2>&1; then ok "fmt --check on the repository"; else bad "sources out of style: $(head -3 "$T/out")"; fi
 # the glass-box commands: `tokens`, `ast` and `expand` show what each front-end stage sees, and fail on a bad file the way the checker does
 cat > "$T/gb.texel" <<'TX'
 macro twice(e)

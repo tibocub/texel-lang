@@ -599,7 +599,7 @@ a closure through it; there is no helper for that yet.
 - **Tags** choose code at compile time, in place of `#ifdef`: `@linux` (or `@!windows`, `@any(linux, macos)`,
   `@all(bits64, !wasm)`) in front of a top-level declaration, a method or a statement keeps it only when the tag holds.
   Built-in tags: the OS (`linux windows macos bsd freebsd openbsd netbsd android ios wasm`, and `posix`), the CPU
-  (`x86_64 x86 aarch64 arm riscv64`), `bits32`/`bits64`, the byte order (`little_endian`/`big_endian`: C's `__BYTE_ORDER__`, decided by the compiler, so a word load needs no run-time test), the backend (`compiled`/`interp`), and `threads` (true when this build can start threads: not the interpreter, not the JIT, not wasm). Your own tags need no
+  (`x86_64 x86 aarch64 arm riscv64`), `bits32`/`bits64`, the byte order (`little_endian`/`big_endian`: that of the machine texelc runs on, or of the target of a `zig-cc-TARGET` wrapper; another cross compiler is not asked, so code whose result depends on the byte order should look at the memory, as `std/xxhash` does), the backend (`compiled`/`interp`), and `threads` (true when this build can start threads: not the interpreter, not the JIT, not wasm). Your own tags need no
   declaration: write `@gpu` and switch it on with `--tag gpu`. A name within one edit of a built-in tag (`@linx`) is an
   error, because silently turning code off would be worse. The same function may be defined once per tag. In C:
   `#if defined(__linux__)`; here the compiler drops the other versions before checking, so they need not even compile.
@@ -660,8 +660,10 @@ a closure through it; there is no helper for that yet.
   (lengths 0 to 300 and up to 16,385 bytes, four seeds and no seed), compiled and interpreted, and on PowerPC64 and s390x (big-endian), AArch64 and 32-bit
   x86, ARM and RISC-V under qemu. It is written the way a C programmer would write it, to be as fast as the reference: raw `u8*` pointers, `@nogc`
   functions (compiler-checked: no counted references, so no allocation and no counting), the running sums in locals or in a plain `struct` passed by
-  pointer, and the streaming hashers' buffers as fixed raw blocks freed in `drop`. A word is read with one `memcpy` load; `@little_endian` and
-  `@big_endian` pick the load or the load plus a byte swap, so the byte order costs nothing at run time. Speed on 64 MiB, best of five, on this machine,
+  pointer, and the streaming hashers' buffers as fixed raw blocks freed in `drop`. A word is read with one `memcpy` load, swapped on a big-endian CPU;
+  the byte order is found by looking at how a 16-bit 1 is stored, so it is right in the interpreter, in the JIT and for every cross compiler, and the C
+  compiler folds it into a constant (measured: no difference from choosing by tag). It is pure texel on purpose: the interpreter runs it as it is,
+  where a C library would have to be built or embedded first. Speed on 64 MiB, best of five, on this machine,
   against the reference C built scalar (no SIMD, which is what texel's C is): XXH3 7 ms with clang and 10 ms with gcc, against 7 and 16; XXH64 6 ms
   against 6; XXH32 11 ms against 11. The streaming `update` allocates nothing. The interpreter does about 1 MiB per second. Not built: XXH128 and the
   custom-secret variants of XXH3.

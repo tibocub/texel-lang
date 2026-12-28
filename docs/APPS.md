@@ -19,3 +19,27 @@ done. This is where the design decisions come from: a problem that shows up twic
 | The interpreter's use-after-free check mistook memory that C allocated later (the buffer behind `readdir`) for a freed texel block: freed blocks were handed back to C at once, and the new C memory landed on their tombstone. | A correct program was reported as a crash, only with `--interp -D TX_LEAKCHECK`. | Fixed: freed blocks wait in a quarantine (like AddressSanitizer's). |
 | `windows.h` cannot be imported by libclang (`__rdtsc` redefinition). | Cannot call Win32 directly. | Worked around: the C runtime's wide functions (`_wopen`, `_wstat64`, ...) cover everything but three calls, which are in `rt.h`. |
 | Nothing says "this test only makes sense on Windows/POSIX". | Tests that call `symlink` failed under mingw. | Fixed: `# needs: posix` and `# needs: windows`. |
+
+## Writing `xxsum` (December 2026)
+
+`apps/xxsum/xxsum.texel`: an `xxhsum`-compatible tool (hash, `--tag`, `-c` check, seeds) plus `-r` and `--dups`. About 480 lines. `tests/xxsum.sh` runs 76
+commands through the reference `xxhsum` and through `xxsum` and compares standard output and exit status (the reference's answers are in
+`tests/xxsum/expected.txt`, so the test needs no `xxhsum`), and 11 more that only `xxsum` can do. It passes compiled with gcc and with clang, with
+`--sanitize` and the leak check, with `--safe`, interpreted, and on PowerPC64, s390x (big-endian), AArch64, ARM, RISC-V and 32-bit x86 under qemu. Not run:
+Windows, the JIT.
+
+What the comparison found in the program (all fixed): `as u32` on a seed above 2^32 panicked where `xxhsum` truncates (`as%`); a CRLF list was read
+more kindly than the reference reads it; and on big-endian CPUs every hash was wrong (see the byte-order tags in `docs/BENCHMARKS.md`).
+
+| What happened | Cost | Status |
+|---|---|---|
+| A module name is hidden by a variable of the same name anywhere in the file: a parameter `path` in one function made `path.join_path` an "unknown name `path`" in another. The message does not say why. | Twenty minutes; renamed the parameter. | Open: the message should name the variable. |
+| `std/os` and `std/fs` both define `read_file` and `join_path`, and `std/cli` imports `std/os`, so a program using `cli` and `fs` has to qualify both (`import std/os as sys`). | Two aliases and a qualified call. | Open: it goes away when the old file functions leave `std/os` (plan item 5). |
+| `opt(name, int, ...)` refuses a value outside 32 bits (`cli_set`), a leftover from when `int` was 32 bits wide. | The seed is read as a `str` and parsed by the program. | Open: `std/cli` should accept what `int` holds. |
+| No name for the largest `u64`, and the `u` suffix means `u32` (`18446744073709551615u` is an error). | `0xFFFFFFFFFFFFFFFFu64`. | Open: `u64.max`, `i64.min` and the like would do. |
+| `exit(n)` inside the `cli` action leaves every counted object alive, which the leak check reports (28 "leaks": the command-line structures). | `main(args): int` returns the status instead. | By design (documented in `std/os`); worth a line in `std/cli`'s doc comment. |
+| `texelc run FILE --tag x` takes `--tag` as its own option. | `--` before the program's arguments. | By design; the usage line of `run` could say so. |
+| `texelc run --measure` fails on any program that uses the `cli` macro ("threads are not available in the interpreter ... macro cli failed while expanding"), `tests/texelc/cli_commands.texel` included. | Profiled by splitting the work by hand. | Open, a bug. |
+| `File.read(n)` allocates a zeroed buffer, reads into it, copies it into a new `str` and frees the buffer. Reading 1 GiB takes 0.32 s, hashing the same bytes 0.09 s, so `xxsum` takes 0.41-0.50 s on 1 GiB against 0.27-0.39 s for `xxhsum` (same peak memory, about 2 MB). | None for correctness. | Open: a `read_into` that fills a caller's buffer would remove two of the three passes over each chunk. |
+| A standard-input `File` has to be made by hand (`File.new(fd: 0, path: "stdin")`, then `f.fd = -1` so it is not closed). On Windows stdin is in text mode, so a binary pipe would be changed. | Two helper lines; the Windows case is not handled. | Open: `fs.stdin()` that does both. |
+| A class field of an optional class type needs `= NULL` (`missing field b of Hasher`). | One word each. | Fine: the message says what to do. |
