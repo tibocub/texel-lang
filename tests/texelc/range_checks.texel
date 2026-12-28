@@ -1,0 +1,48 @@
+# The C backend runs an array loop without checks when the first and last index are in range (and every step of computing
+# them). Everything else must behave as before: these are the edges.
+# expect: 30 36 30 0 6
+# expect: 100 [9, 4, 1, 0]
+# expect: before 0
+# expect: before 1
+# expect-stderr: index out of bounds
+# expect-exit: 101
+import std/str
+
+fn sum(a: array[int], lo: int, hi: int, step: int, off: int): int
+  var s = 0
+  for i in lo..hi
+    s += a[i * step + off]
+  return s
+
+fn main()
+  var a: array[int] = [0, 1, 4, 9]
+  let n = a.len as int
+  var total = 0
+  for i in 0..n
+    total += a[i]
+  # reversed (a negative step), a stride, an empty range whose ends would be out of bounds, a usize loop
+  var picked = 0
+  for i in 0..2
+    picked += a[i * 2 + 1] * 3
+  var by_len = 0
+  for i in 0..a.len
+    by_len += a[i] as int
+  print("#{total + sum(a, 0, 4, -1, 3) + 2} #{total * 2 + sum(a, 1, 1, 9, 9) + 8} #{picked} #{sum(a, 9, 9, 1, 0)} #{by_len - 8}")
+  # an index from a value the loop changes, and a write through the same loop
+  var j = 0
+  for i in 0..n
+    j = n - 1 - i
+    a[i] += 0 * a[j]
+  var out: array[int] = [0, 0, 0, 0]
+  for i in 0..n
+    out[n - 1 - i] = a[i]
+  var big = 0
+  for i in 0..1
+    big += a[i] + 100
+  print("#{big} #{out}")
+  # the last turn is out of range: what comes before it still happens
+  for i in 0..n + 1
+    if i < 2
+      print("before #{i}")
+    total += a[i]
+  print("not reached #{total}")

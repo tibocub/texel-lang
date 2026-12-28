@@ -33,3 +33,14 @@ on par with `strstr` compiled, and the same code serves the interpreter. `join` 
   the way. Keep it ISO C and safe with NUL bytes inside a `str`.
 - Later, with the new interpreter and JIT: std functions are known to them, as LuaJIT's library functions and FFI calls
   are, so a call goes straight to the C code and can be inlined.
+
+## Compiler optimisations (before any new ownership rules)
+
+The C backend keeps every check but does it once where it can:
+- A loop that reads through pointers it never changes tests them for `NULL` before it starts.
+- An innermost `for` over a range that calls nothing, indexing local arrays by `a * i + b`, tests the first and last index
+  (and each step of computing them) before it starts, then runs bare; otherwise it runs checked, failing as before.
+  `matmul`: 2.6x C to 1.1x (2026-12-28).
+
+Next, in order: the same for loops that call pure functions (`sqrt`, as in `nbody`) and for arrays held in fields;
+`for i in 0..a.len` with arithmetic on `i`; fewer retains and releases; objects that never escape on the stack.
