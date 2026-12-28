@@ -652,42 +652,44 @@ class Checker
   ## Match a declared type (`decl`, mentioning type parameters `tps`) against a real type, recording what each parameter must be.
   fn unify(self, decl: Node, ty: Ty, binding: Map[str, Ty], tps: array[str])
     let k = decl.kind
-    if k == NodeKind.Name
-      if tps.has(decl.text) && !binding.has(decl.text)
-        binding.set(decl.text, ty)
-    else if k == NodeKind.TyGeneric
-      if decl.kids[0].kind != NodeKind.Name
-        return
-      let base = decl.kids[0].text
-      if base == "array"
-        if ty.kind == TyKind.Array
-          self.unify(decl.kids[1], ty.elem as Ty, binding, tps)
-      else
-        var found: Ty? = ty.gname == base || (base == "slice" && ty.gname == "Slice") ? ty : NULL
-        if found == NULL && ty.kind == TyKind.Class             # `s: Source[T]` given a class that lists `Source[str]`
-          for p in iface_closure(ty)
-            if p.gname == base
-              found = p
-        if found != NULL
-          let f = found as Ty
-          for i in 1..(decl.kids.len as int)
-            if i - 1 < (f.targs.len as int)
-              self.unify(decl.kids[i], f.targs[i - 1], binding, tps)
-    else if k == NodeKind.TyFn
-      if (ty.kind == TyKind.Closure && decl.text != "fnptr") || (ty.kind == TyKind.Fn && decl.text == "fnptr")
-        var i = 0
-        while i < (decl.kids.len as int) - 1
-          if i < (ty.params.len as int)
-            self.unify(decl.kids[i], ty.params[i], binding, tps)
-          i += 1
-        if decl.kids[(decl.kids.len as int) - 1].kind != NodeKind.Empty && ty.ret != NULL
-          self.unify(decl.kids[(decl.kids.len as int) - 1], ty.ret as Ty, binding, tps)
-    else if k == NodeKind.TyNullable
-      if ty.kind == TyKind.Class
-        self.unify(decl.kids[0], nullable_of(ty, false), binding, tps)
-    else if k == NodeKind.TyPtr
-      if ty.kind == TyKind.Ptr
-        self.unify(decl.kids[0], ty.elem as Ty, binding, tps)
+    match k
+      | NodeKind.Name =>
+        if tps.has(decl.text) && !binding.has(decl.text)
+          binding.set(decl.text, ty)
+      | NodeKind.TyGeneric =>
+        if decl.kids[0].kind != NodeKind.Name
+          return
+        let base = decl.kids[0].text
+        if base == "array"
+          if ty.kind == TyKind.Array
+            self.unify(decl.kids[1], ty.elem as Ty, binding, tps)
+        else
+          var found: Ty? = ty.gname == base || (base == "slice" && ty.gname == "Slice") ? ty : NULL
+          if found == NULL && ty.kind == TyKind.Class             # `s: Source[T]` given a class that lists `Source[str]`
+            for p in iface_closure(ty)
+              if p.gname == base
+                found = p
+          if found != NULL
+            let f = found as Ty
+            for i in 1..(decl.kids.len as int)
+              if i - 1 < (f.targs.len as int)
+                self.unify(decl.kids[i], f.targs[i - 1], binding, tps)
+      | NodeKind.TyFn =>
+        if (ty.kind == TyKind.Closure && decl.text != "fnptr") || (ty.kind == TyKind.Fn && decl.text == "fnptr")
+          var i = 0
+          while i < (decl.kids.len as int) - 1
+            if i < (ty.params.len as int)
+              self.unify(decl.kids[i], ty.params[i], binding, tps)
+            i += 1
+          if decl.kids[(decl.kids.len as int) - 1].kind != NodeKind.Empty && ty.ret != NULL
+            self.unify(decl.kids[(decl.kids.len as int) - 1], ty.ret as Ty, binding, tps)
+      | NodeKind.TyNullable =>
+        if ty.kind == TyKind.Class
+          self.unify(decl.kids[0], nullable_of(ty, false), binding, tps)
+      | NodeKind.TyPtr =>
+        if ty.kind == TyKind.Ptr
+          self.unify(decl.kids[0], ty.elem as Ty, binding, tps)
+      | _ =>
 
   ## The type `type Name = T` stands for. It is the same type, not a new one: `Meters` and `f64` mix freely, as a typedef's do in C.
   @discardable
@@ -3545,70 +3547,73 @@ class Checker
     let mp = self.send_memo(t) ? ", memo: Map[uint64_t, uint64_t]" : ""
     var src = ""
     self.send_busy.set(key, true)
-    if k == TyKind.Str
-      src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(x.ptr, x.len as size_t)\n  return out\n"
-    else if k == TyKind.Array
-      let el = elem_of(t)
-      let ek = self.send_key(el, at)?
-      let ea = ek.length() > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ea})\n  return out\n"
-    else if k == TyKind.Struct && t.cname.length() == 0 && !t.opaque
-      var parts: array[str] = []
-      for f in t.fields
-        let fk = self.send_key(f.ty, at)?
-        let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
-        parts.push("#{f.name}: #{fa}")
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
-    else if k == TyKind.Enum && !is_plain_enum(t)
-      # one arm per variant: take the payload apart, copy each part, build the variant again. `some`, `none`, `ok` and `err` are the
-      # prelude's own spellings; other enums are written `E.Variant(...)`
-      let alias = t.gname == "Option" || t.gname == "Result"
-      var arms = ""
-      for v in t.variants
-        if !alias && t.gname.length() > 0 && v.fields.len == 0
-          self.send_busy.remove(key)
-          return err(bad(at, "`#{tn}` cannot be sent to another thread: a generic enum with a variant that has no payload cannot be copied yet"))
-        var names: array[str] = []
-        var args: array[str] = []
-        for i in 0..(v.fields.len as int)
-          let fk = self.send_key(v.fields[i].ty, at)?
-          names.push("p#{i}")
-          args.push(fk.length() > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
-        let ctor = alias ? v.name : "#{tn}.#{v.name}"
-        let pat = v.fields.len > 0 ? "#{v.name}(#{names.join(", ")})" : v.name
-        let val = v.fields.len > 0 ? "#{ctor}(#{args.join(", ")})" : ctor
-        arms += "    | #{pat} => #{val}\n"
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return match x\n#{arms}"
-    else if k == TyKind.Class && t.nullable
-      let plain = plain_class(t)
-      let pk = self.send_key(plain, at)?
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  if x == NULL\n    return NULL\n  return #{pk}(x as #{ty_name(plain)}, memo)\n"
-    else if k == TyKind.Class && self.funcs.has(t.sname + "__thread_copy")
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return x.thread_copy()\n"
-    else if k == TyKind.Class && !t.iface && t.super == NULL && !self.has_subclass(t)
-      var body = "  var a: uint64_t = 0\n  unsafe\n    a = x as uint64_t\n"
-      body += "  if memo.has(a)\n    var prev = x\n    unsafe\n      prev = memo.at(a) as #{tn}\n    return prev\n"
-      body += "  var n = x\n  unsafe\n    n = zeroed(#{tn})\n"
-      body += "  var na: uint64_t = 0\n  unsafe\n    na = n as uint64_t\n  memo.set(a, na)\n"
-      for f in t.fields
-        let fk = self.send_key(f.ty, at)?
-        let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
-        body += "  n.#{f.name} = #{fa}\n"
-      src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n#{body}  return n\n"
-    else
-      var why = "it has no copy that shares nothing"
-      if k == TyKind.Class
-        why = "a class in an inheritance hierarchy (or an interface) cannot be copied yet; give it a `fn thread_copy(self)` to say how"
-      else if k == TyKind.Ptr
-        why = "a raw pointer points into memory the other thread would share"
-      else if k == TyKind.Fn || k == TyKind.Closure
-        why = "a function (or closure) cannot be sent"
-      else if k == TyKind.Weak || k == TyKind.Own
-        why = "`weak` and `own` values are not sendable yet"
-      else if k == TyKind.Struct
-        why = "a C struct (or one whose fields texel does not know) cannot be copied safely"
-      self.send_busy.remove(key)
-      return err(bad(at, "`#{tn}` cannot be sent to another thread: #{why}", "send numbers, bool, str, plain enums, classes, and arrays and structs of those"))
+    match k
+      | TyKind.Str =>
+        src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(x.ptr, x.len as size_t)\n  return out\n"
+      | TyKind.Array =>
+        let el = elem_of(t)
+        let ek = self.send_key(el, at)?
+        let ea = ek.length() > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ea})\n  return out\n"
+      | TyKind.Struct if t.cname.length() == 0 && !t.opaque =>
+        var parts: array[str] = []
+        for f in t.fields
+          let fk = self.send_key(f.ty, at)?
+          let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+          parts.push("#{f.name}: #{fa}")
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
+      | TyKind.Enum if !is_plain_enum(t) =>
+        # one arm per variant: take the payload apart, copy each part, build the variant again. `some`, `none`, `ok` and `err` are the
+        # prelude's own spellings; other enums are written `E.Variant(...)`
+        let alias = t.gname == "Option" || t.gname == "Result"
+        var arms = ""
+        for v in t.variants
+          if !alias && t.gname.length() > 0 && v.fields.len == 0
+            self.send_busy.remove(key)
+            return err(bad(at, "`#{tn}` cannot be sent to another thread: a generic enum with a variant that has no payload cannot be copied yet"))
+          var names: array[str] = []
+          var args: array[str] = []
+          for i in 0..(v.fields.len as int)
+            let fk = self.send_key(v.fields[i].ty, at)?
+            names.push("p#{i}")
+            args.push(fk.length() > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
+          let ctor = alias ? v.name : "#{tn}.#{v.name}"
+          let pat = v.fields.len > 0 ? "#{v.name}(#{names.join(", ")})" : v.name
+          let val = v.fields.len > 0 ? "#{ctor}(#{args.join(", ")})" : ctor
+          arms += "    | #{pat} => #{val}\n"
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return match x\n#{arms}"
+      | TyKind.Class if t.nullable =>
+        let plain = plain_class(t)
+        let pk = self.send_key(plain, at)?
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  if x == NULL\n    return NULL\n  return #{pk}(x as #{ty_name(plain)}, memo)\n"
+      | TyKind.Class if self.funcs.has(t.sname + "__thread_copy") =>
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return x.thread_copy()\n"
+      | TyKind.Class if !t.iface && t.super == NULL && !self.has_subclass(t) =>
+        var body = "  var a: uint64_t = 0\n  unsafe\n    a = x as uint64_t\n"
+        body += "  if memo.has(a)\n    var prev = x\n    unsafe\n      prev = memo.at(a) as #{tn}\n    return prev\n"
+        body += "  var n = x\n  unsafe\n    n = zeroed(#{tn})\n"
+        body += "  var na: uint64_t = 0\n  unsafe\n    na = n as uint64_t\n  memo.set(a, na)\n"
+        for f in t.fields
+          let fk = self.send_key(f.ty, at)?
+          let fa = fk.length() > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
+          body += "  n.#{f.name} = #{fa}\n"
+        src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n#{body}  return n\n"
+      | _ =>
+        var why = "it has no copy that shares nothing"
+        match k
+          | TyKind.Class =>
+            why = "a class in an inheritance hierarchy (or an interface) cannot be copied yet; give it a `fn thread_copy(self)` to say how"
+          | TyKind.Ptr =>
+            why = "a raw pointer points into memory the other thread would share"
+          | TyKind.Fn, TyKind.Closure =>
+            why = "a function (or closure) cannot be sent"
+          | TyKind.Weak, TyKind.Own =>
+            why = "`weak` and `own` values are not sendable yet"
+          | TyKind.Struct =>
+            why = "a C struct (or one whose fields texel does not know) cannot be copied safely"
+          | _ =>
+        self.send_busy.remove(key)
+        return err(bad(at, "`#{tn}` cannot be sent to another thread: #{why}", "send numbers, bool, str, plain enums, classes, and arrays and structs of those"))
     var fnode: Node? = NULL
     match parse_module(src)
       | err(pe) =>
@@ -6018,24 +6023,25 @@ fn const_value(n: Node, known: Map[str, f64]): (bool, f64)
   if op == "*"
     return (true, a * b)
   var r = false
-  if op == "=="
-    r = a == b
-  else if op == "!="
-    r = a != b
-  else if op == "<"
-    r = a < b
-  else if op == "<="
-    r = a <= b
-  else if op == ">"
-    r = a > b
-  else if op == ">="
-    r = a >= b
-  else if op == "&&"
-    r = a != 0.0 && b != 0.0
-  else if op == "||"
-    r = a != 0.0 || b != 0.0
-  else
-    return (false, 0.0)
+  match op
+    | "==" =>
+      r = a == b
+    | "!=" =>
+      r = a != b
+    | "<" =>
+      r = a < b
+    | "<=" =>
+      r = a <= b
+    | ">" =>
+      r = a > b
+    | ">=" =>
+      r = a >= b
+    | "&&" =>
+      r = a != 0.0 && b != 0.0
+    | "||" =>
+      r = a != 0.0 || b != 0.0
+    | _ =>
+      return (false, 0.0)
   return (true, r ? 1.0 : 0.0)
 
 ## Two declarations that say the same thing, wherever they are written.
@@ -6736,36 +6742,37 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
     var i = 0
     while i < (n.kids.len as int) - 1
       let a = n.kids[i]
-      if a.text == "export"
-        if d.tparams.len > 0
-          return err(bad(a, "a generic declaration cannot be exported", "export a version for one type"))
-        exported.push(d)
-      else if a.text == "cabi"
-        i += 0
-      else if a.text == "discardable"
-        if d.kind != NodeKind.Fn
-          return err(bad(a, "@discardable applies to a function or a method"))
-        d.set(FL_DISCARDABLE)
-      else if a.text == "trusted"
-        d.set(FL_TRUSTED)
-      else if a.text == "allow"
-        i += 0
-      else if a.text == "nowait"
-        if d.kind != NodeKind.Fn
-          return err(bad(a, "@nowait applies to a function or a method"))
-        if d.kids[0].kids.len > 0
-          nowait_generic.push(d.text)
-        else
-          nowait_fns.set(d.text, true)
-      else if a.text == "nogc"
-        if d.kind != NodeKind.Fn
-          return err(bad(a, "@nogc applies to a function or a method"))
-        if d.tparams.len > 0
-          nogc_generic.push(d.text)
-        else
-          nogc_fns.set(d.text, true)
-      else
-        return err(unsupported(a, "the attribute @" + a.text))
+      match a.text
+        | "export" =>
+          if d.tparams.len > 0
+            return err(bad(a, "a generic declaration cannot be exported", "export a version for one type"))
+          exported.push(d)
+        | "cabi" =>
+          i += 0
+        | "discardable" =>
+          if d.kind != NodeKind.Fn
+            return err(bad(a, "@discardable applies to a function or a method"))
+          d.set(FL_DISCARDABLE)
+        | "trusted" =>
+          d.set(FL_TRUSTED)
+        | "allow" =>
+          i += 0
+        | "nowait" =>
+          if d.kind != NodeKind.Fn
+            return err(bad(a, "@nowait applies to a function or a method"))
+          if d.kids[0].kids.len > 0
+            nowait_generic.push(d.text)
+          else
+            nowait_fns.set(d.text, true)
+        | "nogc" =>
+          if d.kind != NodeKind.Fn
+            return err(bad(a, "@nogc applies to a function or a method"))
+          if d.tparams.len > 0
+            nogc_generic.push(d.text)
+          else
+            nogc_fns.set(d.text, true)
+        | _ =>
+          return err(unsupported(a, "the attribute @" + a.text))
       i += 1
     decls.push(d)
   # attributes on methods: `@nogc` before a `fn` inside a class
@@ -6782,22 +6789,23 @@ fn unwrap_attrs(tree: Node, exported: array[Node], nogc_fns: Map[str, bool], nog
         var ai = 0
         while ai < (m.kids.len as int) - 1
           let a = m.kids[ai]
-          if a.text == "discardable"
-            fn_node.set(FL_DISCARDABLE)
-          else if a.text == "trusted"
-            fn_node.set(FL_TRUSTED)
-          else if a.text == "allow"
-            ai += 0
-          else if a.text == "nowait"
-            if d.tparams.len > 0
-              return err(unsupported(a, "@nowait in a generic class"))
-            nowait_fns.set(d.text + "__" + fn_node.text, true)
-          else if a.text == "nogc"
-            if d.tparams.len > 0
-              return err(unsupported(a, "@nogc in a generic class"))
-            nogc_fns.set(d.text + "__" + fn_node.text, true)
-          else
-            return err(bad(a, "only @nogc, @nowait, @discardable, @trusted and @allow can be written on a method", "@export goes on the whole class"))
+          match a.text
+            | "discardable" =>
+              fn_node.set(FL_DISCARDABLE)
+            | "trusted" =>
+              fn_node.set(FL_TRUSTED)
+            | "allow" =>
+              ai += 0
+            | "nowait" =>
+              if d.tparams.len > 0
+                return err(unsupported(a, "@nowait in a generic class"))
+              nowait_fns.set(d.text + "__" + fn_node.text, true)
+            | "nogc" =>
+              if d.tparams.len > 0
+                return err(unsupported(a, "@nogc in a generic class"))
+              nogc_fns.set(d.text + "__" + fn_node.text, true)
+            | _ =>
+              return err(bad(a, "only @nogc, @nowait, @discardable, @trusted and @allow can be written on a method", "@export goes on the whole class"))
           ai += 1
         d.kids[j] = fn_node
       j += 1
@@ -6862,70 +6870,71 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   lift_nested(tree)
   # 1. type names, so fields and signatures can refer to any of them
   for n in tree.kids
-    if n.kind == NodeKind.Struct || n.kind == NodeKind.Class || n.kind == NodeKind.Enum || n.kind == NodeKind.Interface
-      reserved(n, n.text)?
-      if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.aliases.has(n.text)
-        return err(bad(n, "the type name `#{n.text}` is already taken"))
-      if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
-        return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
-      if n.tparams.len > 0
-        c.generics.set(n.text, n)
-        continue
-      var kind = TyKind.Struct
-      if n.kind == NodeKind.Class || n.kind == NodeKind.Interface
-        kind = TyKind.Class
-      else if n.kind == NodeKind.Enum
-        kind = TyKind.Enum
-      c.struct_nodes.set(n.text, n)
-      c.structs.set(n.text, Ty.new(kind: kind, sname: n.text, iface: n.kind == NodeKind.Interface))
-    else if n.kind == NodeKind.Alias
-      reserved(n, n.text)?
-      if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.generics.has(n.text) || c.consts.has(n.text) || c.aliases.has(n.text)
-        return err(bad(n, "the name `#{n.text}` is already defined"))
-      c.aliases.set(n.text, n)
-    else if n.kind == NodeKind.Fn
-      if n.tparams.len > 0
-        c.generic_fns.set(n.text, n)
-    else if n.kind == NodeKind.Const
-      let cn = n.kids[0].text
-      reserved(n, cn)?
-      if c.consts.has(cn) || c.struct_nodes.has(cn) || c.generics.has(cn) || c.aliases.has(cn)
-        return err(bad(n, "the name `#{cn}` is already defined"))
-      c.consts.set(cn, n)
-    else if n.kind == NodeKind.Var
-      let vn = n.kids[0].text
-      reserved(n, vn)?
-      var dup = false
-      for g in c.global_decls
-        if g.kids[0].text == vn
-          dup = true
-      if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || c.aliases.has(vn) || dup
-        return err(bad(n, "the name `#{vn}` is already defined"))
-      c.global_decls.push(n)
-    else if n.kind == NodeKind.ImportC
-      var alias = base_name(n.text)
-      if n.kids[0].kind == NodeKind.Name
-        alias = n.kids[0].text
-      else
-        alias = without_extension(alias)
-      if c.imports.has(alias) || alias == "c"
-        return err(bad(n, "the name `#{alias}` is already used by another import"))
-      var quoted = false
-      for d in c.include_dirs
-        if file_exists(d + "/" + n.text)
-          quoted = true
-      match open_header(n.text, quoted, c.include_dirs, c.target, c.cflags)
-        | err(e) =>
-          return err(bad(n, e))
-        | ok(h) =>
-          c.imports.set(alias, h)
-          for i in 1..(n.kids.len as int)
-            let _ = c.add_c_shape(alias, h, n.kids[i])?
-      c.includes.push(Include(name: n.text, quoted: quoted))
-    else if n.kind == NodeKind.Let
-      return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))
-    else
-      return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
+    match n.kind
+      | NodeKind.Struct, NodeKind.Class, NodeKind.Enum, NodeKind.Interface =>
+        reserved(n, n.text)?
+        if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.aliases.has(n.text)
+          return err(bad(n, "the type name `#{n.text}` is already taken"))
+        if n.kind == NodeKind.Struct && n.kids[0].kind != NodeKind.Empty
+          return err(bad(n.kids[0], "only a class can inherit", "write `class #{n.text} < Base` to use a class"))
+        if n.tparams.len > 0
+          c.generics.set(n.text, n)
+          continue
+        var kind = TyKind.Struct
+        if n.kind == NodeKind.Class || n.kind == NodeKind.Interface
+          kind = TyKind.Class
+        else if n.kind == NodeKind.Enum
+          kind = TyKind.Enum
+        c.struct_nodes.set(n.text, n)
+        c.structs.set(n.text, Ty.new(kind: kind, sname: n.text, iface: n.kind == NodeKind.Interface))
+      | NodeKind.Alias =>
+        reserved(n, n.text)?
+        if type_names().has(n.text) || c.struct_nodes.has(n.text) || c.generics.has(n.text) || c.consts.has(n.text) || c.aliases.has(n.text)
+          return err(bad(n, "the name `#{n.text}` is already defined"))
+        c.aliases.set(n.text, n)
+      | NodeKind.Fn =>
+        if n.tparams.len > 0
+          c.generic_fns.set(n.text, n)
+      | NodeKind.Const =>
+        let cn = n.kids[0].text
+        reserved(n, cn)?
+        if c.consts.has(cn) || c.struct_nodes.has(cn) || c.generics.has(cn) || c.aliases.has(cn)
+          return err(bad(n, "the name `#{cn}` is already defined"))
+        c.consts.set(cn, n)
+      | NodeKind.Var =>
+        let vn = n.kids[0].text
+        reserved(n, vn)?
+        var dup = false
+        for g in c.global_decls
+          if g.kids[0].text == vn
+            dup = true
+        if c.consts.has(vn) || c.struct_nodes.has(vn) || c.generics.has(vn) || c.aliases.has(vn) || dup
+          return err(bad(n, "the name `#{vn}` is already defined"))
+        c.global_decls.push(n)
+      | NodeKind.ImportC =>
+        var alias = base_name(n.text)
+        if n.kids[0].kind == NodeKind.Name
+          alias = n.kids[0].text
+        else
+          alias = without_extension(alias)
+        if c.imports.has(alias) || alias == "c"
+          return err(bad(n, "the name `#{alias}` is already used by another import"))
+        var quoted = false
+        for d in c.include_dirs
+          if file_exists(d + "/" + n.text)
+            quoted = true
+        match open_header(n.text, quoted, c.include_dirs, c.target, c.cflags)
+          | err(e) =>
+            return err(bad(n, e))
+          | ok(h) =>
+            c.imports.set(alias, h)
+            for i in 1..(n.kids.len as int)
+              let _ = c.add_c_shape(alias, h, n.kids[i])?
+        c.includes.push(Include(name: n.text, quoted: quoted))
+      | NodeKind.Let =>
+        return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))
+      | _ =>
+        return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
   # 1b. functions that are generic without a written `[T]`
   for n in tree.kids
     if n.kind == NodeKind.Fn
@@ -6950,18 +6959,20 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
       gty = c.type_of(n.kids[1])?
     else if n.kids[2].kind != NodeKind.Empty
       let ik = n.kids[2].kind
-      if ik == NodeKind.Int
-        gty = int_ty(32, true)
-      else if ik == NodeKind.Float
-        gty = t_f64()
-      else if ik == NodeKind.Str
-        gty = t_str()
-      else if ik == NodeKind.Bool
-        gty = t_bool()
-      else if ik == NodeKind.Call && n.kids[2].kids.len == 2 && n.kids[2].kids[0].kind == NodeKind.Name && c.aliases.has(n.kids[2].kids[0].text) && c.lit_like(n.kids[2].kids[1])
-        let d = c.alias_target(n.kids[2].kids[0].text, n)?      # `var best = Meters(1.0)` is as constant as `1.0`
-        if d.dname != ""
-          gty = d
+      match ik
+        | NodeKind.Int =>
+          gty = int_ty(32, true)
+        | NodeKind.Float =>
+          gty = t_f64()
+        | NodeKind.Str =>
+          gty = t_str()
+        | NodeKind.Bool =>
+          gty = t_bool()
+        | NodeKind.Call if n.kids[2].kids.len == 2 && n.kids[2].kids[0].kind == NodeKind.Name && c.aliases.has(n.kids[2].kids[0].text) && c.lit_like(n.kids[2].kids[1]) =>
+          let d = c.alias_target(n.kids[2].kids[0].text, n)?      # `var best = Meters(1.0)` is as constant as `1.0`
+          if d.dname != ""
+            gty = d
+        | _ =>
     if gty == NULL
       if n.kids[2].kind != NodeKind.Empty
         return err(bad(n, "a top-level variable starts as a constant (a number, a string, `true` or `false`), not a computed value", "start it with a constant and set the real value at the beginning of `main`: `var #{name}: T = 0`"))

@@ -107,34 +107,35 @@ class _Parser
           return err(self.fail("unterminated string"))
         let e = self.text[self.pos]
         self.pos += 1
-        if e == 'n'
-          sb.add_byte('\n')
-        else if e == 't'
-          sb.add_byte('\t')
-        else if e == 'r'
-          sb.add_byte('\r')
-        else if e == 'b'
-          sb.add_byte(8)
-        else if e == 'f'
-          sb.add_byte(12)
-        else if e == '"' || e == '\\' || e == '/'
-          sb.add_byte(e)
-        else if e == 'u'
-          var cp = self.hex4()?
-          if cp >= 0xD800 && cp <= 0xDBFF
-            if !has_at(self.text, "\\u", self.pos)
-              return err(self.fail("a high surrogate needs a low one after it"))
-            self.pos += 2
-            let lo = self.hex4()?
-            if lo < 0xDC00 || lo > 0xDFFF
-              return err(self.fail("a high surrogate needs a low one after it"))
-            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
-          else if cp >= 0xDC00 && cp <= 0xDFFF
-            return err(self.fail("a low surrogate without a high one"))
-          sb.add((cp as rune) as str)
-        else
-          self.pos -= 1
-          return err(self.fail("bad escape"))
+        match e
+          | 'n' =>
+            sb.add_byte('\n')
+          | 't' =>
+            sb.add_byte('\t')
+          | 'r' =>
+            sb.add_byte('\r')
+          | 'b' =>
+            sb.add_byte(8)
+          | 'f' =>
+            sb.add_byte(12)
+          | '"', '\\', '/' =>
+            sb.add_byte(e)
+          | 'u' =>
+            var cp = self.hex4()?
+            if cp >= 0xD800 && cp <= 0xDBFF
+              if !has_at(self.text, "\\u", self.pos)
+                return err(self.fail("a high surrogate needs a low one after it"))
+              self.pos += 2
+              let lo = self.hex4()?
+              if lo < 0xDC00 || lo > 0xDFFF
+                return err(self.fail("a high surrogate needs a low one after it"))
+              cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+            else if cp >= 0xDC00 && cp <= 0xDFFF
+              return err(self.fail("a low surrogate without a high one"))
+            sb.add((cp as rune) as str)
+          | _ =>
+            self.pos -= 1
+            return err(self.fail("bad escape"))
     return err(self.fail("unreachable"))
 
   fn digits(self): bool

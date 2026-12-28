@@ -575,26 +575,27 @@ class ConstParser
       let r = self.binary(level + 1)?
       if result.is_float || r.is_float
         return err("float arithmetic in a constant is not supported")
-      if op == "|"
-        result.i = result.i | r.i
-      else if op == "^"
-        result.i = result.i ^ r.i
-      else if op == "&"
-        result.i = result.i & r.i
-      else if op == "<<"
-        result.i = result.i << (r.i as int)
-      else if op == ">>"
-        result.i = result.i >> (r.i as int)
-      else if op == "+"
-        result.i = result.i +% r.i
-      else if op == "-"
-        result.i = result.i -% r.i
-      else if op == "*"
-        result.i = result.i *% r.i
-      else
-        if r.i == 0
-          return err("division by zero in a constant")
-        result.i = op == "/" ? result.i / r.i : result.i % r.i
+      match op
+        | "|" =>
+          result.i = result.i | r.i
+        | "^" =>
+          result.i = result.i ^ r.i
+        | "&" =>
+          result.i = result.i & r.i
+        | "<<" =>
+          result.i = result.i << (r.i as int)
+        | ">>" =>
+          result.i = result.i >> (r.i as int)
+        | "+" =>
+          result.i = result.i +% r.i
+        | "-" =>
+          result.i = result.i -% r.i
+        | "*" =>
+          result.i = result.i *% r.i
+        | _ =>
+          if r.i == 0
+            return err("division by zero in a constant")
+          result.i = op == "/" ? result.i / r.i : result.i % r.i
     return ok(result)
 
 fn eval_tokens(h: Header, toks: array[str]): Result[ConstVal, str]

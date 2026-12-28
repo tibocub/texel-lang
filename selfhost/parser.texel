@@ -223,28 +223,30 @@ class Parser
     let s = part.text
     while i < s.length()
       let c = s[i]
-      if c == '(' || c == '[' || c == '{'
-        depth += 1
-      else if c == ')' || c == ']' || c == '}'
-        depth -= 1
-      else if c == '"'
-        ## Skip a nested string literal.
-        var k = i + 1
-        while k < s.length() && s[k] != '"'
-          if s[k] == '\\'
+      match c
+        | '(', '[', '{' =>
+          depth += 1
+        | ')', ']', '}' =>
+          depth -= 1
+        | '"' =>
+          ## Skip a nested string literal.
+          var k = i + 1
+          while k < s.length() && s[k] != '"'
+            if s[k] == '\\'
+              k += 1
             k += 1
-          k += 1
-        i = k
-      else if c == '?'
-        if depth == 0 && i > 0 && s[i - 1] == ' ' && i + 1 < s.length() && s[i + 1] == ' '
-          ternary += 1
-      else if c == ':'
-        if depth == 0
-          if ternary > 0
-            ternary -= 1
-          else
-            cut = i
-            break
+          i = k
+        | '?' =>
+          if depth == 0 && i > 0 && s[i - 1] == ' ' && i + 1 < s.length() && s[i + 1] == ' '
+            ternary += 1
+        | ':' =>
+          if depth == 0
+            if ternary > 0
+              ternary -= 1
+            else
+              cut = i
+              break
+        | _ =>
       i += 1
     let expr_src = cut >= 0 ? s.slice(0, cut) : s
     let spec = cut >= 0 ? s.tail(cut + 1) : ""

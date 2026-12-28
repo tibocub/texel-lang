@@ -116,59 +116,60 @@ class Coro
     var out: array[IStmt] = []
     for s in list
       let k = s.kind
-      if k == StmtKind.Var
-        self.rewrite(s.a)
-        self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
-        out.push(s)
-      else if k == StmtKind.Assign
-        self.rewrite(s.a)
-        self.rewrite(s.b)
-        out.push(s)
-      else if k == StmtKind.If
-        self.rewrite(s.a)
-        self.push_scope()
-        s.body = self.native(s.body, native_loops)
-        self.pop_scope()
-        self.push_scope()
-        s.els = self.native(s.els, native_loops)
-        self.pop_scope()
-        out.push(s)
-      else if k == StmtKind.While
-        self.rewrite(s.a)
-        self.push_scope()
-        s.body = self.native(s.body, native_loops + 1)
-        self.pop_scope()
-        out.push(s)
-      else if k == StmtKind.ForRange
-        self.rewrite(s.a)
-        self.rewrite(s.b)
-        self.push_scope()
-        self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
-        s.body = self.native(s.body, native_loops + 1)
-        self.pop_scope()
-        out.push(s)
-      else if k == StmtKind.Block
-        self.push_scope()
-        s.body = self.native(s.body, native_loops)
-        self.pop_scope()
-        out.push(s)
-      else if k == StmtKind.Break || k == StmtKind.Continue
-        if native_loops == 0 && self.loops.len > 0
-          let lc = self.loops[(self.loops.len as int) - 1]
-          for t in self.go(k == StmtKind.Break ? lc.brk : lc.cont, s.loc)
-            out.push(t)
-        else
+      match k
+        | StmtKind.Var =>
+          self.rewrite(s.a)
+          self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
           out.push(s)
-      else if k == StmtKind.Return
-        for t in self.finish_stmts(s.loc)
-          out.push(t)
-      else if k == StmtKind.Release
-        for t in self.release(s)
-          out.push(t)
-      else
-        self.rewrite(s.a)
-        self.rewrite(s.b)
-        out.push(s)
+        | StmtKind.Assign =>
+          self.rewrite(s.a)
+          self.rewrite(s.b)
+          out.push(s)
+        | StmtKind.If =>
+          self.rewrite(s.a)
+          self.push_scope()
+          s.body = self.native(s.body, native_loops)
+          self.pop_scope()
+          self.push_scope()
+          s.els = self.native(s.els, native_loops)
+          self.pop_scope()
+          out.push(s)
+        | StmtKind.While =>
+          self.rewrite(s.a)
+          self.push_scope()
+          s.body = self.native(s.body, native_loops + 1)
+          self.pop_scope()
+          out.push(s)
+        | StmtKind.ForRange =>
+          self.rewrite(s.a)
+          self.rewrite(s.b)
+          self.push_scope()
+          self.scopes[(self.scopes.len as int) - 1].set(s.name, "")
+          s.body = self.native(s.body, native_loops + 1)
+          self.pop_scope()
+          out.push(s)
+        | StmtKind.Block =>
+          self.push_scope()
+          s.body = self.native(s.body, native_loops)
+          self.pop_scope()
+          out.push(s)
+        | StmtKind.Break, StmtKind.Continue =>
+          if native_loops == 0 && self.loops.len > 0
+            let lc = self.loops[(self.loops.len as int) - 1]
+            for t in self.go(k == StmtKind.Break ? lc.brk : lc.cont, s.loc)
+              out.push(t)
+          else
+            out.push(s)
+        | StmtKind.Return =>
+          for t in self.finish_stmts(s.loc)
+            out.push(t)
+        | StmtKind.Release =>
+          for t in self.release(s)
+            out.push(t)
+        | _ =>
+          self.rewrite(s.a)
+          self.rewrite(s.b)
+          out.push(s)
     return out
 
   ## A release of a frame slot also clears it, so the frame's own drop cannot release it again.

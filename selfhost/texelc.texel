@@ -120,33 +120,34 @@ fn parse_opts(first: int): Opts
       if i >= arg_count()
         die("option #{a} needs a value")
       let v = arg(i)
-      if a == "--cc"
-        o.cc = v
-      else if a == "--runner"
-        o.runner = v
-      else if a == "--wrap"
-        o.wrap = v.parse_int().value_or(0 as i64) as int
-      else if a == "--format"
-        o.format = v
-      else if a == "--item"
-        o.item = v
-      else if a == "--target"
-        apply_target(o, v)
-      else if a == "-O"
-        o.opt = v
-        o.opt_set = true
-      else if a == "-D"
-        o.defines.push(v)
-      else if a == "--tag"
-        o.tags.push(v)
-      else if a == "-I"
-        o.inc_dirs.push(v)
-      else if a == "-L"
-        o.lib_dirs.push(v)
-      else if a == "-l"
-        o.libs.push(v)
-      else
-        o.output = v
+      match a
+        | "--cc" =>
+          o.cc = v
+        | "--runner" =>
+          o.runner = v
+        | "--wrap" =>
+          o.wrap = v.parse_int().value_or(0 as i64) as int
+        | "--format" =>
+          o.format = v
+        | "--item" =>
+          o.item = v
+        | "--target" =>
+          apply_target(o, v)
+        | "-O" =>
+          o.opt = v
+          o.opt_set = true
+        | "-D" =>
+          o.defines.push(v)
+        | "--tag" =>
+          o.tags.push(v)
+        | "-I" =>
+          o.inc_dirs.push(v)
+        | "-L" =>
+          o.lib_dirs.push(v)
+        | "-l" =>
+          o.libs.push(v)
+        | _ =>
+          o.output = v
     else if a == "--sanitize"
       o.sanitize = true
     else if a == "--deny-warnings"
@@ -628,29 +629,30 @@ fn doc_main(o: Opts): int
                   if m.path == o.item.slice(0, m.path.length()) && o.item != m.path
                     eprint("texelc: `#{m.name}` has no `#{o.item.tail(m.path.length() + 1)}`")
                     return 1
-  if o.format == "json"
-    print(doc.to_json(mods))
-  else if o.format == "md"
-    for m in mods
-      print(md_page.render(m).trim_end())
-  else if o.format == "text"
-    for m in mods
-      print(term.render(m, o.all_files))
-  else if o.format == "html" && o.output != ""
-    # a folder: one page per module and the stylesheet the pages ask for
-    if os.run("mkdir -p '#{o.output}'") != 0
-      die("texelc: cannot create #{o.output}")
-    for m in mods
-      write_or_die(o.output + "/" + m.name + ".html", html_page.render(m))
-    write_or_die(o.output + "/texel-doc.css", html_page.CSS)
-  else if o.format == "html"
-    for m in mods
-      print(html_page.render(m).trim_end())
-  else if o.format == "man"
-    for m in mods
-      print(man_page.render(m).trim_end())
-  else
-    die("unknown --format #{o.format} (json, md, html, man or text)")
+  match o.format
+    | "json" =>
+      print(doc.to_json(mods))
+    | "md" =>
+      for m in mods
+        print(md_page.render(m).trim_end())
+    | "text" =>
+      for m in mods
+        print(term.render(m, o.all_files))
+    | "html" if o.output != "" =>
+      # a folder: one page per module and the stylesheet the pages ask for
+      if os.run("mkdir -p '#{o.output}'") != 0
+        die("texelc: cannot create #{o.output}")
+      for m in mods
+        write_or_die(o.output + "/" + m.name + ".html", html_page.render(m))
+      write_or_die(o.output + "/texel-doc.css", html_page.CSS)
+    | "html" =>
+      for m in mods
+        print(html_page.render(m).trim_end())
+    | "man" =>
+      for m in mods
+        print(man_page.render(m).trim_end())
+    | _ =>
+      die("unknown --format #{o.format} (json, md, html, man or text)")
   return 0
 
 fn main()

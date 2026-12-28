@@ -393,20 +393,22 @@ fn ty_text(t: Ty, short: bool): str
     return t.chr
   if t.cname.length() > 0
     var n = t.cname
-    if t.cname == "signed char"
-      n = "schar"
-    else if t.cname == "unsigned char"
-      n = "uchar"
-    else if t.cname == "unsigned short"
-      n = "ushort"
-    else if t.cname == "unsigned int"
-      n = "uint"
-    else if t.cname == "unsigned long"
-      n = "ulong"
-    else if t.cname == "long long"
-      n = "longlong"
-    else if t.cname == "unsigned long long"
-      n = "ulonglong"
+    match t.cname
+      | "signed char" =>
+        n = "schar"
+      | "unsigned char" =>
+        n = "uchar"
+      | "unsigned short" =>
+        n = "ushort"
+      | "unsigned int" =>
+        n = "uint"
+      | "unsigned long" =>
+        n = "ulong"
+      | "long long" =>
+        n = "longlong"
+      | "unsigned long long" =>
+        n = "ulonglong"
+      | _ =>
     return "c." + n
   if t.size_t
     return short ? "usize" : "size_t"
@@ -770,35 +772,36 @@ fn show_stmts(s: array[IStmt], ind: str, o: StringBuilder)
 
 fn show_stmt(s: IStmt, ind: str, o: StringBuilder)
   let k = s.kind
-  if k == StmtKind.Var
-    o.add(ind + "var " + s.name + ": " + ty_name(s.ty as Ty) + (s.a == NULL ? "" : " = " + show(s.a)) + "\n")
-  else if k == StmtKind.Assign
-    o.add(ind + show(s.a) + " = " + show(s.b) + "\n")
-  else if k == StmtKind.If
-    o.add(ind + "if " + show(s.a) + "\n")
-    show_stmts(s.body, ind + "  ", o)
-    if s.els.len > 0
-      o.add(ind + "else\n")
-      show_stmts(s.els, ind + "  ", o)
-  else if k == StmtKind.While
-    o.add(ind + "while " + show(s.a) + "\n")
-    show_stmts(s.body, ind + "  ", o)
-  else if k == StmtKind.ForRange
-    o.add(ind + "for " + s.name + ": " + ty_name(s.ty as Ty) + " in " + show(s.a) + (s.inclusive ? " ..= " : " .. ") + show(s.b) + "\n")
-    show_stmts(s.body, ind + "  ", o)
-  else if k == StmtKind.Break
-    o.add(ind + "break\n")
-  else if k == StmtKind.Continue
-    o.add(ind + "continue\n")
-  else if k == StmtKind.Return
-    o.add(ind + "return " + show(s.a) + "\n")
-  else if k == StmtKind.Expr
-    o.add(ind + show(s.a) + "\n")
-  else if k == StmtKind.Release
-    o.add(ind + "release " + show(s.a) + "\n")
-  else
-    o.add(ind + "block\n")
-    show_stmts(s.body, ind + "  ", o)
+  match k
+    | StmtKind.Var =>
+      o.add(ind + "var " + s.name + ": " + ty_name(s.ty as Ty) + (s.a == NULL ? "" : " = " + show(s.a)) + "\n")
+    | StmtKind.Assign =>
+      o.add(ind + show(s.a) + " = " + show(s.b) + "\n")
+    | StmtKind.If =>
+      o.add(ind + "if " + show(s.a) + "\n")
+      show_stmts(s.body, ind + "  ", o)
+      if s.els.len > 0
+        o.add(ind + "else\n")
+        show_stmts(s.els, ind + "  ", o)
+    | StmtKind.While =>
+      o.add(ind + "while " + show(s.a) + "\n")
+      show_stmts(s.body, ind + "  ", o)
+    | StmtKind.ForRange =>
+      o.add(ind + "for " + s.name + ": " + ty_name(s.ty as Ty) + " in " + show(s.a) + (s.inclusive ? " ..= " : " .. ") + show(s.b) + "\n")
+      show_stmts(s.body, ind + "  ", o)
+    | StmtKind.Break =>
+      o.add(ind + "break\n")
+    | StmtKind.Continue =>
+      o.add(ind + "continue\n")
+    | StmtKind.Return =>
+      o.add(ind + "return " + show(s.a) + "\n")
+    | StmtKind.Expr =>
+      o.add(ind + show(s.a) + "\n")
+    | StmtKind.Release =>
+      o.add(ind + "release " + show(s.a) + "\n")
+    | _ =>
+      o.add(ind + "block\n")
+      show_stmts(s.body, ind + "  ", o)
 
 fn dump(p: IProgram): str
   let o = StringBuilder.new()

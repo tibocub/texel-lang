@@ -504,16 +504,18 @@ fn ex(e: IExpr): str
     let op = e.op
     if op == Op.Eq || op == Op.Ne || op == Op.Lt || op == Op.Le || op == Op.Gt || op == Op.Ge
       var sym = ">="
-      if op == Op.Eq
-        sym = "=="
-      else if op == Op.Ne
-        sym = "!="
-      else if op == Op.Lt
-        sym = "<"
-      else if op == Op.Le
-        sym = "<="
-      else if op == Op.Gt
-        sym = ">"
+      match op
+        | Op.Eq =>
+          sym = "=="
+        | Op.Ne =>
+          sym = "!="
+        | Op.Lt =>
+          sym = "<"
+        | Op.Le =>
+          sym = "<="
+        | Op.Gt =>
+          sym = ">"
+        | _ =>
       return "(" + ex(arg_of(e, 0)) + " " + sym + " " + ex(arg_of(e, 1)) + ")"
     if op == Op.LAnd
       return "(" + ex(arg_of(e, 0)) + " && " + ex(arg_of(e, 1)) + ")"

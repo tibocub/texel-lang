@@ -118,20 +118,21 @@ class Opt
       return
     let x = t as IExpr
     let k = x.kind
-    if k == ExprKind.Var
-      w.add(self.slot(x.sval))
-    else if k == ExprKind.Field
-      w.add(x.sval)
-    else if k == ExprKind.ArrAt || k == ExprKind.Index
-      w.add("[]")
-    else if k == ExprKind.VarField
-      w.add("VF")
-    else if k == ExprKind.Deref
-      let ty = x.ty as Ty
-      if needs_rc(ty) || ty.kind == TyKind.Struct || ty.kind == TyKind.Enum
+    match k
+      | ExprKind.Var =>
+        w.add(self.slot(x.sval))
+      | ExprKind.Field =>
+        w.add(x.sval)
+      | ExprKind.ArrAt, ExprKind.Index =>
+        w.add("[]")
+      | ExprKind.VarField =>
+        w.add("VF")
+      | ExprKind.Deref =>
+        let ty = x.ty as Ty
+        if needs_rc(ty) || ty.kind == TyKind.Struct || ty.kind == TyKind.Enum
+          w.top = true
+      | _ =>
         w.top = true
-    else
-      w.top = true
 
   fn stmt(self, s: IStmt, w: Eff)
     let k = s.kind

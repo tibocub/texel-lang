@@ -1234,56 +1234,60 @@ fn collect_now(): int
   return before - live
 
 fn retain_at(t: Ty, p: u64)
-  if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
-    retain_p(ld64(p))
-  else if t.kind == TyKind.Str
-    retain_p(ld64(pa(p, 16)))
-  else if t.kind == TyKind.Weak
-    weak_retain(ld64(p))
-  else if t.kind == TyKind.Own
-    internal("an own value was copied")
-  else if t.kind == TyKind.Struct
-    if t.cname.length() == 0
-      let l = layout_of(t)
-      var i = 0
-      for f in t.fields
-        if needs_rc(f.ty)
-          retain_at(f.ty, pa(p, l.offsets[i]))
-        i += 1
-  else if t.kind == TyKind.Enum
-    if !is_plain_enum(t)
-      let tag = ldi32(p) as int
-      var j = 0
-      for f in t.variants[tag].fields
-        if needs_rc(f.ty)
-          retain_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
-        j += 1
+  match t.kind
+    | TyKind.Class, TyKind.Array, TyKind.Closure =>
+      retain_p(ld64(p))
+    | TyKind.Str =>
+      retain_p(ld64(pa(p, 16)))
+    | TyKind.Weak =>
+      weak_retain(ld64(p))
+    | TyKind.Own =>
+      internal("an own value was copied")
+    | TyKind.Struct =>
+      if t.cname.length() == 0
+        let l = layout_of(t)
+        var i = 0
+        for f in t.fields
+          if needs_rc(f.ty)
+            retain_at(f.ty, pa(p, l.offsets[i]))
+          i += 1
+    | TyKind.Enum =>
+      if !is_plain_enum(t)
+        let tag = ldi32(p) as int
+        var j = 0
+        for f in t.variants[tag].fields
+          if needs_rc(f.ty)
+            retain_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
+          j += 1
+    | _ =>
 
 fn release_at(t: Ty, p: u64)
-  if t.kind == TyKind.Class || t.kind == TyKind.Array || t.kind == TyKind.Closure
-    release_gen(ld64(p), slot_c(t))
-  else if t.kind == TyKind.Str
-    release_obj(ld64(pa(p, 16)))
-  else if t.kind == TyKind.Weak
-    weak_release(ld64(p))
-  else if t.kind == TyKind.Own
-    own_free(t.elem as Ty, ld64(p))
-  else if t.kind == TyKind.Struct
-    if t.cname.length() == 0
-      let l = layout_of(t)
-      var i = 0
-      for f in t.fields
-        if needs_rc(f.ty)
-          release_at(f.ty, pa(p, l.offsets[i]))
-        i += 1
-  else if t.kind == TyKind.Enum
-    if !is_plain_enum(t)
-      let tag = ldi32(p) as int
-      var j = 0
-      for f in t.variants[tag].fields
-        if needs_rc(f.ty)
-          release_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
-        j += 1
+  match t.kind
+    | TyKind.Class, TyKind.Array, TyKind.Closure =>
+      release_gen(ld64(p), slot_c(t))
+    | TyKind.Str =>
+      release_obj(ld64(pa(p, 16)))
+    | TyKind.Weak =>
+      weak_release(ld64(p))
+    | TyKind.Own =>
+      own_free(t.elem as Ty, ld64(p))
+    | TyKind.Struct =>
+      if t.cname.length() == 0
+        let l = layout_of(t)
+        var i = 0
+        for f in t.fields
+          if needs_rc(f.ty)
+            release_at(f.ty, pa(p, l.offsets[i]))
+          i += 1
+    | TyKind.Enum =>
+      if !is_plain_enum(t)
+        let tag = ldi32(p) as int
+        var j = 0
+        for f in t.variants[tag].fields
+          if needs_rc(f.ty)
+            release_at(f.ty, pa(p, variant_field_offset(t, tag, j)))
+          j += 1
+    | _ =>
 
 # ---------------------------------------------------------------- strings and arrays in memory
 
@@ -1345,30 +1349,31 @@ fn ety(e: IExpr): Ty = e.ty as Ty
 fn ffi_base(k: int): u64
   var p: u64 = 0
   unsafe
-    if k == 0
-      p = ff.tx_ffi_t_void() as u64
-    else if k == 1
-      p = ff.tx_ffi_t_u8() as u64
-    else if k == 2
-      p = ff.tx_ffi_t_s8() as u64
-    else if k == 3
-      p = ff.tx_ffi_t_u16() as u64
-    else if k == 4
-      p = ff.tx_ffi_t_s16() as u64
-    else if k == 5
-      p = ff.tx_ffi_t_u32() as u64
-    else if k == 6
-      p = ff.tx_ffi_t_s32() as u64
-    else if k == 7
-      p = ff.tx_ffi_t_u64() as u64
-    else if k == 8
-      p = ff.tx_ffi_t_s64() as u64
-    else if k == 9
-      p = ff.tx_ffi_t_float() as u64
-    else if k == 10
-      p = ff.tx_ffi_t_double() as u64
-    else
-      p = ff.tx_ffi_t_pointer() as u64
+    match k
+      | 0 =>
+        p = ff.tx_ffi_t_void() as u64
+      | 1 =>
+        p = ff.tx_ffi_t_u8() as u64
+      | 2 =>
+        p = ff.tx_ffi_t_s8() as u64
+      | 3 =>
+        p = ff.tx_ffi_t_u16() as u64
+      | 4 =>
+        p = ff.tx_ffi_t_s16() as u64
+      | 5 =>
+        p = ff.tx_ffi_t_u32() as u64
+      | 6 =>
+        p = ff.tx_ffi_t_s32() as u64
+      | 7 =>
+        p = ff.tx_ffi_t_u64() as u64
+      | 8 =>
+        p = ff.tx_ffi_t_s64() as u64
+      | 9 =>
+        p = ff.tx_ffi_t_float() as u64
+      | 10 =>
+        p = ff.tx_ffi_t_double() as u64
+      | _ =>
+        p = ff.tx_ffi_t_pointer() as u64
   return p
 
 var ffi_structs: Map[str, u64] = Map[str, u64].new()
@@ -1620,20 +1625,21 @@ fn c_call(f: Frame, e: IExpr, dst: u64)
     let x = wf(eval_w(f, ea(e, 0)))
     var r: f64 = 0.0
     unsafe
-      if nm == "sqrt"
-        r = cm.sqrt(x)
-      else if nm == "sin"
-        r = cm.sin(x)
-      else if nm == "cos"
-        r = cm.cos(x)
-      else if nm == "tan"
-        r = cm.tan(x)
-      else if nm == "floor"
-        r = cm.floor(x)
-      else if nm == "ceil"
-        r = cm.ceil(x)
-      else
-        r = cm.fabs(x)
+      match nm
+        | "sqrt" =>
+          r = cm.sqrt(x)
+        | "sin" =>
+          r = cm.sin(x)
+        | "cos" =>
+          r = cm.cos(x)
+        | "tan" =>
+          r = cm.tan(x)
+        | "floor" =>
+          r = cm.floor(x)
+        | "ceil" =>
+          r = cm.ceil(x)
+        | _ =>
+          r = cm.fabs(x)
     store_w(dst, ety(e), fw(r))
     return
   if nm == "fflush"
@@ -1958,187 +1964,189 @@ fn is_a(p: u64, target: Ty): bool
 
 fn eval_builtin(f: Frame, e: IExpr, dst: u64)
   let b = e.builtin
-  if b == Builtin.WriteStr
-    put_str(str_bytes(addr_of_expr(f, ea(e, 0))))
-  else if b == Builtin.WriteInt
-    let v = wi(eval_w(f, ea(e, 0)))       # evaluated before the string is built: an abort inside would leave its buffer open
-    put_str("#{v}")
-  else if b == Builtin.WriteUint
-    let v = eval_w(f, ea(e, 0))
-    put_str("#{v}")
-  else if b == Builtin.WriteFloat
-    put_str(c_format(e.ival as int, wf(eval_w(f, ea(e, 0)))))
-  else if b == Builtin.WriteBool
-    put_str(eval_w(f, ea(e, 0)) != 0 ? "true" : "false")
-  else if b == Builtin.WriteChar
-    let v = eval_w(f, ea(e, 0)) as u32
-    put_str(e.ival == 8 ? char_str(v as u8) : utf8_str(v))
-  else if b == Builtin.Newline
-    put_str("\n")
-  else if b == Builtin.StrEq
-    let a = addr_of_expr(f, ea(e, 0))
-    let c = addr_of_expr(f, ea(e, 1))
-    let n = ldi64(pa(a, 8))
-    var same = n == ldi64(pa(c, 8))
-    if same && n > 0
-      unsafe
-        same = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) == 0
-    store_w(dst, ety(e), bw(same))
-  else if b == Builtin.StrCmp
-    let a = addr_of_expr(f, ea(e, 0))
-    let c = addr_of_expr(f, ea(e, 1))
-    let na = ldi64(pa(a, 8))
-    let nb = ldi64(pa(c, 8))
-    let n = na < nb ? na : nb
-    var r = 0
-    if n > 0
-      unsafe
-        r = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) as int
-    var res: i64 = 0
-    if r != 0
-      res = r < 0 ? -1 : 1
-    else if na < nb
-      res = -1
-    else if na > nb
-      res = 1
-    store_w(dst, ety(e), iw(res))
-  else if b == Builtin.StrSlice
-    let s = addr_of_expr(f, ea(e, 0))
-    let lo = wi(eval_w(f, ea(e, 1)))
-    let hi = wi(eval_w(f, ea(e, 2)))
-    if lo < 0 || hi < lo || hi > ldi64(pa(s, 8))
-      vpanic("string slice out of bounds", e.loc)
-    let n = (hi - lo) as int
-    var tmp = ""
-    if n > 0
-      unsafe
-        tmp = str_from((ld64(s) + (lo as u64)) as u8*, n as usize)
-    new_str(dst, tmp, e.loc)
-  else if b == Builtin.StrFrom
-    let p = eval_w(f, ea(e, 0))
-    let n = eval_w(f, ea(e, 1)) as int
-    var tmp = ""
-    if n > 0
-      unsafe
-        tmp = str_from(p as u8*, n as usize)
-    new_str(dst, tmp, e.loc)
-  else if b == Builtin.CharStr
-    let v = eval_w(f, ea(e, 0)) as u32
-    new_str(dst, e.ival == 8 ? char_str(v as u8) : utf8_str(v), e.loc)
-  else if b == Builtin.StrLen
-    store_w(dst, ety(e), ld64(pa(addr_of_expr(f, ea(e, 0)), 8)))
-  else if b == Builtin.StrAt
-    let s = addr_of_expr(f, ea(e, 0))
-    let i = wi(eval_w(f, ea(e, 1)))
-    if i < 0 || (i as u64) >= (ldi64(pa(s, 8)) as u64)
-      vpanic("index out of bounds", e.loc)
-    store_w(dst, ety(e), ld8(ld64(s) + (i as u64)) as u64)
-  else if b == Builtin.StrCat
-    let a = addr_of_expr(f, ea(e, 0))
-    let c = addr_of_expr(f, ea(e, 1))
-    let na = ldi64(pa(a, 8)) as int
-    let nb = ldi64(pa(c, 8)) as int
-    let di = drop_idx(DropKind.Str, NULL)
-    let o = new_obj(OBJ_HEADER + na + nb + 1, di, e.loc)
-    if na > 0
-      copy_mem(pa(o, OBJ_HEADER), ld64(a), na)
-    if nb > 0
-      copy_mem(pa(o, OBJ_HEADER + na), ld64(c), nb)
-    set_str(dst, pa(o, OBJ_HEADER), na + nb, o)
-  else if b == Builtin.ArrLen
-    let a = eval_w(f, ea(e, 0))
-    store_w(dst, ety(e), a == 0 ? 0 : (arr_len_of(a) as u64))
-  else if b == Builtin.ArrPtr
-    let a = eval_w(f, ea(e, 0))
-    store_w(dst, ety(e), (a == 0 || arr_len_of(a) == 0) ? 0 : ld64(pa(a, ARR_DATA)))
-  else if b == Builtin.StrCStr || b == Builtin.StrPtr
-    if b == Builtin.StrCStr
-      let at = addr_of_expr(f, ea(e, 0))
-      let n = ld64(at + 8)
-      var cut = false
-      unsafe
-        cut = n > 0 && cs.memchr(ld64(at) as void*, 0, n as usize) != NULL
-      if cut
-        vpanic("c_str: the text holds a NUL byte, so C would see only part of it", e.loc)
-    store_w(dst, ety(e), ld64(addr_of_expr(f, ea(e, 0))))
-  else if b == Builtin.ArgCount
-    store_w(dst, ety(e), (s_args.len as u64))
-  else if b == Builtin.Arg
-    let i = wi(eval_w(f, ea(e, 0)))
-    if i < 0 || i >= (s_args.len as i64)
-      vpanic("argument number out of range", e.loc)
-    set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].length(), 0)
-  else if b == Builtin.RangeCk
-    let len = wi(eval_w(f, ea(e, 0)))
-    let lo = wi(eval_w(f, ea(e, 1)))
-    let hi = wi(eval_w(f, ea(e, 2)))
-    if lo < 0 || hi < lo || hi > len
-      vpanic("slice range #{lo}..#{hi} out of bounds (length #{len})", e.loc)
-    store_w(dst, ety(e), iw(hi))
-  else if b == Builtin.Hash
-    let a = ea(e, 0)
-    if ety(a).kind == TyKind.Str
-      store_w(dst, ety(e), hash_str(str_bytes(addr_of_expr(f, a))))
-    else
-      store_w(dst, ety(e), hash_u64(eval_w(f, a)))
-  else if b == Builtin.Panic
-    if e.args.len > 0
-      vpanic(str_bytes(addr_of_expr(f, ea(e, 0))), e.loc)
-    vpanic(e.sval, e.loc)
-  else if b == Builtin.WeakNew
-    let p = eval_w(f, ea(e, 0))
-    weak_retain(p)
-    store_w(dst, ety(e), p)
-  else if b == Builtin.WeakGet
-    let p = eval_w(f, ea(e, 0))
-    if p == 0 || ldi32(pa(p, OBJ_RC)) == 0 || (ldi32(pa(p, OBJ_WEAK)) & GC_DYING) != 0
-      store_w(dst, ety(e), 0)
-    else
-      retain_p(p)
+  match b
+    | Builtin.WriteStr =>
+      put_str(str_bytes(addr_of_expr(f, ea(e, 0))))
+    | Builtin.WriteInt =>
+      let v = wi(eval_w(f, ea(e, 0)))       # evaluated before the string is built: an abort inside would leave its buffer open
+      put_str("#{v}")
+    | Builtin.WriteUint =>
+      let v = eval_w(f, ea(e, 0))
+      put_str("#{v}")
+    | Builtin.WriteFloat =>
+      put_str(c_format(e.ival as int, wf(eval_w(f, ea(e, 0)))))
+    | Builtin.WriteBool =>
+      put_str(eval_w(f, ea(e, 0)) != 0 ? "true" : "false")
+    | Builtin.WriteChar =>
+      let v = eval_w(f, ea(e, 0)) as u32
+      put_str(e.ival == 8 ? char_str(v as u8) : utf8_str(v))
+    | Builtin.Newline =>
+      put_str("\n")
+    | Builtin.StrEq =>
+      let a = addr_of_expr(f, ea(e, 0))
+      let c = addr_of_expr(f, ea(e, 1))
+      let n = ldi64(pa(a, 8))
+      var same = n == ldi64(pa(c, 8))
+      if same && n > 0
+        unsafe
+          same = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) == 0
+      store_w(dst, ety(e), bw(same))
+    | Builtin.StrCmp =>
+      let a = addr_of_expr(f, ea(e, 0))
+      let c = addr_of_expr(f, ea(e, 1))
+      let na = ldi64(pa(a, 8))
+      let nb = ldi64(pa(c, 8))
+      let n = na < nb ? na : nb
+      var r = 0
+      if n > 0
+        unsafe
+          r = cs.memcmp(ld64(a) as void*, ld64(c) as void*, n as usize) as int
+      var res: i64 = 0
+      if r != 0
+        res = r < 0 ? -1 : 1
+      else if na < nb
+        res = -1
+      else if na > nb
+        res = 1
+      store_w(dst, ety(e), iw(res))
+    | Builtin.StrSlice =>
+      let s = addr_of_expr(f, ea(e, 0))
+      let lo = wi(eval_w(f, ea(e, 1)))
+      let hi = wi(eval_w(f, ea(e, 2)))
+      if lo < 0 || hi < lo || hi > ldi64(pa(s, 8))
+        vpanic("string slice out of bounds", e.loc)
+      let n = (hi - lo) as int
+      var tmp = ""
+      if n > 0
+        unsafe
+          tmp = str_from((ld64(s) + (lo as u64)) as u8*, n as usize)
+      new_str(dst, tmp, e.loc)
+    | Builtin.StrFrom =>
+      let p = eval_w(f, ea(e, 0))
+      let n = eval_w(f, ea(e, 1)) as int
+      var tmp = ""
+      if n > 0
+        unsafe
+          tmp = str_from(p as u8*, n as usize)
+      new_str(dst, tmp, e.loc)
+    | Builtin.CharStr =>
+      let v = eval_w(f, ea(e, 0)) as u32
+      new_str(dst, e.ival == 8 ? char_str(v as u8) : utf8_str(v), e.loc)
+    | Builtin.StrLen =>
+      store_w(dst, ety(e), ld64(pa(addr_of_expr(f, ea(e, 0)), 8)))
+    | Builtin.StrAt =>
+      let s = addr_of_expr(f, ea(e, 0))
+      let i = wi(eval_w(f, ea(e, 1)))
+      if i < 0 || (i as u64) >= (ldi64(pa(s, 8)) as u64)
+        vpanic("index out of bounds", e.loc)
+      store_w(dst, ety(e), ld8(ld64(s) + (i as u64)) as u64)
+    | Builtin.StrCat =>
+      let a = addr_of_expr(f, ea(e, 0))
+      let c = addr_of_expr(f, ea(e, 1))
+      let na = ldi64(pa(a, 8)) as int
+      let nb = ldi64(pa(c, 8)) as int
+      let di = drop_idx(DropKind.Str, NULL)
+      let o = new_obj(OBJ_HEADER + na + nb + 1, di, e.loc)
+      if na > 0
+        copy_mem(pa(o, OBJ_HEADER), ld64(a), na)
+      if nb > 0
+        copy_mem(pa(o, OBJ_HEADER + na), ld64(c), nb)
+      set_str(dst, pa(o, OBJ_HEADER), na + nb, o)
+    | Builtin.ArrLen =>
+      let a = eval_w(f, ea(e, 0))
+      store_w(dst, ety(e), a == 0 ? 0 : (arr_len_of(a) as u64))
+    | Builtin.ArrPtr =>
+      let a = eval_w(f, ea(e, 0))
+      store_w(dst, ety(e), (a == 0 || arr_len_of(a) == 0) ? 0 : ld64(pa(a, ARR_DATA)))
+    | Builtin.StrCStr, Builtin.StrPtr =>
+      if b == Builtin.StrCStr
+        let at = addr_of_expr(f, ea(e, 0))
+        let n = ld64(at + 8)
+        var cut = false
+        unsafe
+          cut = n > 0 && cs.memchr(ld64(at) as void*, 0, n as usize) != NULL
+        if cut
+          vpanic("c_str: the text holds a NUL byte, so C would see only part of it", e.loc)
+      store_w(dst, ety(e), ld64(addr_of_expr(f, ea(e, 0))))
+    | Builtin.ArgCount =>
+      store_w(dst, ety(e), (s_args.len as u64))
+    | Builtin.Arg =>
+      let i = wi(eval_w(f, ea(e, 0)))
+      if i < 0 || i >= (s_args.len as i64)
+        vpanic("argument number out of range", e.loc)
+      set_str(dst, cstr_of(s_args[i as int]), s_args[i as int].length(), 0)
+    | Builtin.RangeCk =>
+      let len = wi(eval_w(f, ea(e, 0)))
+      let lo = wi(eval_w(f, ea(e, 1)))
+      let hi = wi(eval_w(f, ea(e, 2)))
+      if lo < 0 || hi < lo || hi > len
+        vpanic("slice range #{lo}..#{hi} out of bounds (length #{len})", e.loc)
+      store_w(dst, ety(e), iw(hi))
+    | Builtin.Hash =>
+      let a = ea(e, 0)
+      if ety(a).kind == TyKind.Str
+        store_w(dst, ety(e), hash_str(str_bytes(addr_of_expr(f, a))))
+      else
+        store_w(dst, ety(e), hash_u64(eval_w(f, a)))
+    | Builtin.Panic =>
+      if e.args.len > 0
+        vpanic(str_bytes(addr_of_expr(f, ea(e, 0))), e.loc)
+      vpanic(e.sval, e.loc)
+    | Builtin.WeakNew =>
+      let p = eval_w(f, ea(e, 0))
+      weak_retain(p)
       store_w(dst, ety(e), p)
-  else if b == Builtin.ArrPush
-    let a = eval_w(f, ea(e, 0))
-    if a == 0
-      vpanic("null reference", e.loc)
-    let v = addr_of_expr(f, ea(e, 1))
-    arr_push(ety(ea(e, 0)), a, v, e.loc)
-  else if b == Builtin.ArrPop
-    let a = eval_w(f, ea(e, 0))
-    let n = a == 0 ? 0 : arr_len_of(a)
-    if n == 0
-      vpanic("pop from an empty array", e.loc)
-    let es = size_of_t(ety(e))
-    copy_mem(dst, pa(ld64(pa(a, ARR_DATA)), (n - 1) * es), es)
-    sti64(pa(a, ARR_LEN), (n - 1) as i64)
-  else if b == Builtin.Alloc
-    let n = eval_w(f, ea(e, 0))
-    let s0 = size_of_t(e.ty_arg as Ty)
-    let sz = (s0 > 1 ? s0 : 1) as u64
-    if n > ((1 as u64) << 31) || (n != 0 && sz > ((1 as u64) << 40) / n)
-      vpanic("out of memory", e.loc)
-    store_w(dst, ety(e), alloc_block((n * sz) as int))
-  else if b == Builtin.Free
-    free_block(eval_w(f, ea(e, 0)), e.loc)
-  else if b == Builtin.Zeroed && ety(e).kind == TyKind.Struct
-    zero_mem(dst, size_of_t(ety(e)))
-  else if b == Builtin.Zeroed
-    let zc = plain_class(ety(e))
-    store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
-  else if b == Builtin.RtCall && e.sval == "tx_collect_now"
-    store_w(dst, ety(e), iw(collect_now() as i64))
-  else if b == Builtin.RtCall && e.sval == "tx_clear_errno"
-    store_w(dst, ety(e), iw(0))                   # the interpreter clears errno before each C call itself
-  else if b == Builtin.RtCall && e.sval == "tx_errno"
-    var en = 0
-    unsafe
-      en = ff.tx_ffi_last_errno() as int
-    store_w(dst, ety(e), iw(en as i64))
-  else if b == Builtin.RtCall && e.sval.starts_with("tx_fib_")
-    vm_fiber(f, e, dst)
-  else if b == Builtin.RtCall && e.sval.starts_with("tx_net_")
-    vm_net(f, e, dst)
-  else if b == Builtin.RawThreadStart || b == Builtin.RawThreadJoin || b == Builtin.RtCall
-    vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
+    | Builtin.WeakGet =>
+      let p = eval_w(f, ea(e, 0))
+      if p == 0 || ldi32(pa(p, OBJ_RC)) == 0 || (ldi32(pa(p, OBJ_WEAK)) & GC_DYING) != 0
+        store_w(dst, ety(e), 0)
+      else
+        retain_p(p)
+        store_w(dst, ety(e), p)
+    | Builtin.ArrPush =>
+      let a = eval_w(f, ea(e, 0))
+      if a == 0
+        vpanic("null reference", e.loc)
+      let v = addr_of_expr(f, ea(e, 1))
+      arr_push(ety(ea(e, 0)), a, v, e.loc)
+    | Builtin.ArrPop =>
+      let a = eval_w(f, ea(e, 0))
+      let n = a == 0 ? 0 : arr_len_of(a)
+      if n == 0
+        vpanic("pop from an empty array", e.loc)
+      let es = size_of_t(ety(e))
+      copy_mem(dst, pa(ld64(pa(a, ARR_DATA)), (n - 1) * es), es)
+      sti64(pa(a, ARR_LEN), (n - 1) as i64)
+    | Builtin.Alloc =>
+      let n = eval_w(f, ea(e, 0))
+      let s0 = size_of_t(e.ty_arg as Ty)
+      let sz = (s0 > 1 ? s0 : 1) as u64
+      if n > ((1 as u64) << 31) || (n != 0 && sz > ((1 as u64) << 40) / n)
+        vpanic("out of memory", e.loc)
+      store_w(dst, ety(e), alloc_block((n * sz) as int))
+    | Builtin.Free =>
+      free_block(eval_w(f, ea(e, 0)), e.loc)
+    | Builtin.Zeroed if ety(e).kind == TyKind.Struct =>
+      zero_mem(dst, size_of_t(ety(e)))
+    | Builtin.Zeroed =>
+      let zc = plain_class(ety(e))
+      store_w(dst, ety(e), new_obj(instance_layout(zc).size, drop_idx(DropKind.Class, zc), e.loc))
+    | Builtin.RtCall if e.sval == "tx_collect_now" =>
+      store_w(dst, ety(e), iw(collect_now() as i64))
+    | Builtin.RtCall if e.sval == "tx_clear_errno" =>
+      store_w(dst, ety(e), iw(0))                   # the interpreter clears errno before each C call itself
+    | Builtin.RtCall if e.sval == "tx_errno" =>
+      var en = 0
+      unsafe
+        en = ff.tx_ffi_last_errno() as int
+      store_w(dst, ety(e), iw(en as i64))
+    | Builtin.RtCall if e.sval.starts_with("tx_fib_") =>
+      vm_fiber(f, e, dst)
+    | Builtin.RtCall if e.sval.starts_with("tx_net_") =>
+      vm_net(f, e, dst)
+    | Builtin.RawThreadStart, Builtin.RawThreadJoin, Builtin.RtCall =>
+      vpanic("threads are not available in the interpreter (spawn_thread runs the worker at once there)", e.loc)
+    | _ =>
 
 fn is_dst_kind(k: ExprKind): bool
   return k == ExprKind.Call || k == ExprKind.CallClosure || k == ExprKind.CallPtr || k == ExprKind.CCall || k == ExprKind.Builtin || k == ExprKind.Interp || k == ExprKind.Str || k == ExprKind.VarField || k == ExprKind.CVar
@@ -2281,70 +2289,71 @@ fn eval_into(f: Frame, e: IExpr, dst: u64)
     return
   let k = e.kind
   let n = size_of_t(ety(e))
-  if k == ExprKind.None || k == ExprKind.Null
-    zero_mem(dst, n)
-  else if k == ExprKind.Var || k == ExprKind.Field || k == ExprKind.Deref || k == ExprKind.Index || k == ExprKind.ArrAt || k == ExprKind.EnvField
-    copy_mem(dst, place(f, e), n)
-  else if k == ExprKind.Call
-    do_call(f, e, dst)
-  else if k == ExprKind.CallClosure
-    call_closure(f, e, dst)
-  else if k == ExprKind.CallPtr
-    call_ptr(f, e, dst)
-  else if k == ExprKind.CCall
-    c_call(f, e, dst)
-  else if k == ExprKind.Builtin
-    eval_builtin(f, e, dst)
-  else if k == ExprKind.Interp
-    sinks.push("")
-    for a in e.args
-      let sp0 = sp
-      let sz = size_of_t(ety(a as IExpr))
-      let m = push(sz > 8 ? sz : 8, 16, (a as IExpr).loc)
-      eval_into(f, a as IExpr, m)
-      sp = sp0
-    new_str(dst, sinks.pop(), e.loc)
-  else if k == ExprKind.Str
-    set_str(dst, cstr_of(e.sval), e.sval.length(), 0)
-  else if k == ExprKind.Select
-    if eval_w(f, ea(e, 0)) != 0
-      eval_into(f, ea(e, 1), dst)
-    else
-      eval_into(f, ea(e, 2), dst)
-  else if k == ExprKind.StructLit
-    zero_mem(dst, n)
-    let lay = layout_of(ety(e))
-    var i = 0
-    for ft in ety(e).fields
-      if i < (e.args.len as int) && e.args[i] != NULL
-        if ft.bits > 0
-          store_bits(pa(dst, lay.offsets[i]), ft, eval_w(f, ea(e, i)))
-        else
-          eval_into(f, ea(e, i), pa(dst, lay.offsets[i]))
-      i += 1
-  else if k == ExprKind.VariantNew
-    zero_mem(dst, n)
-    sti32(dst, e.ival as i32)
-    var j = 0
-    for a in e.args
-      eval_into(f, a as IExpr, pa(dst, variant_field_offset(ety(e), e.ival as int, j)))
-      j += 1
-  else if k == ExprKind.VarField
-    copy_mem(dst, place(f, e), n)
-  else if k == ExprKind.Retain
-    eval_into(f, ea(e, 0), dst)
-    retain_at(ety(ea(e, 0)), dst)
-  else if k == ExprKind.Take
-    let p = place(f, ea(e, 0))
-    copy_mem(dst, p, n)
-    zero_mem(p, n)
-  else if k == ExprKind.CVar
-    let p = find_symbol(e.sval)
-    if p == 0
-      unsupported("the C variable #{e.sval} has no symbol in the libraries loaded", e.loc)
-    copy_mem(dst, p, n)
-  else
-    internal("cannot evaluate #{exprkind_name(k)} into memory")
+  match k
+    | ExprKind.None, ExprKind.Null =>
+      zero_mem(dst, n)
+    | ExprKind.Var, ExprKind.Field, ExprKind.Deref, ExprKind.Index, ExprKind.ArrAt, ExprKind.EnvField =>
+      copy_mem(dst, place(f, e), n)
+    | ExprKind.Call =>
+      do_call(f, e, dst)
+    | ExprKind.CallClosure =>
+      call_closure(f, e, dst)
+    | ExprKind.CallPtr =>
+      call_ptr(f, e, dst)
+    | ExprKind.CCall =>
+      c_call(f, e, dst)
+    | ExprKind.Builtin =>
+      eval_builtin(f, e, dst)
+    | ExprKind.Interp =>
+      sinks.push("")
+      for a in e.args
+        let sp0 = sp
+        let sz = size_of_t(ety(a as IExpr))
+        let m = push(sz > 8 ? sz : 8, 16, (a as IExpr).loc)
+        eval_into(f, a as IExpr, m)
+        sp = sp0
+      new_str(dst, sinks.pop(), e.loc)
+    | ExprKind.Str =>
+      set_str(dst, cstr_of(e.sval), e.sval.length(), 0)
+    | ExprKind.Select =>
+      if eval_w(f, ea(e, 0)) != 0
+        eval_into(f, ea(e, 1), dst)
+      else
+        eval_into(f, ea(e, 2), dst)
+    | ExprKind.StructLit =>
+      zero_mem(dst, n)
+      let lay = layout_of(ety(e))
+      var i = 0
+      for ft in ety(e).fields
+        if i < (e.args.len as int) && e.args[i] != NULL
+          if ft.bits > 0
+            store_bits(pa(dst, lay.offsets[i]), ft, eval_w(f, ea(e, i)))
+          else
+            eval_into(f, ea(e, i), pa(dst, lay.offsets[i]))
+        i += 1
+    | ExprKind.VariantNew =>
+      zero_mem(dst, n)
+      sti32(dst, e.ival as i32)
+      var j = 0
+      for a in e.args
+        eval_into(f, a as IExpr, pa(dst, variant_field_offset(ety(e), e.ival as int, j)))
+        j += 1
+    | ExprKind.VarField =>
+      copy_mem(dst, place(f, e), n)
+    | ExprKind.Retain =>
+      eval_into(f, ea(e, 0), dst)
+      retain_at(ety(ea(e, 0)), dst)
+    | ExprKind.Take =>
+      let p = place(f, ea(e, 0))
+      copy_mem(dst, p, n)
+      zero_mem(p, n)
+    | ExprKind.CVar =>
+      let p = find_symbol(e.sval)
+      if p == 0
+        unsupported("the C variable #{e.sval} has no symbol in the libraries loaded", e.loc)
+      copy_mem(dst, p, n)
+    | _ =>
+      internal("cannot evaluate #{exprkind_name(k)} into memory")
 
 fn eval_discard(f: Frame, e: IExpr)
   let sp0 = sp
@@ -2371,98 +2380,100 @@ fn exec(f: Frame, s: IStmt): Flow
   if s_dbg != NULL
     dbg_step(f, s)
   var result = Flow.Next
-  if s.kind == StmtKind.Var
-    let ty = s.ty as Ty
-    let sz = size_of_t(ty)
-    let slot = push(sz, align_of_t(ty), s.loc)
-    if s.a != NULL
-      eval_into(f, s.a as IExpr, slot)
-    f.names.push(Slot(name: s.name, a: slot, ty: ty))
-    sp = slot + (sz as u64)
-    return Flow.Next
-  else if s.kind == StmtKind.Assign
-    let a = s.a as IExpr
-    let ty = ety(a)
-    if is_scalar(ty)
-      let w = eval_w(f, s.b as IExpr)
-      let bi = bitfield_index(a)
-      if bi >= 0
-        store_bits(place(f, a), ety(ea(a, 0)).fields[bi], w)
-      else
-        store_w(place(f, a), ty, w)
-    else
+  match s.kind
+    | StmtKind.Var =>
+      let ty = s.ty as Ty
       let sz = size_of_t(ty)
-      let tmp = push(sz > 8 ? sz : 8, 16, s.loc)
-      eval_into(f, s.b as IExpr, tmp)
-      copy_mem(place(f, a), tmp, sz)
-  else if s.kind == StmtKind.If
-    if eval_w(f, s.a as IExpr) != 0
-      result = scoped(f, s.body)
-    else
-      result = scoped(f, s.els)
-  else if s.kind == StmtKind.While
-    var go = true
-    while go && eval_w(f, s.a as IExpr) != 0
-      if s_dbg != NULL
-        f.line = 0                    # each pass through the body is a new line for the debugger
-      let fl_ = scoped(f, s.body)
-      if fl_ == Flow.Break
-        go = false
-      else if fl_ == Flow.Ret
-        result = Flow.Ret
-        go = false
-  else if s.kind == StmtKind.ForRange
-    let lo = wi(eval_w(f, s.a as IExpr))
-    let hi = wi(eval_w(f, s.b as IExpr))
-    let t = s.ty as Ty
-    let nm = f.names.len
-    let slot = push(size_of_t(t), align_of_t(t), s.loc)
-    f.names.push(Slot(name: s.name, a: slot, ty: t))
-    let sp1 = sp
-    var done = s.inclusive ? cmp_ints(Op.Gt, lo, hi, t) : !cmp_ints(Op.Lt, lo, hi, t)
-    var cur = lo
-    while !done
-      store_w(slot, t, iw(cur))
-      if s_dbg != NULL
-        f.line = 0
-      let fl_ = scoped(f, s.body)
-      if fl_ == Flow.Break
-        break
-      if fl_ == Flow.Ret
-        result = Flow.Ret
-        break
-      cur = wi(load_w(slot, t))
-      if s.inclusive
-        done = cur == hi
-        if !done
+      let slot = push(sz, align_of_t(ty), s.loc)
+      if s.a != NULL
+        eval_into(f, s.a as IExpr, slot)
+      f.names.push(Slot(name: s.name, a: slot, ty: ty))
+      sp = slot + (sz as u64)
+      return Flow.Next
+    | StmtKind.Assign =>
+      let a = s.a as IExpr
+      let ty = ety(a)
+      if is_scalar(ty)
+        let w = eval_w(f, s.b as IExpr)
+        let bi = bitfield_index(a)
+        if bi >= 0
+          store_bits(place(f, a), ety(ea(a, 0)).fields[bi], w)
+        else
+          store_w(place(f, a), ty, w)
+      else
+        let sz = size_of_t(ty)
+        let tmp = push(sz > 8 ? sz : 8, 16, s.loc)
+        eval_into(f, s.b as IExpr, tmp)
+        copy_mem(place(f, a), tmp, sz)
+    | StmtKind.If =>
+      if eval_w(f, s.a as IExpr) != 0
+        result = scoped(f, s.body)
+      else
+        result = scoped(f, s.els)
+    | StmtKind.While =>
+      var go = true
+      while go && eval_w(f, s.a as IExpr) != 0
+        if s_dbg != NULL
+          f.line = 0                    # each pass through the body is a new line for the debugger
+        let fl_ = scoped(f, s.body)
+        if fl_ == Flow.Break
+          go = false
+        else if fl_ == Flow.Ret
+          result = Flow.Ret
+          go = false
+    | StmtKind.ForRange =>
+      let lo = wi(eval_w(f, s.a as IExpr))
+      let hi = wi(eval_w(f, s.b as IExpr))
+      let t = s.ty as Ty
+      let nm = f.names.len
+      let slot = push(size_of_t(t), align_of_t(t), s.loc)
+      f.names.push(Slot(name: s.name, a: slot, ty: t))
+      let sp1 = sp
+      var done = s.inclusive ? cmp_ints(Op.Gt, lo, hi, t) : !cmp_ints(Op.Lt, lo, hi, t)
+      var cur = lo
+      while !done
+        store_w(slot, t, iw(cur))
+        if s_dbg != NULL
+          f.line = 0
+        let fl_ = scoped(f, s.body)
+        if fl_ == Flow.Break
+          break
+        if fl_ == Flow.Ret
+          result = Flow.Ret
+          break
+        cur = wi(load_w(slot, t))
+        if s.inclusive
+          done = cur == hi
+          if !done
+            cur = wrap_int(cur + 1, t)
+        else
           cur = wrap_int(cur + 1, t)
-      else
-        cur = wrap_int(cur + 1, t)
-        done = !cmp_ints(Op.Lt, cur, hi, t)
-    while f.names.len > nm
-      f.names.pop()
-    sp = sp1
-  else if s.kind == StmtKind.Break
-    result = Flow.Break
-  else if s.kind == StmtKind.Continue
-    result = Flow.Cont
-  else if s.kind == StmtKind.Return
-    if s.a != NULL
-      if f.ret != 0
-        eval_into(f, s.a as IExpr, f.ret)
-      else
-        eval_discard(f, s.a as IExpr)
-    result = Flow.Ret
-  else if s.kind == StmtKind.Expr
-    eval_discard(f, s.a as IExpr)
-  else if s.kind == StmtKind.Release
-    let a = s.a as IExpr
-    let sz = size_of_t(ety(a))
-    let tmp = push(sz > 8 ? sz : 8, 16, s.loc)
-    eval_into(f, a, tmp)
-    release_at(ety(a), tmp)
-  else if s.kind == StmtKind.Block
-    result = scoped(f, s.body)
+          done = !cmp_ints(Op.Lt, cur, hi, t)
+      while f.names.len > nm
+        f.names.pop()
+      sp = sp1
+    | StmtKind.Break =>
+      result = Flow.Break
+    | StmtKind.Continue =>
+      result = Flow.Cont
+    | StmtKind.Return =>
+      if s.a != NULL
+        if f.ret != 0
+          eval_into(f, s.a as IExpr, f.ret)
+        else
+          eval_discard(f, s.a as IExpr)
+      result = Flow.Ret
+    | StmtKind.Expr =>
+      eval_discard(f, s.a as IExpr)
+    | StmtKind.Release =>
+      let a = s.a as IExpr
+      let sz = size_of_t(ety(a))
+      let tmp = push(sz > 8 ? sz : 8, 16, s.loc)
+      eval_into(f, a, tmp)
+      release_at(ety(a), tmp)
+    | StmtKind.Block =>
+      result = scoped(f, s.body)
+    | _ =>
   sp = sp0
   return result
 
@@ -2527,52 +2538,54 @@ fn vm_task_main()
     rt_call(c.void, "tx_fib_suspend", 1 as i32)
 
 fn vm_fiber(f: Frame, e: IExpr, dst: u64)
-  if e.sval == "tx_fib_new"
-    if !vm_task_guarded
-      vm_task_guarded = true
+  match e.sval
+    | "tx_fib_new" =>
+      if !vm_task_guarded
+        vm_task_guarded = true
+        unsafe
+          rt_call(c.void, "tx_fib_crash_guard")      # so overflowing a task's stack is still reported
+      let t = VmStack.new()
+      t.base = vm_spare_vars.len > 0 ? vm_spare_vars[vm_spare_vars.len - 1] : c_calloc(1, VM_TASK_VARS)
+      if vm_spare_vars.len > 0
+        let _ = vm_spare_vars.pop()
+      if t.base == 0
+        internal("no memory for a task")
+      t.limit = t.base + (VM_TASK_VARS as u64)
+      t.top = t.base
+      var h: u64 = 0
       unsafe
-        rt_call(c.void, "tx_fib_crash_guard")      # so overflowing a task's stack is still reported
-    let t = VmStack.new()
-    t.base = vm_spare_vars.len > 0 ? vm_spare_vars[vm_spare_vars.len - 1] : c_calloc(1, VM_TASK_VARS)
-    if vm_spare_vars.len > 0
-      let _ = vm_spare_vars.pop()
-    if t.base == 0
-      internal("no memory for a task")
-    t.limit = t.base + (VM_TASK_VARS as u64)
-    t.top = t.base
-    var h: u64 = 0
-    unsafe
-      h = rt_call(u64, "tx_fib_new", vm_task_main, VM_TASK_STACK_KIB as i32)
-    vm_tasks.set(h, t)
-    store_w(dst, ety(e), h)
-  else if e.sval == "tx_fib_resume"
-    let h = eval_w(f, ea(e, 0))
-    let t = vm_tasks.at(h)
-    vm_exchange(t)                      # the task's state in, the hub's kept in `t`
-    unsafe
-      rt_call(c.void, "tx_fib_resume", h)
-    vm_exchange(t)
-    if vm_task_failed
-      vm_task_failed = false
-      raise_abort(abort_code)
-  else if e.sval == "tx_fib_suspend"
-    let dead = eval_w(f, ea(e, 0)) as i32
-    unsafe
-      rt_call(c.void, "tx_fib_suspend", dead)
-  else if e.sval == "tx_fib_free"
-    let h = eval_w(f, ea(e, 0))
-    if vm_spare_vars.len < 64
-      vm_spare_vars.push(vm_tasks.at(h).base)
-    else
-      c_free(vm_tasks.at(h).base)
-    vm_tasks.remove(h)
-    unsafe
-      rt_call(c.void, "tx_fib_free", h)
-  else if e.sval == "tx_fib_idle"
-    let ms = eval_w(f, ea(e, 0)) as i32
-    flush_out()
-    unsafe
-      rt_call(c.void, "tx_fib_idle", ms)
+        h = rt_call(u64, "tx_fib_new", vm_task_main, VM_TASK_STACK_KIB as i32)
+      vm_tasks.set(h, t)
+      store_w(dst, ety(e), h)
+    | "tx_fib_resume" =>
+      let h = eval_w(f, ea(e, 0))
+      let t = vm_tasks.at(h)
+      vm_exchange(t)                      # the task's state in, the hub's kept in `t`
+      unsafe
+        rt_call(c.void, "tx_fib_resume", h)
+      vm_exchange(t)
+      if vm_task_failed
+        vm_task_failed = false
+        raise_abort(abort_code)
+    | "tx_fib_suspend" =>
+      let dead = eval_w(f, ea(e, 0)) as i32
+      unsafe
+        rt_call(c.void, "tx_fib_suspend", dead)
+    | "tx_fib_free" =>
+      let h = eval_w(f, ea(e, 0))
+      if vm_spare_vars.len < 64
+        vm_spare_vars.push(vm_tasks.at(h).base)
+      else
+        c_free(vm_tasks.at(h).base)
+      vm_tasks.remove(h)
+      unsafe
+        rt_call(c.void, "tx_fib_free", h)
+    | "tx_fib_idle" =>
+      let ms = eval_w(f, ea(e, 0)) as i32
+      flush_out()
+      unsafe
+        rt_call(c.void, "tx_fib_idle", ms)
+    | _ =>
 
 ## std/net: the same runtime functions compiled code calls.
 fn vm_net(f: Frame, e: IExpr, dst: u64)
@@ -2583,40 +2596,41 @@ fn vm_net(f: Frame, e: IExpr, dst: u64)
     flush_out()
   var r: i64 = 0
   unsafe
-    if e.sval == "tx_net_dial"
-      r = rt_call(i64, "tx_net_dial", a[0] as c.void*, a[1] as% i32, a[2] as% i32)
-    else if e.sval == "tx_net_listen"
-      r = rt_call(i64, "tx_net_listen", a[0] as c.void*, a[1] as% i32)
-    else if e.sval == "tx_net_accept"
-      r = rt_call(i64, "tx_net_accept", a[0] as% i64)
-    else if e.sval == "tx_net_recv"
-      r = rt_call(i64, "tx_net_recv", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
-    else if e.sval == "tx_net_send"
-      r = rt_call(i64, "tx_net_send", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
-    else if e.sval == "tx_net_connected"
-      r = rt_call(i32, "tx_net_connected", a[0] as% i64) as i64
-    else if e.sval == "tx_net_close"
-      rt_call(c.void, "tx_net_close", a[0] as% i64)
-    else if e.sval == "tx_net_port"
-      r = rt_call(i32, "tx_net_port", a[0] as% i64) as i64
-    else if e.sval == "tx_net_poll"
-      r = rt_call(i32, "tx_net_poll", a[0] as c.void*, a[1] as c.void*, a[2] as c.void*, a[3] as% i32, a[4] as% i32) as i64
-    else if e.sval == "tx_net_spawn"
-      r = rt_call(i64, "tx_net_spawn", a[0] as c.void*, a[1] as% i32, a[2] as% i32, a[3] as c.void*)
-    else if e.sval == "tx_net_read"
-      r = rt_call(i64, "tx_net_read", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
-    else if e.sval == "tx_net_write"
-      r = rt_call(i64, "tx_net_write", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
-    else if e.sval == "tx_net_pclose"
-      rt_call(c.void, "tx_net_pclose", a[0] as% i64)
-    else if e.sval == "tx_net_kill"
-      rt_call(c.void, "tx_net_kill", a[0] as% i64, a[1] as% i32)
-    else if e.sval == "tx_net_exit"
-      r = rt_call(i64, "tx_net_exit", a[0] as% i64, a[1] as% i32)
-    else if e.sval == "tx_net_why"
-      r = rt_call(i32, "tx_net_why", a[0] as c.void*, a[1] as% i32) as i64
-    else
-      internal("unknown socket call #{e.sval}")
+    match e.sval
+      | "tx_net_dial" =>
+        r = rt_call(i64, "tx_net_dial", a[0] as c.void*, a[1] as% i32, a[2] as% i32)
+      | "tx_net_listen" =>
+        r = rt_call(i64, "tx_net_listen", a[0] as c.void*, a[1] as% i32)
+      | "tx_net_accept" =>
+        r = rt_call(i64, "tx_net_accept", a[0] as% i64)
+      | "tx_net_recv" =>
+        r = rt_call(i64, "tx_net_recv", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
+      | "tx_net_send" =>
+        r = rt_call(i64, "tx_net_send", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
+      | "tx_net_connected" =>
+        r = rt_call(i32, "tx_net_connected", a[0] as% i64) as i64
+      | "tx_net_close" =>
+        rt_call(c.void, "tx_net_close", a[0] as% i64)
+      | "tx_net_port" =>
+        r = rt_call(i32, "tx_net_port", a[0] as% i64) as i64
+      | "tx_net_poll" =>
+        r = rt_call(i32, "tx_net_poll", a[0] as c.void*, a[1] as c.void*, a[2] as c.void*, a[3] as% i32, a[4] as% i32) as i64
+      | "tx_net_spawn" =>
+        r = rt_call(i64, "tx_net_spawn", a[0] as c.void*, a[1] as% i32, a[2] as% i32, a[3] as c.void*)
+      | "tx_net_read" =>
+        r = rt_call(i64, "tx_net_read", a[0] as% i64, a[1] as c.void*, a[2] as% i64)
+      | "tx_net_write" =>
+        r = rt_call(i64, "tx_net_write", a[0] as% i64, a[1] as c.void*, a[2] as% i64, a[3] as% i64)
+      | "tx_net_pclose" =>
+        rt_call(c.void, "tx_net_pclose", a[0] as% i64)
+      | "tx_net_kill" =>
+        rt_call(c.void, "tx_net_kill", a[0] as% i64, a[1] as% i32)
+      | "tx_net_exit" =>
+        r = rt_call(i64, "tx_net_exit", a[0] as% i64, a[1] as% i32)
+      | "tx_net_why" =>
+        r = rt_call(i32, "tx_net_why", a[0] as c.void*, a[1] as% i32) as i64
+      | _ =>
+        internal("unknown socket call #{e.sval}")
   if e.sval != "tx_net_close" && e.sval != "tx_net_pclose" && e.sval != "tx_net_kill"
     store_w(dst, ety(e), r as% u64)
 

@@ -408,60 +408,61 @@ macro cli(name, body)
         word = k.kids[0].text
       let n = k.kids.len as int - 1
       var wrong = ""
-      if word == "desc" && n == 1
-        let text = k.kids[1]
-        out.push(quote
-          $c.about = $text
-        )
-      else if word == "alias" && n == 1
-        let other = k.kids[1]
-        out.push(quote
-          $c.aliases.push($other)
-        )
-      else if word == "command" && n == 2 && k.kids[1].kind == "Str"
-        let next = ident("cli_c#{vars.len}")
-        let sub_spec = k.kids[1]
-        out.push(quote
-          let $next = $c.command($sub_spec)
-        )
-        vars.push(next)
-        specs.push(sub_spec)
-        blocks.push(as_block(k.kids[2]))
-        parents.push(i)
-      else if word == "opt" && (n == 5 || n == 6) && k.kids[1].kind == "Name" && k.kids[2].kind == "Name"
-        let id = k.kids[1].text
-        var kind = k.kids[2].text
-        let key = ast_str(id)
-        let short = k.kids[3]
-        let long = k.kids[4]
-        let help = k.kids[5]
-        names.push(id)
-        owners.push(i)
-        kinds.push(kind)
-        var call = quote
-          $c.opt_str($key, $short, $long, $help)
-        if kind == "int"
-          call = quote
-            $c.opt_int($key, $short, $long, $help)
-        else if kind == "float"
-          call = quote
-            $c.opt_float($key, $short, $long, $help)
-        else if kind == "bool"
-          call = quote
-            $c.opt_bool($key, $short, $long, $help)
-        else if kind != "str"
-          wrong = "an option is a `str`, `int`, `float` or `bool`, not `#{kind}`"
-        if n == 6
-          call.kids.push(k.kids[6])
-        out.push(call)
-      else if (word == "action" || word == "preRun" || word == "postRun") && n == 1
-        hooks.push(k)
-      else if word == "interactive_shell" && n == 0 && i == 0
-        shell = true
-      else if word == "otherwise" && n == 2 && shell && i == 0 && k.kids[1].kind == "Name"
-        hooks.push(k)
-      else
-        wrong = "only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`"
+      match word
+        | "desc" if n == 1 =>
+          let text = k.kids[1]
+          out.push(quote
+            $c.about = $text
+          )
+        | "alias" if n == 1 =>
+          let other = k.kids[1]
+          out.push(quote
+            $c.aliases.push($other)
+          )
+        | "command" if n == 2 && k.kids[1].kind == "Str" =>
+          let next = ident("cli_c#{vars.len}")
+          let sub_spec = k.kids[1]
+          out.push(quote
+            let $next = $c.command($sub_spec)
+          )
+          vars.push(next)
+          specs.push(sub_spec)
+          blocks.push(as_block(k.kids[2]))
+          parents.push(i)
+        | "opt" if (n == 5 || n == 6) && k.kids[1].kind == "Name" && k.kids[2].kind == "Name" =>
+          let id = k.kids[1].text
+          var kind = k.kids[2].text
+          let key = ast_str(id)
+          let short = k.kids[3]
+          let long = k.kids[4]
+          let help = k.kids[5]
+          names.push(id)
+          owners.push(i)
+          kinds.push(kind)
+          var call = quote
+            $c.opt_str($key, $short, $long, $help)
+          if kind == "int"
+            call = quote
+              $c.opt_int($key, $short, $long, $help)
+          else if kind == "float"
+            call = quote
+              $c.opt_float($key, $short, $long, $help)
+          else if kind == "bool"
+            call = quote
+              $c.opt_bool($key, $short, $long, $help)
+          else if kind != "str"
+            wrong = "an option is a `str`, `int`, `float` or `bool`, not `#{kind}`"
+          if n == 6
+            call.kids.push(k.kids[6])
+          out.push(call)
+        | "action", "preRun", "postRun" if n == 1 =>
+          hooks.push(k)
+        | "interactive_shell" if n == 0 && i == 0 =>
+          shell = true
+        | "otherwise" if n == 2 && shell && i == 0 && k.kids[1].kind == "Name" =>
+          hooks.push(k)
+        | _ =>
+          wrong = "only desc, alias, command, opt, action, preRun and postRun go directly in `cli` and `command`"
       if wrong.len > 0
         out.push(node("Call", k.lo, k.hi, 0, "", "", "", [ident("compile_error"), ast_str(wrong)]))
     for h in hooks

@@ -117,34 +117,38 @@ fn _sequence(s: str): Option[Decoded]
   if f < 0
     return none
   var code = KeyCode.Unknown
-  if f == 'A'
-    code = KeyCode.Up
-  else if f == 'B'
-    code = KeyCode.Down
-  else if f == 'C'
-    code = KeyCode.Right
-  else if f == 'D'
-    code = KeyCode.Left
-  else if f == 'H'
-    code = KeyCode.Home
-  else if f == 'F'
-    code = KeyCode.End
-  else if f == 'Z'
-    code = KeyCode.Tab
-  else if f == '~'
-    let p = params[0]
-    if p == 1 || p == 7
+  match f
+    | 'A' =>
+      code = KeyCode.Up
+    | 'B' =>
+      code = KeyCode.Down
+    | 'C' =>
+      code = KeyCode.Right
+    | 'D' =>
+      code = KeyCode.Left
+    | 'H' =>
       code = KeyCode.Home
-    else if p == 4 || p == 8
+    | 'F' =>
       code = KeyCode.End
-    else if p == 2
-      code = KeyCode.Insert
-    else if p == 3
-      code = KeyCode.Delete
-    else if p == 5
-      code = KeyCode.PageUp
-    else if p == 6
-      code = KeyCode.PageDown
+    | 'Z' =>
+      code = KeyCode.Tab
+    | '~' =>
+      let p = params[0]
+      match p
+        | 1, 7 =>
+          code = KeyCode.Home
+        | 4, 8 =>
+          code = KeyCode.End
+        | 2 =>
+          code = KeyCode.Insert
+        | 3 =>
+          code = KeyCode.Delete
+        | 5 =>
+          code = KeyCode.PageUp
+        | 6 =>
+          code = KeyCode.PageDown
+        | _ =>
+    | _ =>
   var k = Key(code: code, shift: f == 'Z')
   if params.len > 1 && params[1] > 1                    # `ESC [ 1 ; mod X`: mod is 1 + shift(1) alt(2) ctrl(4)
     let m = params[1] - 1

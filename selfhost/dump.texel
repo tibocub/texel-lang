@@ -83,16 +83,17 @@ fn main()
     exit(2)
   let stage = arg(1)
   let file = arg(2)
-  if stage == "ast"
-    dump_ast(file)
-  else if stage == "print"
-    dump_print(file)
-  else if stage == "modules"
-    dump_modules(file)
-  else if stage == "ir"
-    dump_checked(file, false, true)
-  else if stage == "c"
-    dump_checked(file, true, !(arg_count() > 3 && arg(3) == "--no-line"))
-  else
-    print("unknown stage #{stage}")
-    exit(2)
+  match stage
+    | "ast" =>
+      dump_ast(file)
+    | "print" =>
+      dump_print(file)
+    | "modules" =>
+      dump_modules(file)
+    | "ir" =>
+      dump_checked(file, false, true)
+    | "c" =>
+      dump_checked(file, true, !(arg_count() > 3 && arg(3) == "--no-line"))
+    | _ =>
+      print("unknown stage #{stage}")
+      exit(2)

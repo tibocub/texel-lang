@@ -71,30 +71,32 @@ class NoGcWalk
       for a in x.args
         self.walk(a)
       return
-    if k == ExprKind.Retain
-      self.flag(x.loc, "copies a counted reference here")
-    else if k == ExprKind.New
-      self.flag(x.loc, "creates a class object here")
-    else if k == ExprKind.Closure
-      self.flag(x.loc, "creates a closure here")
-    else if k == ExprKind.CallClosure
-      self.flag(x.loc, "calls a closure here, and nothing says what it does")
-    else if k == ExprKind.ArrayLit
-      self.flag(x.loc, "creates an array here")
-    else if k == ExprKind.Interp
-      self.flag(x.loc, "builds a string here")
-    else if k == ExprKind.Builtin
-      let b = x.builtin
-      if b == Builtin.StrCat
-        self.flag(x.loc, "joins strings here")
-      else if b == Builtin.ArrPush
-        self.flag(x.loc, "grows an array here")
-      else if b == Builtin.ArrPop
-        self.flag(x.loc, "takes a counted element out of an array here")
-      else if b == Builtin.WeakNew || b == Builtin.WeakGet
-        self.flag(x.loc, "uses a weak reference here")
-    else if k == ExprKind.Call
-      self.add_calls(x)
+    match k
+      | ExprKind.Retain =>
+        self.flag(x.loc, "copies a counted reference here")
+      | ExprKind.New =>
+        self.flag(x.loc, "creates a class object here")
+      | ExprKind.Closure =>
+        self.flag(x.loc, "creates a closure here")
+      | ExprKind.CallClosure =>
+        self.flag(x.loc, "calls a closure here, and nothing says what it does")
+      | ExprKind.ArrayLit =>
+        self.flag(x.loc, "creates an array here")
+      | ExprKind.Interp =>
+        self.flag(x.loc, "builds a string here")
+      | ExprKind.Builtin =>
+        let b = x.builtin
+        if b == Builtin.StrCat
+          self.flag(x.loc, "joins strings here")
+        else if b == Builtin.ArrPush
+          self.flag(x.loc, "grows an array here")
+        else if b == Builtin.ArrPop
+          self.flag(x.loc, "takes a counted element out of an array here")
+        else if b == Builtin.WeakNew || b == Builtin.WeakGet
+          self.flag(x.loc, "uses a weak reference here")
+      | ExprKind.Call =>
+        self.add_calls(x)
+      | _ =>
     for a in x.args
       self.walk(a)
 

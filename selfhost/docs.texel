@@ -278,43 +278,45 @@ fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
         tags.push(n.kids[j].text)
       n = n.kids[last]
     let k = n.kind
-    if k == NodeKind.Import
-      m.imports.push(n.text)
-    else if k == NodeKind.ImportC
-      m.imports.push("c " + n.text)
-    else if k == NodeKind.Fn
-      m.children.push(fn_item(c, s, n, tags, name + ".", ""))
-    else if k == NodeKind.Macro
-      let it = new_item(c, "macro", n.text, name + "." + n.text, s, n, tags)
-      let head = ast.Node.new(kind: NodeKind.Fn, text: n.text, kids: [n.kids[0], empty_node(n.lo), empty_node(n.lo)], lo: n.lo, hi: n.hi)
-      it.sig = "macro" + print_node(head).tail(2)
-      it.params = params_of(c, n.kids[0], "", it.doc, it.has_doc)
-      m.children.push(it)
-    else if k == NodeKind.Alias
-      let it = new_item(c, "alias", n.text, name + "." + n.text, s, n, tags)
-      it.sig = "type " + n.text + " = " + (n.kids.len > 1 ? "distinct " : "") + text_of(n.kids[0])
-      it.type = text_of(n.kids[0])
-      m.children.push(it)
-    else if k == NodeKind.Const || k == NodeKind.Var
-      let nm = n.kids[0].text
-      let it = new_item(c, k == NodeKind.Const ? "const" : "var", nm, name + "." + nm, s, n, tags)
-      it.sig = print_node(head_of(n))
-      it.type = text_of(n.kids[1])
-      it.value = text_of(n.kids[2])
-      m.children.push(it)
-    else if k == NodeKind.Struct || k == NodeKind.Class || k == NodeKind.Interface || k == NodeKind.Enum
-      let kind = k == NodeKind.Struct ? "struct" : (k == NodeKind.Class ? "class" : (k == NodeKind.Interface ? "interface" : "enum"))
-      let it = new_item(c, kind, n.text, name + "." + n.text, s, n, tags)
-      it.sig = print_node(head_of(n))
-      if k != NodeKind.Enum
-        let sup = n.kids[0]
-        if sup.kind == NodeKind.Tuple
-          for b in sup.kids
-            it.implements.push(print_node(b))
-        else if sup.kind != NodeKind.Empty
-          it.implements.push(print_node(sup))
-      it.children = member_items(c, n, name + "." + n.text + ".", n.text)
-      m.children.push(it)
+    match k
+      | NodeKind.Import =>
+        m.imports.push(n.text)
+      | NodeKind.ImportC =>
+        m.imports.push("c " + n.text)
+      | NodeKind.Fn =>
+        m.children.push(fn_item(c, s, n, tags, name + ".", ""))
+      | NodeKind.Macro =>
+        let it = new_item(c, "macro", n.text, name + "." + n.text, s, n, tags)
+        let head = ast.Node.new(kind: NodeKind.Fn, text: n.text, kids: [n.kids[0], empty_node(n.lo), empty_node(n.lo)], lo: n.lo, hi: n.hi)
+        it.sig = "macro" + print_node(head).tail(2)
+        it.params = params_of(c, n.kids[0], "", it.doc, it.has_doc)
+        m.children.push(it)
+      | NodeKind.Alias =>
+        let it = new_item(c, "alias", n.text, name + "." + n.text, s, n, tags)
+        it.sig = "type " + n.text + " = " + (n.kids.len > 1 ? "distinct " : "") + text_of(n.kids[0])
+        it.type = text_of(n.kids[0])
+        m.children.push(it)
+      | NodeKind.Const, NodeKind.Var =>
+        let nm = n.kids[0].text
+        let it = new_item(c, k == NodeKind.Const ? "const" : "var", nm, name + "." + nm, s, n, tags)
+        it.sig = print_node(head_of(n))
+        it.type = text_of(n.kids[1])
+        it.value = text_of(n.kids[2])
+        m.children.push(it)
+      | NodeKind.Struct, NodeKind.Class, NodeKind.Interface, NodeKind.Enum =>
+        let kind = k == NodeKind.Struct ? "struct" : (k == NodeKind.Class ? "class" : (k == NodeKind.Interface ? "interface" : "enum"))
+        let it = new_item(c, kind, n.text, name + "." + n.text, s, n, tags)
+        it.sig = print_node(head_of(n))
+        if k != NodeKind.Enum
+          let sup = n.kids[0]
+          if sup.kind == NodeKind.Tuple
+            for b in sup.kids
+              it.implements.push(print_node(b))
+          else if sup.kind != NodeKind.Empty
+            it.implements.push(print_node(sup))
+        it.children = member_items(c, n, name + "." + n.text + ".", n.text)
+        m.children.push(it)
+      | _ =>
   return ok(m)
 
 ## The item with this path (`geometry.Polygon.sides`) in a module, or none.
