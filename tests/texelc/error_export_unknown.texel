@@ -1,0 +1,10 @@
+# `@export` lists only what the file declares
+# expect-error: which this file does not declare
+fn one(): int = 1
+
+@export
+  one
+  tow
+
+fn main()
+  print(one())

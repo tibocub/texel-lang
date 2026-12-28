@@ -1,0 +1,47 @@
+# a tag applies to what follows it: one item, or a group in braces or indented; it never makes a scope
+# expect: 1 2 3 4 5
+# expect: done
+# expect: two
+# expect: one
+import std/str
+
+@!nope
+  fn a(): int = 1
+  fn b(): int = 2
+
+@!nope { fn c(): int = 3 }
+
+fn d(): int = 4
+
+struct P
+  x: int = 5
+
+fn e(): int = P().x
+
+@export
+  d
+  e
+
+@export { c }
+
+fn run()
+  defer {
+    print("one")
+  }
+  defer
+    let t = "tw"
+    print(t + "o")
+  print("done")
+
+fn main()
+  @!nope let x = a()
+  @!nope
+    let y = b()
+    let z = c()
+  @!nope { let w = d() }
+  @measure "last" let v = e()
+  @measure "more"
+    let s = "#{x} #{y} #{z}"
+  @measure("braced") { let u = "#{w} #{v}" }
+  print(s + " " + u)
+  run()

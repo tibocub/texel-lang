@@ -4895,6 +4895,10 @@ class Checker
       return ok(true)
     if k == NodeKind.Contract
       return err(bad(n, "`#{n.text}` lines go at the start of a function"))
+    if k == NodeKind.Call && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "measure__"
+      for s in n.kids[2].kids                 # in this scope: a tag never makes one
+        self.stmt(s)?
+      return ok(true)
     if k == NodeKind.Defer
       # runs when the enclosing scope ends, on every way out (end, return, break, continue)
       let saved = self.begin()

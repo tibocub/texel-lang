@@ -851,13 +851,13 @@ class Parser
     self.deep = false
     var items: array[Node] = []
     while true
-      items.push(self.parse_item(mode)?)
+      self.take_item(items, self.parse_item(mode)?)
       var n = self.tk()
       while n.is_op(";")                    # `a; b`: another statement on the same line; a `;` at the end of a line is fine
         self.advance()
         n = self.tk()
         if !(n.first_on_line || n.kind == TokKind.Eof || n.is_closer())
-          items.push(self.parse_item(mode)?)
+          self.take_item(items, self.parse_item(mode)?)
           n = self.tk()
       if n.kind == TokKind.Eof || n.is_closer() || n.is_op(",")
         break
@@ -898,7 +898,7 @@ class Parser
         self.advance()
         continue
       self.indent = t.col
-      items.push(self.parse_item(mode)?)
+      self.take_item(items, self.parse_item(mode)?)
       let n = self.tk()
       if !(n.is_op(";") || n.is_op("}") || n.first_on_line || n.kind == TokKind.Eof || self.toks[self.pos - 1].is_op("}"))
         return err(fail_at(n, "expected a newline, `;` or `}` after the statement, found #{describe(n)}"))
@@ -1070,9 +1070,78 @@ class Parser
             break
         self.expect_op(")")?
         self.nest -= 1
+      else if name.text == "measure" && self.tk().kind == TokKind.Str && !self.tk().first_on_line
+        args.push(self.parse_primary()?)                  # `@measure "read"`: one literal needs no parentheses, as in `test "x"`
       kids.push(self.mk(NodeKind.Attr, at.lo, text, args))
-    kids.push(self.parse_item(mode)?)
-    return ok(self.mk(NodeKind.Annotated, lo, "", kids))
+    # what the tags apply to: the item that follows, or a group in `{ }` or indented under them
+    let t = self.tk()
+    let group = t.is_op("{") || (t.first_on_line && t.col > self.indent)
+    if kids.len == 1 && kids[0].text == "measure"
+      return self.parse_measure(kids[0], mode, group)
+    if group && kids.len == 1 && kids[0].text == "export" && self.at_name_list()
+      return self.parse_export_list(kids[0])
+    if !group
+      kids.push(self.parse_item(mode)?)
+      return ok(self.mk(NodeKind.Annotated, lo, "", kids))
+    var tagged: array[Node] = []
+    for item in self.parse_block_of(mode)?
+      var all: array[Node] = []
+      for a in kids
+        all.push(clone_node(a))             # positions are moved per node later, so no node is shared
+      if item.kind == NodeKind.Annotated
+        for k in item.kids
+          all.push(k)
+        item.kids = all
+        tagged.push(item)
+      else
+        all.push(item)
+        tagged.push(self.mk(NodeKind.Annotated, item.lo, "", all))
+    return ok(self.mk(NodeKind.Block, lo, "tags__", tagged))
+
+  ## `@measure "name"` over a statement or a group: the statements stay in the enclosing scope.
+  fn parse_measure(self, tag: Node, mode: int, group: bool): Result[Node, TexelError]
+    if tag.kids.len != 1 || tag.kids[0].kind != NodeKind.Str || mode != BM_STMT
+      return err(new_err("`@measure` marks statements and takes their name: `@measure \"load\"`", tag.lo, tag.hi,
+                         "every function is measured already"))
+    var body: array[Node] = []
+    if group
+      body = self.parse_block_of(mode)?
+    else
+      body.push(self.parse_item(mode)?)
+    let block = self.mk(NodeKind.Block, tag.lo, "", body)
+    return ok(self.mk(NodeKind.Call, tag.lo, "", [new_node(NodeKind.Name, tag.lo, tag.hi, "measure__"), tag.kids[0], block]))
+
+  ## Is the group after `@export` a list of names (rather than declarations)?
+  fn at_name_list(self): bool
+    var i = self.tk().is_op("{") ? 1 : 0
+    let t = self.peek(i)
+    if t.kind != TokKind.Ident
+      return false
+    let n = self.peek(i + 1)
+    return n.first_on_line || n.kind == TokKind.Eof || n.is_op(",") || n.is_op("}") || n.is_op(";")
+
+  fn parse_export_list(self, tag: Node): Result[Node, TexelError]
+    let braced = self.tk().is_op("{")
+    if braced
+      self.advance()
+    let col = self.tk().col
+    var names: array[Node] = []
+    while self.tk().kind == TokKind.Ident && (braced || names.len == 0 || !self.tk().first_on_line || self.tk().col == col)
+      let name = self.advance()
+      names.push(self.mk(NodeKind.Annotated, name.lo, "export-name", [clone_node(tag), new_node(NodeKind.Name, name.lo, name.hi, name.text)]))
+      while self.tk().is_op(",") || self.tk().is_op(";")
+        self.advance()
+    if braced
+      self.expect_op("}")?
+    return ok(self.mk(NodeKind.Block, tag.lo, "tags__", names))
+
+  ## Adds a parsed item to its block; a tagged group adds each of its items.
+  fn take_item(self, items: array[Node], n: Node)
+    if n.kind == NodeKind.Block && n.text == "tags__"
+      for k in n.kids
+        items.push(k)
+    else
+      items.push(n)
 
   fn parse_member(self): Result[Node, TexelError]
     if self.tk().is_op("@")
@@ -1294,7 +1363,8 @@ class Parser
         return ok(self.mk(NodeKind.For, t.lo, "", [pat, iter, body]))
       if t.text == "defer"
         self.advance()
-        let e = self.parse_expr()?
+        let block = self.tk().is_op("{") || (self.tk().first_on_line && self.tk().col > t.col)
+        let e = block ? self.parse_block()? : self.parse_expr()?
         return ok(self.mk(NodeKind.Defer, t.lo, "", [e]))
       if t.text == "yield"
         self.advance()
@@ -1303,6 +1373,39 @@ class Parser
     return self.parse_expr_stmt()
 
 ## Parse a whole file. The error carries a span, for the first problem.
+## `@export` over a list of names: put the tag on each declaration of this file that is named.
+fn export_listed(stmts: array[Node]): Result[bool, TexelError]
+  var i = 0
+  while i < (stmts.len as int)
+    let s = stmts[i]
+    if s.kind != NodeKind.Annotated || s.text != "export-name"
+      i += 1
+      continue
+    let name = s.kids[1]
+    var found = false
+    for j in 0..(stmts.len as int)
+      var d = stmts[j]
+      let annotated = d.kind == NodeKind.Annotated
+      if annotated
+        if d.text == "export-name"
+          continue
+        d = d.kids[d.kids.len as int - 1]
+      if d.text != name.text || !(d.kind == NodeKind.Fn || d.kind == NodeKind.Class || d.kind == NodeKind.Struct || d.kind == NodeKind.Enum)
+        continue
+      if annotated
+        var all = [s.kids[0]]
+        for k in stmts[j].kids
+          all.push(k)
+        stmts[j].kids = all
+      else
+        stmts[j] = new_node(NodeKind.Annotated, d.lo, d.hi, "", [s.kids[0], d])
+      found = true
+      break
+    if !found
+      return err(new_err("`@export` lists `#{name.text}`, which this file does not declare as a function or a type", name.lo, name.hi))
+    let _ = remove_at(stmts, i)
+  return ok(true)
+
 fn parse_module(src: str): Result[Node, TexelError]
   let p = Parser.new(toks: lex(src)?, indent: 1, nest: 0)
   var stmts: array[Node] = []
@@ -1310,9 +1413,10 @@ fn parse_module(src: str): Result[Node, TexelError]
     if !(p.tk().first_on_line && p.tk().col == 1) && !(p.pos > 0 && !p.tk().first_on_line && p.toks[p.pos - 1].is_op("}"))
       return err(fail_at(p.tk(), "unexpected #{describe(p.tk())} at the top level",
                          p.tk().first_on_line ? "unexpected indent" : "a statement ends at the end of its line, or at a `;`"))
-    stmts.push(p.parse_stmt()?)
+    p.take_item(stmts, p.parse_stmt()?)
     while p.tk().is_op(";")                  # `a; b` at the top level
       p.advance()
       if p.tk().kind != TokKind.Eof && !p.tk().first_on_line
-        stmts.push(p.parse_stmt()?)
+        p.take_item(stmts, p.parse_stmt()?)
+  let _ = export_listed(stmts)?
   return ok(new_node(NodeKind.Block, 0, src.length(), "", stmts))

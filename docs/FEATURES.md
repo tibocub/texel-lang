@@ -134,6 +134,14 @@ C expands to the same blocks, statements and expressions; only how they are writ
   `if x { a() } else { b() }` (`else` may follow the `}`), `match n { 1 => "a"; _ => "b" }`, and `test "x" { ... }` for a call that takes a block.
   Braces only change where a block begins and ends: inside them a newline or a `;` still ends a statement, none is required, and a block may be indented
   instead of braced (the `}` closes it too). A body on the header's own line without braces is an error that says so.
+- **May the body sit on the header's line?** Only when the compiler can tell where the header ends. `if`, `elif`,
+  `while`, `for`, `match` and `fn` end in an expression or a signature, so their body needs `{ }` or a new, indented line
+  (`else` follows `if`). Tags, `defer` and `unsafe` end where the word ends: `defer close()` is fine.
+- **Tags** (`@name`, `@name(args)`) apply to what follows: one item, on the same line or the next, or a group in `{ }`
+  or indented under them. A tag never makes a scope.
+- **Calls without parentheses** only start a statement, and the first argument is a name or a literal: `print "hi"`,
+  `print x`, `test "adds" { ... }`. Commas add arguments. Anywhere else write `f(x)`: `f -1` subtracts, and `let g = f`
+  names the function.
 - **A statement goes on to the next line** when a bracket is still open, when the line above ends with an operator or `,`, when the next line starts
   with an operator that cannot start a statement (`&&`, `||`, `==`, `|>`, `.`), or when the next line is indented deeper than the statement's first line
   and the statement is a value (`let x = a`, `x = a`, `return a`) so that a wrapped `- b` or `* c` can lead it. Not under a block header
@@ -532,6 +540,8 @@ parameter names, so they take positional arguments only. An unknown or doubled n
 - `rt_call(int, "tx_errno")` is C's `errno` right after a failed call (`tx_clear_errno` sets it to 0 first); the interpreter saves it after every
   libffi call, so the three backends agree. Read it before calling anything else.
 - On Linux and macOS the headers are read with `_POSIX_C_SOURCE=200809L` set (the C11 mode hides `lstat`, `fsync`, `st_mtim`, ...); `-D` can change it.
+- `@export` also takes a list of this file's functions and types, to show a library's C interface in one place:
+  `@export { parse, render }`, or one name a line, indented.
 - `@export` on a function or class makes it part of a C library (`texelc build --lib` writes
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
 - `c_str(s)` is a `c.char*` for a `str`, and stops the program if the text holds a NUL byte, where C would see only part of it. `s.ptr` is the
