@@ -813,7 +813,10 @@ class Parser
         let rhs = self.parse_expr(rassoc ? prec : prec + 1)?
         self.check_mix(t, t.text, left)?
         self.check_mix(t, t.text, rhs)?
-        left = self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs])
+        if t.text == "|>" && rhs.kind == NodeKind.Propagate          # `x |> f()?`: the `?` is the whole pipeline's
+          left = self.mk(NodeKind.Propagate, left.lo, "", [self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs.kids[0]])])
+        else
+          left = self.mk(NodeKind.Binary, left.lo, t.text, [left, rhs])
     self.depth -= 1
     return ok(left)
 

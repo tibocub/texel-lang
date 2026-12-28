@@ -1,0 +1,20 @@
+# a `?` at the end of a pipeline applies to the whole pipeline
+# expect: 8
+# expect: stopped: odd
+fn half(x: int): Result[int, str]
+  if x % 2 != 0
+    return err("odd")
+  return ok(x / 2)
+
+fn run(start: int): Result[int, str]
+  let v = start |> half()? |> half()?
+    |> half()?
+  return ok(v)
+
+fn main()
+  match run(64)
+    | ok(v) => print(v)
+    | err(why) => print("stopped: #{why}")
+  match run(6)
+    | ok(v) => print(v)
+    | err(why) => print("stopped: #{why}")
