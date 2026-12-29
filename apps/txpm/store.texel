@@ -1,0 +1,177 @@
+## The package store (`txpm/README.md` section 3): every package version lives once, in a directory named for what is in it.
+##
+## `<root>/store/<tree hash>-<name>-<version>/` holds the package's files as they were when it was added. The name carries the
+## tree hash (`treehash.texel`), so two different contents never share a directory and a directory can be checked at any time
+## (`verify`). A package is added by copying it into `<root>/tmp/<hash>.tmp` and renaming that directory into place, so a store
+## entry is complete or absent, never half there.
+##
+## Where the root is: `TXPM_HOME`, else `XDG_DATA_HOME/txpm`, else `~/.local/share/txpm`; on Windows `LOCALAPPDATA/txpm`.
+import std/fs
+import std/os as sys
+import std/path
+import std/str
+import std/time
+import treehash
+
+## The root directory of the store and of txpm's other state.
+fn root(): Result[str, str]
+  let own = sys.getenv("TXPM_HOME") ?? ""
+  if own.len > 0
+    return ok(own)
+  let win = sys.getenv("LOCALAPPDATA") ?? ""
+  if win.len > 0
+    return ok(path.join_path(win, "txpm"))
+  let xdg = sys.getenv("XDG_DATA_HOME") ?? ""
+  if xdg.len > 0
+    return ok(path.join_path(xdg, "txpm"))
+  let home = sys.getenv("HOME") ?? ""
+  if home.len > 0
+    return ok(path.join_path(home, ".local/share/txpm"))
+  return err("cannot tell where the store is: set TXPM_HOME")
+
+fn _hex64(s: str): bool
+  if s.len != 64
+    return false
+  for i in 0..64
+    let c = s[i]
+    if !(c.is_digit() || (c >= 'a' && c <= 'f'))
+      return false
+  return true
+
+## The directory of a package in the store (whether or not it is there yet).
+fn entry_dir(root_dir: str, hash: str, name: str, version: str): str
+  return path.join_path(path.join_path(root_dir, "store"), hash + "-" + name + "-" + version)
+
+## One package found in the store.
+struct Entry
+  hash: str
+  name: str
+  version: str
+  dir: str
+
+## Takes `<hash>-<name>-<version>` apart. A name has no `_`-free guarantee, but a version starts after the last `-` that follows a digit,
+## so names with dashes (`my-lib`) and versions with pre-releases (`1.0-rc1`) both read back: the hash is the first 64 characters, then
+## the package name (which may hold `-`) and the version are split at the last dash that is followed by a digit.
+fn parse_entry(dirname: str): Option[Entry]
+  if dirname.len < 68 || !_hex64(dirname.slice(0, 64)) || dirname[64] != '-'
+    return none
+  let rest = dirname.tail(65)
+  var cut = -1
+  for i in 0..rest.len
+    if rest[i] == '-' && i + 1 < rest.len && rest[i + 1].is_digit() && i > 0
+      cut = i
+      break
+  if cut < 0
+    return none
+  return some(Entry(hash: dirname.slice(0, 64), name: rest.slice(0, cut), version: rest.tail(cut + 1), dir: ""))
+
+fn _fail(what: str, e: IoError): str
+  return what + ": " + message(e)
+
+## An I/O result with what was being done put in front of its error.
+fn _io(what: str, r: Result[bool, IoError]): Result[bool, str]
+  match r
+    | ok(b) => return ok(b)
+    | err(e) => return err(_fail(what, e))
+
+## Copies `files` (paths under `src`) into `dst`. A failure removes `dst`, so no half-made package is left behind.
+fn _copy_tree(src: str, dst: str, files: array[str]): Result[bool, str]
+  match _copy_files(src, dst, files)
+    | ok(b) => return ok(b)
+    | err(e) =>
+      let _ = remove_all(dst)
+      return err(e)
+
+fn _copy_files(src: str, dst: str, files: array[str]): Result[bool, str]
+  for f in files
+    let to = path.join_path(dst, f)
+    let _ = _io("cannot make " + parent_dir(to), make_dir_all(parent_dir(to)))?
+    let _ = _io("cannot copy " + f, copy_file(path.join_path(src, f), to))?
+  return ok(true)
+
+## Is this package in the store? The directory of that content, or `none`.
+fn find(root_dir: str, hash: str, name: str, version: str): Option[str]
+  let dir = entry_dir(root_dir, hash, name, version)
+  if is_dir(dir)
+    return some(dir)
+  return none
+
+## Adds the package in `src` to the store. Returns its directory and its tree hash; `hash`, when given, is what the caller expects
+## (from the lock or the index) and a different content is an error, so nothing unverified ever lands in the store.
+## shortcut: two txpm processes adding the same content at once are told apart by a `<hash>.tmp` directory; one that finds it older than ten minutes
+## takes it for a crash's leftover and removes it. Upgrade to a lock file if txpm is run by many users at once.
+fn add(root_dir: str, src: str, name: str, version: str, hash: str = ""): Result[Entry, str]
+  let actual = treehash.tree_hash(src)?
+  if hash.len > 0 && hash != actual
+    return err("the content of " + src + " is " + actual + ", not the " + hash + " that was expected")
+  let dest = entry_dir(root_dir, actual, name, version)
+  if is_dir(dest)
+    return ok(Entry(hash: actual, name: name, version: version, dir: dest))
+  let _ = _io("cannot make the store", make_dir_all(path.join_path(root_dir, "store")))?
+  let _ = _io("cannot make the store's tmp", make_dir_all(path.join_path(root_dir, "tmp")))?
+  let tmp = path.join_path(path.join_path(root_dir, "tmp"), actual + ".tmp")
+  var started = false
+  match make_dir(tmp)
+    | ok(made) => started = made
+    | err(e) =>
+      if is_dir(tmp)
+        var old = false
+        match stat(tmp)
+          | ok(info) => old = now_ms() - info.mtime_ns / 1000000 > 600000
+          | err(x) => old = false
+        if !old
+          return err("another txpm is adding this package (" + tmp + "); if none is running, remove that directory")
+        let _ = _io("cannot remove the leftover " + tmp, remove_all(tmp))?
+        let _ = _io("cannot make " + tmp, make_dir(tmp))?
+      else
+        return err(_fail("cannot make " + tmp, e))
+  let files = treehash.files_of(src)?
+  let _ = _copy_tree(src, tmp, files)?
+  let copied = treehash.tree_hash(tmp)?
+  if copied != actual
+    let _ = remove_all(tmp)
+    return err("the copy of " + src + " does not match the original (" + copied + " against " + actual + "): the disk may be failing")
+  match rename(tmp, dest)
+    | ok(moved) => return ok(Entry(hash: actual, name: name, version: version, dir: dest))
+    | err(e) =>
+      let _ = remove_all(tmp)
+      if is_dir(dest)
+        return ok(Entry(hash: actual, name: name, version: version, dir: dest))
+      return err(_fail("cannot move the package into the store", e))
+
+## Checks that a store directory still holds what its name says.
+fn verify(dir: str): Result[bool, str]
+  let parsed = parse_entry(file_name(dir))
+  match parsed
+    | none => return err(dir + " is not a store entry")
+    | some(en) =>
+      let actual = treehash.tree_hash(dir)?
+      if actual != en.hash
+        return err(dir + " holds " + actual + ", not what its name says (" + en.hash + ")")
+      return ok(true)
+
+## Every package in the store, sorted by directory name.
+fn list(root_dir: str): Result[array[Entry], str]
+  let sdir = path.join_path(root_dir, "store")
+  if !is_dir(sdir)
+    return ok([])
+  var out: array[Entry] = []
+  match list_dir(sdir)
+    | err(e) => return err(_fail("cannot read " + sdir, e))
+    | ok(es) =>
+      var names: array[str] = []
+      for en in es
+        names.push(en.name)
+      names.sort()
+      for n in names
+        match parse_entry(n)
+          | some(en) => out.push(Entry(hash: en.hash, name: en.name, version: en.version, dir: path.join_path(sdir, n)))
+          | none => continue
+  return ok(out)
+
+## Removes one package from the store (nothing happens when it is not there).
+fn remove(root_dir: str, hash: str, name: str, version: str): Result[bool, str]
+  let dir = entry_dir(root_dir, hash, name, version)
+  match remove_all(dir)
+    | ok(b) => return ok(true)
+    | err(e) => return err(_fail("cannot remove " + dir, e))

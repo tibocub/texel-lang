@@ -52,7 +52,8 @@ constraints with the implicit cap, pre-releases, `newest`), `manifest.texel` (re
 `treehash.texel` (the tree hash of a package, checked against Python's `hashlib`), `http.texel` (`GET` of `http://` by `std/net` with
 `Content-Length`, chunked and until-close bodies, redirects and hard caps on size; `file://`; `https://` through `curl` started without a shell; tested
 against an in-process server that also sends malformed responses, and by hand against example.org). `std/sha256` and `std/yaml` came out of this work and
-are in the std. Not built: the store, the lock, the resolver, the command line.
+are in the std. `store.texel` keeps each package once under `<root>/store/<tree hash>-<name>-<version>/`, copied in through a temporary directory and
+checked against the hash it must have (`TXPM_HOME`, `XDG_DATA_HOME` or `~/.local/share/txpm` is the root). Not built: the lock, the resolver, the command line.
 
 | What happened | Cost | Status |
 |---|---|---|
@@ -60,4 +61,7 @@ are in the std. Not built: the store, the lock, the resolver, the command line.
 | Two imported C files share one translation unit, so a `static` helper of the same name in both is a redefinition (Monocypher's two sources both have `hash_reduce` and `FOR`). | `#define`/`#undef` around the two `#include`s in `vendor/txpm_ed25519.c`. | Open: by design while C sources are `#include`d; worth a line in `docs/FEATURES.md`. |
 | `match` is a statement: `x && (match v \| some(a) => ... \| none => false)` is "expected `\| pattern => ...` arms on the next lines". | A helper function that returns the answer. | By design; the message is clear. |
 | The C type for a length is `usize`, not `c.size_t` ("`c.size_t` is not a C type"), and a `str` has no `unwrap`; only `unwrap_or` and `?`. | One search each. | Fine. |
+| `std/os` and `std/path` both define `join_path`, so a module that imports both (even with `as sys`) must write `path.join_path` everywhere; the friction above, again. | One qualifier per call. | Open. |
+| A `match` arm cannot be a `let`, and `match r \| ok(b) => b \| err(e) => return ...` as a statement is "this value (bool) is not used". | A helper (`_io`) that turns the error and returns the result, called as `let _ = ...?`. | By design. |
+| `tests/texelc/tasks.texel` failed about 1 run in 30 on a loaded machine: it assumed a 1 ms sleep outlasts two scheduling rounds. | Found by the suite twice; the test now waits for its workers. | Fixed. |
 | `str.ptr` is not NUL-terminated for C: calling `symlink` with it was a type error (`u8*` for `c.char*`) and `c_str(s)` is the way. | One line. | Fine: the type error pointed at the right place. |
