@@ -5884,8 +5884,9 @@ class Checker
     for n in tree.kids
       if n.kind == NodeKind.Fn && n.text == "move"
         return ok(true)
-    rewrite_moves(tree)?
-    return check_moved_uses(tree)
+    if rewrite_moves(tree)?                 # nothing to follow in a program that moves nothing
+      check_moved_uses(tree)?
+    return ok(true)
 
   ## A small piece of syntax written as text, with the position of `at` (for error messages).
   fn synth(self, src: str, at: Node): Result[Node, TexelError]
@@ -6706,6 +6707,7 @@ fn is_move_call(n: Node): bool = n.kind == NodeKind.Call && n.kids.len == 2 && n
 
 @discardable
 fn rewrite_moves(n: Node): Result[bool, TexelError]
+  var found = false
   if n.kind == NodeKind.Call && n.kids.len > 1 && is_move_call(n.kids[n.kids.len - 1])
     let callee = n.kids[0]
     let spawn = callee.kind == NodeKind.Name && callee.text == "spawn_thread" && n.kids.len == 3
@@ -6714,11 +6716,13 @@ fn rewrite_moves(n: Node): Result[bool, TexelError]
       callee.text = callee.text + "_moved"
       let moved = n.kids[n.kids.len - 1]
       moved.kids[0].text = "movable__"
+      found = true
   if is_move_call(n)
     return err(bad(n, "`move` hands an array to another thread, and is written there", "`spawn_thread(work, move(data))` or `box.send(move(data))`"))
   for k in n.kids
-    rewrite_moves(k)?
-  return ok(true)
+    if rewrite_moves(k)?
+      found = true
+  return ok(found)
 
 ## A variable given to `move` cannot be used again until it gets a new value. This follows the flow of each function: what
 ## either branch may have moved counts after an `if` or a `match`, a branch that leaves the function does not, and a loop body
@@ -6775,6 +6779,7 @@ class Moves
         var turns = self.copy()
         var after: array[str] = []
         for _ in 0..2
+          let known = turns.gone.len
           let body = turns.copy()
           if n.kind == NodeKind.For
             body.fresh(n.kids[0])
@@ -6786,6 +6791,8 @@ class Moves
             turns.add(name)
           for name in body.broke
             after.push(name)
+          if turns.gone.len == known      # a second turn would see nothing new
+            break
         self.gone = turns.gone
         for name in after
           self.add(name)
