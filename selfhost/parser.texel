@@ -580,6 +580,8 @@ class Parser
 
   fn parse_primary(self): Result[Node, TexelError]
     let t = self.tk()
+    if self.tk().kind == TokKind.Ident && self.tk().text == "parallel" && self.starts_parallel_sum()
+      return self.parse_parallel()
     if t.kind == TokKind.Int
       self.advance()
       return ok(new_node(NodeKind.Int, t.lo, t.hi, t.text))
@@ -1272,7 +1274,18 @@ class Parser
       e.hi = self.prev_hi()
     return ok(e)
 
+  ## `parallel sum for` (with or without `(...)`), which is a value rather than a statement.
+  fn starts_parallel_sum(self): bool
+    let i = self.after_parallel_options()
+    let t = self.toks[i]
+    return t.kind == TokKind.Ident && t.text == "sum" && !t.first_on_line && self.toks[i + 1].is_kw("for")
+
   fn starts_parallel(self): bool
+    let i = self.after_parallel_options()
+    return self.toks[i].is_kw("for") && !self.toks[i].first_on_line
+
+  ## The token after `parallel` and its `(...)`, if it has one.
+  fn after_parallel_options(self): int
     var i = self.pos + 1
     if self.toks[i].is_op("(") && !self.toks[i].space_before
       var depth = 0
@@ -1284,7 +1297,7 @@ class Parser
         i += 1
         if depth == 0
           break
-    return self.toks[i].is_kw("for") && !self.toks[i].first_on_line
+    return i
 
   fn parse_parallel(self): Result[Node, TexelError]
     self.advance()
@@ -1304,7 +1317,19 @@ class Parser
         if !self.tk().is_op(")")
           self.expect_op(",")?
       self.advance()
+    let sum = self.tk().kind == TokKind.Ident && self.tk().text == "sum"
+    if sum
+      self.advance()
+    let at = self.tk()
     let loop_node = self.parse_stmt()?
+    if sum
+      let body = loop_node.kids[2]
+      let one = body.kind == NodeKind.Block && body.kids.len == 1 ? body.kids[0] : body
+      let not_value = [NodeKind.Block, NodeKind.Let, NodeKind.Var, NodeKind.Assign, NodeKind.For, NodeKind.While, NodeKind.Return]
+      for k in not_value
+        if one.kind == k
+          return err(fail_at(at, "`parallel sum` adds up one expression", "`parallel sum for i in 0..n` with the value on the next line; move longer work into a function"))
+      loop_node.set(FL_SUM)
     loop_node.set(FL_PARALLEL)
     loop_node.kids.push(threads)
     loop_node.kids.push(chunk)

@@ -1,0 +1,8 @@
+# `parallel sum` adds up one expression.
+# expect-exit: 1
+# expect-stderr: `parallel sum` adds up one expression
+fn main()
+  let s = parallel sum for i in 0..2
+    let y = i
+    y
+  print(s)

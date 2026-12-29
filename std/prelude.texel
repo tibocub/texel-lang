@@ -557,3 +557,21 @@ fn parallel_run__[F](lo: int, hi: int, threads: int, chunk: int, body: F)
 fn parallel_run__[F](lo: int, hi: int, threads: int, chunk: int, body: F)
   if lo < hi
     body(lo, hi)
+
+## How `parallel sum` cuts a range of `n` indexes: pieces of `chunk`, or 64 of them. Not by the number of threads, so that a
+## float total does not depend on the machine.
+fn parallel_pieces__(n: int, chunk: int): int
+  if chunk < 0
+    panic("`parallel` needs `chunk` of 0 or more")
+  if n <= 0
+    return 0
+  if chunk > 0
+    return (n - 1) / chunk + 1
+  return n < 64 ? n : 64
+
+## Zeros of the type the summed expression has.
+fn parallel_zeros__[T](n: int, _like: fn(int, int): T): array[T]
+  var out: array[T] = []
+  for _ in 0..n
+    out.push(0 as T)
+  return out

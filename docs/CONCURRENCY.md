@@ -281,7 +281,7 @@ Spelled as agreed: a marked loop, with `threads` and `chunk` as options and `uns
 (selfhost/nogc.texel) checks the lowered body and what it calls. Its workers are
 started once and sleep between loops (40,000 short loops: 6.4 s with threads per loop, 0.38 s with the pool); one loop at a
 time uses them, a nested or concurrent one runs on its caller. Valgrind lists the sleeping workers' stacks as "possibly
-lost", as for any pool. Later: `parallel sum`.
+lost", as for any pool. `parallel sum` (built) is written as texel around a `parallel for`, one slot per piece, so it has the same checks.
 
 ## Measured before building the rest (2026-12-29)
 
