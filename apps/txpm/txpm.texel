@@ -13,6 +13,8 @@ import std/time
 import lock
 import manifest
 import resolve
+import graph
+import prune
 import update
 import client
 import store
@@ -126,7 +128,11 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.
             fail(e)
             code = 1
           | ok(_) =>
-            let _done = true
+            match prune.record(root, dir)
+              | err(e) =>
+                print("note: #{e}")
+              | ok(_) =>
+                let _recorded = true
   if changed && (dry || code != 0)
     let _ = fs.write_file_atomic(file, old_text)
   return code
@@ -155,6 +161,36 @@ fn need_source(source: Option[client.Source]): Result[client.Source, str]
   match source
     | some(s) => return ok(s)
     | none => return err("no package index: set TXPM_INDEX and TXPM_INDEX_KEY (or give --index and --key)")
+
+fn gc_cmd(dry: bool): int
+  var root = ""
+  match store.root()
+    | ok(r) => root = r
+    | err(e) =>
+      fail(e)
+      return 1
+  match prune.plan(root)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(p) =>
+      for en in p.drop
+        print("  - #{en.name} #{en.version}  (#{en.hash.slice(0, 12)})")
+      for d in p.gone
+        print("  forgetting #{d}: its folder or lock is gone")
+      if p.drop.len == 0 && p.gone.len == 0
+        print("nothing to remove (#{p.keep.len} package#{p.keep.len == 1 ? "" : "s"} in use by #{p.live.len} project#{p.live.len == 1 ? "" : "s"})")
+        return 0
+      if dry
+        print("dry run: nothing was removed")
+        return 0
+      match prune.apply(root, p)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(n) =>
+          print("removed #{n} package#{n == 1 ? "" : "s"}")
+          return 0
 
 fn outdated_cmd(dir: str, source: Option[client.Source]): int
   var d = "."
@@ -516,6 +552,55 @@ fn main(args): int
                 print("ok: #{l.packages.len} package#{l.packages.len == 1 ? "" : "s"}")
               else
                 exit_status = 1
+
+    command("why <package>")
+      desc("Why a package is in the lock: every chain from package.yaml down to it. PACKAGE is an import name, a package name or owner/name.")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match read_lock(d)
+            | err(e) => fail(e)
+            | ok(l) =>
+              match resolve.read_manifest(d)
+                | err(e) => fail(e)
+                | ok(m) =>
+                  match graph.why(l, m.name, package)
+                    | err(e) => fail(e)
+                    | ok(lines) =>
+                      for line in lines
+                        print(line)
+
+    command("world")
+      desc("What the project asked for: the entries of package.yaml, with the version the lock holds and each one's policy. Everything else in the lock is there because one of these needs it.")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match read_lock(d)
+            | err(e) => fail(e)
+            | ok(l) =>
+              match resolve.read_manifest(d)
+                | err(e) => fail(e)
+                | ok(m) =>
+                  let lines = graph.world(m, l)
+                  if lines.len == 0
+                    print("package.yaml asks for nothing")
+                  for line in lines
+                    print(line)
+
+    command("gc")
+      alias("clean")
+      desc("Remove from the store what no project uses. The projects are the folders `txpm install` has run in (one that is gone is forgotten); a package any of them locks stays.")
+      opt(dry, bool, "-n", "--dry-run", "Show what would be removed and stop")
+      action()
+        exit_status = gc_cmd(dry)
 
     command("outdated")
       desc("What the index has newer than the lock, by each entry's policy: `notify` entries list every newer version (a new major is marked), `follow` ones what `upgrade` would take, `pin` ones nothing.")

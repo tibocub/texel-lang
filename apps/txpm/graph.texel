@@ -1,0 +1,111 @@
+## Questions about a lock's graph: who needs a package (`txpm why`), and what a project asked for (`txpm world`). Pure: the lock and the manifest go in, text comes out.
+import std/str
+import lock
+import manifest
+
+## The packages `want` names: an import name of the project, a package name, or `owner/name`.
+fn ids_matching(lk: lock.Lock, want: str): array[str]
+  var out: array[str] = []
+  for r in lk.roots
+    if r.alias == want && !out.has(r.id)
+      out.push(r.id)
+  for p in lk.packages
+    if (p.name == want || (p.owner.len > 0 && p.owner + "/" + p.name == want)) && !out.has(p.id)
+      out.push(p.id)
+  return out
+
+fn _label(p: lock.Locked): str = "#{p.name} #{p.version}"
+
+## Every chain from the project down to `target`, as `app > logger 1.4.0 > fmt 2.0.0`; at most `limit` of them (a big graph has a great many).
+## `app` is the project's own name. A package needed twice by different routes shows once for each route.
+fn chains(lk: lock.Lock, app: str, target: str, limit: int): array[str]
+  var out: array[str] = []
+  for r in lk.roots
+    _walk(lk, r.id, target, app + " > " + _name(lk, r.id), [r.id], out, limit)
+  return out
+
+fn _name(lk: lock.Lock, id: str): str
+  match lock.find(lk, id)
+    | some(p) => return _label(p)
+    | none => return id
+
+fn _walk(lk: lock.Lock, id: str, target: str, so_far: str, seen: array[str], out: array[str], limit: int)
+  if out.len >= limit
+    return
+  if id == target
+    out.push(so_far)
+    return
+  match lock.find(lk, id)
+    | none =>
+      let _gone = true
+    | some(p) =>
+      for r in p.requires
+        if !seen.has(r.id)
+          var next = seen
+          next.push(r.id)
+          _walk(lk, r.id, target, so_far + " > " + _name(lk, r.id), next, out, limit)
+
+## What `txpm why NAME` prints: for each package that matches, the chains that lead to it. Nothing matches: an error.
+fn why(lk: lock.Lock, app: str, want: str): Result[array[str], str]
+  let ids = ids_matching(lk, want)
+  if ids.len == 0
+    return err("`#{want}` is not in package.lock")
+  var out: array[str] = []
+  for id in ids
+    out.push(_name(lk, id))
+    let cs = chains(lk, app, id, 20)
+    for c in cs
+      out.push("  " + c)
+    var direct = false
+    for r in lk.roots
+      if r.id == id
+        direct = true
+    if direct
+      out.push("  (you asked for it: package.yaml)")
+    if cs.len >= 20
+      out.push("  ... and more")
+  return ok(out)
+
+## What `txpm world` prints: the entries of package.yaml, which are what you asked for (everything else in the lock came in because one of them needs it).
+fn world(m: manifest.Manifest, lk: lock.Lock): array[str]
+  var out: array[str] = []
+  for d in m.requires
+    var shown = "not locked yet"
+    var from = d.owner.len > 0 ? d.owner + "/" + d.name : d.name
+    for r in lk.roots
+      if r.alias == d.key
+        match lock.find(lk, r.id)
+          | some(p) => shown = p.version
+          | none =>
+            let _gone = true
+    if d.link.len > 0
+      from = "link " + d.link
+    else if d.from.len > 0
+      from = "from " + d.from
+    out.push("#{d.key}  #{from}  #{shown}  [#{d.policy}]")
+  return out
+
+## Packages the lock holds that nothing reaches from its roots (a lock can be left with some after a hand edit): `txpm check` reports them.
+fn unreached(lk: lock.Lock): array[str]
+  var seen: array[str] = []
+  var todo: array[str] = []
+  for r in lk.roots
+    todo.push(r.id)
+  var i = 0
+  while i < todo.len
+    let id = todo[i]
+    i += 1
+    if seen.has(id)
+      continue
+    seen.push(id)
+    match lock.find(lk, id)
+      | some(p) =>
+        for r in p.requires
+          todo.push(r.id)
+      | none =>
+        let _gone = true
+  var out: array[str] = []
+  for p in lk.packages
+    if !seen.has(p.id)
+      out.push(p.id)
+  return out

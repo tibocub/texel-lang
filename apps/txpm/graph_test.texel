@@ -1,0 +1,55 @@
+# expect: why: ok
+# expect: world: ok
+# expect: unreached: ok
+import graph
+import lock
+import manifest
+import std/str
+import std/version
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+const H1: str = "1111111111111111111111111111111111111111111111111111111111111111"
+const H2: str = "2222222222222222222222222222222222222222222222222222222222222222"
+const H3: str = "3333333333333333333333333333333333333333333333333333333333333333"
+const H4: str = "4444444444444444444444444444444444444444444444444444444444444444"
+
+fn pk(h: str, name: str, ver: str, owner: str, needs: array[lock.Ref]): lock.Locked
+  return lock.Locked(id: h + "-" + name + "-" + ver, name: name, version: ver, hash: h, link: "", requires: needs, owner: owner)
+
+fn sample(): lock.Lock
+  let fmt = pk(H3, "fmt", "2.0.0", "acme", [])
+  let log = pk(H2, "logger", "1.4.0", "acme", [lock.Ref(alias: "fmt", id: fmt.id)])
+  let net = pk(H4, "net", "0.3.0", "acme", [lock.Ref(alias: "fmt", id: fmt.id), lock.Ref(alias: "logger", id: log.id)])
+  let spare = pk(H1, "spare", "1.0.0", "acme", [])
+  return lock.Lock(roots: [lock.Ref(alias: "logger", id: log.id), lock.Ref(alias: "net", id: net.id)], packages: [fmt, log, net, spare])
+
+fn main()
+  var ok_why = false
+  match graph.why(sample(), "app", "fmt")
+    | ok(lines) =>
+      ok_why = lines.len == 3 && lines[0] == "fmt 2.0.0" && lines[1] == "  app > logger 1.4.0 > fmt 2.0.0" && lines[2] == "  app > net 0.3.0 > fmt 2.0.0"
+    | err(e) => ok_why = false
+  var direct = false
+  match graph.why(sample(), "app", "logger")
+    | ok(lines) => direct = lines.has("  (you asked for it: package.yaml)") && lines.has("  app > logger 1.4.0") && lines.has("  app > net 0.3.0 > logger 1.4.0")
+    | err(e) => direct = false
+  var by_owner = false
+  match graph.why(sample(), "app", "acme/net")
+    | ok(lines) => by_owner = lines[0] == "net 0.3.0"
+    | err(e) => by_owner = false
+  var missing = ""
+  match graph.why(sample(), "app", "nothing")
+    | ok(lines) => missing = "accepted"
+    | err(e) => missing = e
+  print("why: " + verdict(ok_why && direct && by_owner && missing.contains("not in package.lock")))
+  let none_c = version.Constraint(clauses: [], any: true)
+  let m = manifest.Manifest(name: "app", version: version.Version(nums: [1, 0, 0], pre: ""), kind: "app", description: "", license: "", source: "", entry: "", targets: [], native: [],
+    requires: [manifest.Dep(key: "logger", owner: "acme", name: "logger", constraint: none_c, constraint_text: "", policy: "notify", link: "", from: "", line: 1),
+               manifest.Dep(key: "later", owner: "acme", name: "later", constraint: none_c, constraint_text: "", policy: "pin", link: "", from: "", line: 2),
+               manifest.Dep(key: "mine", owner: "", name: "mine", constraint: none_c, constraint_text: "", policy: "pin", link: "../mine", from: "", line: 3)])
+  let w = graph.world(m, sample())
+  print("world: " + verdict(w.len == 3 && w[0] == "logger  acme/logger  1.4.0  [notify]" && w[1] == "later  acme/later  not locked yet  [pin]" && w[2] == "mine  link ../mine  not locked yet  [pin]"))
+  let loose = graph.unreached(sample())
+  print("unreached: " + verdict(loose.len == 1 && loose[0] == H1 + "-spare-1.0.0"))

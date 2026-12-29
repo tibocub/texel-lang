@@ -73,7 +73,11 @@ The resolver is now async (`await resolve.resolve`) because fetching waits.
 `follow` lists what `upgrade` would take and says when a newer one is outside the constraint). `txpm upgrade [NAME...]` drops the named entries' packages (any policy; with no names the `follow` ones) from the lock it resolves with, so the newest that fits
 is taken, after the usual plan (`-n` stops there). `txpm info owner/name` prints the versions (yanked marked) and the newest one's dependencies and targets, and `txpm search TEXT` matches owner/name and the description in the index's signed `names` file
 (one line per package, kept by `add_publish`), which is what makes it work over HTTP, where a folder cannot be listed.
-Not built: a hosted registry and uploading to one, advisories, a key-rotation procedure, `why`/`world`/`clean`/`-g`, and the lock does not record which index a package came from. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
+`graph.texel` answers from the lock (`graph_test`): `txpm why NAME` prints every chain from package.yaml down to a package (`client > logger 2.0.0 > fmt 1.2.0`, at most 20, NAME an import name, a package name or `owner/name`) and says when you asked for it yourself;
+`txpm world` lists what the project asked for with the locked version and the policy. `prune.texel` takes back store space (`prune_test`): `txpm install` records the project's folder in `<store root>/projects`, and `txpm gc` (alias `clean`; `-n` to look first)
+removes the store entries that no recorded project's `package.lock` names, forgetting projects whose folder or lock is gone. A lock that does not parse stops it, so nothing a broken lock needs is lost.
+Shortcut in `prune.texel`: no lock between `gc` and an `install` running at the same moment.
+Not built: a hosted registry and uploading to one, advisories, a key-rotation procedure, `install -g` programs, and the lock does not record which index a package came from. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
 versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).
 Not built: the index, `outdated`/`upgrade` and the policies' effect, `publish`, `audit`, `gc`, programs (`install -g`), `native`, `vendor`.
 

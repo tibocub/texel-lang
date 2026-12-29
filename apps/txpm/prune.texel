@@ -1,0 +1,93 @@
+## Taking back store space: the store is shared by every project of a user, so what nothing uses is found by asking every project that ever installed into it.
+##
+## `txpm install` writes the project's folder into `<store root>/projects` (one folder per line). `plan` reads each project's `package.lock`, takes the hashes
+## they name as in use, and offers every other entry of the store for removal. A project whose folder or lock is gone is dropped from the list: its packages are
+## not in use by it any more.
+## shortcut: no lock between `gc` and an `install` running at the same moment: an install that stored a package but has not yet written its lock can lose it.
+## Upgrade to a lock file in the store root if txpm is ever run from several places at once.
+import std/fs
+import std/path
+import std/str
+import lock
+import store
+
+## The folders recorded in `root/projects`.
+fn projects(root_dir: str): array[str]
+  var out: array[str] = []
+  match fs.read_file(path.join_path(root_dir, "projects"))
+    | ok(t) =>
+      for l in t.lines()
+        let d = l.trim()
+        if d.len > 0 && !out.has(d)
+          out.push(d)
+    | err(e) =>
+      let _none = true
+  return out
+
+## Adds `dir` to the list (once).
+fn record(root_dir: str, dir: str): Result[bool, str]
+  let all = projects(root_dir)
+  if all.has(dir)
+    return ok(false)
+  match fs.make_dir_all(root_dir)
+    | err(e) => return err("cannot make #{root_dir}: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  var all2 = all
+  all2.push(dir)
+  match fs.write_file_atomic(path.join_path(root_dir, "projects"), all2.join("\n") + "\n")
+    | err(e) => return err("cannot write the project list: #{fs.message(e)}")
+    | ok(_) => return ok(true)
+
+## What `gc` found.
+struct Plan
+  keep: array[str]                # entries in use (their directory names)
+  drop: array[store.Entry]        # entries nothing uses
+  gone: array[str]                # recorded projects whose folder or lock is no longer there
+  live: array[str]                # the projects that still use the store
+
+fn _dirname(en: store.Entry): str = en.hash + "-" + en.name + "-" + en.version
+
+## Works out what is in use and what is not. Nothing is changed.
+fn plan(root_dir: str): Result[Plan, str]
+  var used: array[str] = []
+  var gone: array[str] = []
+  var live: array[str] = []
+  for d in projects(root_dir)
+    let file = path.join_path(d, "package.lock")
+    match fs.read_file(file)
+      | err(e) => gone.push(d)
+      | ok(text) =>
+        match lock.parse(text)
+          | err(e) => return err("#{file}: #{e}: fix or remove the lock before cleaning, so that nothing it needs is lost")
+          | ok(lk) =>
+            live.push(d)
+            for p in lk.packages
+              if p.hash.len > 0
+                used.push(p.hash + "-" + p.name + "-" + p.version)
+  let all = store.list(root_dir)?
+  var keep: array[str] = []
+  var drop: array[store.Entry] = []
+  for en in all
+    if used.has(_dirname(en))
+      keep.push(_dirname(en))
+    else
+      drop.push(en)
+  return ok(Plan(keep: keep, drop: drop, gone: gone, live: live))
+
+## Removes what `p` says is not used, and the projects that are gone from the list. Returns how many entries were removed.
+fn apply(root_dir: str, p: Plan): Result[int, str]
+  var n = 0
+  for en in p.drop
+    let _ = store.remove(root_dir, en.hash, en.name, en.version)?
+    n += 1
+  if p.gone.len > 0
+    var rest: array[str] = []
+    for d in projects(root_dir)
+      if !p.gone.has(d)
+        rest.push(d)
+    match fs.write_file_atomic(path.join_path(root_dir, "projects"), rest.len == 0 ? "" : rest.join("\n") + "\n")
+      | err(e) => return err("cannot write the project list: #{fs.message(e)}")
+      | ok(_) =>
+        let _written = true
+  return ok(n)

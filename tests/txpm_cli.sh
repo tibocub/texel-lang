@@ -137,6 +137,23 @@ $X info fmt > "$work/n2" 2>&1 && bad "info with no owner worked"
 $X search format > "$work/s1" 2>&1 || bad "search failed: $(cat "$work/s1")"
 grep -q '^acme/fmt  formats text$' "$work/s1" && ! grep -q logger "$work/s1" || bad "search: $(cat "$work/s1")"
 $X search zzz > "$work/s2" 2>&1; grep -q 'no package matches' "$work/s2" || bad "search for nothing: $(cat "$work/s2")"
+# why, world and gc
+$X -C "$work/c1" why fmt > "$work/w1" 2>&1 || bad "why failed: $(cat "$work/w1")"
+grep -q '^fmt 1.2.0$' "$work/w1" && grep -q '  client > logger 2.0.0 > fmt 1.2.0' "$work/w1" || bad "why fmt: $(cat "$work/w1")"
+$X -C "$work/c1" why fmtf > "$work/w2" 2>&1; grep -q 'you asked for it' "$work/w2" || bad "why fmtf: $(cat "$work/w2")"
+$X -C "$work/c1" why nothing > "$work/w3" 2>&1 && bad "why of a package that is not there worked"
+$X -C "$work/c1" world > "$work/w4" 2>&1 || bad "world failed: $(cat "$work/w4")"
+grep -q '^logger  acme/logger  2.0.0  \[notify\]$' "$work/w4" && grep -q '^fmtf  acme/fmt  1.2.0  \[follow\]$' "$work/w4" || bad "world: $(cat "$work/w4")"
+$X gc -n > "$work/g1" 2>&1 || bad "gc -n failed: $(cat "$work/g1")"
+grep -q 'logger 1.0.0' "$work/g1" && grep -q 'dry run' "$work/g1" || bad "gc plan should offer the old logger: $(cat "$work/g1")"
+grep -q 'logger 2.0.0' "$work/g1" && bad "gc offered a package that is in use"
+n_before=$(ls "$TXPM_HOME/store" | wc -l)
+$X gc -n > /dev/null 2>&1; [ "$(ls "$TXPM_HOME/store" | wc -l)" = "$n_before" ] || bad "gc -n removed something"
+$X gc > "$work/g2" 2>&1 || bad "gc failed: $(cat "$work/g2")"
+[ "$(ls "$TXPM_HOME/store" | wc -l)" -lt "$n_before" ] || bad "gc removed nothing"
+$X -C "$work/c1" check > "$work/g3" 2>&1 || bad "check after gc: $(cat "$work/g3")"
+got=$("$here/$T" run "$work/c1/main.texel" 2>&1); [ "$got" = "<1>x" ] || bad "the project no longer builds after gc: $got"
+$X gc > "$work/g5" 2>&1; grep -q 'nothing to remove' "$work/g5" || bad "a second gc: $(cat "$work/g5")"
 unset TXPM_INDEX TXPM_INDEX_KEY
 [ $fail = 0 ] && echo "txpm_cli ok"
 exit $fail
