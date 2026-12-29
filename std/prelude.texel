@@ -484,6 +484,37 @@ fn join(self: array[str], sep: str): str
   unsafe
     return rt_call(str, "tx_str_join", self, sep.ptr as c.void*, sep.len)
 
+## The bytes of a number, least significant first, on every machine. Reading through `u8*` is defined in C for any type.
+@trusted
+fn _flat_put[T](out: array[u8], v: T)
+  var x = v
+  unsafe
+    let p = (&x) as u8*
+    let n = sizeof(T) as int
+    for i in 0..n
+      @little_endian
+      out.push(p[i])
+      @big_endian
+      out.push(p[n - 1 - i])
+
+## Is there room for `n` more bytes? `at[0]` is how far the reading is (an array, so that the reader can move it).
+fn _flat_has(data: array[u8], at: array[int], n: int): bool = n <= data.len - at[0]
+
+## The next number of the type of `like`, after `_flat_has`.
+@trusted
+fn _flat_take[T](data: array[u8], at: array[int], like: T): T
+  var x = like
+  let n = sizeof(T) as int
+  unsafe
+    let p = (&x) as u8*
+    for i in 0..n
+      @little_endian
+      p[i] = data[at[0] + i]
+      @big_endian
+      p[n - 1 - i] = data[at[0] + i]
+  at[0] += n
+  return x
+
 ## Behind `str[..N]`: `p` is its first byte.
 @trusted
 fn _inl_str(p: u8*, n: int): str

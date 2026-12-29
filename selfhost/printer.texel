@@ -400,6 +400,8 @@ fn p_stmt(w: W, n: Node)
     | NodeKind.Struct, NodeKind.Class, NodeKind.Interface =>
       if k == NodeKind.Struct && n.has(FL_FLAGS)
         w.put("pool ")
+      if k == NodeKind.Struct && n.has(FL_FLAT)
+        w.put("flat ")
       w.put(k == NodeKind.Struct ? "struct " : (k == NodeKind.Interface ? "interface " : "class "))
       w.put(n.text + tparam_text(n))
       if n.kids[0].kind == NodeKind.Tuple

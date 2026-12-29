@@ -1288,6 +1288,11 @@ class Parser
       let s = self.parse_stmt()?
       s.set(FL_FLAGS)
       return ok(s)
+    if t.kind == TokKind.Ident && t.text == "flat" && self.peek().is_kw("struct") && !self.peek().first_on_line
+      self.advance()
+      let s = self.parse_stmt()?
+      s.set(FL_FLAT)
+      return ok(s)
     if t.kind == TokKind.Ident && t.text == "flags" && self.peek().kind == TokKind.Ident && self.toks[self.pos + 2].first_on_line && self.toks[self.pos + 2].col > t.indent
       return self.parse_enum_decl(true)
     # `type Name = T` gives a type another name (C's typedef). `type` is a word only here, so a variable or a field called `type` is still fine.

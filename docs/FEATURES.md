@@ -130,6 +130,25 @@ print(u.name)               # printing, `#{...}` and `==`/`!=` work directly
 greet(u.name.to_str())      # anywhere a `str` is wanted, say so: it makes a new string
 ```
 
+### Flat structs: saving a value as bytes
+
+```
+flat struct Save
+  hp: int = 0
+  name: str[..16]
+  path: Pos[..64]          # Pos is a flat struct too
+
+let data = save.to_bytes()           # array[u8]
+var loaded = Save()
+if !loaded.from_bytes(data)          # false: the data is wrong, and `loaded` is unchanged
+  print("bad save file")
+```
+
+The bytes are the fields in order, little-endian, without padding, the same on every platform (`int` and `uint` take 8
+bytes). Fields may be numbers, bools, enums without values attached, inline arrays, `str[..N]` and other flat structs
+declared in the same file; anything else is a compile error. Reading checks the total length, every capacity, bool and enum.
+There is no version number in the data: a file saved by one definition of the struct is not readable by a changed one.
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a

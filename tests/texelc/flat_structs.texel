@@ -1,0 +1,43 @@
+# `flat struct`: saved as bytes and read back; wrong data is refused and changes nothing.
+# expect: 65 true
+# expect: -5 9000000000 2.5 true Kind.Boss hi 3 7 4 1
+# expect: false false false false 0
+const W = 3
+
+enum Kind
+  Small
+  Boss
+
+flat struct Pos
+  x: i32 = 0
+  y: i32 = 0
+
+flat struct Save
+  hp: int = 0
+  gold: u64 = 0
+  speed: f32 = 0.0
+  alive: bool = false
+  kind: Kind = Kind.Small
+  name: str[..8]
+  slots: int[W]
+  path: Pos[..4]
+
+fn main()
+  var s = Save(hp: -5, gold: 9000000000, speed: 2.5, alive: true, kind: Kind.Boss)
+  s.name = "hi"
+  s.slots[2] = 3
+  s.path.push(Pos(x: 7, y: 4))
+  let data = s.to_bytes()
+  var t = Save()
+  print("#{data.len} #{t.from_bytes(data)}")
+  print("#{t.hp} #{t.gold} #{t.speed} #{t.alive} #{t.kind == Kind.Boss ? "Kind.Boss" : "?"} #{t.name} #{t.slots[2]} #{t.path[0].x} #{t.path[0].y} #{t.path.len}")
+  var u = Save()
+  var short: array[u8] = [...data]
+  let _ = short.pop()
+  var long: array[u8] = [...data]
+  long.push(0)
+  var bad_bool: array[u8] = [...data]
+  bad_bool[20] = 2
+  var bad_len: array[u8] = [...data]
+  bad_len[23] = 200
+  print("#{u.from_bytes(short)} #{u.from_bytes(long)} #{u.from_bytes(bad_bool)} #{u.from_bytes(bad_len)} #{u.hp}")

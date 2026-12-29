@@ -23,6 +23,10 @@ One program, chosen to show allocation cost. The literal row suggests the gap is
 
 **Since built (inline arrays and `str[..N]`):** the same program with `name: str[..16]` takes 0.13 s and 9 MB.
 
+**Also built:** `flat struct` (`to_bytes` / `from_bytes`), and formatting without `printf` for integers (2 million
+`"#{i},#{r};"` lines: 0.41 s before, 0.11 s after, `snprintf` in C 0.23 s). Measured and left alone: local growable
+arrays (200,000 short-lived arrays of 200: `array[int]` 0.17 s, `int[..256]` 0.13 s, C 0.06 s).
+
 ## Take
 | Idea | What you write (sketch) | Needs the checker | Size | Verdict |
 |---|---|---|---|---|

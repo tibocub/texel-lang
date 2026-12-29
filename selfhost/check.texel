@@ -5832,6 +5832,46 @@ class Checker
     tree.kids = res
     return ok(true)
 
+  ## `flat struct S` gets `s.to_bytes()` and `s.from_bytes(data)`. The bytes are the fields in order, little-endian and without
+  ## padding, the same on every platform (`int` takes 8 bytes). Reading checks every length, bool and enum and leaves the
+  ## value alone when the data is wrong. shortcut: no version number in the data; add one when a saved format has to change.
+  fn desugar_flat(self, tree: Node): Result[bool, TexelError]
+    var flats = Map[str, bool].new()
+    var enums = Map[str, Node].new()
+    var consts = Map[str, bool].new()
+    for n in tree.kids
+      if n.kind == NodeKind.Const
+        consts.set(n.kids[0].text, true)
+      if n.kind == NodeKind.Struct && n.has(FL_FLAT)
+        if n.tparams.len > 0
+          return err(unsupported(n, "a generic flat struct"))
+        flats.set(n.text, true)
+      else if n.kind == NodeKind.Enum
+        enums.set(n.text, n)
+    if flats.len == 0
+      return ok(true)
+    var res: array[Node] = []
+    for n in tree.kids
+      res.push(n)
+      if n.kind != NodeKind.Struct || !n.has(FL_FLAT)
+        continue
+      let N = n.text
+      let w = FlatWriter.new(flats: flats, enums: enums, consts: consts)
+      for member in n.kids
+        if member.kind == NodeKind.FieldDecl
+          if !w.field(member.kids[0], "v.#{member.text}", "    ")
+            return err(bad(member, "the field `#{member.text}` cannot be in a flat struct", "it holds numbers, bools, plain enums, inline arrays, `str[..N]` and other flat structs"))
+      var src = "fn #{N}__pack(v: #{N}, out: array[u8])\n#{w.put}    return\n"
+      src += "fn #{N}__unpack(var v: #{N}, data: array[u8], at: array[int]): bool\n#{w.get}    return true\n"
+      let m = parse_module(src)?
+      for k in m.kids
+        set_span(k, n.lo, n.hi)
+        res.push(k)
+      n.kids.push(self.synth("fn to_bytes(self): array[u8]\n  var out: array[u8] = []\n  #{N}__pack(self, out)\n  return out", n)?)
+      n.kids.push(self.synth("fn from_bytes(var self, data: array[u8]): bool\n  var t = self\n  var at = [0]\n  if !#{N}__unpack(t, data, at) || at[0] != data.len\n    return false\n  self = t\n  return true", n)?)
+    tree.kids = res
+    return ok(true)
+
   ## A small piece of syntax written as text, with the position of `at` (for error messages).
   fn synth(self, src: str, at: Node): Result[Node, TexelError]
     let m = parse_module(src + "\n")?
@@ -6544,6 +6584,108 @@ fn variant_alias(name: str): str
 
 ## A name, or fields of one: naming it again each turn of a loop costs nothing and does nothing.
 fn plain_path(n: Node): bool = n.kind == NodeKind.Name || (n.kind == NodeKind.Field && plain_path(n.kids[0]))
+
+## Writes the two functions of a `flat struct`, field by field.
+class FlatWriter
+  flats: Map[str, bool]
+  enums: Map[str, Node]
+  consts: Map[str, bool]
+  put: str = ""
+  get: str = ""
+  depth: int = 0
+
+  ## The code that saves and reads the place `at` of type `t`; false when the type cannot be saved.
+  fn field(self, t: Node, at: str, pad: str): bool
+    if t.kind == NodeKind.Name
+      let name = t.text
+      if in_list(name, ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "f32", "f64"])
+        self.put += "#{pad}_flat_put(out, #{at})\n"
+        self.read(at, name.ends_with("8") ? (name.ends_with("28") ? 16 : 1) : name.ends_with("16") ? 2 : name.ends_with("32") ? 4 : 8, at, pad)
+      else if in_list(name, ["int", "isize", "uint", "usize"])
+        let wide = name == "int" || name == "isize" ? "i64" : "u64"
+        let x = self.fresh()
+        self.put += "#{pad}_flat_put(out, #{at} as #{wide})\n"
+        self.get += "#{pad}var #{x}: #{wide} = 0\n"
+        self.read(x, 8, x, pad)
+        self.get += "#{pad}if #{x} as #{name} as #{wide} != #{x}\n#{pad}  return false\n#{pad}#{at} = #{x} as #{name}\n"
+      else if name == "bool"
+        let x = self.fresh()
+        self.put += "#{pad}_flat_put(out, (#{at} ? 1 : 0) as u8)\n"
+        self.get += "#{pad}var #{x}: u8 = 0\n"
+        self.read(x, 1, x, pad)
+        self.get += "#{pad}if #{x} > 1\n#{pad}  return false\n#{pad}#{at} = #{x} == 1\n"
+      else if self.enums.has(name)
+        var values: array[str] = []
+        for v in self.enums.at(name).kids
+          if v.kids.len > 0 && v.kids[0].kind != NodeKind.Empty
+            return false
+          values.push(v.text)
+        let x = self.fresh()
+        self.put += "#{pad}match #{at}\n"
+        for i, v in values
+          self.put += "#{pad}  | #{name}.#{v} => _flat_put(out, #{i} as u16)\n"
+        self.get += "#{pad}var #{x}: u16 = 0\n"
+        self.read(x, 2, x, pad)
+        self.get += "#{pad}match #{x}\n"
+        for i, v in values
+          self.get += "#{pad}  | #{i} => #{at} = #{name}.#{v}\n"
+        self.get += "#{pad}  | _ => return false\n"
+      else if self.flats.has(name)
+        self.put += "#{pad}#{name}__pack(#{at}, out)\n"
+        self.get += "#{pad}if !#{name}__unpack(#{at}, data, at)\n#{pad}  return false\n"
+      else
+        return false
+      return true
+    if t.kind != NodeKind.TyGeneric || t.kids.len == 0
+      return false
+    let i = self.fresh()
+    if t.text.starts_with("[..")                              # a length, then only the elements in use
+      let cap = t.text.slice(3, t.text.len - 1)
+      let count = self.fresh()
+      self.put += "#{pad}_flat_put(out, #{at}.len as u32)\n"
+      self.get += "#{pad}var #{count}: u32 = 0\n"
+      self.read(count, 4, count, pad)
+      self.get += "#{pad}if #{count} as int > #{cap}\n#{pad}  return false\n#{pad}#{at}.clear()\n"
+      let text = t.kids.len == 1 && t.kids[0].kind == NodeKind.Name && t.kids[0].text == "str"
+      if text
+        self.put += "#{pad}for #{i} in 0..#{at}.len\n#{pad}  _flat_put(out, #{at}[#{i}])\n"
+        self.get += "#{pad}for _ in 0..#{count} as int\n#{pad}  var #{i}: u8 = 0\n"
+        self.read(i, 1, i, pad + "  ")
+        self.get += "#{pad}  #{at}.push(#{i})\n"
+        return true
+      let zero = self.zero(t.kids[0])
+      if zero == ""
+        return false
+      self.put += "#{pad}for #{i} in 0..#{at}.len\n"
+      self.get += "#{pad}for #{i} in 0..#{count} as int\n#{pad}  #{at}.push(#{zero})\n"
+      return self.field(t.kids[0], "#{at}[#{i}]", pad + "  ")
+    if !t.text.starts_with("[") && !(t.kids.len == 2 && t.kids[1].kind == NodeKind.Name && self.consts.has(t.kids[1].text))   # `int[W]`
+      return false
+    self.put += "#{pad}for #{i} in 0..#{at}.len\n"
+    self.get += "#{pad}for #{i} in 0..#{at}.len\n"
+    return self.field(t.kids[0], "#{at}[#{i}]", pad + "  ")
+
+  ## Read `size` bytes into `into`, which has the type of `like`.
+  fn read(self, into: str, size: int, like: str, pad: str)
+    self.get += "#{pad}if !_flat_has(data, at, #{size})\n#{pad}  return false\n#{pad}#{into} = _flat_take(data, at, #{like})\n"
+
+  ## A value to push before reading into it; "" for element types that are not supported.
+  fn zero(self, t: Node): str
+    if t.kind != NodeKind.Name
+      return ""
+    if t.text == "bool"
+      return "false"
+    if t.text == "f32" || t.text == "f64"
+      return "0.0"
+    if self.enums.has(t.text)
+      return "#{t.text}.#{self.enums.at(t.text).kids[0].text}"
+    if self.flats.has(t.text)
+      return "#{t.text}()"
+    return "0"
+
+  fn fresh(self): str
+    self.depth += 1
+    return "_f#{self.depth}"
 
 fn to_type_node(n: Node): Node
   if n.kind == NodeKind.Propagate
@@ -7633,6 +7775,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   find_allows(tree, allowed)
   unwrap_attrs(tree, exported, nogc_fns, nogc_generic, nowait_fns, nowait_generic)?
   let _ = c.desugar_pools(tree)?
+  let _ = c.desugar_flat(tree)?
   for d in tree.kids
     if d.kind == NodeKind.Class || d.kind == NodeKind.Struct
       c.homes.set(d.text, d)
