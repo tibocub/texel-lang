@@ -1,0 +1,12 @@
+# Reference counts are not thread-safe, so a parallel loop may not copy a counted value, under `unsafe` too.
+# expect-exit: 1
+# expect-stderr: `parallel for`: the loop creates a class object inside it
+class B
+  n: int = 0
+
+fn main()
+  var out = [0, 0]
+  unsafe
+    parallel for i in 0..2
+      out[i] = B.new().n
+  print(out[0])

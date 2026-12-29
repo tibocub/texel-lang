@@ -1,0 +1,8 @@
+# An array the loop writes is read only at `i`.
+# expect-exit: 1
+# expect-stderr: the loop writes `a[i]`, so it cannot use `a` any other way
+fn main()
+  var a = [1, 2, 3]
+  parallel for i in 1..a.len
+    a[i] = a[0]
+  print(a[1])

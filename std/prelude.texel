@@ -544,3 +544,16 @@ fn _inl_eq(p: u8*, n: int, s: str): bool
       if p[i] != s[i]
         return false
   return true
+
+## What `parallel for` becomes: `body(a, b)` over pieces of `lo..hi`, on several threads at once.
+@trusted
+@threads
+fn parallel_run__[F](lo: int, hi: int, threads: int, chunk: int, body: F)
+  unsafe
+    rt_call(c.void, "tx_parallel", lo, hi, threads, chunk, body)
+
+## Without threads (the interpreter, `--jit`, WebAssembly) it is an ordinary loop.
+@!threads
+fn parallel_run__[F](lo: int, hi: int, threads: int, chunk: int, body: F)
+  if lo < hi
+    body(lo, hi)

@@ -353,6 +353,15 @@ fn p_stmt(w: W, n: Node)
       let each_await = iter.kind == NodeKind.Await && iter.text == "for"
       if each_await
         iter = iter.kids[0]
+      if n.has(FL_PARALLEL)
+        var opts: array[str] = []
+        for i in 3..5
+          if n.kids[i].kind != NodeKind.Empty
+            w.put(opts.len == 0 ? "parallel(" : ", ")
+            w.put(i == 3 ? "threads: " : "chunk: ")
+            p_expr(w, n.kids[i])
+            opts.push("")
+        w.put(opts.len == 0 ? "parallel " : ") ")
       w.put(each_await ? "for await " : "for ")
       if n.kids[0].kind == NodeKind.Tuple
         w.put(names_of(n.kids[0]))

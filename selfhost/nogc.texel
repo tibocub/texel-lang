@@ -206,6 +206,182 @@ fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool], 
       return err(new_err("C cannot be given a function that may wait", r.loc.lo, r.loc.hi, "do the waiting outside the callback"))
   return ok(true)
 
+## The bodies of `parallel for` (lambdas whose first parameter is `par_lo__`, or `par_ulo__` under `unsafe`) run on
+## several threads at once. Reference counts are not thread-safe, so neither a body nor anything it calls may count
+## (the `@nogc` rule). Outside `unsafe`, the only shared thing written is `out[i]`, with `i` the loop's own variable,
+## and an array written that way is not read at any other index.
+@discardable
+fn check_parallel(prog: IProgram): Result[bool, TexelError]
+  var bodies: array[IFunc] = []
+  var captures: Map[str, array[str]] = Map[str, array[str]].new()
+  for f in prog.funcs
+    let first = f.env > 0 ? 1 : 0
+    if f.params.len > first && (f.params[first].name == "par_lo__" || f.params[first].name == "par_ulo__")
+      bodies.push(f)
+      captures.set(f.name, borrow_captures(f))
+  if bodies.len == 0
+    return ok(true)
+  let found = survey(NoGcWalk.new(prog: prog))
+  var funcs: Map[str, IFunc] = Map[str, IFunc].new()
+  for f in prog.funcs
+    funcs.set(f.name, f)
+  var globals: Map[str, bool] = Map[str, bool].new()
+  for g in prog.globals
+    globals.set(g.name, true)
+  for f in bodies
+    if found.why.has(f.name)
+      let why = found.why.at(f.name)
+      return err(par_err(why.loc.lo == 0 && why.loc.hi == 0 ? f.loc : why.loc, "the loop #{replace_here(why.msg)}", "reference counts are not thread-safe: only read what exists, and write plain values"))
+    if f.params[f.env > 0 ? 1 : 0].name == "par_ulo__"
+      continue
+    var loop_var = ""
+    for s in f.body
+      if s.kind == StmtKind.ForRange
+        loop_var = s.name
+    let body = ParWalk.new(globals: globals, shared: captures.at(f.name), index: loop_var, fname: "")
+    body.stmts(f.body)?
+    body.reads(f.body)?
+    var seen: Map[str, bool] = Map[str, bool].new()
+    var todo: array[str] = []
+    for cs in found.calls.at(f.name)
+      todo.push(cs.callee)
+    while todo.len > 0
+      let name = todo.pop()
+      if seen.has(name) || !funcs.has(name)
+        continue
+      seen.set(name, true)
+      let callee = funcs.at(name)
+      ParWalk.new(globals: globals, fname: name).stmts(callee.body)?
+      for cs in found.calls.at(name)
+        todo.push(cs.callee)
+  return ok(true)
+
+fn has_name(names: array[str], name: str): bool
+  for n in names
+    if n == name
+      return true
+  return false
+
+fn par_err(loc: Loc, msg: str, hint: str): TexelError = new_err("`parallel for`: #{msg}", loc.lo, loc.hi, hint)
+
+## A body's captured values are held by the closure for the whole loop, so it borrows them instead of counting them.
+fn borrow_captures(f: IFunc): array[str]
+  var names: array[str] = []
+  var rest: array[IStmt] = []
+  for s in f.body
+    if s.kind == StmtKind.Var && s.a != NULL
+      let a = s.a as IExpr
+      if a.kind == ExprKind.Retain && (a.args[0] as IExpr).kind == ExprKind.EnvField
+        s.a = a.args[0]
+        names.push(s.name)
+      else if a.kind == ExprKind.EnvField
+        names.push(s.name)
+    if s.kind == StmtKind.Release && (s.a as IExpr).kind == ExprKind.Var && has_name(names, (s.a as IExpr).sval)
+      continue
+    rest.push(s)
+  f.body = rest
+  return names
+
+const WRITE_HINT = "a loop may write its own locals and `out[i]`; `unsafe` lifts this, and races are then yours to avoid"
+
+## Where one function writes (and, for a loop body, reads what it writes).
+class ParWalk
+  globals: Map[str, bool]
+  shared: array[str] = []      # a loop body: what it captured
+  index: str = ""              # ... and its loop variable
+  fname: str = ""              # a function the body calls
+  places: Map[str, IExpr] = Map[str, IExpr].new()    # `tx_t = &place`, as `+=` is lowered
+  written: array[str] = []
+
+  fn refuse(self, loc: Loc, what: str): Result[bool, TexelError]
+    let who = self.fname.len > 0 ? "`#{self.fname.replace("__", ".")}`, which the loop calls," : "the loop"
+    return err(par_err(loc, "#{who} #{what}", WRITE_HINT))
+
+  @discardable
+  fn write(self, d: IExpr, loc: Loc): Result[bool, TexelError]
+    let k = d.kind
+    if k == ExprKind.Var
+      if self.globals.has(d.sval)
+        return self.refuse(loc, "writes the global `#{d.sval}`")
+      return ok(true)
+    if k == ExprKind.Field && (d.args[0] as IExpr).ty != NULL && ((d.args[0] as IExpr).ty as Ty).kind == TyKind.Struct
+      return self.write(d.args[0] as IExpr, loc)
+    if k == ExprKind.Index && d.inl
+      return self.write(d.args[0] as IExpr, loc)
+    if k == ExprKind.ArrAt && self.index.len > 0
+      let a = d.args[0] as IExpr
+      let i = d.args[1] as IExpr
+      if a.kind == ExprKind.Var && has_name(self.shared, a.sval) && i.kind == ExprKind.Var && i.sval == self.index
+        if !has_name(self.written, a.sval)
+          self.written.push(a.sval)
+        return ok(true)
+    if k == ExprKind.Deref
+      let p = d.args[0] as IExpr
+      if p.kind == ExprKind.Var && self.places.has(p.sval)
+        return self.write(self.places.at(p.sval), loc)
+    return self.refuse(loc, "writes something other threads can see")
+
+  @discardable
+  fn stmts(self, ss: array[IStmt]): Result[bool, TexelError]
+    for s in ss
+      if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
+        if self.index.len > 0 && s.name == self.index && s.kind == StmtKind.Var
+          return self.refuse(s.loc, "declares a second `#{self.index}`; give it another name")
+        if s.a != NULL && (s.a as IExpr).kind == ExprKind.Addr
+          self.places.set(s.name, (s.a as IExpr).args[0] as IExpr)
+      if s.kind == StmtKind.Assign
+        self.write(s.a as IExpr, s.loc)?
+      self.effects(s.a)?
+      self.effects(s.b)?
+      self.stmts(s.body)?
+      self.stmts(s.els)?
+    return ok(true)
+
+  ## Changes that are not assignments.
+  @discardable
+  fn effects(self, e: IExpr?): Result[bool, TexelError]
+    if e == NULL
+      return ok(true)
+    let x = e as IExpr
+    if x.kind == ExprKind.CallPtr
+      return self.refuse(x.loc, "calls a function pointer, and nothing says what it does")
+    if x.kind == ExprKind.Builtin
+      let b = x.builtin
+      if b == Builtin.ArrPop || b == Builtin.Free || b == Builtin.RawThreadStart || (b == Builtin.RtCall && x.sval.starts_with("tx_fib_"))
+        return self.refuse(x.loc, "changes something shared, or waits")
+    for a in x.args
+      self.effects(a)?
+    return ok(true)
+
+  ## An array the body writes is used only as `a[i]` and `a.len`.
+  @discardable
+  fn reads(self, ss: array[IStmt]): Result[bool, TexelError]
+    for s in ss
+      let binds_capture = s.kind == StmtKind.Var && s.a != NULL && (s.a as IExpr).kind == ExprKind.EnvField
+      if !binds_capture
+        self.uses(s.a, s.loc)?
+        self.uses(s.b, s.loc)?
+      self.reads(s.body)?
+      self.reads(s.els)?
+    return ok(true)
+
+  @discardable
+  fn uses(self, e: IExpr?, loc: Loc): Result[bool, TexelError]
+    if e == NULL
+      return ok(true)
+    let x = e as IExpr
+    if x.kind == ExprKind.Var && has_name(self.written, x.sval)
+      return self.refuse(x.loc.lo == 0 && x.loc.hi == 0 ? loc : x.loc, "writes `#{x.sval}[#{self.index}]`, so it cannot use `#{x.sval}` any other way (another thread is changing it)")
+    if x.kind == ExprKind.ArrAt
+      let i = x.args[1] as IExpr
+      if i.kind == ExprKind.Var && i.sval == self.index && (x.args[0] as IExpr).kind == ExprKind.Var
+        return ok(true)
+    if x.kind == ExprKind.Builtin && x.builtin == Builtin.ArrLen && (x.args[0] as IExpr).kind == ExprKind.Var
+      return ok(true)
+    for a in x.args
+      self.uses(a, loc)?
+    return ok(true)
+
 ## Err at the first marked function that is not free of counted-reference traffic (or, with `waits`, of calls that may wait).
 @discardable
 fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str], waits: bool = false): Result[bool, TexelError]

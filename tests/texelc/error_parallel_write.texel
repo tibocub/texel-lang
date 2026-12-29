@@ -1,0 +1,12 @@
+# A `parallel for` writes only `out[i]`: a function it calls may not change a global either.
+# expect-exit: 1
+# expect-stderr: `bump`, which the loop calls, writes the global `hits`
+var hits = 0
+
+fn bump()
+  hits += 1
+
+fn main()
+  parallel for i in 0..10
+    bump()
+  print(hits)

@@ -1611,6 +1611,49 @@ static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
  * Each lambda gets its own environment struct (generated) that starts with this. */
 typedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;
 
+#ifdef TX_THREADS
+#ifndef _WIN32
+#include <unistd.h>                 /* sysconf, for the number of cores */
+#endif
+/* `parallel for`: threads take the next `chunk` indexes until none are left. The caller is one of them. */
+typedef struct { ptrdiff_t hi, chunk; _Atomic ptrdiff_t next; tx_clo *body; } tx_par;
+static void tx_par_work(void *p) {
+  tx_par *j = (tx_par *)p;
+  ptrdiff_t lo = atomic_load(&j->next), end;
+  while (lo < j->hi) {
+    end = (size_t)j->hi - (size_t)lo <= (size_t)j->chunk ? j->hi : lo + j->chunk;
+    if (!atomic_compare_exchange_weak(&j->next, &lo, end)) continue;
+    ((void (*)(tx_clo *, ptrdiff_t, ptrdiff_t))j->body->fn)(j->body, lo, end);
+    lo = atomic_load(&j->next);
+  }
+}
+static inline ptrdiff_t tx_cores(void) {
+#ifdef _WIN32
+  SYSTEM_INFO si; GetSystemInfo(&si); return (ptrdiff_t)si.dwNumberOfProcessors;
+#elif defined(_SC_NPROCESSORS_ONLN)
+  long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (ptrdiff_t)n : 1;
+#else
+  return 4;
+#endif
+}
+static inline void tx_parallel(ptrdiff_t lo, ptrdiff_t hi, ptrdiff_t threads, ptrdiff_t chunk, tx_clo *body) {
+  if (threads < 0 || chunk < 0) tx_panic("`parallel` needs `threads` and `chunk` of 0 or more", "parallel for");
+  if (lo >= hi) return;
+  size_t n = (size_t)hi - (size_t)lo;
+  if (!threads) threads = tx_cores();
+  if (threads > 256) threads = 256;
+  if (!chunk) chunk = (ptrdiff_t)(n / ((size_t)threads * 8)) + 1;
+  size_t pieces = (n - 1) / (size_t)chunk + 1;
+  if ((size_t)threads > pieces) threads = (ptrdiff_t)pieces;
+  tx_par j; j.hi = hi; j.chunk = chunk; j.body = body; atomic_init(&j.next, lo);
+  /* shortcut: new threads for every loop (tens of microseconds each); keep a pool once short loops matter */
+  void *t[256];
+  for (ptrdiff_t k = 1; k < threads; k++) t[k] = tx_thread_start(tx_par_work, &j, "parallel for");
+  tx_par_work(&j);
+  for (ptrdiff_t k = 1; k < threads; k++) tx_thread_join(t[k]);
+}
+#endif
+
 /* ---- strings: counted buffers behind a tx_str ---- */
 TX_RT_API void tx_drop_plain(void *p);
 #if TX_RT_BODIES

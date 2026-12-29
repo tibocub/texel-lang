@@ -1272,6 +1272,44 @@ class Parser
       e.hi = self.prev_hi()
     return ok(e)
 
+  fn starts_parallel(self): bool
+    var i = self.pos + 1
+    if self.toks[i].is_op("(") && !self.toks[i].space_before
+      var depth = 0
+      while self.toks[i].kind != TokKind.Eof
+        if self.toks[i].is_op("(")
+          depth += 1
+        else if self.toks[i].is_op(")")
+          depth -= 1
+        i += 1
+        if depth == 0
+          break
+    return self.toks[i].is_kw("for") && !self.toks[i].first_on_line
+
+  fn parse_parallel(self): Result[Node, TexelError]
+    self.advance()
+    var threads = new_node(NodeKind.Empty, self.tk().lo, self.tk().lo)
+    var chunk = threads
+    if self.tk().is_op("(")
+      self.advance()
+      while !self.tk().is_op(")")
+        let name = self.expect_ident("`threads` or `chunk`")?
+        if name.text != "threads" && name.text != "chunk"
+          return err(fail_at(name, "`parallel` takes `threads` and `chunk`", "`parallel(threads: 4, chunk: 100) for i in 0..n`"))
+        self.expect_op(":")?
+        if name.text == "threads"
+          threads = self.parse_expr()?
+        else
+          chunk = self.parse_expr()?
+        if !self.tk().is_op(")")
+          self.expect_op(",")?
+      self.advance()
+    let loop_node = self.parse_stmt()?
+    loop_node.set(FL_PARALLEL)
+    loop_node.kids.push(threads)
+    loop_node.kids.push(chunk)
+    return ok(loop_node)
+
   fn parse_stmt(self): Result[Node, TexelError]
     let t = self.tk()
     if t.is_op("@")
@@ -1282,6 +1320,9 @@ class Parser
       return err(fail_at(t, "`elif` has no `if` before it", "an `elif` goes right after the body of its `if`, aligned with it"))
     if t.kind == TokKind.Ident && in_list(t.text, ["elsif", "elseif"]) && self.is_command_start()
       return err(fail_at(t, "there is no `#{t.text}` in texel", "write `else if` (or `elif`)"))
+    # `parallel for ...` and `parallel(threads: 4, chunk: 100) for ...`: a word only before `for`
+    if t.kind == TokKind.Ident && t.text == "parallel" && self.starts_parallel()
+      return self.parse_parallel()
     # `flags Perm` + indented names: a word only here (a variable called `flags` is still fine)
     if t.kind == TokKind.Ident && t.text == "pool" && self.peek().is_kw("struct") && !self.peek().first_on_line
       self.advance()

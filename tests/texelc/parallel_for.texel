@@ -1,0 +1,42 @@
+# `parallel for` over several threads (an ordinary loop where there are none): the same results either way.
+# expect: 10000550000 6 200005 100000 2
+# expect: 49999
+struct P
+  x: int = 0
+  y: int = 0
+
+const N = 100000
+
+fn work(src: array[int], i: int): int = src[i] * 2 + 1
+
+fn main()
+  var src = [0]
+  for i in 1..N
+    src.push(i)
+  var out = [...src]
+  var ps = [P()]
+  for i in 1..N
+    ps.push(P())
+  let k = 3
+  let name = "ab"
+  parallel for i in 0..out.len
+    out[i] = work(src, i) + k + name.len
+  parallel(threads: 3, chunk: 7) for i in 0..out.len
+    if i % 2 == 0
+      continue
+    out[i] += 1
+    var t = P(x: i)
+    t.x += 1
+    ps[i].x = t.x
+    ps[i].y += 2
+  parallel(threads: 1) for i in 5..5
+    out[i] = 0
+  var total = 0
+  for v in out
+    total += v
+  print("#{total} #{out[0]} #{out[99999]} #{ps[99999].x} #{ps[99999].y}")
+  unsafe
+    var p = out.ptr
+    parallel for i in 0..N / 2
+      p[i * 2] = i
+  print(out[99998])

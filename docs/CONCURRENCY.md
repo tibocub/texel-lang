@@ -265,3 +265,10 @@ fn search(words: frozen array[str]): int
 
 `freeze(x)`: makes the same "nothing else refers to it" check; writing to a frozen value is a compile error; the type is
 written `frozen T`. Frozen data needs thread-safe reference counts, a test on every count update: measure that first.
+
+## `parallel for` (built 2026-12-29)
+
+Spelled as agreed: a marked loop, with `threads` and `chunk` as options and `unsafe` to lift the write rules. It is
+`parallel_run__(lo, hi, threads, chunk, body)` (prelude) calling `tx_parallel` (runtime/rt.h), and `check_parallel`
+(selfhost/nogc.texel) checks the lowered body and what it calls. Later: a thread pool (threads are started per loop now),
+`parallel sum`, and allowing more reading of counted values.

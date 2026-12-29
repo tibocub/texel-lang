@@ -5893,6 +5893,41 @@ class Checker
     tree.kids = res
     return ok(true)
 
+  ## `parallel for i in lo..hi` + body becomes `parallel_run__(lo, hi, threads, chunk, fn(a, b) for i in a..b: body)`.
+  ## What the body may do is checked once it is lowered (`check_parallel`); here, only what would leave the loop.
+  @discardable
+  fn desugar_parallel(self, n: Node, in_unsafe: bool): Result[bool, TexelError]
+    let unsafe_here = in_unsafe || n.kind == NodeKind.Unsafe
+    for k in n.kids
+      self.desugar_parallel(k, unsafe_here)?
+    if n.kind != NodeKind.For || !n.has(FL_PARALLEL)
+      return ok(true)
+    let range = n.kids[1]
+    if range.kind != NodeKind.Range || range.text != ".." || n.kids[0].kind != NodeKind.Name
+      return err(bad(range, "`parallel for` goes over a range: `parallel for i in 0..n`"))
+    leaves_parallel(n.kids[2], false)?
+    let tag = unsafe_here ? "par_ulo__" : "par_lo__"
+    let inner = unsafe_here ? "  unsafe\n    for x in #{tag}..par_hi__\n      x" : "  for x in #{tag}..par_hi__\n    x"
+    let call = self.synth("parallel_run__(0, 0, 0, 0, fn(#{tag}: int, par_hi__: int)\n#{inner})", n)?
+    call.kids[1] = range.kids[0]
+    call.kids[2] = range.kids[1]
+    for i in 0..2
+      if n.kids[3 + i].kind != NodeKind.Empty
+        call.kids[3 + i] = n.kids[3 + i]
+    let lam = call.kids[5]
+    var body = lam.kids[1]
+    if body.kind == NodeKind.Block
+      body = body.kids[0]
+    if unsafe_here                      # a lambda does not inherit the `unsafe` around it, so it gets its own
+      body = body.kids[0].kind == NodeKind.Block ? body.kids[0].kids[0] : body.kids[0]
+    body.kids[0] = n.kids[0]
+    body.kids[2] = n.kids[2]
+    n.kind = NodeKind.Call
+    n.text = call.text
+    n.flags = 0
+    n.kids = call.kids
+    return ok(true)
+
   ## `spawn_thread(f, move(a))` and `box.send(move(a))` hand `a` to the other thread instead of copying it. `move` is a word
   ## only there (and only in a program that has no `move` of its own).
   fn desugar_move(self, tree: Node): Result[bool, TexelError]
@@ -6738,6 +6773,17 @@ fn rewrite_moves(n: Node): Result[bool, TexelError]
     if rewrite_moves(k)?
       found = true
   return ok(found)
+
+## `return`, `?` and `break` would leave a parallel loop from one of its threads.
+@discardable
+fn leaves_parallel(n: Node, inner_loop: bool): Result[bool, TexelError]
+  if n.kind == NodeKind.Return || n.kind == NodeKind.Propagate || (n.kind == NodeKind.Break && !inner_loop)
+    return err(bad(n, "this would leave a `parallel for` from one of its threads", "every index is run; use `continue` to skip one"))
+  if n.kind == NodeKind.Lambda
+    return ok(true)
+  for k in n.kids
+    leaves_parallel(k, inner_loop || n.kind == NodeKind.While || n.kind == NodeKind.For)?
+  return ok(true)
 
 ## A variable given to `move` cannot be used again until it gets a new value. This follows the flow of each function: what
 ## either branch may have moved counts after an `if` or a `match`, a branch that leaves the function does not, and a loop body
@@ -7972,6 +8018,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   unwrap_attrs(tree, exported, nogc_fns, nogc_generic, nowait_fns, nowait_generic)?
   let _ = c.desugar_pools(tree)?
   let _ = c.desugar_flat(tree)?
+  c.desugar_parallel(tree, false)?
   let _ = c.desugar_move(tree)?
   for d in tree.kids
     if d.kind == NodeKind.Class || d.kind == NodeKind.Struct
@@ -8176,6 +8223,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
   check_nogc(prog, nowait_fns, nowait_generic, true)?
   check_await(prog, c.awaited, c.spawned, c.waiting)?
   guard_lent(prog)
+  check_parallel(prog)?               # last: a reference count added anywhere above must be seen
   c.build_exports(prog, exported)?
   if repl == NULL
     for w in collect_warnings(sm, tree, c.locals, allowed, c.c_dropped, c.float_eq, c.distinct_math)

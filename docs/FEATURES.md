@@ -591,6 +591,30 @@ For arrays of plain values (numbers, bools, structs of them); anything else is a
 (copied). Using the variable again does not compile, until it is given a new value. Other names for the same array, slices
 included, find it empty: reading an element or adding one stops the program with "use of moved data".
 
+### `parallel for`: one loop over several cores
+
+```
+parallel for i in 0..out.len
+  out[i] = blur(image, i)
+
+parallel(threads: 4, chunk: 1024) for i in 0..n     # how many threads, and how many indexes a thread takes at a time
+  ...
+```
+
+The indexes run in any order, several at once; the loop is over when all have run. In the interpreter, with `--jit` and on
+WebAssembly it is an ordinary loop. The compiler refuses what would be a race:
+
+- The loop writes its own locals and `out[i]` (a field of it too), where `i` is the loop's variable. An array written that way
+  is used only as `out[i]` and `out.len`. Functions the loop calls write only their own locals.
+- Nothing inside may count references (the `@nogc` rule), since counts are not thread-safe: no new strings, arrays or
+  objects, no `str` element passed on, and no reading of an array of arrays (keep a grid in one flat array,
+  `cells[y * w + x]`).
+- No `break` or `return` (`continue` is fine), and no function pointers or stored functions.
+
+Under `unsafe`, the loop may write anywhere (`p[i * 2] = i`) and races are yours to avoid; the counting rule still holds.
+Not checked: two names for one array (`out` written, and the same array read under another name) is a race, though never a
+read or write out of bounds. There is no `parallel sum` yet: give each piece its own slot, or use threads.
+
 ### Mailboxes: talking to a running thread
 
 ```
