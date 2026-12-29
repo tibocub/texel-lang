@@ -274,3 +274,12 @@ Spelled as agreed: a marked loop, with `threads` and `chunk` as options and `uns
 started once and sleep between loops (40,000 short loops: 6.4 s with threads per loop, 0.38 s with the pool); one loop at a
 time uses them, a nested or concurrent one runs on its caller. Valgrind lists the sleeping workers' stacks as "possibly
 lost", as for any pool. Later: `parallel sum`.
+
+## Measured before building the rest (2026-12-29)
+
+- **`move` of objects is worth building.** `spawn_thread` copying 1,000,000 small objects took about 360 ms; walking them
+  once (what `move` needs, to see that nothing else refers to them) took 13 ms. Strings inside that are referred to from
+  elsewhere can simply be copied: they cannot change, so nobody can tell.
+- **`freeze` must cost nothing to programs that do not use it.** A test for "is this frozen, count atomically" in every
+  retain and release added about 1% instructions to binary_trees and lexer, but 22-26% to hashmap. Compile it in only for
+  programs that call `freeze` (as `TX_THREADS` is).
