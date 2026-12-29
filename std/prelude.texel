@@ -496,3 +496,35 @@ fn _inl_room(n: int, cap: int): int
 fn _inl_last(n: int): int
   require n > 0, "pop from an empty inline array"
   return n - 1
+
+## Behind `str[..N]`: `p` is its first byte.
+@trusted
+fn _inl_str(p: u8*, n: int): str
+  unsafe
+    return rt_call(str, "tx_str_repeat", p as c.void*, n, 1 as i64)
+
+@trusted
+fn _inl_fill(p: u8*, cap: int, s: str): int
+  require s.len <= cap, "string too long for the inline string"
+  unsafe
+    for i in 0..s.len
+      p[i] = s[i]
+  return s.len
+
+@trusted
+fn _inl_append(p: u8*, len: int, cap: int, s: str): int
+  require s.len <= cap - len, "string too long for the inline string"
+  unsafe
+    for i in 0..s.len
+      p[len + i] = s[i]
+  return len + s.len
+
+@trusted
+fn _inl_eq(p: u8*, n: int, s: str): bool
+  if n != s.len
+    return false
+  unsafe
+    for i in 0..n
+      if p[i] != s[i]
+        return false
+  return true

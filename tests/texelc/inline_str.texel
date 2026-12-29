@@ -1,0 +1,52 @@
+# `str[..N]`: a string stored inline.
+# expect: [] bo 0
+# expect: anna! ann 5 97
+# expect: true
+# expect: true
+# expect: true
+# expect: hi anna!
+# expect: key
+# expect: a
+# expect: bb
+# expect: ccc
+# expect: xy
+# expect: made
+# expect: yes
+# expect: 0
+# expect: anna!?
+struct User
+  name: str[..8]
+  nick: str[..4] = "bo"
+
+fn greet(s: str)
+  print("hi " + s)
+
+fn make(): str[..8] = "made"
+
+fn main()
+  var u = User()
+  print("[#{u.name}] #{u.nick} #{u.name.len}")
+  u.name = "ann"
+  var v = u
+  u.name.append("a")
+  u.name.push('!')
+  print("#{u.name} #{v.name} #{u.name.len} #{u.name[0]}")
+  print(u.name == "anna!")
+  print(u.name != v.name)
+  print("ann" == v.name)
+  greet(u.name.to_str())
+  let k: str[..8] = "key"
+  print(k)
+  var names: array[str[..8]] = ["a", "bb"]
+  names.push("ccc")
+  for n in names
+    print(n)
+  let w = User(name: "x" + "y")
+  print(w.name)
+  print(make())
+  var picked: str[..8] = true ? "yes" : "no"
+  print(picked)
+  picked.clear()
+  print(picked.len)
+  u.name = u.name.to_str() + "?"
+  print(u.name)

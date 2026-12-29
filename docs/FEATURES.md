@@ -116,6 +116,20 @@ An index outside the array, a `push` onto a full one and a `pop` from an empty o
 index outside is a compile error. Elements are plain values for now: numbers, `bool`, plain enums, and structs of these. No slices
 of them, no `==`, no printing of a whole one. The size is written as a number.
 
+### Inline strings
+`str[..16]` holds up to 16 bytes of text where the value is, with no allocation.
+
+```
+struct User
+  name: str[..16]
+
+var u = User()
+u.name = "ann"              # copies the bytes; a longer string stops the program
+u.name.append("a")          # also `push(byte)`, `pop()`, `clear()`, `len`, `[i]`
+print(u.name)               # printing, `#{...}` and `==`/`!=` work directly
+greet(u.name.to_str())      # anywhere a `str` is wanted, say so: it makes a new string
+```
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a

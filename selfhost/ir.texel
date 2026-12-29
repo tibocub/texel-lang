@@ -192,6 +192,7 @@ class Ty
   fields: array[Field] = []
   inl: int = 0           # Struct: an inline array of this many `elem` (`T[N]`, or `T[..N]` when `capped`)
   capped: bool = false
+  text: bool = false     # `str[..N]`: a `u8[..N]` that is read and written as a string
   elem: Ty? = NULL       # Ptr, Array, Weak, Own: the element (void for `void*`)
   origin: Ty? = NULL     # Ptr to void: the element type of the typed pointer it was converted from; ignored by `==`
   cname: str = ""        # Int: C's spelling for a `c.*` type; Struct: the spelling of an imported C type; Fn: exact C spelling
@@ -364,6 +365,8 @@ fn ty_text(t: Ty, short: bool): str
   if k == TyKind.Float
     return short ? (t.bits == 64 ? "f64" : "f32") : (t.bits == 64 ? "double" : "float")
   if k == TyKind.Struct
+    if t.text && short
+      return "str[..#{t.inl}]"
     if t.inl > 0 && short
       return "#{ty_text(t.elem as Ty, short)}[#{t.capped ? ".." : ""}#{t.inl}]"
     if t.gname == "Slice" && t.targs.len == 1

@@ -1,0 +1,6 @@
+# expect-exit: 101
+# expect-stderr: string too long for the inline string
+fn main()
+  var s: str[..3] = "ab"
+  s.append("cd")
+  print(s)

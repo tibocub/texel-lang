@@ -1658,7 +1658,10 @@ class Checker
     return ok(r)
 
   fn owned_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
-    let r = self.own(self.expr_raw(n, hint)?)
+    var made = self.expr_raw(n, hint)?
+    if hint != NULL && (hint as Ty).text && (made.ty as Ty).kind == TyKind.Str     # a string copied into a `str[..N]`
+      made = self.text_of(made, hint as Ty, n)?
+    let r = self.own(made)
     if self.move_err.len > 0
       return err(self.move_err[0])
     r.at = self.outp.len as int + 1
@@ -1784,6 +1787,8 @@ class Checker
       return err(unsupported(n, "the operator `#{op}`"))
     let o = self.ops.at(op)
     let is_shift = o == Op.Shl || o == Op.Shr
+    if (op == "==" || op == "!=") && ((a0.ty as Ty).text || (b0.ty as Ty).text)
+      return self.text_eq(n, op, a0, b0)
     if is_user_ty(a0.ty as Ty) || is_user_ty(b0.ty as Ty)
       let r = self.user_op(n, op, a0, b0)?
       if r != NULL
@@ -2821,6 +2826,9 @@ class Checker
       let copy = self.expr_raw(method_node(sn, "to_array", [], n), NULL)?
       let held = self.park_name(copy, n.lo, n.hi)            # a local of this scope, so the copy is released with it
       return self.write_call(self.expr(held, NULL)?, spec, n)
+    if t.kind == TyKind.Struct && t.text
+      let held = self.park_name(self.text_str(e, n)?, n.lo, n.hi)
+      return self.write_call(self.expr(held, NULL)?, spec, n)
     return err(bad(n, "a #{ty_name(t)} cannot be printed yet"))
 
   ## The name of a generated function that prints an array of this type as `[a, b, c]`.
@@ -2981,7 +2989,9 @@ class Checker
         lent.push(root_var_name(place))
         out.push(lend(place, "lent-var"))
         continue
-      let e0 = self.expr(an, pt)?
+      var e0 = self.expr(an, pt)?
+      if pt.text && (e0.ty as Ty).kind == TyKind.Str
+        e0 = self.text_of(e0, pt, an)?
       var e = self.coerce(e0, pt)
       # an `own[T]` lent to a parameter of type T: the callee gets a copy of the value, the owner keeps the block
       if e == NULL && (e0.ty as Ty).kind == TyKind.Own && ty_eq((e0.ty as Ty).elem as Ty, pt)
@@ -3041,8 +3051,13 @@ class Checker
 
   ## `T[N]` is a struct holding `T items[N]`; `T[..N]` also holds how many are in use. It is a value: assigning copies it all.
   fn inline_type(self, n: Node): Result[Ty, TexelError]
-    let el = self.type_of(n.kids[0])?
+    var el = self.type_of(n.kids[0])?
     let capped = n.text.starts_with("[..")
+    let text = el.kind == TyKind.Str
+    if text
+      if !capped
+        return err(bad(n, "an inline string has a capacity, not a fixed length: write `str[..N]`"))
+      el = int_ty(8, false)
     let count = n.text.slice(capped ? 3 : 1, n.text.len - 1).parse_int() ?? 0
     if count < 1 || count > 16000000
       return err(bad(n, "the size of an inline array is between 1 and 16000000"))
@@ -3055,14 +3070,14 @@ class Checker
       for d in self.defaults.at(el.sname).list
         if d != NULL
           return err(bad(n, "`#{ty_name(el)}[#{count}]` would start as all zeros, ignoring the field defaults of #{ty_name(el)}", "use `#{ty_name(el)}[..#{count}]` and push each one"))
-    let shown = "#{ty_name(el)}[#{capped ? ".." : ""}#{count}]"
+    let shown = text ? "str[..#{count}]" : "#{ty_name(el)}[#{capped ? ".." : ""}#{count}]"
     var id = ty_cname(el)
     for bad_char in [" ", "*", "[", "]", ".", ","]
       id = id.replace(bad_char, "_")
-    let name = "tx_in#{capped ? "c" : ""}#{count}_#{id}"
+    let name = "tx_in#{text ? "s" : (capped ? "c" : "")}#{count}_#{id}"
     if self.structs.has(name)
       return ok(self.structs.at(name))
-    let ty = Ty.new(kind: TyKind.Struct, sname: name, shown: shown, inl: count as int, capped: capped, elem: el)
+    let ty = Ty.new(kind: TyKind.Struct, sname: name, shown: shown, inl: count as int, capped: capped, text: text, elem: el)
     if capped
       ty.fields.push(Field(name: "tx_len", ty: isize_ty(self.target)))
     ty.fields.push(Field(name: "tx_items", ty: el, count: count as int))
@@ -3144,12 +3159,84 @@ class Checker
       self.emit(stmt(StmtKind.Assign, l, a: field(made, "tx_len", isize_ty(self.target), l), b: int_lit(isize_ty(self.target), got as i64, l)))
     return ok(made)
 
+  ## A call of the prelude function `name`; `args` are parked already.
+  fn inline_call(self, name: str, args: array[Node], n: Node): Result[IExpr, TexelError]
+    var kids = [new_node(NodeKind.Name, n.lo, n.hi, name)]
+    for a in args
+      kids.push(a)
+    return self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", kids), NULL)
+
+  ## The address of the first byte of the inline string `o`, in a variable.
+  fn text_ptr(self, o: IExpr, n: Node): Node
+    let l = self.loc_of(n)
+    let first = ptr_to(int_ty(8, false))
+    return self.park_name(IExpr.new(kind: ExprKind.Cast, ty: first, args: [addr_of(field(o, "tx_items", first, l), l)], loc: l), n.lo, n.hi)
+
+  ## The inline string `o` as a `str` (a new one).
+  fn text_str(self, o0: IExpr, n: Node): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let o = self.inline_base(o0, n)?
+    let len = self.park_name(self.inline_len(o, l), n.lo, n.hi)
+    return self.inline_call("_inl_str", [self.text_ptr(o, n), len], n)
+
+  ## A new `str[..N]` holding `s`.
+  fn text_of(self, s: IExpr, t: Ty, n: Node): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let size = isize_ty(self.target)
+    let src = self.park_name(s, n.lo, n.hi)
+    let tn = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: tn, ty: t, a: IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: t, loc: l)))
+    self.scopes[(self.scopes.len as int) - 1].set(tn, VarInfo.new(ty: t, mut: true, loop_depth: self.loops))
+    let made = var_ref(tn, t, l)
+    let len = self.inline_call("_inl_fill", [self.text_ptr(made, n), new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"), src], n)?
+    self.emit(stmt(StmtKind.Assign, l, a: field(made, "tx_len", size, l), b: len))
+    return ok(made)
+
+  ## `name == "ann"`, without building a string from the inline one.
+  fn text_eq(self, n: Node, op: str, a: IExpr, b: IExpr): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    var t = a
+    var other = b
+    if !(t.ty as Ty).text
+      t = b
+      other = a
+    if (other.ty as Ty).text
+      other = self.text_str(other, n)?
+    if (other.ty as Ty).kind != TyKind.Str
+      return err(bad(n, "the operator `#{op}` cannot be applied to #{ty_name(a.ty as Ty)} and #{ty_name(b.ty as Ty)}"))
+    let s = self.park_name(other, n.lo, n.hi)
+    let o = self.inline_base(t, n)?
+    let len = self.park_name(self.inline_len(o, l), n.lo, n.hi)
+    let same = self.inline_call("_inl_eq", [self.text_ptr(o, n), len, s], n)?
+    return ok(op == "==" ? same : unary(UnOp.Not, t_bool(), same, l))
+
   ## `push`, `pop` and `clear` of a `T[..N]`.
   fn inline_method(self, n: Node, obj: IExpr): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     let name = n.kids[0].text
     let t = obj.ty as Ty
-    let wanted = name == "push" ? 2 : 1
+    let wanted = name == "push" || (t.text && name == "append") ? 2 : 1
+    if t.text && name == "to_str"
+      if n.kids.len != 1
+        return err(bad(n, "`to_str` takes no values"))
+      return self.text_str(obj, n)
+    if t.text && name == "append"
+      if n.kids.len != 2
+        return err(bad(n, "`append` takes one string"))
+      let s0 = self.expr(n.kids[1], t_str())?
+      if (s0.ty as Ty).kind != TyKind.Str
+        return err(mismatch(n.kids[1], "the string appended", t_str(), s0.ty as Ty))
+      let s = self.park_name(s0, n.lo, n.hi)
+      if !self.steady(obj) || !self.is_lvalue(obj)
+        return err(bad(n.kids[0], "`append` changes the string, so it needs a variable or a field, not a computed value"))
+      self.check_mutable(obj, n.kids[0])?
+      self.guard_place(obj, n.kids[0])?
+      let size = isize_ty(self.target)
+      let count = field(obj, "tx_len", size, l)
+      let held = self.park_name(count, n.lo, n.hi)
+      let len = self.inline_call("_inl_append", [self.text_ptr(obj, n), held, new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"), s], n)?
+      self.emit(stmt(StmtKind.Assign, l, a: count, b: len))
+      return ok(void_expr())
     if !t.capped || (name != "push" && name != "pop" && name != "clear")
       return err(bad(n.kids[0], "#{ty_name(t)} has no method `#{name}`", t.capped ? "it has push, pop, clear and len" : "a `T[N]` has a fixed length: `T[..N]` can push and pop"))
     if (n.kids.len as int) != wanted
@@ -5231,7 +5318,9 @@ class Checker
       else
         if v.kind == NodeKind.Empty
           return err(bad(n, "this function must return a #{ty_name(self.ret_ty)}"))
-        let e0 = self.expr_raw(v, self.ret_ty)?
+        var e0 = self.expr_raw(v, self.ret_ty)?
+        if self.ret_ty.text && (e0.ty as Ty).kind == TyKind.Str
+          e0 = self.text_of(e0, self.ret_ty, v)?
         let e = self.coerce(e0, self.ret_ty)
         if e == NULL
           return err(mismatch(v, "returned value", self.ret_ty, e0.ty as Ty))
@@ -6286,6 +6375,8 @@ class Checker
           return err(bad(n, "function `#{n.text}` must end with a value of type #{ty_name(rt)}",
                          "make its last line an expression, or `return` a value"))
       else
+        if rt.text && (v.ty as Ty).kind == TyKind.Str
+          v = self.text_of(v, rt, body)?
         let cv = self.coerce(v, rt)
         if cv == NULL
           return err(mismatch(body, "the value of `#{n.text}`", rt, v.ty as Ty))
