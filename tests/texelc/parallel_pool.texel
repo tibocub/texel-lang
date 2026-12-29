@@ -1,0 +1,24 @@
+# The pool behind `parallel for`: many short loops, a `threads` count, and loops started from two threads at once.
+# expect: 880000 720000 30
+import std/thread
+
+fn many(base: int): int
+  var a = [0, 0, 0, 0, 0, 0, 0, 0]
+  for r in 0..20000
+    parallel(chunk: 1) for i in 0..a.len
+      a[i] += base + i
+  var t = 0
+  for v in a
+    t += v
+  return t
+
+fn main()
+  var outer = [0, 0, 0, 0]
+  parallel(threads: 4, chunk: 1) for i in 0..outer.len
+    var s = 0
+    unsafe
+      s = i
+    outer[i] = s * 10
+  let h = spawn_thread(many, 1)
+  let mine = many(2)
+  print("#{mine} #{h.join()} #{outer[3]}")

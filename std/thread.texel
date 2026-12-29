@@ -65,33 +65,27 @@ fn pack_raw[A, T](f: fnptr(A): T, arg: A, t: Thread[T]): c.void*
     raw = Pack[A, T].new(f: f, arg: sendable_copy(arg), out: t.slot) as c.void*
   return raw
 
-## What `move(a)` hands over: a new array with `a`'s elements. `a` is left empty, and using it again stops the program.
-fn _taken[E](a: array[E]): array[E]
-  var out: array[E] = []
-  unsafe
-    rt_call(c.void, "tx_arr_take", a, out)
-  return out
-
-## `spawn_thread(f, move(a))`: the thread gets the elements of `a` without a copy. (A function of its own, like `pack_raw`, so
-## that nothing of this thread still holds the new array when the worker starts.)
-fn pack_moved[E, T](f: fnptr(array[E]): T, arg: array[E], t: Thread[T]): c.void*
+## `spawn_thread(f, move(a))`: the thread gets the arrays of plain values in `a` without a copy (`a` itself, or those
+## inside it), and finds everything else copied as usual. (A function of its own, like `pack_raw`, so that nothing of this
+## thread still holds the new value when the worker starts.)
+fn pack_moved[A, T](f: fnptr(A): T, arg: A, t: Thread[T]): c.void*
   var raw: c.void* = NULL
   unsafe
-    raw = Pack[array[E], T].new(f: f, arg: _taken(arg), out: t.slot) as c.void*
+    raw = Pack[A, T].new(f: f, arg: sendable_move(arg), out: t.slot) as c.void*
   return raw
 
 @threads
-fn spawn_thread_moved[E, T](f: fnptr(array[E]): T, arg: array[E]): Thread[T]
+fn spawn_thread_moved[A, T](f: fnptr(A): T, arg: A): Thread[T]
   let t = Thread[T].new()
   unsafe
     let raw = pack_moved(f, arg, t)
-    t.handle = raw_thread_start(thread_entry[array[E], T], raw)
+    t.handle = raw_thread_start(thread_entry[A, T], raw)
   return t
 
 @!threads
-fn spawn_thread_moved[E, T](f: fnptr(array[E]): T, arg: array[E]): Thread[T]
+fn spawn_thread_moved[A, T](f: fnptr(A): T, arg: A): Thread[T]
   let t = Thread[T].new()
-  t.slot.push(f(_taken(arg)))
+  t.slot.push(f(sendable_move(arg)))
   t.joined = true
   return t
 
@@ -135,22 +129,22 @@ class Msg[T]
   v: T
 
 ## The message of `box.send(move(a))`, built apart for the same reason as `Mailbox.pack`.
-fn msg_moved[E](x: array[E]): c.void*
+fn msg_moved[A](x: A): c.void*
   var raw: c.void* = NULL
   unsafe
-    raw = Msg[array[E]].new(v: _taken(x)) as c.void*
+    raw = Msg[A].new(v: sendable_move(x)) as c.void*
   return raw
 
-## `box.send(move(a))`: the receiver gets the elements of `a` without a copy.
+## `box.send(move(a))`: the receiver gets the plain arrays in `a` without a copy.
 @threads
-fn send_moved[E](self: Mailbox[array[E]], x: array[E]): bool
+fn send_moved[A](self: Mailbox[A], x: A): bool
   return unsafe self.push_raw(msg_moved(x))
 
 @!threads
-fn send_moved[E](self: Mailbox[array[E]], x: array[E]): bool
+fn send_moved[A](self: Mailbox[A], x: A): bool
   if self.closed
     return false
-  self.q.push(_taken(x))
+  self.q.push(sendable_move(x))
   return true
 
 ## Releases a message nobody took (the runtime calls it for messages still queued when the last handle goes).

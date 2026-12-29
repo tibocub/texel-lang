@@ -1637,6 +1637,63 @@ static inline ptrdiff_t tx_cores(void) {
   return 4;
 #endif
 }
+
+/* The pool: workers are started when first needed and then sleep between loops. A loop offers `seats` of them a share; the caller
+ * works too, and once it finds no index left it takes the offer back, so a worker that is slow to wake is not waited for. One loop
+ * at a time uses the pool: a second one (nested, or from another thread) runs on its caller alone. */
+#ifdef _WIN32
+TX_RT_VARI(SRWLOCK tx_pool_m, SRWLOCK_INIT);
+TX_RT_VARI(CONDITION_VARIABLE tx_pool_work, CONDITION_VARIABLE_INIT);
+TX_RT_VARI(CONDITION_VARIABLE tx_pool_done, CONDITION_VARIABLE_INIT);
+#  define TX_POOL_LOCK() AcquireSRWLockExclusive(&tx_pool_m)
+#  define TX_POOL_UNLOCK() ReleaseSRWLockExclusive(&tx_pool_m)
+#  define TX_POOL_WAIT(c) SleepConditionVariableSRW(&(c), &tx_pool_m, INFINITE, 0)
+#  define TX_POOL_WAKE_ONE(c) WakeConditionVariable(&(c))
+#else
+TX_RT_VARI(pthread_mutex_t tx_pool_m, PTHREAD_MUTEX_INITIALIZER);
+TX_RT_VARI(pthread_cond_t tx_pool_work, PTHREAD_COND_INITIALIZER);
+TX_RT_VARI(pthread_cond_t tx_pool_done, PTHREAD_COND_INITIALIZER);
+#  define TX_POOL_LOCK() pthread_mutex_lock(&tx_pool_m)
+#  define TX_POOL_UNLOCK() pthread_mutex_unlock(&tx_pool_m)
+#  define TX_POOL_WAIT(c) pthread_cond_wait(&(c), &tx_pool_m)
+#  define TX_POOL_WAKE_ONE(c) pthread_cond_signal(&(c))
+#endif
+TX_RT_VAR(tx_par *tx_pool_job);                               /* the loop that is offering seats, or NULL */
+TX_RT_VAR(ptrdiff_t tx_pool_seats);
+TX_RT_VAR(ptrdiff_t tx_pool_active);                          /* workers inside the loop now */
+TX_RT_VAR(ptrdiff_t tx_pool_size);
+TX_RT_VAR(int tx_pool_busy);
+static void tx_pool_worker(void *unused) {
+  (void)unused;
+  TX_POOL_LOCK();
+  for (;;) {
+    while (!tx_pool_job || tx_pool_seats <= 0) TX_POOL_WAIT(tx_pool_work);
+    tx_par *j = tx_pool_job;
+    tx_pool_seats--; tx_pool_active++;
+    TX_POOL_UNLOCK();
+    tx_par_work(j);
+    TX_POOL_LOCK();
+    if (--tx_pool_active == 0) TX_POOL_WAKE_ONE(tx_pool_done);
+  }
+}
+static void tx_pool_run(tx_par *j, ptrdiff_t helpers) {
+  TX_POOL_LOCK();
+  if (tx_pool_busy) { TX_POOL_UNLOCK(); tx_par_work(j); return; }
+  tx_pool_busy = 1;
+  while (tx_pool_size < helpers) {                            /* never joined: they end with the program */
+    tx_thread_start(tx_pool_worker, NULL, "parallel for");
+    tx_pool_size++;
+  }
+  tx_pool_job = j; tx_pool_seats = helpers;
+  for (ptrdiff_t k = 0; k < helpers; k++) TX_POOL_WAKE_ONE(tx_pool_work);
+  TX_POOL_UNLOCK();
+  tx_par_work(j);
+  TX_POOL_LOCK();
+  tx_pool_job = NULL; tx_pool_seats = 0;                      /* `j` is on this stack: nobody may join from here on */
+  while (tx_pool_active > 0) TX_POOL_WAIT(tx_pool_done);
+  tx_pool_busy = 0;
+  TX_POOL_UNLOCK();
+}
 static inline void tx_parallel(ptrdiff_t lo, ptrdiff_t hi, ptrdiff_t threads, ptrdiff_t chunk, tx_clo *body) {
   if (threads < 0 || chunk < 0) tx_panic("`parallel` needs `threads` and `chunk` of 0 or more", "parallel for");
   if (lo >= hi) return;
@@ -1647,11 +1704,8 @@ static inline void tx_parallel(ptrdiff_t lo, ptrdiff_t hi, ptrdiff_t threads, pt
   size_t pieces = (n - 1) / (size_t)chunk + 1;
   if ((size_t)threads > pieces) threads = (ptrdiff_t)pieces;
   tx_par j; j.hi = hi; j.chunk = chunk; j.body = body; atomic_init(&j.next, lo);
-  /* shortcut: new threads for every loop (tens of microseconds each); keep a pool once short loops matter */
-  void *t[256];
-  for (ptrdiff_t k = 1; k < threads; k++) t[k] = tx_thread_start(tx_par_work, &j, "parallel for");
-  tx_par_work(&j);
-  for (ptrdiff_t k = 1; k < threads; k++) tx_thread_join(t[k]);
+  if (threads > 1) tx_pool_run(&j, threads - 1);
+  else tx_par_work(&j);
 }
 #endif
 

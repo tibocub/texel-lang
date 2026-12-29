@@ -1,0 +1,11 @@
+# `move` needs something it can hand over.
+# expect-exit: 1
+# expect-stderr: holds none
+import std/thread
+struct P
+  x: int
+  s: str
+fn f(p: P): int = p.x
+fn main()
+  let p = P(x: 1, s: "a")
+  print(spawn_thread(f, move(p)).join())
