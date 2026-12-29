@@ -170,7 +170,7 @@ $ xxsum -s12x a.txt
 fails
 $ xxsum -s18446744073709551616 a.txt
 fails
-$ xxsum -c list-H0.sum
+$ xxsum -c list--tag.sum
 a.txt: OK
 empty.txt: OK
 sp ace.txt: OK
@@ -179,9 +179,9 @@ sp ace.txt: OK
 big.txt: OK
 d/f.txt: OK
 rc=0
-$ xxsum -c -q list-H0.sum
+$ xxsum -c -q list--tag.sum
 rc=0
-$ xxsum -c --status list-H0.sum
+$ xxsum -c --status list--tag.sum
 rc=0
 $ xxsum -c list-H0--tag.sum
 a.txt: OK
@@ -196,7 +196,7 @@ $ xxsum -c -q list-H0--tag.sum
 rc=0
 $ xxsum -c --status list-H0--tag.sum
 rc=0
-$ xxsum -c list-H3.sum
+$ xxsum -c list-H0.sum
 a.txt: OK
 empty.txt: OK
 sp ace.txt: OK
@@ -205,9 +205,9 @@ sp ace.txt: OK
 big.txt: OK
 d/f.txt: OK
 rc=0
-$ xxsum -c -q list-H3.sum
+$ xxsum -c -q list-H0.sum
 rc=0
-$ xxsum -c --status list-H3.sum
+$ xxsum -c --status list-H0.sum
 rc=0
 $ xxsum -c list-H3--tag.sum
 a.txt: OK
@@ -222,6 +222,19 @@ $ xxsum -c -q list-H3--tag.sum
 rc=0
 $ xxsum -c --status list-H3--tag.sum
 rc=0
+$ xxsum -c list-H3.sum
+a.txt: OK
+empty.txt: OK
+sp ace.txt: OK
+\back\\slash.txt: OK
+\new\nline.txt: OK
+big.txt: OK
+d/f.txt: OK
+rc=0
+$ xxsum -c -q list-H3.sum
+rc=0
+$ xxsum -c --status list-H3.sum
+rc=0
 $ xxsum -c list.sum
 a.txt: OK
 empty.txt: OK
@@ -234,19 +247,6 @@ rc=0
 $ xxsum -c -q list.sum
 rc=0
 $ xxsum -c --status list.sum
-rc=0
-$ xxsum -c list--tag.sum
-a.txt: OK
-empty.txt: OK
-sp ace.txt: OK
-\back\\slash.txt: OK
-\new\nline.txt: OK
-big.txt: OK
-d/f.txt: OK
-rc=0
-$ xxsum -c -q list--tag.sum
-rc=0
-$ xxsum -c --status list--tag.sum
 rc=0
 $ xxsum -c list.sum
 a.txt: FAILED

@@ -7,6 +7,7 @@
 # Errors about unreadable files are worded differently on purpose and are not compared.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
+export LC_ALL=C   # the order of `list*.sum` is part of the expected output
 expected=$root/tests/xxsum/expected.txt
 record=0; [ "${1:-}" = "--record" ] && record=1
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
