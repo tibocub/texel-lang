@@ -715,7 +715,19 @@ class Loader
     return ok(normalize_path(paths.join_path(d.root, parts.sub(1, parts.len as int).join("/") + ".texel")))
 
   ## Finds `.txpm/deps.map` in `from` or above it and reads it; no file is no packages.
+  ## `TEXEL_DEPS_MAP`, when set, names the file to read instead (its roots count from the folder that holds its `.txpm` folder) and nothing is searched for: a program installed with `txpm install -g` lives in the store, away from
+  ## the map that says what its imports mean, and its launcher sets this.
   fn read_deps(self, from: str): Result[bool, TexelError]
+    let forced = getenv("TEXEL_DEPS_MAP") ?? ""
+    if forced.len > 0
+      match fs.read_file(forced)
+        | err(e) => return err(new_err("cannot read TEXEL_DEPS_MAP #{forced}: #{fs.message(e)}", 0, 0))
+        | ok(text) =>
+          match parse_deps_map(text, parent_dir(parent_dir(forced)))
+            | err(msg) => return err(new_err("#{forced}: #{msg}", 0, 0))
+            | ok(secs) =>
+              self.deps = secs
+              return ok(true)
     var d = from.len == 0 ? "." : from
     if !paths.is_absolute(d)
       match fs.current_dir()

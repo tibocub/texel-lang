@@ -1,0 +1,64 @@
+# needs: files
+# expect: launchers: ok
+# expect: foreign: ok
+# expect: stale: ok
+# expect: library: ok
+import lock
+import resolve
+import shim
+import std/fs
+import std/path
+import std/str
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn res(progs: array[resolve.Program]): resolve.Resolved
+  return resolve.Resolved(lk: lock.Lock(roots: [], packages: []), deps_map: "", notes: [], programs: progs)
+
+fn prog(alias: str, kind: str, main: str): resolve.Program
+  return resolve.Program(alias: alias, name: alias, kind: kind, main: main)
+
+fn read(file: str): str
+  match fs.read_file(file)
+    | ok(t) => return t
+    | err(e) => return "?"
+
+fn main()
+  var base = ""
+  match fs.make_temp_dir("txpm-shim")
+    | ok(d) => base = d
+    | err(e) => print("no temp dir")
+  if base.len == 0
+    return
+  let bin = path.join_path(base, "bin")
+  let world = path.join_path(base, "world")
+  let ext = shim.extension()
+  match shim.refresh(world, bin, res([prog("alpha", "app", "/s/alpha/main.texel"), prog("beta", "tool", "/s/beta/b.texel")]))
+    | err(e) => print("launchers: FAILED " + e)
+    | ok(names) =>
+      let a = read(path.join_path(bin, "alpha" + ext))
+      print("launchers: " + verdict(names.len == 2 && a.contains("txpm-launcher alpha") && a.contains("/s/alpha/main.texel") && a.contains("run --jit") && a.contains(path.join_path(path.join_path(world, ".txpm"), "deps.map"))))
+  # a file that is not ours is never overwritten, and check says so before anything is written
+  let mine = path.join_path(bin, "gamma" + ext)
+  let _ = fs.write_file(mine, "#!/bin/sh\necho mine\n")
+  var refused = ""
+  match shim.check(bin, res([prog("gamma", "app", "/s/g.texel")]))
+    | ok(_) => refused = "accepted"
+    | err(e) => refused = e
+  match shim.refresh(world, bin, res([prog("gamma", "app", "/s/g.texel")]))
+    | ok(_) => refused += " refresh accepted"
+    | err(e) => refused += " | " + e
+  print("foreign: " + verdict(refused.contains("not a txpm launcher") && !refused.contains("accepted") && read(mine) == "#!/bin/sh\necho mine\n"))
+  # a launcher txpm wrote for this world that is not wanted any more goes away; another world's and foreign files stay
+  let _ = shim.refresh(world, bin, res([prog("alpha", "app", "/s/alpha/main.texel")]))
+  let other = path.join_path(base, "other-world")
+  let _ = shim.refresh(other, bin, res([prog("delta", "app", "/s/d.texel")]))
+  let _ = shim.refresh(world, bin, res([prog("alpha", "app", "/s/alpha/main.texel")]))
+  print("stale: " + verdict(fs.exists(path.join_path(bin, "alpha" + ext)) && !fs.exists(path.join_path(bin, "beta" + ext)) && fs.exists(path.join_path(bin, "delta" + ext)) && fs.exists(mine)))
+  var lib = ""
+  match shim.check(bin, res([prog("strs", "lib", "/s/strs.texel")]))
+    | ok(_) => lib = "accepted"
+    | err(e) => lib = e
+  print("library: " + verdict(lib.contains("is a library")))
+  let _ = fs.remove_all(base)

@@ -1,0 +1,91 @@
+## Launchers for programs installed with `txpm install -g` (`txpm/README.md` section 5, `deliver = run`).
+##
+## A program installed globally lives in the store, away from the `.txpm/deps.map` that says what its imports mean, so its launcher is a three-line script that points
+## the compiler at that map (`TEXEL_DEPS_MAP`) and runs the program's main file with `texelc run --jit`: instant to start, no C compiler needed. The launcher goes in
+## `TXPM_BIN`, or `~/.local/bin`. Every launcher txpm writes starts with a marker line, so `refresh` can tell its own from yours and removes only those it no longer needs.
+## shortcut: the launcher needs `texelc` on PATH (or `TXPM_TEXELC` at install time) and TinyCC for `--jit`; `deliver = build` (a native binary) is the way round both.
+import std/fs
+import std/os as sys
+import std/path
+import std/str
+import resolve
+
+const MARK: str = "txpm-launcher"
+
+## Where launchers go.
+fn bin_dir(): Result[str, str]
+  let forced = sys.getenv("TXPM_BIN") ?? ""
+  if forced.len > 0
+    return ok(forced)
+  let home = sys.getenv("HOME") ?? (sys.getenv("USERPROFILE") ?? "")
+  if home.len == 0
+    return err("cannot tell where to put launchers: set TXPM_BIN")
+  return ok(path.join_path(path.join_path(home, ".local"), "bin"))
+
+@windows
+fn extension(): str = ".cmd"
+
+@!windows
+fn extension(): str = ""
+
+@windows
+fn launcher_text(texelc: str, deps_map: str, main: str, what: str): str
+  return "@echo off\r\nrem #{MARK} #{what}\r\nset TEXEL_DEPS_MAP=#{deps_map}\r\n\"#{texelc}\" run --jit \"#{main}\" %*\r\n"
+
+@!windows
+fn launcher_text(texelc: str, deps_map: str, main: str, what: str): str
+  return "#!/bin/sh\n# #{MARK} #{what}\nTEXEL_DEPS_MAP='#{deps_map}' exec '#{texelc}' run --jit '#{main}' \"$@\"\n"
+
+fn _ours(file: str): bool
+  match fs.read_file(file)
+    | ok(t) => return t.contains(MARK)
+    | err(e) => return false
+
+## Looks for a reason not to start: a program that is a library, or a file in `bin` that is not txpm's own and would be overwritten. Nothing is written.
+fn check(bin: str, r: resolve.Resolved): Result[bool, str]
+  for p in r.programs
+    if p.kind == "lib"
+      return err("`#{p.alias}` is a library (`kind: lib`): there is nothing to run. Install it in a project with `txpm install` instead")
+    let file = path.join_path(bin, p.alias + extension())
+    if fs.exists(file) && !_ours(file)
+      return err("#{file} exists and is not a txpm launcher: not overwriting it (install as another name with --as)")
+  return ok(true)
+
+## Writes a launcher for each program among the root packages of `r` and removes the ones txpm wrote earlier that are not wanted any more. A file that is not
+## txpm's own is never overwritten or removed. Returns the names of the launchers.
+fn refresh(world_dir: str, bin: str, r: resolve.Resolved): Result[array[str], str]
+  let texelc = sys.getenv("TXPM_TEXELC") ?? "texelc"
+  let map = path.join_path(path.join_path(world_dir, ".txpm"), "deps.map")
+  match fs.make_dir_all(bin)
+    | err(e) => return err("cannot make #{bin}: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  var made: array[str] = []
+  for p in r.programs
+    if p.kind == "lib"
+      continue
+    let file = path.join_path(bin, p.alias + extension())
+    if fs.exists(file) && !_ours(file)
+      return err("#{file} exists and is not a txpm launcher: not overwriting it (install as another name with --as)")
+    match fs.write_file_atomic(file, launcher_text(texelc, map, p.main, p.name))
+      | err(e) => return err("cannot write #{file}: #{fs.message(e)}")
+      | ok(_) =>
+        let _wrote = true
+    let _ = fs.set_mode(file, 493)
+    made.push(p.alias)
+  match fs.list_dir(bin)
+    | err(e) =>
+      let _skip = true
+    | ok(es) =>
+      for en in es
+        let full = path.join_path(bin, en.name)
+        let base = extension().len > 0 && en.name.ends_with(extension()) ? en.name.slice(0, en.name.len - extension().len) : en.name
+        if _ours(full) && !made.has(base) && read_world_alias(full, world_dir)
+          let _ = fs.remove_file(full)
+  return ok(made)
+
+## Whether the launcher in `file` points at this world's dependency map (another world's launchers are left alone).
+fn read_world_alias(file: str, world_dir: str): bool
+  match fs.read_file(file)
+    | ok(t) => return t.contains(path.join_path(path.join_path(world_dir, ".txpm"), "deps.map"))
+    | err(e) => return false

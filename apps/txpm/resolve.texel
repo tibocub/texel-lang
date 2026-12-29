@@ -17,11 +17,19 @@ import store
 import client
 import index
 
+## A root package that can be run: what `txpm install -g` makes a launcher for.
+struct Program
+  alias: str                      # the name the project imports it by, and the launcher's name
+  name: str
+  kind: str                       # lib | app | tool
+  main: str                       # the file to run: the package's root and its entry module
+
 ## What `resolve` found.
 struct Resolved
   lk: lock.Lock
   deps_map: str
   notes: array[str]
+  programs: array[Program] = []
 
 class _Ctx
   has_index: bool = false
@@ -36,6 +44,7 @@ class _Ctx
   links: Map[str, str] = Map[str, str].new()
   root_of: Map[str, str] = Map[str, str].new()
   entry_of: Map[str, str] = Map[str, str].new()
+  kind_of: Map[str, str] = Map[str, str].new()
   notes: array[str] = []
 
 ## Reads and parses the `package.yaml` in `dir`; errors name the file.
@@ -137,6 +146,7 @@ fn _add(ctx: _Ctx, dir: str, d: manifest.Dep): Result[str, str]
   ctx.done.set(id, true)
   ctx.root_of.set(id, root)
   ctx.entry_of.set(id, entry)
+  ctx.kind_of.set(id, dm.kind)
   var p = lock.Locked(id: id, name: dm.name, version: ver, hash: "", link: "", requires: refs)
   if d.link.len > 0
     p.link = d.link
@@ -175,7 +185,11 @@ fn resolve(project_dir: str, store_root: str, prev: lock.Lock, relock: bool, sou
   for p in ctx.locked
     if p.requires.len > 0
       text += "[" + ctx.root_of.at(p.id) + "]\n" + _lines_for(ctx, p.requires)
-  return ok(Resolved(lk: lock.Lock(roots: refs, packages: ctx.locked), deps_map: text, notes: ctx.notes))
+  var programs: array[Program] = []
+  for r in refs
+    let p = lock.find(lock.Lock(roots: refs, packages: ctx.locked), r.id) ?? lock.Locked(id: "", name: "", version: "", hash: "", link: "", requires: [])
+    programs.push(Program(alias: r.alias, name: p.name, kind: ctx.kind_of.at(r.id), main: path.join_path(ctx.root_of.at(r.id), ctx.entry_of.at(r.id))))
+  return ok(Resolved(lk: lock.Lock(roots: refs, packages: ctx.locked), deps_map: text, notes: ctx.notes, programs: programs))
 
 ## Writes `package.lock` and `.txpm/deps.map` in `dir`, each in one piece so a crash leaves the old file or the new one.
 fn write_files(dir: str, r: Resolved): Result[bool, str]
