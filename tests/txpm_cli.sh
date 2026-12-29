@@ -106,6 +106,37 @@ TXPM_INDEX_KEY=$(printf '%064d' 7) TXPM_HOME="$work/home3" $X -C "$work/c2" inst
 grep -q 'signature' "$work/i4" || bad "no explanation for the key: $(cat "$work/i4")"
 $X -C "$work/c1" install fmt > "$work/i5" 2>&1 && bad "a name without an owner was accepted"
 grep -q 'owner/name' "$work/i5" || bad "no explanation: $(cat "$work/i5")"
+# outdated, upgrade, info, search: logger 1.0.0 is locked (no constraint: notify); 1.1.0 and a new major 2.0.0 appear
+pub() { printf 'name: %s\nversion: "%s"\nkind: lib\ndescription: %s\n%b' "$2" "$3" "$4" "$5" > "$work/p/$1/package.yaml"; $X -C "$work/p/$1" publish --owner acme --to "$work/idx" --secret-file "$work/key" > "$work/pub-$2-$3" 2>&1 || bad "publish $2 $3 failed: $(cat "$work/pub-$2-$3")"; }
+pub logger logger 1.1.0 "logs a line" 'requires:\n  fmt: acme/fmt >= 1.0 < 2\n'
+pub logger logger 2.0.0 "logs a line" 'requires:\n  fmt: acme/fmt >= 1.0 < 2\n'
+$X -C "$work/c1" outdated > "$work/u1" 2>&1 || bad "outdated failed: $(cat "$work/u1")"
+grep -q 'logger  acme/logger  1.0.0 -> 2.0.0  \[notify\]  (new major)' "$work/u1" || bad "outdated: $(cat "$work/u1")"
+cp "$work/c1/package.lock" "$work/lock-before"
+$X -C "$work/c1" upgrade > "$work/u2" 2>&1 || bad "upgrade failed: $(cat "$work/u2")"
+grep -q 'nothing to upgrade' "$work/u2" || bad "upgrade with no follow entries: $(cat "$work/u2")"
+cmp -s "$work/c1/package.lock" "$work/lock-before" || bad "an upgrade of nothing changed the lock"
+$X -C "$work/c1" upgrade -n logger > "$work/u3" 2>&1 || bad "dry upgrade failed: $(cat "$work/u3")"
+grep -q '+ logger 2.0.0' "$work/u3" || bad "dry upgrade plan: $(cat "$work/u3")"
+cmp -s "$work/c1/package.lock" "$work/lock-before" || bad "a dry upgrade changed the lock"
+$X -C "$work/c1" upgrade logger > "$work/u4" 2>&1 || bad "upgrade logger failed: $(cat "$work/u4")"
+grep -q 'logger' "$work/c1/package.lock" && grep -q 'version: "2.0.0"' "$work/c1/package.lock" || bad "logger 2.0.0 is not in the lock: $(cat "$work/c1/package.lock")"
+$X -C "$work/c1" outdated > "$work/u5" 2>&1; grep -q 'up to date' "$work/u5" || bad "outdated after upgrading: $(cat "$work/u5")"
+$X -C "$work/c1" upgrade nosuch > "$work/u6" 2>&1 && bad "upgrading a name that is not there worked"
+# follow takes new versions inside its constraint, and says what is outside
+$X -C "$work/c1" install acme/fmt@1.0 --as fmtf --follow > "$work/u7" 2>&1 || bad "install --follow failed: $(cat "$work/u7")"
+pub fmt fmt 1.2.0 "formats text" ''
+pub fmt fmt 2.0.0 "formats text" ''
+$X -C "$work/c1" outdated > "$work/u8" 2>&1
+grep -q 'fmtf  acme/fmt  1.1.0 -> 1.2.0  \[follow\]  (2.0.0 is outside the constraint)' "$work/u8" || bad "follow line: $(cat "$work/u8")"
+$X -C "$work/c1" upgrade > "$work/u9" 2>&1 || bad "upgrade (follow) failed: $(cat "$work/u9")"
+grep -q 'version: "1.2.0"' "$work/c1/package.lock" || bad "follow did not take 1.2.0: $(cat "$work/c1/package.lock")"
+$X info acme/fmt > "$work/n1" 2>&1 || bad "info failed: $(cat "$work/n1")"
+grep -q 'newest: 2.0.0' "$work/n1" && grep -q 'versions: 1.0.0, 1.1.0, 1.2.0, 2.0.0' "$work/n1" || bad "info: $(cat "$work/n1")"
+$X info fmt > "$work/n2" 2>&1 && bad "info with no owner worked"
+$X search format > "$work/s1" 2>&1 || bad "search failed: $(cat "$work/s1")"
+grep -q '^acme/fmt  formats text$' "$work/s1" && ! grep -q logger "$work/s1" || bad "search: $(cat "$work/s1")"
+$X search zzz > "$work/s2" 2>&1; grep -q 'no package matches' "$work/s2" || bad "search for nothing: $(cat "$work/s2")"
 unset TXPM_INDEX TXPM_INDEX_KEY
 [ $fail = 0 ] && echo "txpm_cli ok"
 exit $fail

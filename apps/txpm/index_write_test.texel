@@ -4,6 +4,7 @@
 # expect: names: ok
 # expect: yank: ok
 # expect: meta: ok
+# expect: names file: ok
 # needs: files
 # needs: libtcc
 # What a registry does with a record, and what a client then trusts: the files, the signature and the rules together.
@@ -130,4 +131,12 @@ fn main()
             | err(e) => m = false
         | err(e) => m = false
   print("meta: " + verdict(m))
+  var listed = false
+  match fs.read_file(path.join_path(idx, "names"))
+    | ok(nt) =>
+      match fs.read_file(path.join_path(idx, "names.sig"))
+        | ok(ns) => listed = index.verify(nt, ns, pubkey) && nt.contains("sw4gm4n/logger\t") && nt.contains("mallory/parser\t") && !nt.contains("mallory/std")
+        | err(e) => listed = false
+    | err(e) => listed = false
+  print("names file: " + verdict(listed))
   let _ = fs.remove_all(work)

@@ -68,8 +68,12 @@ record and then the tree hash must be the one recorded before anything enters th
 package from taking another's place); the newest version that fits and is not yanked is taken, or the version the lock names (the lock records the owner), which needs no network when the store has it and is taken
 even if yanked. `txpm install owner/name`, `txpm keygen FILE` (secret key, readable by you only; prints the public key) and `txpm publish --to FOLDER --secret-file FILE` (adds the version to an index kept in a folder, a
 registry you run yourself) make the whole round trip, tested in `tests/txpm_cli.sh`. `txpm lint` and `txpm publish --owner NAME` run the checks on a package folder; without `--to`, `publish` is a dry run.
-The resolver is now async (`await resolve.resolve`) because fetching waits. Not built: a hosted registry and uploading to one, `search`/`info`, `outdated`/`upgrade`, a key-rotation procedure, and the lock does not
-record which index a package came from. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
+The resolver is now async (`await resolve.resolve`) because fetching waits.
+`update.texel` is the policy half (`update_test`): `txpm outdated` lists, for each entry of package.yaml that comes from the index, what is newer than the lock by its policy (`pin` says nothing; `notify` lists every newer version and marks a new major;
+`follow` lists what `upgrade` would take and says when a newer one is outside the constraint). `txpm upgrade [NAME...]` drops the named entries' packages (any policy; with no names the `follow` ones) from the lock it resolves with, so the newest that fits
+is taken, after the usual plan (`-n` stops there). `txpm info owner/name` prints the versions (yanked marked) and the newest one's dependencies and targets, and `txpm search TEXT` matches owner/name and the description in the index's signed `names` file
+(one line per package, kept by `add_publish`), which is what makes it work over HTTP, where a folder cannot be listed.
+Not built: a hosted registry and uploading to one, advisories, a key-rotation procedure, `why`/`world`/`clean`/`-g`, and the lock does not record which index a package came from. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
 versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).
 Not built: the index, `outdated`/`upgrade` and the policies' effect, `publish`, `audit`, `gc`, programs (`install -g`), `native`, `vendor`.
 

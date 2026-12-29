@@ -84,6 +84,27 @@ fn check_index(src: Source): Result[index.Meta, str]
     let _ = fs.write_file_atomic(_floor_file(src), "#{m.serial}\n")
   return ok(m)
 
+## One package of the index's signed `names` file: `owner/name` and its description.
+struct Listed
+  owner: str
+  name: str
+  description: str
+
+## Every package in the index, from the signed `names` file.
+fn names(src: Source): Result[array[Listed], str]
+  let text = await _signed(src, "names")?
+  var out: array[Listed] = []
+  for line in text.lines()
+    if line.trim().len == 0
+      continue
+    let tab = line.find("\t")
+    let id = tab < 0 ? line : line.slice(0, tab)
+    let slash = id.find("/")
+    if slash < 0
+      return err("names: `#{line}` is not owner/name")
+    out.push(Listed(owner: id.slice(0, slash), name: id.tail(slash + 1), description: tab < 0 ? "" : line.tail(tab + 1)))
+  return ok(out)
+
 ## Every event of `owner/name`, from its signed file.
 fn events_of(src: Source, owner: str, name: str): Result[array[index.Record], str]
   let rel = "p/" + name.slice(0, 2) + "/" + owner + "/" + name

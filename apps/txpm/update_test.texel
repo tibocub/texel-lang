@@ -1,0 +1,60 @@
+# expect: lines: ok
+# expect: chosen: ok
+# expect: describe: ok
+# needs: libtcc
+# What each policy says about a newer version, which entries `upgrade` takes, and what `info` prints.
+import index
+import lock
+import manifest
+import update
+import std/str
+import std/version
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn newer(policy: str, within: str, latest: str, major: bool): update.Newer
+  return update.Newer(key: "k", owner: "o", name: "n", policy: policy, current: "1.0.0", within: within, latest: latest, major: major)
+
+fn dep(key: str, owner: str, policy: str, from: str): manifest.Dep
+  return manifest.Dep(key: key, owner: owner, name: key, constraint: version.Constraint(clauses: [], any: true), constraint_text: "", policy: policy, link: "", from: from, line: 1)
+
+fn man(deps: array[manifest.Dep]): manifest.Manifest
+  return manifest.Manifest(name: "app", version: version.Version(nums: [1, 0, 0], pre: ""), kind: "app", description: "", license: "", source: "", entry: "", targets: [], requires: deps, native: [])
+
+fn rec(ver: str): index.Record
+  return index.Record(event: "publish", owner: "o", name: "n", version: ver, tree: "3fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa9", texel: "", reason: "", targets: ["linux"], requires: ["fmt: acme/fmt >= 1.0"], files: [], description: "does a thing")
+
+fn main()
+  let quiet = update.line_for(newer("pin", "1.1.0", "2.0.0", true)) == ""
+  let note = update.line_for(newer("notify", "1.1.0", "2.0.0", true))
+  let note_minor = update.line_for(newer("notify", "1.1.0", "1.1.0", false))
+  let follow = update.line_for(newer("follow", "1.1.0", "2.0.0", true))
+  let follow_all = update.line_for(newer("follow", "1.1.0", "1.1.0", false))
+  let nothing = update.line_for(newer("follow", "", "2.0.0", true))
+  print("lines: " + verdict(quiet && note == "k  o/n  1.0.0 -> 2.0.0  [notify]  (new major)" && note_minor == "k  o/n  1.0.0 -> 1.1.0  [notify]"
+        && follow == "k  o/n  1.0.0 -> 1.1.0  [follow]  (2.0.0 is outside the constraint)" && follow_all == "k  o/n  1.0.0 -> 1.1.0  [follow]" && nothing == ""))
+  let m = man([dep("a", "o", "follow", ""), dep("b", "o", "notify", ""), dep("c", "o", "follow", "../c"), dep("d", "", "follow", "")])
+  var by_default = false
+  match update.chosen(m, [])
+    | ok(es) => by_default = es.len == 1 && es[0].key == "a"
+    | err(e) => by_default = false
+  var named = false
+  match update.chosen(m, ["b", "o/a"])
+    | ok(es) => named = es.len == 2 && es[0].key == "b" && es[1].key == "a"
+    | err(e) => named = false
+  var unknown = ""
+  match update.chosen(m, ["zzz"])
+    | ok(es) => unknown = "accepted"
+    | err(e) => unknown = e
+  var local = ""
+  match update.chosen(m, ["c"])
+    | ok(es) => local = "accepted"
+    | err(e) => local = e
+  print("chosen: " + verdict(by_default && named && unknown.contains("not in package.yaml") && local.contains("does not come from an index")))
+  let yank = index.Record(event: "yank", owner: "o", name: "n", version: "1.0.0", tree: "", texel: "", reason: "bug", targets: [], requires: [], files: [])
+  match update.describe("o", "n", [rec("1.0.0"), rec("1.1.0"), yank])
+    | ok(lines) =>
+      let text = lines.join("|")
+      print("describe: " + verdict(text == "o/n|  does a thing|  newest: 1.1.0  (tree 3fa93fa93fa9...)|  targets: linux|  files: 0|  requires: fmt: acme/fmt >= 1.0|  versions: 1.0.0 (yanked), 1.1.0"))
+    | err(e) => print("describe: FAILED " + e)

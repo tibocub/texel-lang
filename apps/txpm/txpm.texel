@@ -13,6 +13,7 @@ import std/time
 import lock
 import manifest
 import resolve
+import update
 import client
 import store
 
@@ -71,7 +72,7 @@ fn show_plan(r: resolve.Resolved, prev: lock.Lock)
 ## Resolves the project, shows what changed, and writes `package.lock` and `.txpm/deps.map`. `new_text`, when it is not empty, is a new `package.yaml`:
 ## it is written first, and put back if resolving fails or `dry` is set.
 ## shortcut: a dry run still copies new packages into the store (content-addressed, so harmless); `txpm gc` will remove what nothing uses.
-fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.Source]): int
+fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.Source], forget: array[str] = []): int
   let file = path.join_path(dir, "package.yaml")
   var old_text = ""
   match fs.read_file(file)
@@ -106,7 +107,14 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.
       | ok(_) =>
         let _written = true
   var code = 0
-  match await resolve.resolve(dir, root, prev, relock, source)
+  var keep = prev
+  if forget.len > 0
+    var kept: array[lock.Locked] = []
+    for p in prev.packages
+      if !forget.has(p.id)
+        kept.push(p)
+    keep = lock.Lock(roots: prev.roots, packages: kept)
+  match await resolve.resolve(dir, root, keep, relock, source)
     | err(e) =>
       fail(e)
       code = 1
@@ -141,6 +149,139 @@ fn source_of(index_opt: str, key_opt: str): Option[client.Source]
     | err(e) =>
       fail(e)
       return none
+
+## The source the index commands need, or a message saying how to name one.
+fn need_source(source: Option[client.Source]): Result[client.Source, str]
+  match source
+    | some(s) => return ok(s)
+    | none => return err("no package index: set TXPM_INDEX and TXPM_INDEX_KEY (or give --index and --key)")
+
+fn outdated_cmd(dir: str, source: Option[client.Source]): int
+  var d = "."
+  match project_dir(dir)
+    | ok(x) => d = x
+    | err(e) =>
+      fail(e)
+      return 1
+  match need_source(source)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(src) =>
+      match resolve.read_manifest(d)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(m) =>
+          match read_lock(d)
+            | err(e) =>
+              fail(e)
+              return 1
+            | ok(lk) =>
+              match await update.outdated(src, m, lk)
+                | err(e) =>
+                  fail(e)
+                  return 1
+                | ok(list) =>
+                  var shown = 0
+                  for n in list
+                    let line = update.line_for(n)
+                    if line.len > 0
+                      print(line)
+                      shown += 1
+                  if shown == 0
+                    print("everything is up to date (or pinned)")
+                  return 0
+
+fn upgrade_cmd(dir: str, names: array[str], dry: bool, source: Option[client.Source]): int
+  var d = "."
+  match project_dir(dir)
+    | ok(x) => d = x
+    | err(e) =>
+      fail(e)
+      return 1
+  match need_source(source)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(src) =>
+      match resolve.read_manifest(d)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(m) =>
+          match read_lock(d)
+            | err(e) =>
+              fail(e)
+              return 1
+            | ok(lk) =>
+              match update.chosen(m, names)
+                | err(e) =>
+                  fail(e)
+                  return 1
+                | ok(entries) =>
+                  if entries.len == 0
+                    print("nothing to upgrade: no entry says `follow` (name the ones you want: `txpm upgrade NAME`)")
+                    return 0
+                  return await sync(d, "", false, dry, source, update.ids_to_forget(lk, entries))
+
+fn info_cmd(spec: str, source: Option[client.Source]): int
+  let slash = spec.find("/")
+  if slash < 0
+    fail("`#{spec}`: say whose it is, as owner/name")
+    return 1
+  match need_source(source)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(src) =>
+      match await client.check_index(src)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(_) =>
+          let _checked = true
+      match await client.events_of(src, spec.slice(0, slash), spec.tail(slash + 1))
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(events) =>
+          match update.describe(spec.slice(0, slash), spec.tail(slash + 1), events)
+            | err(e) =>
+              fail(e)
+              return 1
+            | ok(lines) =>
+              for l in lines
+                print(l)
+              return 0
+
+fn search_cmd(text: str, source: Option[client.Source]): int
+  match need_source(source)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(src) =>
+      match await client.check_index(src)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(_) =>
+          let _checked = true
+      match await client.names(src)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(list) =>
+          let want = text.to_lower()
+          var n = 0
+          for p in list
+            let id = p.owner + "/" + p.name
+            if id.to_lower().contains(want) || p.description.to_lower().contains(want)
+              print(p.description.len > 0 ? "#{id}  #{p.description}" : id)
+              n += 1
+          if n == 0
+            print("no package matches `#{text}`")
+          return 0
 
 ## The 64-byte secret key in `file` (written as 128 hex digits by `keygen`), as raw bytes.
 fn read_secret(file: str): Result[str, str]
@@ -375,6 +516,36 @@ fn main(args): int
                 print("ok: #{l.packages.len} package#{l.packages.len == 1 ? "" : "s"}")
               else
                 exit_status = 1
+
+    command("outdated")
+      desc("What the index has newer than the lock, by each entry's policy: `notify` entries list every newer version (a new major is marked), `follow` ones what `upgrade` would take, `pin` ones nothing.")
+      opt(index, str, "", "--index", "The package index (an address); default TXPM_INDEX")
+      opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
+      action()
+        exit_status = await outdated_cmd(dir, source_of(index, key))
+
+    command("upgrade [name...]")
+      alias("u")
+      desc("Take newer versions: the entries named (whatever their policy), or with no names the `follow` ones. The plan is shown first.")
+      opt(index, str, "", "--index", "The package index (an address); default TXPM_INDEX")
+      opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
+      opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
+      action()
+        exit_status = await upgrade_cmd(dir, name, dry, source_of(index, key))
+
+    command("info <package>")
+      desc("What the index says about owner/name: its versions, and the newest one's dependencies and targets.")
+      opt(index, str, "", "--index", "The package index (an address); default TXPM_INDEX")
+      opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
+      action()
+        exit_status = await info_cmd(package, source_of(index, key))
+
+    command("search <text>")
+      desc("The packages of the index whose owner/name or description contain TEXT.")
+      opt(index, str, "", "--index", "The package index (an address); default TXPM_INDEX")
+      opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
+      action()
+        exit_status = await search_cmd(text, source_of(index, key))
 
     command("lint")
       desc("Check that the package in the folder could be published: its name, its version, that a library's dependencies say which versions, and that nothing points at a folder.")

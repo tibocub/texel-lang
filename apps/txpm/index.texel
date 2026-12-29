@@ -70,6 +70,7 @@ struct Record
   targets: array[str]
   requires: array[str]            # `key: [owner/]name constraint`, as written in package.yaml
   files: array[FileRec]
+  description: str = ""           # one line, shown by `txpm search` and `txpm info`
 
 fn _str(v: str): json.Json = json.Json.Str(v)
 
@@ -90,6 +91,8 @@ fn to_line(r: Record): str
     o.put("tree", _str(r.tree))
     if r.texel.len > 0
       o.put("texel", _str(r.texel))
+    if r.description.len > 0
+      o.put("description", _str(r.description))
     o.put("targets", _strs(r.targets))
     o.put("requires", _strs(r.requires))
     var fs_: array[json.Json] = []
@@ -138,7 +141,8 @@ fn from_line(line: str): Result[Record, str]
   if ev != "publish" && ev != "yank" && ev != "unyank"
     return err("unknown event `#{ev}`")
   let r = Record(event: ev, owner: _field(o, "owner"), name: _field(o, "name"), version: _field(o, "version"), tree: _field(o, "tree"),
-                 texel: _field(o, "texel"), reason: _field(o, "reason"), targets: _list(o, "targets"), requires: _list(o, "requires"), files: [])
+                 texel: _field(o, "texel"), reason: _field(o, "reason"), targets: _list(o, "targets"), requires: _list(o, "requires"), files: [],
+                 description: _field(o, "description"))
   let e1 = name_error(r.owner, "the owner")
   if e1.len > 0
     return err(e1)
@@ -198,7 +202,7 @@ fn describe(dir: str, owner: str): Result[Record, str]
     recs.push(FileRec(path: f, size: body.len as int, hash: sha256.sha256_hex(body)))
   let tree = treehash.tree_hash(dir, skip)?
   return ok(Record(event: "publish", owner: owner, name: m.name, version: version.to_s(m.version), tree: tree, texel: "", reason: "",
-                   targets: m.targets, requires: reqs, files: recs))
+                   targets: m.targets, requires: reqs, files: recs, description: m.description.trim().replace("\n", " ")))
 
 ## Where a package's events live in an index folder: `p/lo/OWNER/NAME`.
 fn file_for(index_dir: str, owner: str, name: str): str
@@ -378,6 +382,24 @@ fn add_publish(index_dir: str, rec: Record, pkg_dir: str, secret: str): Result[b
   let sig = sign(text, secret)?
   let _ = _io("cannot write #{file}", fs.write_file_atomic(file, text))?
   let _ = _io("cannot write the signature", fs.write_file_atomic(file + ".sig", sig + "\n"))?
+  let _ = write_names(index_dir, rec, secret)?
+  return ok(true)
+
+## `names`: one line `owner/name<TAB>description` per package, signed, so a client can search an index it cannot list (over HTTP). The line of a package is
+## replaced by its newest version's description.
+fn write_names(index_dir: str, rec: Record, secret: str): Result[bool, str]
+  let file = path.join_path(index_dir, "names")
+  var lines: array[str] = []
+  if fs.exists(file)
+    for l in _read(file)?.lines()
+      if l.trim().len > 0 && !l.starts_with(rec.owner + "/" + rec.name + "\t")
+        lines.push(l)
+  lines.push(rec.owner + "/" + rec.name + "\t" + rec.description)
+  lines.sort()
+  let text = lines.join("\n") + "\n"
+  let sig = sign(text, secret)?
+  let _ = _io("cannot write names", fs.write_file_atomic(file, text))?
+  let _ = _io("cannot write names.sig", fs.write_file_atomic(file + ".sig", sig + "\n"))?
   return ok(true)
 
 ## Appends a `yank` or `unyank` event for a version and signs the file again.
