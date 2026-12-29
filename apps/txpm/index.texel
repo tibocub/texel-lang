@@ -304,3 +304,102 @@ fn check_meta(m: Meta, now_s: int, floor: int): Result[bool, str]
   if m.serial < floor
     return err("the index went back from serial #{floor} to #{m.serial}: refusing an old copy")
   return ok(true)
+
+## The events of one package from the text of its index file and the text of its `.sig`, after checking the signature: a client reads nothing it has not verified.
+fn trusted_events(text: str, sig_hex: str, pubkey: str): Result[array[Record], str]
+  if !verify(text, sig_hex, pubkey)
+    return err("the signature of the index file does not match: refusing it")
+  var out: array[Record] = []
+  var n = 0
+  for line in text.lines()
+    n += 1
+    if line.trim().len == 0
+      continue
+    match from_line(line)
+      | ok(r) => out.push(r)
+      | err(e) => return err("line #{n}: #{e}")
+  return ok(out)
+
+# ---- the server's half: what a registry does when a record arrives. Nothing here runs on a user's machine; it is here so the formats and rules are tested together.
+
+fn _io(what: str, r: Result[bool, fs.IoError]): Result[bool, str]
+  match r
+    | ok(b) => return ok(true)
+    | err(e) => return err("#{what}: #{fs.message(e)}")
+
+fn _entries(dir: str): array[fs.DirEntry]
+  match fs.list_dir(dir)
+    | ok(es) => return es
+    | err(e) => return []
+
+## The owner that already holds `name` (or a name that is the same once `-`, `_` and case are ignored) in the index, or "".
+## shortcut: scans every shard of `p/`; fine for a registry of thousands of names, a server with more keeps a table.
+fn owner_of(index_dir: str, name: str): str
+  let top = path.join_path(index_dir, "p")
+  for sh in _entries(top)
+    let shard = path.join_path(top, sh.name)
+    for ow in _entries(shard)
+      for nm in _entries(path.join_path(shard, ow.name))
+        if canonical(nm.name) == canonical(name)
+          return ow.name
+  return ""
+
+## Adds a published version to the index at `index_dir`: checks the rules (a valid name, the first publisher owns it, a version is never replaced), copies each file
+## to `blobs/aa/<sha256>` (the same bytes are stored once), appends the record to the package's file and signs that file again. Files go first and the record last, so a
+## crash leaves no record pointing at a missing blob.
+fn add_publish(index_dir: str, rec: Record, pkg_dir: str, secret: str): Result[bool, str]
+  let bad = publishable_name(rec.name)
+  if bad.len > 0
+    return err(bad)
+  let held = owner_of(index_dir, rec.name)
+  if held.len > 0 && held != rec.owner
+    return err("the name `#{rec.name}` belongs to `#{held}` (names equal without `-`, `_` and case are one name)")
+  if held.len > 0 && !fs.exists(file_for(index_dir, rec.owner, rec.name))
+    return err("`#{rec.owner}/#{rec.name}` is too close to the name `#{held}` already holds")
+  let file = file_for(index_dir, rec.owner, rec.name)
+  var before = ""
+  var existing: array[Record] = []
+  if fs.exists(file)
+    before = _read(file)?
+    existing = read_events(file)?
+  existing.push(rec)
+  let _ = live_versions(existing)?
+  for f in rec.files
+    let body = _read(path.join_path(pkg_dir, f.path))?
+    if sha256.sha256_hex(body) != f.hash
+      return err("#{f.path} changed since the record was made")
+    let dir = path.join_path(path.join_path(index_dir, "blobs"), f.hash.slice(0, 2))
+    let _ = _io("cannot make #{dir}", fs.make_dir_all(dir))?
+    let blob = path.join_path(dir, f.hash)
+    if !fs.exists(blob)
+      let _ = _io("cannot write #{blob}", fs.write_file_atomic(blob, body))?
+  let _ = _io("cannot make the package's folder", fs.make_dir_all(path.parent_dir(file)))?
+  let text = before + to_line(rec) + "\n"
+  let sig = sign(text, secret)?
+  let _ = _io("cannot write #{file}", fs.write_file_atomic(file, text))?
+  let _ = _io("cannot write the signature", fs.write_file_atomic(file + ".sig", sig + "\n"))?
+  return ok(true)
+
+## Appends a `yank` or `unyank` event for a version and signs the file again.
+fn add_event(index_dir: str, rec: Record, secret: str): Result[bool, str]
+  let file = file_for(index_dir, rec.owner, rec.name)
+  if !fs.exists(file)
+    return err("`#{rec.owner}/#{rec.name}` is not in the index")
+  let before = _read(file)?
+  var events = read_events(file)?
+  events.push(rec)
+  let _ = live_versions(events)?
+  let text = before + to_line(rec) + "\n"
+  let sig = sign(text, secret)?
+  let _ = _io("cannot write #{file}", fs.write_file_atomic(file, text))?
+  let _ = _io("cannot write the signature", fs.write_file_atomic(file + ".sig", sig + "\n"))?
+  return ok(true)
+
+## Writes `meta.json` and its signature.
+fn write_meta(index_dir: str, serial: int, expires: int, secret: str): Result[bool, str]
+  let text = "{\"serial\":#{serial},\"expires\":#{expires}}\n"
+  let sig = sign(text, secret)?
+  let _ = _io("cannot make #{index_dir}", fs.make_dir_all(index_dir))?
+  let _ = _io("cannot write meta.json", fs.write_file_atomic(path.join_path(index_dir, "meta.json"), text))?
+  let _ = _io("cannot write meta.json.sig", fs.write_file_atomic(path.join_path(index_dir, "meta.json.sig"), sig + "\n"))?
+  return ok(true)

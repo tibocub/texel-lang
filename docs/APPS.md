@@ -60,7 +60,8 @@ no package index yet, so a dependency says where it is: `from:` copies a folder 
 `--relock`), `link:` uses a folder where it is.
 `index.texel` is the index half, pure and tested (`index_test`): the name rules (2 to 64 characters, lower-case ASCII, `-` and `_`, names equal without `-`/`_` are one name, a few reserved
 words), the record of a published version (one JSON line: event, owner, name, version, tree hash, files with size and sha-256, targets, requires), the event log (`publish`, `yank`,
-`unyank`; a version is never replaced) and which versions stay choosable, ed25519 signatures as hex next to each file, and `meta.json`'s serial floor and `expires`. `txpm lint` and `txpm publish --owner NAME`
+`unyank`; a version is never replaced) and which versions stay choosable, ed25519 signatures as hex next to each file, and `meta.json`'s serial floor and `expires`. `trusted_events` reads a package's file only after its signature checks out. The registry's half is there too, so the rules are tested together (`index_write_test`): `add_publish` (a valid name, the first publisher owns it and a
+look-alike name is refused, a version is never replaced, blobs `blobs/aa/<sha256>` are written before the record, the file is signed again), `add_event` (`yank`/`unyank`), `write_meta`. `txpm lint` and `txpm publish --owner NAME`
 run its checks on a package folder; `publish` is a dry run that prints the record and writes nothing. Not built: reading a remote index (sparse layout `p/lo/OWNER/NAME`), installing by name from one,
 uploading, `outdated`/`upgrade`. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
 versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).

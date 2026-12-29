@@ -1,3 +1,4 @@
+# needs: libtcc
 # expect: names: ok
 # expect: canonical: ok
 # expect: round trip: ok

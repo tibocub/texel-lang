@@ -1,0 +1,133 @@
+# expect: publish: ok
+# expect: read back: ok
+# expect: tampering: ok
+# expect: names: ok
+# expect: yank: ok
+# expect: meta: ok
+# needs: files
+# needs: libtcc
+# What a registry does with a record, and what a client then trusts: the files, the signature and the rules together.
+import index
+import std/fs
+import std/path
+import std/sha256
+import vendor/monocypher as mono
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn write_pkg(dir: str, name: str, version: str, body: str)
+  let _ = fs.make_dir_all(dir)
+  let _ = fs.write_file(path.join_path(dir, "package.yaml"), "name: #{name}\nversion: \"#{version}\"\nkind: lib\n")
+  let _ = fs.write_file(path.join_path(dir, "#{name}.texel"), body)
+
+fn publish(idx: str, work: str, owner: str, name: str, version: str, body: str, secret: str): str
+  let dir = path.join_path(work, "#{owner}-#{name}-#{version}")
+  write_pkg(dir, name, version, body)
+  match index.describe(dir, owner)
+    | err(e) => return "describe: " + e
+    | ok(rec) =>
+      match index.add_publish(idx, rec, dir, secret)
+        | err(e) => return e
+        | ok(b) => return ""
+
+fn main()
+  let seed = "\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"
+  var secret = ""
+  var pubkey = ""
+  match mono.ed25519_key_pair(seed)
+    | ok(k) =>
+      secret = k.secret
+      pubkey = k.public
+    | err(e) => print("no key: " + e)
+  var work = ""
+  match fs.make_temp_dir("txpm-index-write")
+    | ok(d) => work = d
+    | err(e) => print("no temp dir")
+  if work.len == 0 || secret.len == 0
+    return
+  let idx = path.join_path(work, "index")
+  let a = publish(idx, work, "sw4gm4n", "logger", "1.0.0", "fn a(): int = 1\n", secret)
+  let second = publish(idx, work, "sw4gm4n", "logger", "1.1.0", "fn a(): int = 2\n", secret)
+  let again = publish(idx, work, "sw4gm4n", "logger", "1.1.0", "fn a(): int = 3\n", secret)
+  let file = index.file_for(idx, "sw4gm4n", "logger")
+  var blobs_ok = false
+  match index.read_events(file)
+    | ok(evs) =>
+      if evs.len == 2
+        var all = true
+        for f in evs[1].files
+          let blob = path.join_path(path.join_path(path.join_path(idx, "blobs"), f.hash.slice(0, 2)), f.hash)
+          match fs.read_file(blob)
+            | ok(t) => all = all && sha256.sha256_hex(t) == f.hash
+            | err(e) => all = false
+        blobs_ok = all
+    | err(e) => blobs_ok = false
+  print("publish: " + verdict(a == "" && second == "" && again.contains("published twice") && blobs_ok && file.ends_with("p/lo/sw4gm4n/logger")))
+  var text = ""
+  var sig = ""
+  match fs.read_file(file)
+    | ok(t) => text = t
+    | err(e) => text = ""
+  match fs.read_file(file + ".sig")
+    | ok(t) => sig = t
+    | err(e) => sig = ""
+  match index.trusted_events(text, sig, pubkey)
+    | ok(evs) =>
+      match index.live_versions(evs)
+        | ok(v) => print("read back: " + verdict(v.len == 2 && v[0].version == "1.0.0" && v[1].version == "1.1.0"))
+        | err(e) => print("read back: FAILED " + e)
+    | err(e) => print("read back: FAILED " + e)
+  var forged = true
+  match index.trusted_events(text.replace("1.1.0", "9.9.9"), sig, pubkey)
+    | ok(evs) => forged = false
+    | err(e) => forged = e.contains("signature")
+  var other = true
+  match index.trusted_events(text, sig, "x".repeat(32))
+    | ok(evs) => other = false
+    | err(e) => other = true
+  print("tampering: " + verdict(forged && other))
+  let squat = publish(idx, work, "mallory", "logger", "1.0.0", "fn a(): int = 9\n", secret)
+  let lookalike = publish(idx, work, "mallory", "log-ger", "1.0.0", "fn a(): int = 9\n", secret)
+  let mine = publish(idx, work, "sw4gm4n", "log_ger", "1.0.0", "fn a(): int = 9\n", secret)
+  let reserved = publish(idx, work, "mallory", "std", "1.0.0", "fn a(): int = 9\n", secret)
+  let other_name = publish(idx, work, "mallory", "parser", "0.1.0", "fn a(): int = 9\n", secret)
+  print("names: " + verdict(squat.contains("belongs to") && lookalike.contains("belongs to") && mine.contains("too close") && reserved.contains("reserved") && other_name == ""))
+  let yank = index.Record(event: "yank", owner: "sw4gm4n", name: "logger", version: "1.0.0", tree: "", texel: "", reason: "bug", targets: [], requires: [], files: [])
+  let ghost = index.Record(event: "yank", owner: "sw4gm4n", name: "logger", version: "7.7.7", tree: "", texel: "", reason: "", targets: [], requires: [], files: [])
+  var y = false
+  match index.add_event(idx, yank, secret)
+    | ok(b) =>
+      match fs.read_file(file)
+        | ok(t2) =>
+          match fs.read_file(file + ".sig")
+            | ok(s2) =>
+              match index.trusted_events(t2, s2, pubkey)
+                | ok(evs) =>
+                  match index.live_versions(evs)
+                    | ok(v) => y = v.len == 1 && v[0].version == "1.1.0"
+                    | err(e) => y = false
+                | err(e) => y = false
+            | err(e) => y = false
+        | err(e) => y = false
+    | err(e) => y = false
+  var g = false
+  match index.add_event(idx, ghost, secret)
+    | ok(b) => g = false
+    | err(e) => g = e.contains("never published")
+  print("yank: " + verdict(y && g))
+  var m = false
+  match index.write_meta(idx, 3, 5000, secret)
+    | err(e) => m = false
+    | ok(b) =>
+      match fs.read_file(path.join_path(idx, "meta.json"))
+        | ok(mt) =>
+          match fs.read_file(path.join_path(idx, "meta.json.sig"))
+            | ok(ms) =>
+              match index.parse_meta(mt)
+                | ok(meta) => m = index.verify(mt, ms, pubkey) && meta.serial == 3 && meta.expires == 5000
+                | err(e) => m = false
+            | err(e) => m = false
+        | err(e) => m = false
+  print("meta: " + verdict(m))
+  let _ = fs.remove_all(work)
