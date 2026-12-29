@@ -1,0 +1,127 @@
+# expect: parsing: ok
+# expect: errors: ok
+# expect: ordering: ok
+# expect: constraints: ok
+# expect: caps: ok
+# expect: prereleases: ok
+# expect: newest: ok
+# expect: order laws: ok
+import version
+import std/str
+
+fn v(text: str): version.Version
+  match version.parse(text)
+    | ok(x) => return x
+    | err(e) =>
+      print("bad test version: " + e)
+      return version.Version(nums: [], pre: "")
+
+fn c(text: str): version.Constraint
+  match version.parse_constraint(text)
+    | ok(x) => return x
+    | err(e) =>
+      print("bad test constraint: " + e)
+      return version.Constraint(clauses: [], any: true)
+
+fn sat(ver: str, cons: str): bool
+  return version.satisfies(v(ver), c(cons))
+
+fn newest_s(versions: array[version.Version], cons: str): str
+  match version.newest(versions, c(cons))
+    | some(x) => return version.to_s(x)
+    | none => return "none"
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn cmp(a: str, b: str): int
+  return version.compare(v(a), v(b))
+
+fn parse_err(text: str): str
+  match version.parse(text)
+    | ok(x) => return "no error"
+    | err(e) => return e
+
+fn cons_err(text: str): str
+  match version.parse_constraint(text)
+    | ok(x) => return "no error"
+    | err(e) => return e
+
+fn main()
+  print("parsing: #{verdict(version.to_s(v("1.2.3")) == "1.2.3" && version.to_s(v("1")) == "1" && version.to_s(v("2.0-rc1")) == "2.0-rc1" && version.to_s(v("1.2.3.4")) == "1.2.3.4" && version.to_s(v("0.0.0")) == "0.0.0" && version.to_s(v("10.20.30-alpha.1")) == "10.20.30-alpha.1" && v("007").nums[0] == 7)}")
+
+  var ok = true
+  var bad = ""
+  for pair in [["", "a version is empty"], ["1.x", "version `1.x`: `x` is not a number"], ["1..2", "version `1..2`: an empty number"], ["1.2.3.4.5", "version `1.2.3.4.5`: at most 4 numbers"], ["1-", "version `1-`: nothing after the `-`"], ["1.2-a b", "version `1.2-a b`: ` ` cannot be in a pre-release name"], ["v1", "version `v1`: `v1` is not a number"], ["-1", "version `-1`: an empty number"], ["1.2+build", "version `1.2+build`: `2+build` is not a number"], ["1234567890", "version `1234567890`: `1234567890` is too long"], [".1", "version `.1`: an empty number"]]
+    if parse_err(pair[0]) != pair[1]
+      ok = false
+      bad = bad + "\n  `" + pair[0] + "`: want " + pair[1] + ", got " + parse_err(pair[0])
+  for pair in [[">=", "constraint: `>=` needs a version after it"], ["> x", "constraint: version `x`: `x` is not a number"], [">= 1.2 <", "constraint: `<` needs a version after it"], ["1.2 ~ 3", "constraint: version `~`: `~` is not a number"]]
+    if cons_err(pair[0]) != pair[1]
+      ok = false
+      bad = bad + "\n  constraint `" + pair[0] + "`: want " + pair[1] + ", got " + cons_err(pair[0])
+  print("errors: #{verdict(ok)}#{bad}")
+
+  # semver 2.0.0, section 11: 1.0.0-alpha < 1.0.0-alpha.1 < 1.0.0-alpha.beta < 1.0.0-beta < 1.0.0-beta.2 < 1.0.0-beta.11 < 1.0.0-rc.1 < 1.0.0
+  let chain = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta", "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1", "2.0.0-rc1", "2", "10"]
+  var ordered = true
+  for i in 0..chain.len
+    for j in 0..chain.len
+      let want = i < j ? -1 : (i > j ? 1 : 0)
+      if cmp(chain[i], chain[j]) != want
+        ordered = false
+        print("compare " + chain[i] + " " + chain[j] + ": want #{want}, got #{cmp(chain[i], chain[j])}")
+  print("ordering: #{verdict(ordered && cmp("1.2", "1.2.0") == 0 && cmp("1.2", "1.2.0.0") == 0 && cmp("1.10", "1.9") > 0 && cmp("1.0.0.1", "1.0.0") > 0)}")
+
+  var k = true
+  k = k && sat("1.2", "1.2") && sat("1.9", "1.2") && !sat("1.1", "1.2") && !sat("2.0", "1.2")
+  k = k && sat("1.2", ">= 1.2") && sat("1.2", ">=1.2") && sat("1.5", ">= 1.2 < 3") && sat("2.9", ">= 1.2 < 3") && !sat("3.0", ">= 1.2 < 3") && !sat("1.1.9", ">= 1.2 < 3")
+  k = k && sat("1.2", "= 1.2") && sat("1.2.0", "=1.2") && !sat("1.2.1", "= 1.2") && sat("1.2.1", "!= 1.2") && !sat("1.2", "!= 1.2")
+  k = k && sat("1.5", "> 1.2") && !sat("1.2", "> 1.2") && sat("1.2", "<= 1.2") && !sat("1.2.1", "<= 1.2") && sat("0.9", "< 1.0") && !sat("1.0", "< 1.0")
+  k = k && sat("1.5", "!= 1.4") && sat("9.0", "!= 1.4") && !sat("1.4", "!= 1.4")
+  k = k && sat("1.5", "") && sat("99.0", "") && sat("0.0.1", "")
+  k = k && sat("1.5", ">=\t1.2   <\t2")
+  print("constraints: #{verdict(k)}")
+
+  var cp = true
+  cp = cp && sat("1.99.99", ">= 1.2") && !sat("2.0", ">= 1.2") && !sat("2.0.0.1", ">= 1.2")
+  cp = cp && sat("0.2.9", ">= 0.2.3") && !sat("0.3.0", ">= 0.2.3") && !sat("1.0", ">= 0.2.3")
+  cp = cp && sat("0.0.4", ">= 0.0.4") && !sat("0.0.5", ">= 0.0.4") && !sat("0.1", ">= 0.0.4")
+  cp = cp && sat("1.5", "> 1.2") && !sat("2.0", "> 1.2")
+  cp = cp && sat("5.0", ">= 1.2 < 7") && sat("5.0", ">= 1.2 <= 5") && !sat("7.0", ">= 1.2 < 7")
+  cp = cp && sat("2.5", ">= 1.2 >= 2.1") && !sat("2.0", ">= 1.2 >= 2.1") && !sat("3.0", ">= 1.2 >= 2.1")
+  cp = cp && sat("5.0", "!= 1.4") && sat("5.0", "!= 1.4 != 1.5")
+  cp = cp && !sat("2.0", "= 1.2 > 0") && sat("1.2", "= 1.2 > 0")
+  print("caps: #{verdict(cp)}")
+
+  var pr = true
+  pr = pr && !sat("2.0-rc1", ">= 1.2") && !sat("1.5-rc1", ">= 1.2") && !sat("1.5-rc1", "")
+  pr = pr && sat("2.0-rc1", ">= 2.0-rc1 < 3") && sat("2.0", ">= 2.0-rc1 < 3") && sat("2.0-rc2", ">= 2.0-rc1 < 3") && !sat("2.1-rc1", ">= 2.0-rc1 < 3") && !sat("2.0-alpha", ">= 2.0-rc1 < 3")
+  pr = pr && sat("1.0-beta", "= 1.0-beta") && !sat("1.0-beta", "= 1.0")
+  print("prereleases: #{verdict(pr)}")
+
+  let have = [v("1.0"), v("1.2"), v("1.9.1"), v("2.0"), v("2.1-rc1"), v("0.9")]
+  var nw = true
+  nw = nw && newest_s(have, "") == "2.0"
+  nw = nw && newest_s(have, ">= 1.0") == "1.9.1"
+  nw = nw && newest_s(have, ">= 1.0 < 2") == "1.9.1"
+  nw = nw && newest_s(have, "< 1.5") == "1.2"
+  nw = nw && newest_s(have, ">= 3") == "none"
+  nw = nw && newest_s([], "") == "none"
+  print("newest: #{verdict(nw)}")
+
+  # laws over a set of versions: antisymmetric, transitive, equal-to-itself, and the order of a constraint's `>=`/`<` pair
+  let all = ["0", "0.0.1", "0.1", "0.1-a", "0.1-a.1", "0.1-a.b", "0.1-b", "1", "1-0", "1-rc", "1.0.1", "1.1", "1.1.1", "1.10", "2", "2.0.0.1", "10", "10.0-x"]
+  var laws = true
+  for a in all
+    if cmp(a, a) != 0
+      laws = false
+    for b in all
+      if cmp(a, b) != -cmp(b, a)
+        laws = false
+        print("antisymmetry: " + a + " " + b)
+      for d in all
+        if cmp(a, b) <= 0 && cmp(b, d) <= 0 && cmp(a, d) > 0
+          laws = false
+          print("transitivity: " + a + " " + b + " " + d)
+  print("order laws: #{verdict(laws)}")

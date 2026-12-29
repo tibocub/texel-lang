@@ -105,6 +105,7 @@ step xxsum tests/xxsum.sh
 step stable_names tests/stable_names.sh
 step units tests/units.sh
 step yaml tests/yaml.sh
+step txpm tests/txpm.sh
 step verify tests/verify.sh
 step fuzz_arith python3 tests/fuzz_arith.py 8 1
 step sat_reference python3 tests/sat_reference.py
