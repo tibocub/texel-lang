@@ -1,0 +1,45 @@
+# Removed entries leave a mark in the probe sequence: later keys must still be found, through growth and re-insertion.
+# expect: 500 true true
+# expect: 1000 true
+# expect: 0 false
+# expect: 2 7 b
+import std/str
+
+fn main()
+  var m: Map[int, int] = {}
+  for i in 0..1000
+    m[i] = i * 2
+  for i in 0..1000
+    if i % 2 == 0
+      m.remove(i)
+  var odd = true
+  var even = true
+  for i in 0..1000
+    if i % 2 == 1
+      odd = odd && (m.get(i) ?? -1) == i * 2
+    else
+      even = even && !m.has(i)
+  print("#{m.len} #{odd} #{even}")
+  for round in 0..20
+    for i in 0..1000
+      if i % 2 == 0
+        m[i] = round
+    for i in 0..1000
+      if i % 2 == 0 && round < 19
+        m.remove(i)
+  var ok = true
+  for i in 0..1000
+    ok = ok && m.has(i)
+  print("#{m.len} #{ok}")
+  for i in 0..1000
+    m.remove(i)
+  print("#{m.len} #{m.has(3)}")
+  var s: Map[str, int] = {}
+  s["a"] = 1
+  s["b"] = 2
+  s.remove("a")
+  s["a"] = 7
+  var last = ""
+  for k, v in s
+    last = last + k
+  print("#{s.len} #{s["a"]} #{last.slice(0, 1)}")

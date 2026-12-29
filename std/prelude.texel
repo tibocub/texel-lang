@@ -254,9 +254,12 @@ fn take[T](self: array[T], n: int): array[T]
     res.push(x)
   return res
 
+const _GONE: u32 = 0xFFFFFFFF
+
 ## An insertion-ordered hash map: iteration visits keys in the order they were first added, on
 ## every target. Keys are integers, bool or str (anything `hash` accepts). Open addressing over
-## `slots` (entry index + 1, 0 = never used); removed entries stay in `keys` until the next growth.
+## `slots` (entry index + 1, 0 = never used, `_GONE` = removed); removed entries stay in `keys` until the next growth. A lookup
+## reads only `slots` and `keys`; `alive` is for iteration.
 class Map[K, V]
   keys: array[K] = []
   vals: array[V] = []
@@ -277,8 +280,8 @@ class Map[K, V]
         if s == 0
           done = true
         else
-          let e = (s - 1) as int
-          if self.alive[e] && self.keys[e] == k
+          let e = s == _GONE ? -1 : (s - 1) as int
+          if e >= 0 && self.keys[e] == k
             found = e
             done = true
           else
@@ -350,6 +353,11 @@ class Map[K, V]
     let e = self.find(k)
     if e >= 0
       self.alive[e] = false
+      let mask = (self.slots.len as u64) - 1
+      var i = hash(k) & mask
+      while self.slots[i] != (e + 1) as u32
+        i = (i + 1) & mask
+      self.slots[i] = _GONE
       self.len -= 1
       self.changes += 1
       unsafe
