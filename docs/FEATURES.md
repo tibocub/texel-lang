@@ -149,6 +149,44 @@ bytes). Fields may be numbers, bools, enums without values attached, inline arra
 declared in the same file; anything else is a compile error. Reading checks the total length, every capacity, bool and enum.
 There is no version number in the data: a file saved by one definition of the struct is not readable by a changed one.
 
+### Pooled structs: many linked values without reference counts
+
+```texel
+pool struct Node
+  val: int = 0
+  next: Node?                    # empty until set
+
+fn main()
+  var nodes = Pool[Node].new()
+  let a = nodes.add(val: 1)
+  let b = nodes.add(val: 2, next: a)
+  print(b.next.val)
+  var total = 0
+  for n in nodes                 # every live node
+    total += n.val
+  print("#{total} #{nodes.len}")
+  nodes.remove(a)
+  print(b.next.alive)
+# expect: 1
+# expect: 3 2
+# expect: false
+```
+
+A `Node` is a handle into a `Pool[Node]`; fields read and write as with a class. The pool owns its nodes and frees them when
+it goes away. Using a removed node stops the program, as does removing it twice or through another pool. Handles are not
+reference-counted, so cycles of nodes need nothing special. Compiled code is faster than with classes (1.4 to 1.5 times on
+the programs in `POOLS.md`); the interpreter and `--jit` are slower with pools. A pool cannot be a top-level variable yet.
+
+### Which to use
+
+| You want | Use |
+|---|---|
+| ordinary data, shared freely | `class` (counted, the default) |
+| a small fixed or bounded list or text inside a value | `T[N]`, `T[..N]`, `str[..N]`: no allocation |
+| many linked values (trees, graphs, entities) with their own lifetime | `pool struct` |
+| to save a value to a file or send it | `flat struct` |
+| full control, C layouts and pointers | `struct` and `unsafe` |
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a

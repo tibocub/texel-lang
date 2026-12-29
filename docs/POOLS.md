@@ -1,6 +1,6 @@
 # Pooled types: design
 
-Agreed 2026-12-28. Built on the `pools` branch, not merged: `pool struct`, `Pool[N].new()`, `add`, `remove`, `len`, `items()`,
+Agreed 2026-12-28. Built and on `main`: `pool struct`, `Pool[N].new()`, `add`, `remove`, `len`, `items()`,
 `.alive`, the checks on stale handles and the wrong pool. Handles are still the 16-byte pair.
 
 A `ref` parameter given a field of a node gets a copy; a `var` one (or a `var self` method) is a compile error, since the
