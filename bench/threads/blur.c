@@ -1,4 +1,4 @@
-/* the same blur in C: `./a.out one` or `./a.out inplace` (4 pthreads over the same buffers) */
+/* the same blur in C: `./a.out one`, `inplace` (4 pthreads over the same buffers) or `omp` (OpenMP, build with -fopenmp) */
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,17 +23,21 @@ int main(int argc, char **argv) {
   uint8_t *src = malloc(W * H), *dst = malloc(W * H);
   for (int i = 0; i < W * H; i++) src[i] = dst[i] = (uint8_t)((int32_t)((uint32_t)i * 2654435761u) >> 8);
   int par = argc > 1 && !strcmp(argv[1], "inplace");
+  int omp = argc > 1 && !strcmp(argv[1], "omp");
   long t0 = ms();
   for (int p = 0; p < PASSES; p++) {
     if (par) {
       pthread_t th[T]; Band b[T];
       for (int k = 0; k < T; k++) { b[k] = (Band){src, dst, 1 + k * (H - 2) / T, 1 + (k + 1) * (H - 2) / T}; pthread_create(&th[k], 0, band, &b[k]); }
       for (int k = 0; k < T; k++) pthread_join(th[k], 0);
+    } else if (omp) {
+      #pragma omp parallel for
+      for (int y = 1; y < H - 1; y++) { Band b = {src, dst, y, y + 1}; band(&b); }
     } else { Band b = {src, dst, 1, H - 1}; band(&b); }
     uint8_t *tmp = src; src = dst; dst = tmp;
   }
   long took = ms() - t0;
   uint64_t sum = 0; for (int i = 0; i < W * H; i++) sum += src[i];
-  printf("C %s %ld ms sum=%llu\n", par ? "inplace" : "one", took, (unsigned long long)sum);
+  printf("C %s %ld ms sum=%llu\n", par ? "inplace" : omp ? "omp" : "one", took, (unsigned long long)sum);
   return 0;
 }

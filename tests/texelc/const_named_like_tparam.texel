@@ -1,0 +1,9 @@
+# A constant named like a type parameter of the library: `array[T]` there is still an array of T, not T arrays.
+# expect: 4 4
+const T = 4
+
+fn main()
+  var a: array[int] = []
+  extend(a, [T])
+  var b: int[T]                                # `int[T]` is still an inline array of 4
+  print("#{a[0]} #{b.len}")

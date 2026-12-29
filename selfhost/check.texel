@@ -938,7 +938,7 @@ class Checker
       return ok(nullable_of(inner, true))
     if n.kind == NodeKind.TyGeneric && n.text.starts_with("[")
       return self.inline_type(n)
-    if n.kind == NodeKind.TyGeneric && n.kids.len == 2 && n.kids[1].kind == NodeKind.Name && self.consts.has(n.kids[1].text) && !(n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text))
+    if n.kind == NodeKind.TyGeneric && n.kids.len == 2 && n.kids[1].kind == NodeKind.Name && self.consts.has(n.kids[1].text) && !(n.kids[0].kind == NodeKind.Name && (self.generics.has(n.kids[0].text) || n.kids[0].text == "array" || n.kids[0].text == "slice" || n.kids[0].text == "weak" || n.kids[0].text == "own"))
       return self.inline_type(new_node(NodeKind.TyGeneric, n.lo, n.hi, "[#{n.kids[1].text}]", [n.kids[0]]))     # `int[W]` with `const W = 8`
     if n.kind == NodeKind.TyGeneric
       if n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)

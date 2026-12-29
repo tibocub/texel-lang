@@ -1,4 +1,4 @@
-# 3x3 box blur of a 3840x2160 grey image, 20 passes. Modes: one | raw | copy | inplace (see README.md)
+# 3x3 box blur of a 3840x2160 grey image, 20 passes. Modes: one | raw | copy | inplace | par | parrows (see README.md)
 import std/thread
 import std/time
 
@@ -17,6 +17,26 @@ fn blur_rows(src: array[u8], var dst: array[u8], from: int, to: int)
       s += src[i - 1] as int + src[i] as int + src[i + 1] as int
       s += src[i + W - 1] as int + src[i + W] as int + src[i + W + 1] as int
       dst[i] = (s / 9) as u8
+
+# `parallel for`, checked: a safe loop may write only `dst[i]`, so it runs over pixels, not rows
+fn pass_par(src: array[u8], var dst: array[u8])
+  parallel for i in 0..W * H
+    let x = i % W
+    if i >= W && i < W * (H - 1) && x > 0 && x < W - 1
+      var s = 0
+      s += src[i - W - 1] as int + src[i - W] as int + src[i - W + 1] as int
+      s += src[i - 1] as int + src[i] as int + src[i + 1] as int
+      s += src[i + W - 1] as int + src[i + W] as int + src[i + W + 1] as int
+      dst[i] = (s / 9) as u8
+
+# `unsafe parallel for`: the loop over rows, as one writes it in C
+fn pass_parrows(src: array[u8], var dst: array[u8])
+  unsafe
+    let from = src.ptr
+    let to = dst.ptr
+    parallel for y in 1..H - 1
+      unsafe
+        let _ = band_raw(Band(src: from, dst: to, from: y, to: y + 1))
 
 fn image(): array[u8]
   var a: array[u8] = []
@@ -107,6 +127,10 @@ fn main()
       pass_copy(src, dst)
     else if mode == "inplace"
       pass_inplace(src, dst)
+    else if mode == "par"
+      pass_par(src, dst)
+    else if mode == "parrows"
+      pass_parrows(src, dst)
     else if mode == "raw"                     # one thread, raw pointers: the loop without bounds checks
       unsafe
         let _ = band_raw(Band(src: src.ptr, dst: dst.ptr, from: 1, to: H - 1))

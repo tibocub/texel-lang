@@ -1,4 +1,4 @@
-# producer -> worker -> main, through mailboxes. `bytes`: 500 messages of 1 MiB. `records`: 500 messages of 2000 small objects.
+# producer -> worker -> main, through mailboxes. `bytes`: 500 messages of 1 MiB, copied. `move`: the same, handed over. `records`: 500 messages of 2000 small objects.
 import std/thread
 import std/time
 
@@ -49,6 +49,28 @@ fn make_bytes(box: Mailbox[array[u8]]): bool
   box.close()
   return true
 
+fn flip_move(s: Stage): bool
+  while true
+    match s.inbox.recv()
+      | some(m) =>
+        var d = m
+        for i in 0..d.len
+          d[i] = d[i] ^ 255
+        let _ = s.outbox.send(move(d))
+      | none => break
+  s.outbox.close()
+  return true
+
+fn make_moved(box: Mailbox[array[u8]]): bool
+  for k in 0..N
+    var m: array[u8] = []                    # a new buffer each time, filled, as the C producer does
+    for i in 0..1048576
+      m.push(i as% u8)
+    m[0] = k as% u8
+    let _ = box.send(move(m))
+  box.close()
+  return true
+
 fn make_records(box: Mailbox[array[Record]]): bool
   var proto: array[Record] = []
   for i in 0..2000
@@ -62,11 +84,12 @@ fn main()
   let mode = arg_count() > 1 ? arg(1) : "bytes"
   let t0 = now_ms()
   var sum = 0u64
-  if mode == "bytes"
+  if mode == "bytes" || mode == "move"
     let a = Mailbox[array[u8]].new()
     let b = Mailbox[array[u8]].new()
-    let p = spawn_thread(make_bytes, a)
-    let w = spawn_thread(flip, Stage(inbox: a, outbox: b))
+    let p = mode == "move" ? spawn_thread(make_moved, a) : spawn_thread(make_bytes, a)
+    let st = Stage(inbox: a, outbox: b)
+    let w = mode == "move" ? spawn_thread(flip_move, st) : spawn_thread(flip, st)
     while true
       match b.recv()
         | some(m) => sum += m[0] as u64 + m[m.len - 1] as u64
