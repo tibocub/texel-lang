@@ -3,6 +3,8 @@
 import std/str
 import std/fmt
 import std/xxhash
+import std/os as sys
+import c "stdio.h" as io
 import ir
 import layout
 import cycles
@@ -48,12 +50,17 @@ class UnitFn
   f: IFunc
   text: str                                       # the function's C definition, `#line` directives included
 var unit_fns: array[UnitFn] = []
-## A piece of C that is not in the header but in every unit that uses one of its `names`: a function's prototype, or a closure's environment type and helpers.
-## A unit then changes when its own text does or when what it uses does, not when some other module gains a function.
+## A piece of C that is in every unit that uses one of its `names`, and in no other: a type, one of its helpers, a function's prototype, a closure's environment.
+## There is no shared header. A unit is its own text, the pieces it uses (and those they use) in the order they have in a one-file program, and the
+## runtime's header; so a unit changes when its own text does or when what it uses does, never when some other part of the program does, and two programs that
+## write the same unit and the same pieces write the same file (and share its object in the cache).
 class Snip
   names: array[str]
   text: str
+  ord: int = 0                                    # where it is in a one-file program: the section it is of, then the order it was made in
+  kind: int = 0                                   # 1: `typedef struct T T;`   2: the body of a struct or of an enum   3: a function-pointer typedef   0: any other
 var unit_snips: array[Snip] = []
+var unit_seq: int = 0
 var unit_drops: str = ""                          # the definitions of the classes' drop functions: they have to exist once, their address says what class an object is of
 var unit_globals: str = ""                        # the definitions of the top-level `var`s
 var unit_main: str = ""
@@ -1212,6 +1219,139 @@ var uses_threads: bool = false      # set while emitting a program that starts t
 
 ## The C11 source text of the whole program. `line_directives` keeps `#line` lines so errors and a debugger name the texel source; `lib` builds a
 ## library (no `main`); `layout_checks` adds the asserts of `layout-check`; `cycles` turns the cycle collector on.
+## A bug of ours, not of the program being compiled: say so and stop.
+fn internal_error(msg: str)
+  let text = "texelc: " + msg + "\n"
+  unsafe
+    io.fflush(io.stdout)
+    let _ = io.fwrite(text.ptr as void*, 1, text.len as usize, io.stderr)
+    io.fflush(io.stderr)
+  sys.exit(70)
+
+## The sections of the header, in the order a one-file program has them (a snippet sorts by section, then by the order it was made in).
+const SEC_FWD = 0
+const SEC_FNTYPES = 1
+const SEC_STRUCTS = 2
+const SEC_OWN_PROTOS = 3
+const SEC_RC = 4
+const SEC_ARRAYS = 5
+const SEC_OWN_DEFS = 6
+const SEC_IS = 7
+const SEC_GLOBALS = 8
+const SEC_PROTOS = 9
+const SEC_VC_PROTOS = 10
+const SEC_ENV = 11
+const SEC_VC_BODIES = 12
+
+fn unit_snip(names: array[str], text: str, sec: int, kind: int)
+  unit_seq += 1
+  unit_snips.push(Snip.new(names: names, text: text, ord: sec * 10000000 + unit_seq, kind: kind))
+
+## The identifier that ends at `j` or starts the text from `i`: the end of the identifier from `i` on.
+fn ident_end(t: str, i: int): int
+  var j = i
+  while j < t.len && (t[j].is_alnum() || t[j] == '_')
+    j += 1
+  return j
+
+## The pieces of a section of the header: a declaration (up to its `;`), a definition (up to its closing brace, and the `;` after a struct's), one piece each.
+fn split_items(text: str): array[str]
+  var items: array[str] = []
+  let n = text.len
+  var i = 0
+  var start = 0
+  var depth = 0
+  while i < n
+    let c = text[i]
+    if c == '"' || c == '\''
+      i += 1
+      while i < n && text[i] != c
+        if text[i] == '\\'
+          i += 1
+        i += 1
+      i += 1
+      continue
+    var end = -1
+    if c == '{'
+      depth += 1
+    else if c == '}'
+      depth -= 1
+      if depth == 0
+        var k = i + 1
+        while k < n && text[k] != '\n' && text[k] != ';'
+          k += 1
+        end = k < n && text[k] == ';' ? k + 1 : i + 1          # `} name;` and `};` go on to the `;`, a function ends at its brace
+    else if c == ';' && depth == 0
+      end = i + 1
+    if end > 0
+      let piece = text.slice(start, end).trim()
+      if piece.len > 0
+        items.push(piece)
+      i = end
+      start = end
+      continue
+    i += 1
+  let rest = text.slice(start, n).trim()
+  if rest.len > 0
+    internal_error("internal: a header section ends in the middle of a declaration: " + rest.slice(0, rest.len < 60 ? rest.len : 60))
+  return items
+
+## What a piece of the header defines, and what sort of piece it is.
+fn item_names(item: str, kind: array[int]): array[str]
+  var out: array[str] = []
+  kind[0] = 0
+  if item.starts_with("typedef ")
+    let p = item.find("(*")
+    if p >= 0
+      kind[0] = 3
+      out.push(item.slice(p + 2, ident_end(item, p + 2)))
+    else
+      kind[0] = 1
+      var e = item.len - 1                      # `typedef struct T T;`: the last name
+      while e > 0 && !(item[e - 1].is_alnum() || item[e - 1] == '_')
+        e -= 1
+      var b = e
+      while b > 0 && (item[b - 1].is_alnum() || item[b - 1] == '_')
+        b -= 1
+      out.push(item.slice(b, e))
+  else if item.starts_with("enum {")
+    kind[0] = 2
+    var i = 6
+    while i < item.len && item[i] != '}'
+      if item[i].is_alpha() || item[i] == '_'
+        let j = ident_end(item, i)
+        out.push(item.slice(i, j))
+        i = j
+      else
+        i += 1
+  else if item.starts_with("struct ")
+    kind[0] = 2
+    out.push(item.slice(7, ident_end(item, 7)))
+  else
+    var q = item.find("(")
+    if item.starts_with("extern ")
+      q = item.len - 1
+    if q < 0
+      internal_error("internal: cannot tell what this piece of the header defines: " + item.slice(0, item.len < 60 ? item.len : 60))
+    var e = q
+    while e > 0 && !(item[e - 1].is_alnum() || item[e - 1] == '_')
+      e -= 1
+    var b = e
+    while b > 0 && (item[b - 1].is_alnum() || item[b - 1] == '_')
+      b -= 1
+    out.push(item.slice(b, e))
+  return out
+
+## A section of the header: in a one-file program it is part of the text, in a program built in pieces each of its pieces becomes a snippet.
+fn section(result: StringBuilder, sec: int, text: str)
+  if !units_on
+    result.add(text)
+    return
+  for item in split_items(text)
+    let kind: array[int] = [0]
+    let names = item_names(item, kind)
+    unit_snip(names, item + "\n", sec, kind[0])
+
 fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layout_checks: bool = false, cycles: bool = true): str
   cycles_setup(prog, cycles)
   uses_threads = false
@@ -1242,7 +1382,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   for f in prog.funcs
     if !f.abstract
       if units_on
-        unit_snips.push(Snip.new(names: [f.cname.len > 0 ? f.cname : c_fn(f.name)], text: fn_sig(f) + ";\n"))
+        unit_snip([f.cname.len > 0 ? f.cname : c_fn(f.name)], fn_sig(f) + ";\n", SEC_PROTOS, 0)
       else
         protos.add(fn_sig(f) + ";\n")
   # virtual calls: for each class and method that a derived class overrides, one function that picks
@@ -1444,7 +1584,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       eb.add("  o->c#{k} = c#{k};\n")
     eb.add("  return &o->base;\n}\n")
     if units_on
-      unit_snips.push(Snip.new(names: [tag, "tx_mk_env_" + id], text: eb.to_str()))
+      unit_snip([tag, "tx_mk_env_" + id], eb.to_str(), SEC_ENV, 0)
     else
       env_all.add(eb.to_str())
   let bodies = StringBuilder.new()
@@ -1515,7 +1655,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   let result = StringBuilder.new()
   result.add("/* generated by texel from " + prog.file + " - do not edit */\n")
   if units_on
-    result.add("#ifndef TX_PROGRAM_H\n#define TX_PROGRAM_H\n#define TX_RT_SPLIT 1\n")
+    result.add("#define TX_RT_SPLIT 1\n")
   # before every include: an imported C header may itself include rt.h
   if uses_console
     result.add("#define TX_WIN_CONSOLE 1\n")
@@ -1530,16 +1670,18 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   for inc in prog.includes
     result.add("#include " + (inc.quoted ? "\"" + inc.name + "\"" : "<" + inc.name + ">") + "\n")
   result.add("#include \"rt.h\"\n\n")
+  let fwd = StringBuilder.new()
   for st in prog.structs
     if st.kind == TyKind.Enum && is_plain_enum(st)
       continue
-    result.add("typedef struct " + tag_of(st) + " " + tag_of(st) + ";\n")
+    fwd.add("typedef struct " + tag_of(st) + " " + tag_of(st) + ";\n")
   for el in arr_types
-    result.add("typedef struct " + arr_tag(el) + " " + arr_tag(el) + ";\n")
+    fwd.add("typedef struct " + arr_tag(el) + " " + arr_tag(el) + ";\n")
   if prog.structs.len > 0 || arr_types.len > 0
-    result.add("\n")
+    fwd.add("\n")
+  section(result, SEC_FWD, fwd.to_str())
   if fn_defs.len > 0
-    result.add(fn_defs.to_str() + "\n")
+    section(result, SEC_FNTYPES, fn_defs.to_str() + "\n")
   # `own[T]`: one block per value, freed by its single owner; helpers per element type
   let own_protos = StringBuilder.new()
   let own_defs = StringBuilder.new()
@@ -1605,35 +1747,34 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     own_protos.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot);\n")
     own_defs.add("TX_UNUSED static inline " + T + " tx_move_" + tag_of(t) + "(" + T + " *slot) {\n  " + T + " v = *slot;\n  memset(slot, 0, sizeof *slot);\n  return v;\n}\n")
   if struct_defs.len > 0
-    result.add(struct_defs.to_str() + "\n")
+    section(result, SEC_STRUCTS, struct_defs.to_str() + "\n")
   if own_protos.len > 0
-    result.add(own_protos.to_str() + "\n")
+    section(result, SEC_OWN_PROTOS, own_protos.to_str() + "\n")
   if rc_defs.len > 0
-    result.add(rc_defs.to_str() + "\n")
+    section(result, SEC_RC, rc_defs.to_str() + "\n")
   if arr_defs.len > 0
-    result.add(arr_defs.to_str() + "\n")
+    section(result, SEC_ARRAYS, arr_defs.to_str() + "\n")
   if own_defs.len > 0
-    result.add(own_defs.to_str() + "\n")
+    section(result, SEC_OWN_DEFS, own_defs.to_str() + "\n")
   if is_defs.len > 0
-    result.add(is_protos.to_str() + is_defs.to_str() + "\n")
+    section(result, SEC_IS, is_protos.to_str() + is_defs.to_str() + "\n")
   if prog.globals.len > 0
+    let gl = StringBuilder.new()
     for g in prog.globals
       if units_on
-        result.add("extern TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+        gl.add("extern TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
         unit_globals += "TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n"
       else
-        result.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
-    result.add("\n")
-  if units_on
-    result.add("/* @prototypes */\n")          # emit_units puts here the prototypes the header's own code calls
-  else
-    result.add(protos.to_str() + "\n")
+        gl.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+    section(result, SEC_GLOBALS, gl.to_str() + "\n")
+  if !units_on
+    result.add(protos.to_str() + "\n")          # (in pieces the prototypes are snippets already)
   if vc_protos.len > 0
-    result.add(vc_protos.to_str() + "\n")
+    section(result, SEC_VC_PROTOS, vc_protos.to_str() + "\n")
   if env_all.len > 0
     result.add(env_all.to_str() + "\n")
   result.add(bodies.to_str())
-  result.add(vc_bodies.to_str())          # in a program built in pieces these are in the header (they are `static inline`): `bodies` is empty then
+  section(result, SEC_VC_BODIES, vc_bodies.to_str())          # (a program in pieces keeps these as snippets too: they are `static inline`)
   let mainout = units_on ? StringBuilder.new() : result
   for f in prog.funcs
     if f.name == "main" && !lib
@@ -1649,7 +1790,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     unit_main = mainout.to_str()
     if layout_checks
       unit_layout = layout_check_text(prog)
-    return result.to_str()                  # the guard is closed by emit_units, after the prototypes the header itself needs
+    return result.to_str()                  # only what every unit starts with
   if layout_checks
     result.add("\n" + layout_check_text(prog))
   return result.to_str()
@@ -1659,8 +1800,8 @@ class Unit
   name: str
   text: str
 
-## A program built in pieces: `header` is what every unit includes (types, helpers, declarations, the closure helpers and virtual-call dispatchers, which
-## are `static inline`), and `units` are the C files. A module's functions go to a unit named after its source file, so that editing one module changes
+## A program built in pieces: `header` is what every unit starts with (the feature defines, the imported C headers and the runtime's header; the types and helpers
+## a unit needs follow it, in the unit), and `units` are the C files. A module's functions go to a unit named after its source file, so that editing one module changes
 ## the text of its own unit only; a module longer than `unit_lines` lines of C is cut into several, each function going to the one its name's hash says.
 ## The class drop functions, the top-level variables and `main` are in the unit `program`.
 class Units
@@ -1678,8 +1819,9 @@ fn unit_stem(file: str): str
     out += c.is_alnum() ? c.char_str() : "_"
   return out.len == 0 ? "program" : out
 
-## Every identifier in `text`, once each, pushed to `out`'s set.
-fn idents_into(text: str, seen: Map[str, bool], out: array[str])
+## Every identifier in `text`, once each, pushed to `out`; `nonptr` gets those that appear at least once other than as `name *` (a pointer to the type, which
+## the C compiler accepts when it has only seen the type's name).
+fn idents_into(text: str, seen: Map[str, bool], out: array[str], nonptr: Map[str, bool])
   var i = 0
   let n = text.len
   while i < n
@@ -1692,6 +1834,11 @@ fn idents_into(text: str, seen: Map[str, bool], out: array[str])
       if !seen.has(w)
         seen.set(w, true)
         out.push(w)
+      var k = j
+      while k < n && text[k] == ' '
+        k += 1
+      if !(k < n && text[k] == '*')
+        nonptr.set(w, true)
       i = j
     else if c.is_digit()
       i += 1
@@ -1700,44 +1847,60 @@ fn idents_into(text: str, seen: Map[str, bool], out: array[str])
     else
       i += 1
 
-## The snippets (indices into `unit_snips`, in the order they were made) that `text` uses, and those they use in turn.
-fn snips_used(text: str, by_name: Map[str, int]): array[int]
+## The snippets (indices into `unit_snips`) that `text` uses, and those they use in turn, in the order of a one-file program. A struct's body needs the body
+## of a type it holds by value but only the name of one it points to; a function-pointer typedef needs only names.
+fn snips_used(text: str, by_name: Map[str, array[int]]): array[int]
   let taken = Map[int, bool].new()
-  var order: array[int] = []
+  var found: array[int] = []
   var work: array[str] = [text]
+  var how: array[int] = [0]
   var w = 0
   while w < (work.len as int)
     let names: array[str] = []
-    idents_into(work[w], Map[str, bool].new(), names)
+    let nonptr = Map[str, bool].new()
+    idents_into(work[w], Map[str, bool].new(), names, nonptr)
+    let mode = how[w]
     w += 1
     for nm in names
-      let k = by_name.get(nm) ?? -1
-      if k >= 0 && !taken.has(k)
+      if !by_name.has(nm)
+        continue
+      for k in by_name[nm]
+        if taken.has(k)
+          continue
+        if unit_snips[k].kind == 2 && (mode == 3 || (mode == 2 && !nonptr.has(nm)))
+          continue
         taken.set(k, true)
-        order.push(k)
+        found.push(k)
         work.push(unit_snips[k].text)
-  order.sort()
+        how.push(unit_snips[k].kind)
+  let at = Map[int, int].new()
+  var ords: array[int] = []
+  for k in found
+    at.set(unit_snips[k].ord, k)
+    ords.push(unit_snips[k].ord)
+  ords.sort()
+  var order: array[int] = []
+  for o in ords
+    order.push(at[o])
   return order
 
 fn emit_units(prog: IProgram, line_directives: bool = true, layout_checks: bool = false, cycles: bool = true, unit_lines: int = 6000): Units
   units_on = true
   unit_snips = []
+  unit_seq = 0
   unit_fns = []
   unit_drops = ""
   unit_globals = ""
   unit_main = ""
   unit_layout = ""
-  var header = emit_c(prog, line_directives, false, layout_checks, cycles)
+  let header = emit_c(prog, line_directives, false, layout_checks, cycles)
   units_on = false
-  let by_name = Map[str, int].new()
+  let by_name = Map[str, array[int]].new()
   for k in 0..(unit_snips.len as int)
     for nm in unit_snips[k].names
-      by_name.set(nm, k)
-  # what the header's own code (the virtual-call dispatchers) calls is declared in the header; every other unit declares for itself what it uses
-  var hp = ""
-  for k in snips_used(header, by_name)
-    hp += unit_snips[k].text
-  header = header.replace("/* @prototypes */\n", hp) + "\n#endif\n"
+      if !by_name.has(nm)
+        by_name.set(nm, [])
+      by_name[nm].push(k)
   let res = Units.new(header: header)
   # which module each function is of, and how long each module's C is
   var stems: array[str] = []
@@ -1775,7 +1938,7 @@ fn emit_units(prog: IProgram, line_directives: bool = true, layout_checks: bool 
     var pre = ""
     for k in snips_used(body, by_name)
       pre += unit_snips[k].text
-    res.units.push(Unit.new(name: name, text: "/* generated by texel from " + prog.file + " - do not edit */\n#include \"program.h\"\n\n" + pre + "\n" + body))
+    res.units.push(Unit.new(name: name, text: header + pre + "\n" + body))
   return res
 
 ## The C header other languages include (or read) for a library built with `texelc build --lib`.

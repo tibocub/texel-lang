@@ -1,0 +1,219 @@
+## SHA-256 (FIPS 180-4): a cryptographic hash, 32 bytes. `import std/sha256`.
+## Use it where a hash has to stand for the data: checking a download, naming a file by its content, the digest of a package. (For speed, where nobody
+## is trying to fool you, `std/xxhash` is much faster.) The result is the same on every machine and backend; the input is a `str`, which holds any bytes.
+##
+## ```texel
+## import std/sha256
+## fn main()
+##   print(sha256_hex("abc"))
+##   let h = sha256_stream()
+##   h.update("a")
+##   h.update("bc")
+##   print(h.hex() == sha256_hex("abc"))
+## # expect: ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+## # expect: true
+## ```
+##
+## The hashing code is `@nogc` and works on raw pointers; a streaming hasher keeps its state and its pending block in fixed raw buffers that it frees in
+## `drop`, so `update` allocates nothing.
+
+import c "string.h" as cstr
+
+## The 64 round constants (the first 32 bits of the fractional parts of the cube roots of the first 64 primes) and the first state (square roots of the
+## first 8), as big-endian bytes: they were computed with exact integer arithmetic, not typed in, and the test vectors of `tests/texelc/std_sha256.texel` check them.
+const _K =
+  "\x42\x8a\x2f\x98\x71\x37\x44\x91\xb5\xc0\xfb\xcf\xe9\xb5\xdb\xa5" +
+  "\x39\x56\xc2\x5b\x59\xf1\x11\xf1\x92\x3f\x82\xa4\xab\x1c\x5e\xd5" +
+  "\xd8\x07\xaa\x98\x12\x83\x5b\x01\x24\x31\x85\xbe\x55\x0c\x7d\xc3" +
+  "\x72\xbe\x5d\x74\x80\xde\xb1\xfe\x9b\xdc\x06\xa7\xc1\x9b\xf1\x74" +
+  "\xe4\x9b\x69\xc1\xef\xbe\x47\x86\x0f\xc1\x9d\xc6\x24\x0c\xa1\xcc" +
+  "\x2d\xe9\x2c\x6f\x4a\x74\x84\xaa\x5c\xb0\xa9\xdc\x76\xf9\x88\xda" +
+  "\x98\x3e\x51\x52\xa8\x31\xc6\x6d\xb0\x03\x27\xc8\xbf\x59\x7f\xc7" +
+  "\xc6\xe0\x0b\xf3\xd5\xa7\x91\x47\x06\xca\x63\x51\x14\x29\x29\x67" +
+  "\x27\xb7\x0a\x85\x2e\x1b\x21\x38\x4d\x2c\x6d\xfc\x53\x38\x0d\x13" +
+  "\x65\x0a\x73\x54\x76\x6a\x0a\xbb\x81\xc2\xc9\x2e\x92\x72\x2c\x85" +
+  "\xa2\xbf\xe8\xa1\xa8\x1a\x66\x4b\xc2\x4b\x8b\x70\xc7\x6c\x51\xa3" +
+  "\xd1\x92\xe8\x19\xd6\x99\x06\x24\xf4\x0e\x35\x85\x10\x6a\xa0\x70" +
+  "\x19\xa4\xc1\x16\x1e\x37\x6c\x08\x27\x48\x77\x4c\x34\xb0\xbc\xb5" +
+  "\x39\x1c\x0c\xb3\x4e\xd8\xaa\x4a\x5b\x9c\xca\x4f\x68\x2e\x6f\xf3" +
+  "\x74\x8f\x82\xee\x78\xa5\x63\x6f\x84\xc8\x78\x14\x8c\xc7\x02\x08" +
+  "\x90\xbe\xff\xfa\xa4\x50\x6c\xeb\xbe\xf9\xa3\xf7\xc6\x71\x78\xf2"
+
+const _H0 =
+  "\x6a\x09\xe6\x67\xbb\x67\xae\x85\x3c\x6e\xf3\x72\xa5\x4f\xf5\x3a" +
+  "\x51\x0e\x52\x7f\x9b\x05\x68\x8c\x1f\x83\xd9\xab\x5b\xe0\xcd\x19"
+
+@nogc
+fn _rotr(x: u32, r: u32): u32 = (x >> r) | (x << (32 - r))
+
+@nogc
+fn _be32(p: u8*): u32
+  unsafe
+    return ((p[0] as u32) << 24) | ((p[1] as u32) << 16) | ((p[2] as u32) << 8) | (p[3] as u32)
+
+@nogc
+fn _put_be32(p: u8*, x: u32)
+  unsafe
+    p[0] = (x >> 24) as% u8
+    p[1] = (x >> 16) as% u8
+    p[2] = (x >> 8) as% u8
+    p[3] = x as% u8
+
+## One 64-byte block into the 8-word state `h`; `w` is 64 words of scratch.
+@nogc
+fn _compress(h: u32*, w: u32*, p: u8*)
+  unsafe
+    var i = 0
+    while i < 16
+      w[i] = _be32(p + 4 * i)
+      i += 1
+    while i < 64
+      let w15 = w[i - 15]
+      let w2 = w[i - 2]
+      let s0 = _rotr(w15, 7) ^ _rotr(w15, 18) ^ (w15 >> 3)
+      let s1 = _rotr(w2, 17) ^ _rotr(w2, 19) ^ (w2 >> 10)
+      w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1
+      i += 1
+    var a = h[0]
+    var b = h[1]
+    var c = h[2]
+    var d = h[3]
+    var e = h[4]
+    var f = h[5]
+    var g = h[6]
+    var hh = h[7]
+    i = 0
+    while i < 64
+      let t1 = hh +% (_rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25)) +% ((e & f) ^ (~e & g)) +% _be32(_K.ptr + 4 * i) +% w[i]
+      let t2 = (_rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22)) +% ((a & b) ^ (a & c) ^ (b & c))
+      hh = g
+      g = f
+      f = e
+      e = d +% t1
+      d = c
+      c = b
+      b = a
+      a = t1 +% t2
+      i += 1
+    h[0] = h[0] +% a
+    h[1] = h[1] +% b
+    h[2] = h[2] +% c
+    h[3] = h[3] +% d
+    h[4] = h[4] +% e
+    h[5] = h[5] +% f
+    h[6] = h[6] +% g
+    h[7] = h[7] +% hh
+
+## A hash you feed in pieces, for data you do not want to hold whole (a big file read in blocks).
+## `h.update(piece)` as often as you like, then `h.hex()` or `h.raw()`; the result equals `sha256` of all the pieces joined.
+## `hex` and `raw` do not change the state, so you can read a running value and keep going.
+class Sha256
+  st: u32* = NULL                   # the 8 words of state
+  w: u32* = NULL                    # scratch for one block
+  buf: u8* = NULL                   # the bytes of an unfinished 64-byte block
+  bl: int = 0
+  total: u64 = 0
+
+  fn drop(self)
+    unsafe
+      free(self.st)
+      free(self.w)
+      free(self.buf)
+
+  ## Adds the bytes of `data`.
+  fn update(self, data: str)
+    unsafe
+      self._add(data.ptr, data.len as int)
+
+  @nogc
+  fn _add(self, p0: u8*, n0: int)
+    var p = p0
+    var n = n0
+    self.total = self.total +% (n0 as u64)
+    unsafe
+      if self.bl > 0
+        let take = n < 64 - self.bl ? n : 64 - self.bl
+        if take > 0
+          cstr.memcpy((self.buf + self.bl) as c.void*, p as c.void*, take as usize)
+        self.bl += take
+        p = p + take
+        n -%= take
+        if self.bl == 64
+          _compress(self.st, self.w, self.buf)
+          self.bl = 0
+      while n >= 64
+        _compress(self.st, self.w, p)
+        p = p + 64
+        n -%= 64
+      if n > 0
+        cstr.memcpy(self.buf as c.void*, p as c.void*, n as usize)
+        self.bl = n
+
+  ## The 32 bytes of the hash of everything added so far, as a `str` of raw bytes.
+  fn raw(self): str
+    var out = ""
+    unsafe
+      let tmp = alloc(u32, 8 as usize)
+      let w = alloc(u32, 64 as usize)
+      let pad = alloc(u8, 128 as usize)
+      cstr.memcpy(tmp as c.void*, self.st as c.void*, 32)
+      cstr.memcpy(pad as c.void*, self.buf as c.void*, self.bl as usize)
+      pad[self.bl] = 0x80
+      let blocks = self.bl < 56 ? 1 : 2
+      var i = self.bl + 1
+      while i < blocks * 64 - 8
+        pad[i] = 0
+        i += 1
+      let bits = self.total *% 8
+      _put_be32(pad + (blocks * 64 - 8), (bits >> 32) as% u32)
+      _put_be32(pad + (blocks * 64 - 4), bits as% u32)
+      _compress(tmp, w, pad)
+      if blocks == 2
+        _compress(tmp, w, pad + 64)
+      let o = alloc(u8, 32 as usize)
+      i = 0
+      while i < 8
+        _put_be32(o + 4 * i, tmp[i])
+        i += 1
+      out = str_from(o, 32)
+      free(o)
+      free(pad)
+      free(w)
+      free(tmp)
+    return out
+
+  ## The hash of everything added so far as 64 lowercase hex digits.
+  fn hex(self): str
+    return to_hex(self.raw())
+
+## A new, empty hasher.
+fn sha256_stream(): Sha256
+  let h = Sha256.new()
+  unsafe
+    h.st = alloc(u32, 8 as usize)
+    h.w = alloc(u32, 64 as usize)
+    h.buf = alloc(u8, 64 as usize)
+    var i = 0
+    while i < 8
+      h.st[i] = _be32(_H0.ptr + 4 * i)
+      i += 1
+  return h
+
+## The 32 bytes of the SHA-256 of `data`, as a `str` of raw bytes.
+fn sha256_raw(data: str): str
+  let h = sha256_stream()
+  h.update(data)
+  return h.raw()
+
+## The SHA-256 of `data` as 64 lowercase hex digits (what `sha256sum` prints).
+fn sha256_hex(data: str): str
+  return to_hex(sha256_raw(data))
+
+## Raw bytes as lowercase hex digits, two for each.
+fn to_hex(raw: str): str
+  let digits = "0123456789abcdef"
+  var out = ""
+  for i in 0..raw.len
+    let b = raw[i] as int
+    out = out + digits[b / 16 .. b / 16 + 1] + digits[b % 16 .. b % 16 + 1]
+  return out

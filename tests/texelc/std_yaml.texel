@@ -1,0 +1,88 @@
+# expect: scalars stay strings: ok
+# expect: the README sample: ok
+# expect: lines of keys and items: ok
+# expect: quoting and escapes: ok
+# expect: comments and blank lines: ok
+# expect: lists: ok
+# expect: empty documents: ok
+# expect: errors: ok
+# The reader is also compared with Ruby's Psych on generated and corrupted documents by tests/yaml.sh.
+import std/yaml
+import std/str
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn str_at(y: yaml.Yaml, key: str): str
+  return yaml.as_str(yaml.get(y, key) ?? yaml.Yaml.Str("<none>")) ?? "<not a string>"
+
+fn doc(text: str): yaml.Yaml
+  match yaml.parse(text)
+    | ok(y) => return y
+    | err(e) =>
+      print("unexpected error: " + e)
+      return yaml.Yaml.Str("<error>")
+
+fn error_of(text: str): str
+  match yaml.parse(text)
+    | ok(y) => return "no error"
+    | err(e) => return e
+
+fn want_error(text: str, want: str): bool
+  let got = error_of(text)
+  if got != want
+    print("for `" + text.replace("\n", "\\n") + "`:\n  want " + want + "\n  got  " + got)
+  return got == want
+
+fn main()
+  # every scalar is a string, whatever it looks like
+  let t = doc("a: 1.10\nb: no\nc: 0123\nd: ~\ne: null\nf: true\ng: 0x1F\nh: 1e3\n")
+  print("scalars stay strings: #{verdict(str_at(t, "a") == "1.10" && str_at(t, "b") == "no" && str_at(t, "c") == "0123" && str_at(t, "d") == "~" && str_at(t, "e") == "null" && str_at(t, "f") == "true" && str_at(t, "g") == "0x1F" && str_at(t, "h") == "1e3")}")
+
+  let sample = "name: myapp\nversion: \"0.3.0\"             # quote versions: a plain 1.10 is a number to others\nkind: app\ntargets: [linux, macos, windows, wasm]\n\nrequires:                    # the key is the name used in `import`\n  logger: sw4gm4n/logger >= 1.2        # import logger\n  json:   json >= 1.2 < 2\n  json2:\n    package: me/mylib\n    version: \">= 0.1\"\n    update: follow\n\nnative:\n  zlib: zlib >= 1.2.11\n"
+  let s = doc(sample)
+  let req = yaml.get(s, "requires") ?? yaml.Yaml.Str("")
+  let j2 = yaml.get(req, "json2") ?? yaml.Yaml.Str("")
+  let sample_ok = str_at(s, "name") == "myapp" && str_at(s, "version") == "0.3.0" && yaml.items(yaml.get(s, "targets") ?? yaml.Yaml.Str("")).len == 4 && str_at(req, "logger") == "sw4gm4n/logger >= 1.2" && str_at(req, "json") == "json >= 1.2 < 2" && str_at(j2, "version") == ">= 0.1" && str_at(j2, "update") == "follow" && str_at(yaml.get(s, "native") ?? yaml.Yaml.Str(""), "zlib") == "zlib >= 1.2.11" && yaml.keys(req).len == 3 && yaml.keys(req)[2] == "json2"
+  print("the README sample: #{verdict(sample_ok)}")
+  print("lines of keys and items: #{verdict(yaml.line_of(s, "name") == 1 && yaml.line_of(s, "requires") == 6 && yaml.line_of(req, "json") == 8 && yaml.line_of(j2, "update") == 12 && yaml.line_of(s, "native") == 14 && yaml.line_of(s, "nothing") == 0 && yaml.item_line(yaml.get(s, "targets") ?? yaml.Yaml.Str(""), 0) == 4)}")
+
+  let q = doc("a: \"tab\\there \\\"q\\\" \\\\ \\u00e9 \\x41\"\nb: 'it''s # not a comment'\nc: \"# nor this\"\nd: 'a: b'\ne: \"\"\nf: ''\ng: it's fine\nh: a#b\n\"quoted key\": v\n'single key': w\n")
+  print("quoting and escapes: #{verdict(str_at(q, "a") == "tab\there \"q\" \\ \u{e9} A" && str_at(q, "b") == "it's # not a comment" && str_at(q, "c") == "# nor this" && str_at(q, "d") == "a: b" && str_at(q, "e") == "" && str_at(q, "f") == "" && str_at(q, "g") == "it's fine" && str_at(q, "h") == "a#b" && str_at(q, "quoted key") == "v" && str_at(q, "single key") == "w")}")
+
+  let c = doc("# first\n\na: 1   # one\n\n   # indented comment\nb: x # y # z\nc:    \n  d: 2\n")
+  print("comments and blank lines: #{verdict(str_at(c, "a") == "1" && str_at(c, "b") == "x" && str_at(yaml.get(c, "c") ?? yaml.Yaml.Str(""), "d") == "2" && yaml.line_of(c, "b") == 6)}")
+
+  let l = doc("files:\n- a.texel\n- b.texel\nitems:\n  - name: one\n    n: 1\n  - name: two\n    n: 2\n  - plain\nempty: []\nflow: [a, \"b c\", 'd']\nnext: x\n")
+  let items = yaml.items(yaml.get(l, "items") ?? yaml.Yaml.Str(""))
+  let flow = yaml.items(yaml.get(l, "flow") ?? yaml.Yaml.Str(""))
+  print("lists: #{verdict(yaml.items(yaml.get(l, "files") ?? yaml.Yaml.Str("")).len == 2 && items.len == 3 && str_at(items[0], "name") == "one" && str_at(items[1], "n") == "2" && (yaml.as_str(items[2]) ?? "") == "plain" && yaml.items(yaml.get(l, "empty") ?? yaml.Yaml.Str("")).len == 0 && flow.len == 3 && (yaml.as_str(flow[1]) ?? "") == "b c" && str_at(l, "next") == "x" && yaml.item_line(yaml.get(l, "items") ?? yaml.Yaml.Str(""), 1) == 7)}")
+
+  print("empty documents: #{verdict(yaml.keys(doc("")).len == 0 && yaml.keys(doc("\n\n")).len == 0 && yaml.keys(doc("# only a comment\n")).len == 0 && yaml.keys(doc("a:\n")).len == 1 && str_at(doc("a:\n"), "a") == "")}")
+
+  var ok = true
+  ok = want_error("a:\n\tb: 1", "yaml: a tab cannot indent a line (use spaces) at line 2, column 1") && ok
+  ok = want_error("a: &x 1", "yaml: anchors and aliases are not supported at line 1, column 4") && ok
+  ok = want_error("a: *x", "yaml: anchors and aliases are not supported at line 1, column 4") && ok
+  ok = want_error("a: !t 1", "yaml: tags are not supported at line 1, column 4") && ok
+  ok = want_error("a: |\n  x", "yaml: block scalars are not supported (write the string in quotes) at line 1, column 4") && ok
+  ok = want_error("a: {b: 1}", "yaml: flow mappings are not supported (write a block mapping) at line 1, column 4") && ok
+  ok = want_error("<<: x", "yaml: merge keys are not supported at line 1, column 1") && ok
+  ok = want_error("a: 1\nb: 2\na: 3", "yaml: the key `a` is written twice (first on line 1) at line 3, column 1") && ok
+  ok = want_error("a: 1\n  b: 2", "yaml: unexpected indentation after a value at line 2, column 3") && ok
+  ok = want_error("a:\n  b: 1\n c: 2", "yaml: unexpected indentation at line 3, column 2") && ok
+  ok = want_error("---\na: 1", "yaml: document markers are not supported at line 1, column 1") && ok
+  ok = want_error("a: b: c", "yaml: a plain value cannot hold `: ` (put it in quotes) at line 1, column 5") && ok
+  ok = want_error("a: \"open", "yaml: a quoted string is not closed at line 1, column 4") && ok
+  ok = want_error("a: [x, y", "yaml: a flow list must close with `]` on the same line at line 1, column 9") && ok
+  ok = want_error("a: [x, [y]]", "yaml: a flow list holds plain or quoted strings only at line 1, column 8") && ok
+  ok = want_error("- - x", "yaml: a list inside a list item is not supported at line 1, column 3") && ok
+  ok = want_error("- a\nb: 1", "yaml: expected a list item (`- `) here at line 2, column 1") && ok
+  ok = want_error("a: 1\n- b", "yaml: a list item where a key was expected at line 2, column 1") && ok
+  ok = want_error("a: \"x\" y", "yaml: text after the closing quote at line 1, column 7") && ok
+  ok = want_error("a: \"\\q\"", "yaml: unknown escape `\\q` at line 1, column 6") && ok
+  ok = want_error("a: \"\\ud800\"", "yaml: a surrogate is not a character at line 1, column 10") && ok
+  ok = want_error("  a: 1", "yaml: the first line must not be indented at line 1, column 3") && ok
+  ok = want_error("just text", "yaml: expected `key: value` at line 1, column 1") && ok
+  ok = want_error("a: ,b", "yaml: `,` cannot start a plain value (put it in quotes) at line 1, column 4") && ok
+  print("errors: #{verdict(ok)}")

@@ -34,6 +34,25 @@ expect "a new function with a lambda" 1
 sed -i 's/return apply(fn(y: int) y \* 2 + s.len, b.v)/return extra2() + apply(fn(y: int) y * 2 + s.len, b.v)/' m2.texel
 expect "a call of it in another module" 1
 [ "$(./app)" = "4 34 2" ] || { note "after the call is added it prints '$(./app)', expected 4 34 2"; fail=1; }
+# types are not in a shared header: a unit has the types it uses and nothing else, so a new class, or a field of a class one module uses, rebuilds that module and `program`
+# (where every class's drop function is), not every unit
+printf '\nclass Lonely\n  n: int\n  fn get(self): int\n    return self.n\n\nfn use_lonely(): int\n  return Lonely.new(n: 1).get()\n' >> m1.texel
+expect "a new class and a function that uses it" 2
+python3 -I - <<'PY'
+s = open("m2.texel").read().replace("class Box\n  v: int\n", "class Box\n  v: int\n  w: int = 0\n")
+open("m2.texel", "w").write(s)
+PY
+expect "a new field of a class only one module uses" 2
+[ "$(./app)" = "4 34 2" ] || { note "after the new field it prints '$(./app)', expected 4 34 2"; fail=1; }
+# two programs with a module in common share its object (the cache is by what a unit says, not by where it was built)
+mkdir "$work/s1" "$work/s2"
+printf 'class Counter\n  n: int = 0\n  fn bump(self): int\n    self.n += 1\n    return self.n\n\nfn twice(c: Counter): int\n  let a = c.bump()\n  return a + c.bump()\n' > "$work/s1/lib.texel"
+cp "$work/s1/lib.texel" "$work/s2/"
+printf 'import lib\nfn main()\n  print("#{twice(Counter.new())}")\n' > "$work/s1/main.texel"
+printf 'import lib\nclass Other\n  x: int\nfn main()\n  let c = Counter.new()\n  print("#{twice(c)} #{c.n} #{Other.new(x: 4).x}")\n' > "$work/s2/main.texel"
+cd "$work/s1" && expect "the first of two programs that share a module" 4
+cd "$work/s2" && expect "the second one: only its own main and program are new" 2
+[ "$(./app)" = "3 2 4" ] || { note "the second program prints '$(./app)', expected 3 2 4"; fail=1; }
 cd "$root" || exit 1
 
 # ---- 1. the compiler, built in pieces, writes the C the one-file compiler writes

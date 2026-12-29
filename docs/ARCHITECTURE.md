@@ -61,24 +61,34 @@ hashmap, strings, binary_trees, lexer, dispatch). `tests/programs.texel` runs ev
 
 ## A program built in pieces (`--units`)
 
-`texelc build --units` (also `run`, and `emit-c --units -o DIR`) writes the program as a header, `program.h`, and C files, and compiles each file to an object
-only when it changed. It is what makes a rebuild of a large program take seconds: the compiler built from its own sources at `-O1` takes 94 s as one file;
-as 65 pieces it takes 70 s cold (4 cores), 3.7 s when nothing changed (the front end, 3.4 s of it), 4.7 s after adding a function with a lambda, and 9 s
-after editing a function of its largest module. `--time` prints how many units were compiled. The pieces of `build -o app` are kept in `app.units/`.
+`texelc build --units` (also `run`, and `emit-c --units -o DIR`) writes the program as C files, one per module, and compiles each file to an object only when
+it changed. It is what makes a rebuild of a large program take seconds: the compiler built from its own sources at `-O1` takes 94 s as one file; as 65 pieces it
+takes 70 to 90 s cold (4 cores, noisy), 4.5 s when nothing changed (the front end), 4.7 s after adding a function with a lambda, 6.7 s after adding a class, 9 s
+after editing a function of its largest module, 13 s after adding a field to a type one module uses and 60 s after adding one to `Ty`, which half the compiler
+uses. `--time` prints how many units were compiled. The pieces of `build -o app` are kept in `app.units/`.
 
 | file | holds |
 |---|---|
-| `program.h` | the types and their helpers, the array and `own` helpers, the `static inline` virtual-call dispatchers, declarations of the variables |
 | one per module (`check.c`, `std_prelude.c`) | the function bodies of that module; a module whose C is longer than `--unit-lines` (6000) is cut into `check_0.c`, `check_1.c`, ... and a function goes to the one its name's hash says |
 | `program.c` | the class drop functions (their address says what class an object is of, so each exists once), the top-level variables, `main`, and `__init_globals` |
+| `program.h` | only what every unit starts with (the feature defines, the imported C headers, `#include "rt.h"`), kept for reading and for the C compiler's dependency list |
 | `rt.h` and the runtime object | as with `--split-rt`: one runtime for every piece |
 
-What a unit needs is not in the header but in the unit: the prototypes of the functions it uses and the environment type and helpers of the closures it uses are
-found by reading its text for names (`snips_used`), so a new function or lambda changes its own module's unit and no other. The header changes when a type
-does (adding a class, a field, or the first use of an `array[T]` for a new `T` rebuilds every unit); that is the price of one shared header, and a header per
-module is the way out if it hurts.
+**There is no shared header of types.** Everything a unit needs besides its own functions is a *snippet*: a function's prototype, a struct and its forward
+`typedef`, a `retain`/`release`/`drop` helper, an array's struct and its helpers, an `own`/`is` helper, a function-pointer typedef, a virtual-call dispatcher,
+a closure's environment. The backend builds the one-file program's header section by section, cuts each section into its declarations and definitions
+(`split_items`, `item_names`: what a piece defines is read from its first line) and keeps them with the section they belong to and the order they were made in.
+A unit is `header + the snippets it uses + its own functions`: the snippets are found by reading the text for names (`snips_used`), and those they use in turn,
+and written in the order of the one-file program, so the order that compiles there compiles here. Two rules keep the closure small: a struct's body needs the
+body of a type it holds by value but only the *name* of one it points to (`s_B *next`), and a function-pointer typedef needs names only. A piece that is
+missing makes the C compiler fail, never a wrong program, because a unit is compiled from nothing but its own text.
 
-**The object cache.** A compiled unit is kept as `<cache>/obj/<unit>-<key>.o`, where the key is a 128-bit hash of the unit's text, the header, the text of the
+So a unit changes when its own text does or when a type it uses does: a new function, class or lambda changes the unit of its module and `program`; a new
+field changes the units that mention that type (a core type is a widely used C header all the same). A generic instance is written where its generic is
+defined, so two programs that instantiate a module's generics differently have different units for it; a program that turns on a feature
+(`TX_THREADS`, `TX_TASKS`, `TX_NET`) differs from one that does not in the first lines of every unit and shares nothing with it.
+
+**The object cache.** A compiled unit is kept as `<cache>/obj/<unit>-<key>.o`, where the key is a 128-bit hash of the unit's text (which holds every type it uses), the text of the
 headers it includes (found with `cc -MM`, by file name, not folder), the flags without their `-I` and the C compiler's name and version line. Nothing in the key
 names the folder, so a fresh checkout, a copy of the tree, another project that holds the same unit, or the next stage of a bootstrap finds the object and
 compiles nothing: the compiler built twice from two copies of its sources compiles 65 units the first time and none the second (70 s, then 4 s). `<cache>` is

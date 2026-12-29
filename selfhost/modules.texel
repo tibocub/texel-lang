@@ -12,7 +12,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "net", "process", "thread", "gc", "path", "fs", "utf8", "random", "xxhash", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "stream", "stream/files", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "net", "process", "thread", "gc", "path", "fs", "utf8", "random", "xxhash", "sha256", "yaml", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "stream", "stream/files", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -142,6 +142,10 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/random.texel"))
   if name == "xxhash"
     return ok(embed("../std/xxhash.texel"))
+  if name == "sha256"
+    return ok(embed("../std/sha256.texel"))
+  if name == "yaml"
+    return ok(embed("../std/yaml.texel"))
   if name == "json"
     return ok(embed("../std/json.texel"))
   if name == "date"
