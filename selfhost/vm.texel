@@ -949,7 +949,7 @@ fn drop_body(p: u64, info: DropInfo)
         release_at(el, pa(d, i * es))
         i += 1
     sti64(pa(p, ARR_LEN), 0)
-    if d != 0
+    if d != 0 && d != 1                  # 1: moved away (`TX_MOVED` in rt.h)
       c_free(d)
       st64(pa(p, ARR_DATA), 0)
   else if info.kind == DropKind.Closure
@@ -1326,6 +1326,8 @@ fn arr_push(arr_ty: Ty, a: u64, elem: u64, l: Loc)
   var cap = ldi64(pa(a, ARR_CAP)) as int
   var v = elem
   if n == cap
+    if ld64(pa(a, ARR_DATA)) == 1
+      vpanic("use of moved data", l)
     let ncap = cap > 0 ? cap * 2 : 4
     if prof_on
       prof_grow += 1
@@ -1734,7 +1736,7 @@ fn place(f: Frame, e: IExpr): u64
       vpanic("null reference", e.loc)
     let i = wi(eval_w(f, ea(e, 1)))
     if i < 0 || (i as u64) >= (arr_len_of(a) as u64)
-      vpanic("index out of bounds", e.loc)
+      vpanic(ld64(pa(a, ARR_DATA)) == 1 ? "use of moved data" : "index out of bounds", e.loc)
     return pa(ld64(pa(a, ARR_DATA)), (i as int) * size_of_t(ety(e)))
   if e.kind == ExprKind.EnvField
     let env = ld64(lookup(f, "tx_env"))
@@ -2162,6 +2164,18 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       vm_net(f, e, dst)
     | Builtin.RtCall if e.sval.starts_with("tx_str_") =>
       vm_str(f, e, dst)
+    | Builtin.RtCall if e.sval == "tx_arr_take" =>
+      let from = eval_w(f, ea(e, 0))
+      let to = eval_w(f, ea(e, 1))
+      let data = ld64(pa(from, ARR_DATA))
+      if data == 1
+        vpanic("use of moved data", e.loc)
+      sti64(pa(to, ARR_LEN), ldi64(pa(from, ARR_LEN)))
+      sti64(pa(to, ARR_CAP), ldi64(pa(from, ARR_CAP)))
+      st64(pa(to, ARR_DATA), data)
+      sti64(pa(from, ARR_LEN), 0)
+      sti64(pa(from, ARR_CAP), 0)
+      st64(pa(from, ARR_DATA), 1)
     | Builtin.RtCall if e.sval == "tx_bytes_add" =>
       let to = eval_w(f, ea(e, 0))
       let from = eval_w(f, ea(e, 1))

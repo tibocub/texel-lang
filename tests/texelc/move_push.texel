@@ -1,0 +1,12 @@
+# Adding to it stops the program too.
+# expect-exit: 101
+# expect-stderr: use of moved data
+import std/thread
+
+fn first(a: array[int]): int = a[0]
+
+fn main()
+  var data = [1, 2]
+  let alias = data
+  let _ = spawn_thread(first, move(data)).join()
+  data.push(3)

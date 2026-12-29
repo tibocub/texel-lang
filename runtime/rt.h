@@ -1667,10 +1667,25 @@ static inline tx_str tx_str_repeat(const void *s, size_t n, int64_t times) {
 /* Appending to an array[u8] and joining an array[str] in one go, for std. The layout is the one the C backend gives every array. */
 typedef struct tx_bytes { tx_obj hdr; size_t len, cap; uint8_t *data; } tx_bytes;
 typedef struct tx_strs { tx_obj hdr; size_t len, cap; tx_str *data; } tx_strs;
+/* An array whose elements were handed to a thread (`move`) is left empty, with this in place of its data: reading an element
+ * or adding one stops the program. */
+#define TX_MOVED ((void *)(uintptr_t)1)
+/* `to`, a new empty array, takes what `from` holds. Every array has the same header, whatever its element type. */
+static inline void tx_arr_take(void *from, void *to) {
+  unsigned char *f = (unsigned char *)from + sizeof(tx_obj), *t = (unsigned char *)to + sizeof(tx_obj);
+  void *mark = TX_MOVED, *data;
+  size_t none[2] = { 0, 0 };
+  memcpy(&data, f + sizeof none, sizeof data);
+  if (data == mark) tx_panic("use of moved data", "move");
+  memcpy(t, f, sizeof none + sizeof data);
+  memcpy(f, none, sizeof none);
+  memcpy(f + sizeof none, &mark, sizeof mark);
+}
 static inline void tx_bytes_add(void *to, const void *p, size_t n) {
   tx_bytes *b = (tx_bytes *)to;
   if (!n) return;
   if (n > b->cap - b->len) {
+    if ((void *)b->data == TX_MOVED) tx_panic("use of moved data", "std");
     size_t cap = b->cap ? b->cap : 16;
     while (n > cap - b->len) { if (cap > SIZE_MAX / 2) tx_panic("array too large", "std"); cap *= 2; }
     uint8_t *d = (uint8_t *)realloc(b->data, cap);

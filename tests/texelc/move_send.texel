@@ -1,0 +1,27 @@
+# `box.send(move(a))` hands the array to the receiving thread.
+# needs: threads
+# expect: 6 0
+import std/thread
+
+fn total(a: array[int]): int
+  var t = 0
+  for x in a
+    t += x
+  return t
+
+fn drain(box: Mailbox[array[int]]): int
+  var t = 0
+  var open = true
+  while open
+    match box.recv()
+      | some(a) => t += total(a)
+      | none => open = false
+  return t
+
+fn main()
+  let box = Mailbox[array[int]].new()
+  let w = spawn_thread(drain, box)
+  var some_data = [1, 2, 3]
+  let _ = box.send(move(some_data))
+  box.close()
+  print("#{w.join()} #{some_data.len}")

@@ -578,6 +578,18 @@ fn main()
   there the worker runs inside the starter's thread and shares its globals.
 - **Not there yet:** a worker pool, copying `weak` fields and class hierarchies.
 
+### Handing over without a copy: `move`
+
+```
+var pixels = load_image()
+let t = spawn_thread(blur, move(pixels))     # the thread gets the elements themselves
+box.send(move(samples))                      # the same through a mailbox
+```
+
+For arrays of plain values (numbers, bools, structs of them); anything else is a compile error, and is sent without `move`
+(copied). Afterwards the array is empty under every name it had, slices included: reading an element or adding one stops the
+program with "use of moved data".
+
 ### Mailboxes: talking to a running thread
 
 ```

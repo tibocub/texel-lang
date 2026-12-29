@@ -236,7 +236,14 @@ processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). V
 The browser itself, shadow stack hardware, ThreadSanitizer with gcc, the interpreter on other
 processors or on Windows.
 
-## Handing data to a thread without copying (agreed 2026-12-28, not built)
+## Handing data to a thread without copying (agreed 2026-12-28; `move` of plain arrays built)
+
+**Built:** `spawn_thread(f, move(a))` and `box.send(move(a))` for an array of plain values. `a` and every other name for that
+array are left empty: reading an element or adding one stops the program with "use of moved data", `a.len` is 0. `move` is a
+word only in those two places, and not at all in a program that declares its own `move` function.
+
+**Not built yet:** moving objects, containers that hold them, pools, or an array inside a struct being sent; the compile
+error for using the variable again (today it is found when the program runs); `freeze`.
 
 Copying stays the default. To revisit once it has been used.
 
