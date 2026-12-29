@@ -1,0 +1,101 @@
+# needs: files
+# expect: resolve: ok
+# expect: map: ok
+# expect: two versions: ok
+# expect: determinism: ok
+# expect: changed source: ok
+# expect: relock: ok
+# expect: errors: ok
+import resolve
+import lock
+import store
+import std/fs
+import std/path
+import std/str
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn put(root: str, rel: str, data: str)
+  let full = join_path(root, rel)
+  let _ = make_dir_all(parent_dir(full))
+  let _ = write_file(full, data)
+
+## A package folder: its file, its module, and what it requires (`needs` is the text under `requires:`).
+fn pkg(base: str, dir: str, name: str, ver: str, needs: str)
+  var y = "name: #{name}\nversion: \"#{ver}\"\n"
+  if needs.len > 0
+    y += "requires:\n" + needs
+  put(base, dir + "/package.yaml", y)
+  put(base, dir + "/#{name}.texel", "fn id(): str = \"#{name} #{ver}\"\n")
+
+fn failed(r: Result[resolve.Resolved, str]): str
+  match r
+    | ok(x) => return ""
+    | err(e) => return e
+
+fn main()
+  var base = ""
+  match make_temp_dir("txpm_resolve")
+    | ok(d) => base = d
+    | err(e) =>
+      print("no temp dir: " + message(e))
+      return
+  let store_root = join_path(base, "store")
+  let none = lock.Lock(roots: [], packages: [])
+  # app -> logger 1.4 -> fmt 2.0, and app -> fmt 1.0 (another version of the same package, under another name)
+  pkg(base, "fmt2", "fmt", "2.0.0", "")
+  pkg(base, "fmt1", "fmt", "1.0.0", "")
+  pkg(base, "logger", "logger", "1.4.0", "  fmt:\n    package: fmt\n    from: ../fmt2\n")
+  put(base, "app/package.yaml", "name: app\nversion: \"0.1.0\"\nkind: app\nrequires:\n  logger:\n    package: me/logger\n    version: \">= 1.2\"\n    from: ../logger\n  fmt1:\n    package: fmt\n    version: \"< 2\"\n    from: ../fmt1\n  dev:\n    package: dev\n    link: ../dev\n")
+  pkg(base, "dev", "dev", "0.0.1", "")
+  let app = join_path(base, "app")
+  match resolve.resolve(app, store_root, none, false)
+    | err(e) =>
+      print("resolve: FAILED " + e)
+      return
+    | ok(r) =>
+      let lk = r.lk
+      print("resolve: " + verdict(lk.roots.len == 3 && lk.packages.len == 4 && r.notes.len == 0))
+      let lines = r.deps_map.split("\n")
+      var sections = 0
+      var names = 0
+      for l in lines
+        if l.starts_with("[")
+          sections += 1
+        else if l.contains("\t")
+          names += 1
+      # the project's three names, logger's one (fmt), and a section for logger only
+      print("map: " + verdict(sections == 1 && names == 4 && r.deps_map.contains("fmt1\t") && r.deps_map.contains("logger\t") && r.deps_map.contains("dev\t#{join_path(base, "dev")}\tdev.texel")))
+      var fmts = 0
+      for p in lk.packages
+        if p.name == "fmt"
+          fmts += 1
+      print("two versions: " + verdict(fmts == 2))
+      match resolve.resolve(app, store_root, none, false)
+        | ok(again) => print("determinism: " + verdict(lock.render(again.lk) == lock.render(lk) && again.deps_map == r.deps_map))
+        | err(e) => print("determinism: FAILED " + e)
+      # the fmt 2.0.0 sources change but its version does not: the lock refuses it
+      put(base, "fmt2/fmt.texel", "fn id(): str = \"changed\"\n")
+      let msg = failed(resolve.resolve(app, store_root, lk, false))
+      print("changed source: " + verdict(msg.contains("fmt 2.0.0 as before, but its files are not the ones in the lock")))
+      match resolve.resolve(app, store_root, lk, true)
+        | ok(x) => print("relock: " + verdict(x.lk.packages.len == 4 && lock.render(x.lk) != lock.render(lk)))
+        | err(e) => print("relock: FAILED " + e)
+  # errors
+  put(base, "bad1/package.yaml", "name: bad1\nversion: \"1.0\"\nrequires:\n  x: x\n")
+  put(base, "bad2/package.yaml", "name: bad2\nversion: \"1.0\"\nrequires:\n  fmt:\n    package: fmt\n    version: \">= 3\"\n    from: ../fmt1\n")
+  put(base, "bad3/package.yaml", "name: bad3\nversion: \"1.0\"\nrequires:\n  other:\n    package: other\n    from: ../fmt1\n")
+  put(base, "loopa/package.yaml", "name: loopa\nversion: \"1.0\"\nrequires:\n  b:\n    package: loopb\n    link: ../loopb\n")
+  put(base, "loopb/package.yaml", "name: loopb\nversion: \"1.0\"\nrequires:\n  a:\n    package: loopa\n    link: ../loopa\n")
+  put(base, "bad5/package.yaml", "name: bad5\nversion: \"1.0\"\nrequires:\n  nofile:\n    package: nofile\n    from: ../nofile\n")
+  put(base, "nofile/package.yaml", "name: nofile\nversion: \"1.0\"\n")
+  var good = true
+  good = good && failed(resolve.resolve(join_path(base, "bad1"), store_root, none, false)).contains("has no `from:` or `link:` yet")
+  good = good && failed(resolve.resolve(join_path(base, "bad2"), store_root, none, false)).contains("needs fmt >= 3, and")
+  good = good && failed(resolve.resolve(join_path(base, "bad3"), store_root, none, false)).contains("asks for package `other`, but")
+  good = good && failed(resolve.resolve(join_path(base, "loopa"), store_root, none, false)).contains("leads back to itself")
+  good = good && failed(resolve.resolve(join_path(base, "bad5"), store_root, none, false)).contains("has no entry module `nofile.texel`")
+  good = good && failed(resolve.resolve(join_path(base, "missing"), store_root, none, false)).contains("cannot read")
+  print("errors: " + verdict(good))
+  let _ = remove_all(base)

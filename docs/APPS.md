@@ -50,7 +50,16 @@ more kindly than the reference reads it; and on big-endian CPUs every hash was w
 `./build/programs`): `manifest.texel` (reads `package.yaml` over `std/yaml`, exact errors with line numbers) and `fetch.texel` (`file://` from disk, everything
 else through `std/http`). The general parts were first written here and then moved to where other programs can use them: `std/sha256`, `std/yaml`, `std/http` (client
 and server), `std/version`, `std/treehash` and `vendor/monocypher` (signatures, hashes, key exchange, encryption). `store.texel` keeps each package once under `<root>/store/<tree hash>-<name>-<version>/`, copied in through a temporary directory and
-checked against the hash it must have (`TXPM_HOME`, `XDG_DATA_HOME` or `~/.local/share/txpm` is the root). Not built: the lock, the resolver, the command line.
+checked against the hash it must have (`TXPM_HOME`, `XDG_DATA_HOME` or `~/.local/share/txpm` is the root).
+
+The local half of the package manager is built on top (see the friction table below): `lock.texel` (`package.lock`, a graph of `name@version#hash` with each package's own
+table of names, written sorted so the same resolution writes the same bytes), `resolve.texel` (a project's `requires` turned into the lock and the text of `.txpm/deps.map`, which
+the compiler reads: `FEATURES.md`, "Dependencies"), `edit.texel` (add or remove one entry of `package.yaml` as text, keeping comments and order) and `txpm.texel`, the command line:
+`txpm install [NAME[@RANGE] --from DIR | --link DIR] [--as ALIAS] [--pin|--notify|--follow] [--relock] [-n]`, `remove`, `list`, `check`, with `-C DIR` for another project folder. There is
+no package index yet, so a dependency says where it is: `from:` copies a folder into the store (its tree hash goes into the lock; the same version with other files is refused until
+`--relock`), `link:` uses a folder where it is. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
+versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).
+Not built: the index, `outdated`/`upgrade` and the policies' effect, `publish`, `audit`, `gc`, programs (`install -g`), `native`, `vendor`.
 
 | What happened | Cost | Status |
 |---|---|---|

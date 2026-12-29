@@ -393,7 +393,43 @@ fn c_folder(main: str, dir: str): str
     return dir.tail(main.len + 1) + "/"
   return dir + "/"
 
+## What `import NAME` means in a project that has a `.txpm/deps.map` (written by txpm; the compiler knows nothing else about packages): the folder a dependency's
+## modules are under and the file `import NAME` alone loads.
+struct DepEntry
+  root: str
+  entry: str
+
+## The names one package (or the project, `root` empty) may import.
+class DepsSection
+  root: str
+  names: Map[str, DepEntry] = Map[str, DepEntry].new()
+
+## Reads `deps.map`: one line `NAME<TAB>ROOT<TAB>ENTRY` per dependency, a line `[ROOT]` before the lines of the package at ROOT (the lines before the first are the
+## project's own); `#` starts a comment. A ROOT that is not absolute is relative to the folder that holds `.txpm`.
+fn parse_deps_map(text: str, base: str): Result[array[DepsSection], str]
+  var out: array[DepsSection] = [DepsSection.new(root: "")]
+  var no = 0
+  for raw in text.split("\n")
+    no += 1
+    let line = raw.trim_end()
+    if line.len == 0 || line.starts_with("#")
+      continue
+    if line.starts_with("[") && line.ends_with("]")
+      let r = line.slice(1, line.len - 1)
+      out.push(DepsSection.new(root: normalize_path(paths.is_absolute(r) ? r : paths.join_path(base, r))))
+      continue
+    let f = line.split("\t")
+    if f.len != 3 || f[0].len == 0 || f[1].len == 0 || f[2].len == 0
+      return err("deps.map line #{no}: expected NAME, ROOT and ENTRY separated by tabs")
+    let root = normalize_path(paths.is_absolute(f[1]) ? f[1] : paths.join_path(base, f[1]))
+    let sec = out[out.len as int - 1]
+    if sec.names.has(f[0])
+      return err("deps.map line #{no}: `#{f[0]}` is listed twice")
+    sec.names.set(f[0], DepEntry(root: root, entry: f[2]))
+  return ok(out)
+
 class Loader
+  deps: array[DepsSection] = []     # from `.txpm/deps.map` of the program's project: the first is the project's own, the rest are packages
   main_dir: str = ""                # the folder of the program being built: where C compilers and libclang look for `import c "x.h"`
   local_names: Map[str, bool] = Map[str, bool].new()   # while renaming: what the function being walked binds
   sm: SourceMap
@@ -562,7 +598,8 @@ class Loader
           | ok(s) =>
             src2 = s
       else
-        let path = join_path(dir, n.text + ".texel")
+        let dep = self.resolve_dep(dir, n.text, n)?
+        let path = dep.len > 0 ? dep : join_path(dir, n.text + ".texel")
         if !fs.exists(path)
           return err(new_err("cannot find module `#{n.text}`", n.lo, n.hi, "looked for #{path}"))
         k2 = normalize_path(path)
@@ -624,14 +661,71 @@ class Loader
       self.decls.push(n)
     return ok(true)
 
-  ## The module's name as part of a renamed declaration: `lexer` for `lexer.texel`.
+  ## The module's name as part of a renamed declaration: `lexer` for `lexer.texel`. Two modules of one name (`format` in two packages, or two versions of one)
+  ## get a few characters of a hash of where they are as well, or their renamed declarations would be the same name.
   fn stem_of(self, key: str): str
     var out = ""
     let s = file_stem(self.shown_as.at(key))
     for i in 0..s.len
       let ch = s[i]
       out = out + char_str(is_alnum(ch) || ch == '_' ? ch : '_')
+    for other, shown in self.shown_as
+      if other != key && other != "std:prelude" && file_stem(shown) == s
+        return out + "_" + hex64(xxh3_64(key)).slice(0, 6)
     return out
+
+  ## The `deps.map` section a module in folder `dir` is read with: that of the package whose folder holds it, else the project's.
+  fn section_for(self, dir: str): DepsSection
+    var best = self.deps[0]
+    for sec in self.deps
+      if sec.root.len > 0 && (dir == sec.root || dir.starts_with(sec.root + "/")) && sec.root.len > best.root.len
+        best = sec
+    return best
+
+  ## `import a/b` where `a` is a dependency of the module's package: the file it names, or "" when `a` is not a dependency (a relative path, as before). Its first
+  ## segment must not also be a file or folder next to the module, and a segment that starts with `_` is private to the package it is in.
+  fn resolve_dep(self, dir: str, text: str, at: Node): Result[str, TexelError]
+    if self.deps.len == 0
+      return ok("")
+    let parts = text.split("/")
+    let sec = self.section_for(dir)
+    if !sec.names.has(parts[0])
+      return ok("")
+    let d = sec.names.at(parts[0])
+    if fs.exists(paths.join_path(dir, parts[0] + ".texel")) || fs.exists(paths.join_path(dir, parts[0]))
+      return err(new_err("`#{parts[0]}` is a dependency and also a file or folder next to this module", at.lo, at.hi, "rename one of them"))
+    if parts.len == 1
+      return ok(normalize_path(paths.join_path(d.root, d.entry)))
+    let inside = dir == d.root || dir.starts_with(d.root + "/")
+    for k in 1..(parts.len as int)
+      if parts[k].starts_with("_") && !inside
+        return err(new_err("`#{text}` is private to package `#{parts[0]}`", at.lo, at.hi, "a name that starts with `_` is private to where it is written"))
+    return ok(normalize_path(paths.join_path(d.root, parts.sub(1, parts.len as int).join("/") + ".texel")))
+
+  ## Finds `.txpm/deps.map` in `from` or above it and reads it; no file is no packages.
+  fn read_deps(self, from: str): Result[bool, TexelError]
+    var d = from.len == 0 ? "." : from
+    if !paths.is_absolute(d)
+      match fs.current_dir()
+        | ok(cwd) => d = normalize_path(paths.join_path(cwd, d))
+        | err(e) => return ok(true)
+    else
+      d = normalize_path(d)
+    while true
+      let f = paths.join_path(d, ".txpm/deps.map")
+      if fs.exists(f)
+        match fs.read_file(f)
+          | err(e) => return err(new_err("cannot read #{f}: #{fs.message(e)}", 0, 0))
+          | ok(text) =>
+            match parse_deps_map(text, d)
+              | err(msg) => return err(new_err("#{f}: #{msg}", 0, 0))
+              | ok(secs) => self.deps = secs
+        return ok(true)
+      let up = parent_dir(d)
+      if up.len == 0 || up == d
+        return ok(true)
+      d = up
+    return ok(true)
 
   ## `doc.gen(x)`: the documentation of what `x` names, as text, known when compiling and kept in the program as a string literal (like `embed`)
   ##   x: an imported module (`geo`), something in it (`geo.area`, `geo.Polygon.sides`), or a name of this module; options: `private: true`, `format: "text"|"md"|"json"`
@@ -874,6 +968,7 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
       | ok(s) =>
         src = s
   l.main_dir = parent_dir(path)
+  let _ = l.read_deps(l.main_dir)?
   l.visit(normalize_path(path), paths.file_name(path), path, src, parent_dir(path))?
   l.resolve_names()?
   if l.spawns

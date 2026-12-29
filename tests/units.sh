@@ -7,7 +7,8 @@ set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
 T=${TEXELC:-$root/build/texelc}
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-export TEXEL_CACHE=$work/cache
+outer_cache=${TEXEL_CACHE:-}          # the caller's object cache: part 1 builds the compiler exactly as tests/run.sh does, and finds those objects there
+export TEXEL_CACHE=$work/cache        # part 2 counts compiled units, so it needs an empty cache of its own
 fail=0
 note() { echo "units: $*"; }
 
@@ -57,7 +58,8 @@ cd "$root" || exit 1
 
 # ---- 1. the compiler, built in pieces, writes the C the one-file compiler writes
 mkdir -p "$work/self"
-if ! $T build --units -O 0 -l ffi selfhost/texelc.texel -o "$work/self/texelc" > "$work/build.out" 2>&1; then
+if [ -n "$outer_cache" ]; then export TEXEL_CACHE=$outer_cache; else unset TEXEL_CACHE; fi
+if ! $T build --units -O 1 -l ffi selfhost/texelc.texel -o "$work/self/texelc" > "$work/build.out" 2>&1; then
   cat "$work/build.out"; note "the compiler did not build in pieces"; exit 1
 fi
 $T emit-c selfhost/texelc.texel > "$work/one.c" 2>/dev/null

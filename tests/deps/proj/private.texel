@@ -1,0 +1,4 @@
+import logger/_secret
+
+fn main()
+  print("#{_secret.key()}")

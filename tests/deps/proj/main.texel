@@ -1,0 +1,15 @@
+# expect: [1]a/10
+# expect: [2]b/20
+# expect: 10 20
+# expect: 100 200
+# Two versions of one package in one program: each has its own `fmt` (`[1]` and `[2]`) and its own `format` module with the same `helper`.
+import logger
+import logger2
+import logger/format as f1
+import logger2/format as f2
+
+fn main()
+  print(logger.log("a"))
+  print(logger2.log("b"))
+  print("#{f1.helper()} #{f2.helper()}")
+  print("#{logger.helper()} #{logger2.helper()}")

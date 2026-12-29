@@ -27,10 +27,13 @@ MATRIX_ARGS=
 for a in "$@"; do case $a in --only=*|--child) ;; *) MATRIX_ARGS="$MATRIX_ARGS $a";; esac; done
 summary() {
   echo
-  echo "time per step (seconds), longest first:"
-  sort -rn "$TIMES" | awk '{ s = $1; $1 = ""; printf "  %5d  %s\n", s, substr($0, 2) }'
+  echo "time per step: seconds on the clock (steps share the cores, so this grows when others run beside it) and seconds of processor time (what the step costs), longest first:"
+  sort -rn "$TIMES" | awk '{ s = $1; c = $2; $1 = ""; $2 = ""; printf "  %5d  %5d  %s\n", s, c, substr($0, 3); cs += c } END { printf "  processor time of all steps: %d\n", cs }'
   echo "  total $(( $(date +%s) - T0 ))"
 }
+# CPU = the processor seconds (user + system) of everything this shell has run and waited for so far. `times` must run in the shell itself, not in a $( ), which
+# is a new shell with nothing run yet.
+cpu_mark() { times > "$TIMES.cpu"; CPU=$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); t += a[1] * 60 + a[2] } printf "%d", t }' "$TIMES.cpu"); }
 [ -n "$CHILD" ] || trap summary EXIT
 # step NAME COMMAND...: runs the command, records how long it took (a failed step is recorded as FAILED and stops the run)
 QUEUE=
@@ -49,9 +52,9 @@ step() {
       *) QUEUE="$QUEUE $(echo "$name" | tr ' ' '_')"; return 0;;
     esac
   fi
-  s=$(date +%s)
-  "$@" || { echo "$(( $(date +%s) - s )) $name FAILED" >> "$TIMES"; exit 1; }
-  echo "$(( $(date +%s) - s )) $name" >> "$TIMES"
+  s=$(date +%s); cpu_mark; c0=$CPU
+  "$@" || { cpu_mark; echo "$(( $(date +%s) - s )) $(( CPU - c0 )) $name FAILED" >> "$TIMES"; exit 1; }
+  cpu_mark; echo "$(( $(date +%s) - s )) $(( CPU - c0 )) $name" >> "$TIMES"
 }
 # gcc takes 1.6 times as long at -O 2 as at -O 1 on the compiler, and the compiler it makes is no faster: -O 1. The test tools run briefly: -O 0.
 build_self() { ./build/texelc build --units -O 1 -l ffi selfhost/texelc.texel -o build/texelc.cur 2>/dev/null || { echo "FAIL: could not build build/texelc from the sources with the compiler from the seed"; return 1; }; mv build/texelc.cur build/texelc; }
@@ -102,6 +105,8 @@ step fs_python tests/fs_python.sh
 step doc_model tests/doc_model.sh
 step lsp tests/lsp.sh
 step color tests/color.sh
+step deps tests/deps.sh
+step txpm_cli tests/txpm_cli.sh
 step xxsum tests/xxsum.sh
 step stable_names tests/stable_names.sh
 step units tests/units.sh
@@ -118,7 +123,7 @@ if [ -z "$CHILD" ] && [ -n "$QUEUE" ]; then
   printf '%s\n' $QUEUE | TIMES_ARGS="$MATRIX_ARGS" xargs -P "${TEXEL_TEST_JOBS:-$(nproc 2>/dev/null || echo 2)}" -I{} sh -c '
     sh tests/run.sh --child --only="$1" $TIMES_ARGS > "build/logs/$1.log" 2>&1; rc=$?
     echo "== $1$([ $rc = 0 ] || echo " FAILED")"; cat "build/logs/$1.log"; [ $rc = 0 ]' _ {} || FAILED=1
-  [ -z "$FAILED" ] || { echo "FAIL: $(grep FAILED "$TIMES" | cut -d" " -f2- | tr "\n" " ")"; exit 1; }
+  [ -z "$FAILED" ] || { echo "FAIL: $(grep FAILED "$TIMES" | cut -d" " -f3- | tr "\n" " ")"; exit 1; }
 fi
 # it measures how long things take, so it runs with nothing beside it
 [ -n "$QUICK" ] || step scaling tests/scaling.sh

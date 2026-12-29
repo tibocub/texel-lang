@@ -799,6 +799,14 @@ a closure through it; there is no helper for that yet.
   name works when only one imported module has it, and is an error saying how to qualify it when several do. A variable of the same name as an imported module
   (a parameter, a local, a loop variable, a name a match binds) hides the module in its own function only; a variable at the top of the file hides it everywhere.
   (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
+- **Dependencies (`.txpm/deps.map`).** When a `.txpm/deps.map` is found in the folder of the program's main file or above it, `import NAME` and `import NAME/a/b` can name a
+  package: `NAME` alone loads the package's entry module (`<name>.texel`, or the file its `entry:` names), `NAME/a/b` loads `a/b.texel` under the package's import root
+  (`source:`). The file is read by the compiler and written by `txpm`, never by hand (`apps/txpm`); it holds one line `NAME<TAB>ROOT<TAB>ENTRY` per name the project may
+  import, and below a line `[ROOT]` the names that package's own files may import, so **the table is per package**: package A can mean `logger@1` by `logger` while package B means
+  `logger@2`, and each sees its own. A folder that holds no such file is not changed in any way. Rules: a name that is both a dependency and a file or folder next to the
+  importing module is an error (rename one of them); a path segment that starts with `_` cannot be imported from another package (`import logger/_sink`); two modules
+  of one file name (`format` in two packages, or in two versions of one package) get a few characters of a hash of their place in their renamed C names, so they never share a name.
+  Relative roots in the file are relative to the folder that holds `.txpm`. Tested by `tests/deps.sh` (two versions of one package side by side, compiled, interpreted and built in pieces).
 - `std/utf8` (`decode`, `rune_count`, `runes`, `from_runes`, `valid`: text as code points; a bad byte reads as U+FFFD, never aborts),
   `std/random` (PCG32: `rng(seed)`, `r.below(n)`, `r.range(lo, hi)`, `r.next_float()`, `r.shuffle(xs)`, `clock_rng()`; the same seed gives the same
   numbers everywhere) and `std/json` (`parse(text)`: a `Result[Json, str]` whose error names the line and column; `stringify`, `pretty`, `get`, `at`,

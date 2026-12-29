@@ -9,7 +9,9 @@
 ##   json:   json
 ## ```
 ##
-## An entry is `key: [owner/]name [constraint] [policy]`, or a map with `package`, `version`, `update` and `link`.
+## An entry is `key: [owner/]name [constraint] [policy]`, or a map with `package`, `version`, `update`, `link` and `from`.
+## `from` is a folder to copy the package out of into the store, and `link` a folder to use where it is (development); until there is a package index they are
+## the two ways to say where a package comes from.
 ## No constraint means any version and the policy `notify`; a written constraint makes the default policy `pin`.
 ## Every error says `package.yaml: line N: what is wrong`.
 import std/str
@@ -25,6 +27,7 @@ struct Dep
   constraint_text: str
   policy: str
   link: str
+  from: str
   line: int
 
 ## A whole package file.
@@ -90,7 +93,7 @@ fn _split_ref(ref_text: str, line: int): Result[array[str], str]
     return ok([parts[0], parts[1]])
   return ok(["", parts[0]])
 
-fn _dep(key: str, ref_text: str, cons_text: str, policy_in: str, link: str, line: int): Result[Dep, str]
+fn _dep(key: str, ref_text: str, cons_text: str, policy_in: str, link: str, line: int, from: str = ""): Result[Dep, str]
   if !_key_ok(key)
     return err(_fail(line, "`" + key + "` cannot be an import name (lowercase letters, digits and `_`, not starting with a digit)"))
   var owner = ""
@@ -107,7 +110,7 @@ fn _dep(key: str, ref_text: str, cons_text: str, policy_in: str, link: str, line
   var policy = policy_in
   if policy.len == 0
     policy = cons.any ? "notify" : "pin"
-  return ok(Dep(key: key, owner: owner, name: name, constraint: cons, constraint_text: cons_text.trim(), policy: policy, link: link, line: line))
+  return ok(Dep(key: key, owner: owner, name: name, constraint: cons, constraint_text: cons_text.trim(), policy: policy, link: link, from: from, line: line))
 
 ## `[owner/]name clause... [policy]` in one string.
 fn _short(key: str, text: str, line: int): Result[Dep, str]
@@ -129,8 +132,8 @@ fn _short(key: str, text: str, line: int): Result[Dep, str]
 
 fn _nested(key: str, m: yaml.Yaml, line: int): Result[Dep, str]
   for k in yaml.keys(m)
-    if !(k == "package" || k == "version" || k == "update" || k == "link")
-      return err(_fail(yaml.line_of(m, k), "unknown field `" + k + "` in `" + key + "` (package, version, update, link)"))
+    if !(k == "package" || k == "version" || k == "update" || k == "link" || k == "from")
+      return err(_fail(yaml.line_of(m, k), "unknown field `" + k + "` in `" + key + "` (package, version, update, link, from)"))
   var pkg = ""
   match yaml.get(m, "package")
     | some(y) => pkg = yaml.as_str(y) ?? ""
@@ -150,7 +153,13 @@ fn _nested(key: str, m: yaml.Yaml, line: int): Result[Dep, str]
   match yaml.get(m, "link")
     | some(y) => link = yaml.as_str(y) ?? ""
     | none => link = ""
-  return _dep(key, pkg.trim(), cons_text, policy, link, line)
+  var from = ""
+  match yaml.get(m, "from")
+    | some(y) => from = yaml.as_str(y) ?? ""
+    | none => from = ""
+  if from.len > 0 && link.len > 0
+    return err(_fail(line, "`" + key + "` has both `from` and `link`: `from` copies a folder into the store, `link` uses it where it is"))
+  return _dep(key, pkg.trim(), cons_text, policy, link, line, from)
 
 fn _deps(section: yaml.Yaml, what: str): Result[array[Dep], str]
   var out: array[Dep] = []

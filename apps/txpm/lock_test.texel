@@ -1,0 +1,49 @@
+# expect: round trip: ok
+# expect: quoting: ok
+# expect: sorted: ok
+# expect: link: ok
+# expect: errors: ok
+import lock
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+const H1: str = "3fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa9"
+const H2: str = "91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc91cc"
+
+fn sample(): lock.Lock
+  let fmt2 = lock.Locked(id: H2 + "-fmt-2.0.0", name: "fmt", version: "2.0.0", hash: H2, link: "", requires: [])
+  let log1 = lock.Locked(id: H1 + "-logger-1.4.0", name: "logger", version: "1.4.0", hash: H1, link: "", requires: [lock.Ref(alias: "fmt", id: fmt2.id)])
+  return lock.Lock(roots: [lock.Ref(alias: "logger", id: log1.id)], packages: [log1, fmt2])
+
+## What `parse` makes of a lock text, as an error message or "".
+fn error_of(text: str): str
+  match lock.parse(text)
+    | ok(l) => return ""
+    | err(e) => return e
+
+fn main()
+  let text = lock.render(sample())
+  match lock.parse(text)
+    | ok(l) =>
+      print("round trip: " + verdict(l.roots.len == 1 && l.packages.len == 2 && lock.render(l) == text))
+      let p = lock.find(l, H1 + "-logger-1.4.0") ?? lock.Locked(id: "", name: "", version: "", hash: "", link: "", requires: [])
+      print("quoting: " + verdict(p.requires.len == 1 && p.requires[0].alias == "fmt"))
+    | err(e) =>
+      print("round trip: FAILED " + e)
+      print("quoting: FAILED")
+  # the same packages in another order write the same file
+  var s = sample()
+  s.packages = [s.packages[1], s.packages[0]]
+  print("sorted: " + verdict(lock.render(s) == text))
+  let lk = "lock: \"1\"\nroots:\n  dev: link-dev\npackages:\n  link-dev:\n    name: dev\n    version: \"0.1.0\"\n    link: \"../my \\\"dev\\\"\"\n"
+  match lock.parse(lk)
+    | ok(l) => print("link: " + verdict(l.packages[0].link == "../my \"dev\"" && lock.render(l).contains("    link: \"../my \\\"dev\\\"\"\n") && !lock.render(l).contains("hash:") && !lock.render(l).contains("hash:")))
+    | err(e) => print("link: FAILED " + e)
+  var bad = true
+  bad = bad && error_of("lock: \"2\"\nroots:\npackages:\n") == "package.lock: line 1: this lock is format `2`, and this txpm reads format 1: a newer txpm wrote it"
+  bad = bad && error_of("lock: \"1\"\nroots:\n  a: nowhere\npackages:\n").contains("`a` is `nowhere`, which is not in `packages`")
+  bad = bad && error_of("lock: \"1\"\nroots:\npackages:\n  x-y-1:\n    name: y\n    version: \"1\"\n    hash: abc\n").contains("is not `<hash>-<name>-<version>` of its own fields")
+  bad = bad && error_of("lock: \"1\"\nextra: 1\n").contains("unknown field `extra`")
+  bad = bad && error_of("roots:\n").contains("`the file` has no `lock`")
+  print("errors: " + verdict(bad))
