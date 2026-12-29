@@ -14,8 +14,8 @@
 ## # expect: true
 ## ```
 ##
-## The hashing code is `@nogc` and works on raw pointers; a streaming hasher keeps its state and its pending block in fixed raw buffers that it frees in
-## `drop`, so `update` allocates nothing.
+## The hashing code is `@nogc`; the state, the scratch words and the pending block are inline arrays, so `update` allocates nothing and there is
+## nothing to free.
 
 import c "string.h" as cstr
 
@@ -51,29 +51,20 @@ fn _be32(p: u8*): u32
   unsafe
     return ((p[0] as u32) << 24) | ((p[1] as u32) << 16) | ((p[2] as u32) << 8) | (p[3] as u32)
 
+## One 64-byte block into the 8-word state `h`.
 @nogc
-fn _put_be32(p: u8*, x: u32)
+fn _compress(var h: u32[8], p: u8*)
+  var w: u32[64]
+  for i in 0..16
+    unsafe
+      w[i] = _be32(p + 4 * i)        # `p` points at 64 bytes: every caller's duty
+  for i in 16..64
+    let w15 = w[i - 15]
+    let w2 = w[i - 2]
+    let s0 = _rotr(w15, 7) ^ _rotr(w15, 18) ^ (w15 >> 3)
+    let s1 = _rotr(w2, 17) ^ _rotr(w2, 19) ^ (w2 >> 10)
+    w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1
   unsafe
-    p[0] = (x >> 24) as% u8
-    p[1] = (x >> 16) as% u8
-    p[2] = (x >> 8) as% u8
-    p[3] = x as% u8
-
-## One 64-byte block into the 8-word state `h`; `w` is 64 words of scratch.
-@nogc
-fn _compress(h: u32*, w: u32*, p: u8*)
-  unsafe
-    var i = 0
-    while i < 16
-      w[i] = _be32(p + 4 * i)
-      i += 1
-    while i < 64
-      let w15 = w[i - 15]
-      let w2 = w[i - 2]
-      let s0 = _rotr(w15, 7) ^ _rotr(w15, 18) ^ (w15 >> 3)
-      let s1 = _rotr(w2, 17) ^ _rotr(w2, 19) ^ (w2 >> 10)
-      w[i] = w[i - 16] +% s0 +% w[i - 7] +% s1
-      i += 1
     var a = h[0]
     var b = h[1]
     var c = h[2]
@@ -82,7 +73,7 @@ fn _compress(h: u32*, w: u32*, p: u8*)
     var f = h[5]
     var g = h[6]
     var hh = h[7]
-    i = 0
+    var i = 0
     while i < 64
       let t1 = hh +% (_rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25)) +% ((e & f) ^ (~e & g)) +% _be32(_K.ptr + 4 * i) +% w[i]
       let t2 = (_rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22)) +% ((a & b) ^ (a & c) ^ (b & c))
@@ -108,17 +99,10 @@ fn _compress(h: u32*, w: u32*, p: u8*)
 ## `h.update(piece)` as often as you like, then `h.hex()` or `h.raw()`; the result equals `sha256` of all the pieces joined.
 ## `hex` and `raw` do not change the state, so you can read a running value and keep going.
 class Sha256
-  st: u32* = NULL                   # the 8 words of state
-  w: u32* = NULL                    # scratch for one block
-  buf: u8* = NULL                   # the bytes of an unfinished 64-byte block
+  st: u32[8]                        # the 8 words of state
+  buf: u8[64]                       # the bytes of an unfinished 64-byte block
   bl: int = 0
   total: u64 = 0
-
-  fn drop(self)
-    unsafe
-      free(self.st)
-      free(self.w)
-      free(self.buf)
 
   ## Adds the bytes of `data`.
   fn update(self, data: str)
@@ -134,53 +118,41 @@ class Sha256
       if self.bl > 0
         let take = n < 64 - self.bl ? n : 64 - self.bl
         if take > 0
-          cstr.memcpy((self.buf + self.bl) as c.void*, p as c.void*, take as usize)
+          cstr.memcpy((&self.buf[0] + self.bl) as c.void*, p as c.void*, take as usize)
         self.bl += take
         p = p + take
         n -%= take
         if self.bl == 64
-          _compress(self.st, self.w, self.buf)
+          _compress(self.st, &self.buf[0])
           self.bl = 0
       while n >= 64
-        _compress(self.st, self.w, p)
+        _compress(self.st, p)
         p = p + 64
         n -%= 64
       if n > 0
-        cstr.memcpy(self.buf as c.void*, p as c.void*, n as usize)
+        cstr.memcpy(&self.buf[0] as c.void*, p as c.void*, n as usize)
         self.bl = n
 
   ## The 32 bytes of the hash of everything added so far, as a `str` of raw bytes.
   fn raw(self): str
-    var out = ""
+    var tmp = self.st                 # a copy: reading the digest does not disturb the state
+    var pad: u8[128]                  # starts as zeros
+    for i in 0..self.bl
+      pad[i] = self.buf[i]
+    pad[self.bl] = 0x80
+    let blocks = self.bl < 56 ? 1 : 2
+    let bits = self.total *% 8
+    for i in 0..8
+      pad[blocks * 64 - 1 - i] = (bits >> (8 * i) as u64) as% u8
+    var out: u8[32]
     unsafe
-      let tmp = alloc(u32, 8 as usize)
-      let w = alloc(u32, 64 as usize)
-      let pad = alloc(u8, 128 as usize)
-      cstr.memcpy(tmp as c.void*, self.st as c.void*, 32)
-      cstr.memcpy(pad as c.void*, self.buf as c.void*, self.bl as usize)
-      pad[self.bl] = 0x80
-      let blocks = self.bl < 56 ? 1 : 2
-      var i = self.bl + 1
-      while i < blocks * 64 - 8
-        pad[i] = 0
-        i += 1
-      let bits = self.total *% 8
-      _put_be32(pad + (blocks * 64 - 8), (bits >> 32) as% u32)
-      _put_be32(pad + (blocks * 64 - 4), bits as% u32)
-      _compress(tmp, w, pad)
+      _compress(tmp, &pad[0])
       if blocks == 2
-        _compress(tmp, w, pad + 64)
-      let o = alloc(u8, 32 as usize)
-      i = 0
-      while i < 8
-        _put_be32(o + 4 * i, tmp[i])
-        i += 1
-      out = str_from(o, 32)
-      free(o)
-      free(pad)
-      free(w)
-      free(tmp)
-    return out
+        _compress(tmp, &pad[64])
+    for i in 0..32
+      out[i] = (tmp[i / 4] >> (24 - 8 * (i % 4)) as u32) as% u8
+    unsafe
+      return str_from(&out[0], 32)
 
   ## The hash of everything added so far as 64 lowercase hex digits.
   fn hex(self): str
@@ -189,14 +161,9 @@ class Sha256
 ## A new, empty hasher.
 fn sha256_stream(): Sha256
   let h = Sha256.new()
-  unsafe
-    h.st = alloc(u32, 8 as usize)
-    h.w = alloc(u32, 64 as usize)
-    h.buf = alloc(u8, 64 as usize)
-    var i = 0
-    while i < 8
+  for i in 0..8
+    unsafe
       h.st[i] = _be32(_H0.ptr + 4 * i)
-      i += 1
   return h
 
 ## The 32 bytes of the SHA-256 of `data`, as a `str` of raw bytes.
