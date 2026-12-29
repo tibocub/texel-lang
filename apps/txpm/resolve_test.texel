@@ -1,3 +1,4 @@
+# needs: libtcc
 # needs: files
 # expect: resolve: ok
 # expect: map: ok
