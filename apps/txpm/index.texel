@@ -1,0 +1,306 @@
+## The package index: what a published version is, who may name what, and how a client trusts what it reads
+## (the design: `txpm/design/registry-trust.md`).
+##
+## The index is a folder of small text files, one per package, laid out sparsely: `p/lo/OWNER/NAME` (`lo` are the first two characters of the name) holds one
+## JSON line per event. Events are only ever appended: `publish` adds a version, `yank` hides one from new resolutions, `unyank` shows it again. The file is the
+## audit trail. Every file `F` has a signature `F.sig` next to it (an ed25519 signature as 128 hex digits) and `meta.json` holds a `serial` and an `expires` time.
+##
+## What a signature promises: *these are the hashes the registry recorded for this owner's version at publish time.* It does not promise the code is safe.
+##
+## This module is pure: it builds and reads records and checks signatures. Fetching is `fetch.texel`; building and signing a whole index is a server's job.
+import std/fs
+import std/json
+import std/path
+import std/sha256
+import std/str
+import std/treehash
+import std/version
+import vendor/monocypher as mono
+import manifest
+
+## Names no package may take.
+const RESERVED: array[str] = ["std", "texel", "txpm", "core", "lib", "vendor", "c", "main"]
+
+## Whether `s` is a name a package or owner may have: 2 to 64 characters, lower-case ASCII letters and digits, `-` and `_`, starting with a letter.
+fn name_error(s: str, what: str): str
+  if s.len < 2 || s.len > 64
+    return "#{what} `#{s}` must be 2 to 64 characters"
+  for i in 0..s.len
+    let c = s[i]
+    let ok_char = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+    if !ok_char
+      return "#{what} `#{s}` may only have lower-case letters, digits, `-` and `_`"
+  if !(s[0] >= 'a' && s[0] <= 'z')
+    return "#{what} `#{s}` must start with a letter"
+  return ""
+
+## The form two names are compared in: `my-pkg`, `my_pkg` and `mypkg` are the same name, so one cannot be squatted next to the other.
+fn canonical(s: str): str
+  var out = ""
+  for i in 0..s.len
+    if s[i] != '-' && s[i] != '_'
+      out += s.slice(i, i + 1)
+  return out
+
+## `""` when `name` may be published, otherwise what is wrong with it.
+fn publishable_name(name: str): str
+  let e = name_error(name, "the name")
+  if e.len > 0
+    return e
+  for r in RESERVED
+    if canonical(name) == canonical(r)
+      return "the name `#{name}` is reserved"
+  return ""
+
+## One file of a published version.
+struct FileRec
+  path: str
+  size: int
+  hash: str
+
+## One event of a package's file. `event` is `publish`, `yank` or `unyank`.
+struct Record
+  event: str
+  owner: str
+  name: str
+  version: str
+  tree: str                       # the tree hash (`std/treehash`): what the store and the lock name the content by
+  texel: str                      # the compiler versions it was written for ("" for any)
+  reason: str                     # why it was yanked
+  targets: array[str]
+  requires: array[str]            # `key: [owner/]name constraint`, as written in package.yaml
+  files: array[FileRec]
+
+fn _str(v: str): json.Json = json.Json.Str(v)
+
+fn _strs(xs: array[str]): json.Json
+  var items: array[json.Json] = []
+  for x in xs
+    items.push(_str(x))
+  return json.Json.Arr(items)
+
+## The record as one line of JSON, keys in a fixed order so the same record is always the same bytes (a signature is over bytes).
+fn to_line(r: Record): str
+  let o = json.Json.Obj([], [])
+  o.put("event", _str(r.event))
+  o.put("owner", _str(r.owner))
+  o.put("name", _str(r.name))
+  o.put("version", _str(r.version))
+  if r.event == "publish"
+    o.put("tree", _str(r.tree))
+    if r.texel.len > 0
+      o.put("texel", _str(r.texel))
+    o.put("targets", _strs(r.targets))
+    o.put("requires", _strs(r.requires))
+    var fs_: array[json.Json] = []
+    for f in r.files
+      let fo = json.Json.Obj([], [])
+      fo.put("path", _str(f.path))
+      fo.put("size", json.Json.Num(f.size as f64))
+      fo.put("sha256", _str(f.hash))
+      fs_.push(fo)
+    o.put("files", json.Json.Arr(fs_))
+  else if r.reason.len > 0
+    o.put("reason", _str(r.reason))
+  return o.stringify()
+
+fn _field(o: json.Json, key: str): str
+  match o.get(key)
+    | some(v) => return v.as_str() ?? ""
+    | none => return ""
+
+fn _list(o: json.Json, key: str): array[str]
+  var out: array[str] = []
+  match o.get(key)
+    | some(v) =>
+      var i = 0
+      while true
+        match v.at(i)
+          | some(x) => out.push(x.as_str() ?? "")
+          | none => break
+        i += 1
+    | none => return out
+  return out
+
+fn _hex64(s: str): bool
+  if s.len != 64
+    return false
+  for i in 0..s.len
+    let c = s[i]
+    if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+      return false
+  return true
+
+## Reads one line of an index file. A record that does not hold together (a bad event, name, version or hash) is an error naming the field.
+fn from_line(line: str): Result[Record, str]
+  let o = json.parse(line)?
+  let ev = _field(o, "event")
+  if ev != "publish" && ev != "yank" && ev != "unyank"
+    return err("unknown event `#{ev}`")
+  let r = Record(event: ev, owner: _field(o, "owner"), name: _field(o, "name"), version: _field(o, "version"), tree: _field(o, "tree"),
+                 texel: _field(o, "texel"), reason: _field(o, "reason"), targets: _list(o, "targets"), requires: _list(o, "requires"), files: [])
+  let e1 = name_error(r.owner, "the owner")
+  if e1.len > 0
+    return err(e1)
+  let e2 = name_error(r.name, "the name")
+  if e2.len > 0
+    return err(e2)
+  let _ = version.parse(r.version)?
+  if ev == "publish"
+    if !_hex64(r.tree)
+      return err("`tree` must be 64 hex digits")
+    match o.get("files")
+      | none => return err("a publish record lists its files")
+      | some(fl) =>
+        var i = 0
+        while true
+          match fl.at(i)
+            | none => break
+            | some(f) =>
+              let h = _field(f, "sha256")
+              if !_hex64(h)
+                return err("file #{i + 1}: `sha256` must be 64 hex digits")
+              let sz = (f.get("size") ?? json.Json.Null).as_num() ?? -1.0
+              if sz < 0.0
+                return err("file #{i + 1}: `size` is missing")
+              r.files.push(FileRec(path: _field(f, "path"), size: sz as int, hash: h))
+          i += 1
+  return ok(r)
+
+fn _read(file: str): Result[str, str]
+  match fs.read_file(file)
+    | ok(t) => return ok(t)
+    | err(e) => return err("cannot read #{file}: #{fs.message(e)}")
+
+## What publishing the package in `dir` as `owner` would record: its manifest, its files with their hashes and sizes, and the tree hash. Nothing is written.
+## A library may not leave a dependency without a version (a bare name would let every install of it pick a different one).
+fn describe(dir: str, owner: str): Result[Record, str]
+  let text = _read(path.join_path(dir, "package.yaml"))?
+  let m = manifest.parse(text)?
+  let bad = publishable_name(m.name)
+  if bad.len > 0
+    return err(bad)
+  let eo = name_error(owner, "the owner")
+  if eo.len > 0
+    return err(eo)
+  var reqs: array[str] = []
+  for d in m.requires
+    if d.constraint_text.len == 0 && d.link.len == 0 && d.from.len == 0 && m.kind == "lib"
+      return err("`#{d.key}` has no version: a published library says which versions of its dependencies it works with")
+    if d.link.len > 0 || d.from.len > 0
+      return err("`#{d.key}` points at a folder (`link` / `from`): a published package may only name packages from the index")
+    reqs.push("#{d.key}: #{d.owner.len > 0 ? d.owner + "/" : ""}#{d.name}#{d.constraint_text.len > 0 ? " " + d.constraint_text : ""}")
+  let skip = [".git", ".txpm"]
+  let files = treehash.files_of(dir, skip)?
+  var recs: array[FileRec] = []
+  for f in files
+    let body = _read(path.join_path(dir, f))?
+    recs.push(FileRec(path: f, size: body.len as int, hash: sha256.sha256_hex(body)))
+  let tree = treehash.tree_hash(dir, skip)?
+  return ok(Record(event: "publish", owner: owner, name: m.name, version: version.to_s(m.version), tree: tree, texel: "", reason: "",
+                   targets: m.targets, requires: reqs, files: recs))
+
+## Where a package's events live in an index folder: `p/lo/OWNER/NAME`.
+fn file_for(index_dir: str, owner: str, name: str): str
+  return path.join_path(path.join_path(path.join_path(path.join_path(index_dir, "p"), name.slice(0, 2)), owner), name)
+
+## The versions a client may choose from: those published and not (or no longer) yanked, in publish order. Events apply in file order.
+## A `publish` for a version that is already there is an error: a version is never replaced.
+fn live_versions(events: array[Record]): Result[array[Record], str]
+  var seen: array[Record] = []
+  var yanked: array[str] = []
+  for e in events
+    if e.event == "publish"
+      for s in seen
+        if s.version == e.version
+          return err("version #{e.version} is published twice")
+      seen.push(e)
+    else
+      var known = false
+      for s in seen
+        if s.version == e.version
+          known = true
+      if !known
+        return err("#{e.event} of version #{e.version}, which was never published")
+      if e.event == "yank"
+        yanked.push(e.version)
+      else
+        var kept: array[str] = []
+        for y in yanked
+          if y != e.version
+            kept.push(y)
+        yanked = kept
+  var out: array[Record] = []
+  for s in seen
+    if !yanked.has(s.version)
+      out.push(s)
+  return ok(out)
+
+## All events of one package from its index file.
+fn read_events(file: str): Result[array[Record], str]
+  let text = _read(file)?
+  var out: array[Record] = []
+  var n = 0
+  for line in text.lines()
+    n += 1
+    if line.trim().len == 0
+      continue
+    match from_line(line)
+      | ok(r) => out.push(r)
+      | err(e) => return err("#{file}: line #{n}: #{e}")
+  return ok(out)
+
+fn _nibble(c: u8): int
+  if c >= '0' && c <= '9'
+    return (c - '0') as int
+  if c >= 'a' && c <= 'f'
+    return (c - 'a') as int + 10
+  return -1
+
+## The bytes that 2 hex digits per byte spell, or an error when `h` is not hex.
+fn from_hex(h: str): Result[str, str]
+  if h.len % 2 != 0
+    return err("odd number of hex digits")
+  var out = ""
+  var i = 0
+  while i < h.len
+    let a = _nibble(h[i])
+    let b = _nibble(h[i + 1])
+    if a < 0 || b < 0
+      return err("not a hex digit")
+    out += (((a * 16 + b) as u8) as u8).char_str()
+    i += 2
+  return ok(out)
+
+## Whether `sig_hex` (128 hex digits, as written next to an index file) is the signature of `text` under the 32-byte public key `pubkey`.
+fn verify(text: str, sig_hex: str, pubkey: str): bool
+  match from_hex(sig_hex.trim())
+    | ok(sig) => return mono.ed25519_verify(sig, text, pubkey)
+    | err(e) => return false
+
+## The signature of `text` as 128 hex digits (what a server writes next to a file). `secret` is the 64-byte key `monocypher.ed25519_key_pair` gives.
+fn sign(text: str, secret: str): Result[str, str]
+  let raw = mono.ed25519_sign(secret, text)?
+  return ok(sha256.to_hex(raw))
+
+## `meta.json`: the index's serial and when it stops being valid.
+struct Meta
+  serial: int
+  expires: int                    # seconds since 1970
+
+fn parse_meta(text: str): Result[Meta, str]
+  let o = json.parse(text)?
+  let s = (o.get("serial") ?? json.Json.Null).as_num() ?? -1.0
+  let x = (o.get("expires") ?? json.Json.Null).as_num() ?? -1.0
+  if s < 0.0 || x < 0.0
+    return err("meta.json needs a `serial` and an `expires`")
+  return ok(Meta(serial: s as int, expires: x as int))
+
+## Checks a `meta.json` against the clock and the highest serial this client has seen: an expired one is a stale (possibly frozen) index, a lower serial a
+## rollback to an old signed one.
+fn check_meta(m: Meta, now_s: int, floor: int): Result[bool, str]
+  if m.expires <= now_s
+    return err("the index is stale (it expired at #{m.expires}): use a mirror or try again later")
+  if m.serial < floor
+    return err("the index went back from serial #{floor} to #{m.serial}: refusing an old copy")
+  return ok(true)

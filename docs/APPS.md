@@ -57,7 +57,12 @@ table of names, written sorted so the same resolution writes the same bytes), `r
 the compiler reads: `FEATURES.md`, "Dependencies"), `edit.texel` (add or remove one entry of `package.yaml` as text, keeping comments and order) and `txpm.texel`, the command line:
 `txpm install [NAME[@RANGE] --from DIR | --link DIR] [--as ALIAS] [--pin|--notify|--follow] [--relock] [-n]`, `remove`, `list`, `check`, with `-C DIR` for another project folder. There is
 no package index yet, so a dependency says where it is: `from:` copies a folder into the store (its tree hash goes into the lock; the same version with other files is refused until
-`--relock`), `link:` uses a folder where it is. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
+`--relock`), `link:` uses a folder where it is.
+`index.texel` is the index half, pure and tested (`index_test`): the name rules (2 to 64 characters, lower-case ASCII, `-` and `_`, names equal without `-`/`_` are one name, a few reserved
+words), the record of a published version (one JSON line: event, owner, name, version, tree hash, files with size and sha-256, targets, requires), the event log (`publish`, `yank`,
+`unyank`; a version is never replaced) and which versions stay choosable, ed25519 signatures as hex next to each file, and `meta.json`'s serial floor and `expires`. `txpm lint` and `txpm publish --owner NAME`
+run its checks on a package folder; `publish` is a dry run that prints the record and writes nothing. Not built: reading a remote index (sparse layout `p/lo/OWNER/NAME`), installing by name from one,
+uploading, `outdated`/`upgrade`. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
 versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).
 Not built: the index, `outdated`/`upgrade` and the policies' effect, `publish`, `audit`, `gc`, programs (`install -g`), `native`, `vendor`.
 

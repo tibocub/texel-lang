@@ -6,6 +6,7 @@ import std/os as sys
 import std/path
 import std/str
 import edit
+import index
 import lock
 import manifest
 import resolve
@@ -264,4 +265,34 @@ fn main(args): int
                 print("ok: #{l.packages.len} package#{l.packages.len == 1 ? "" : "s"}")
               else
                 exit_status = 1
+
+    command("lint")
+      desc("Check that the package in the folder could be published: its name, its version, that a library's dependencies say which versions, and that nothing points at a folder.")
+      opt(owner, str, "", "--owner", "Who publishes it (the first part of `owner/name`)", "owner")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match index.describe(d, owner)
+            | err(e) => fail(e)
+            | ok(r) => print("ok: #{r.owner}/#{r.name} #{r.version}, #{r.files.len} file#{r.files.len == 1 ? "" : "s"}")
+
+    command("publish")
+      desc("Show the record that publishing this package would add to the index, after the checks of `lint`. Nothing is sent: uploading needs a registry, which does not exist yet.")
+      opt(owner, str, "", "--owner", "Who publishes it (the first part of `owner/name`)", "owner")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match index.describe(d, owner)
+            | err(e) => fail(e)
+            | ok(r) =>
+              print(index.to_line(r))
+              print("dry run: this is the line that would be added to p/#{r.name.slice(0, 2)}/#{r.owner}/#{r.name}; nothing was sent")
   return exit_status
