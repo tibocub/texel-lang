@@ -891,6 +891,9 @@ fn ex_builtin(e: IExpr): str
     return "tx_str_at(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.ArrLen
     return "((ptrdiff_t)(" + ex(arg_of(e, 0)) + ")->len)"
+  if b == Builtin.InlAt
+    let what = ["index out of range of an inline array", "push onto a full inline array", "pop from an empty inline array", "string too long for the inline string"][e.ival as int]
+    return "tx_inl_at(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", \"#{what}\", " + loc_str(e.loc) + ")"
   if b == Builtin.ArrPtr
     return "(" + ex(arg_of(e, 0)) + ")->data"
   if b == Builtin.StrPtr

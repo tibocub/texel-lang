@@ -1585,6 +1585,11 @@ static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {
   TX_STAT(TXS_BOUNDS);
   if (TX_UNLIKELY(i < 0 || (uint64_t)i >= len)) tx_panic("index out of bounds", loc);
 }
+static inline ptrdiff_t tx_inl_at(ptrdiff_t i, ptrdiff_t n, const char *what, const char *loc) {
+  TX_STAT(TXS_BOUNDS);
+  if (TX_UNLIKELY(i < 0 || i >= n)) tx_panic(what, loc);
+  return i;
+}
 static inline size_t tx_arr_grow(size_t cap, size_t elem, const char *loc) {
   size_t ncap = cap ? cap * 2 : 4;
   TX_STAT(TXS_GROW);

@@ -99,8 +99,9 @@ enum Builtin
   CharStr
   RangeCk
   StrPtr
+  InlAt      # (i, n): i if 0 <= i < n, else stop; ival says what was being done to an inline array
 
-var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall", "bWriteChar", "bCharStr", "bRangeCk", "bStrPtr"]
+var builtin_names: array[str] = ["bWriteStr", "bWriteInt", "bWriteUint", "bWriteFloat", "bWriteBool", "bNewline", "bStrEq", "bStrLen", "bStrAt", "bStrCat", "bStrCmp", "bStrSlice", "bStrFrom", "bArrLen", "bArrPtr", "bStrCStr", "bArgCount", "bArg", "bHash", "bPanic", "bWeakNew", "bWeakGet", "bArrPush", "bArrPop", "bAlloc", "bFree", "bRawThreadStart", "bRawThreadJoin", "bZeroed", "bRtCall", "bWriteChar", "bCharStr", "bRangeCk", "bStrPtr", "bInlAt"]
 fn builtin_name(k: Builtin): str = builtin_names[k as int]
 
 enum ExprKind

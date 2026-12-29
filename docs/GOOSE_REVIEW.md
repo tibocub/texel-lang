@@ -21,6 +21,8 @@ Only 3 is hard to port. Much of 1 and part of 2 work without it.
 
 One program, chosen to show allocation cost. The literal row suggests the gap is the allocations, not the generated code.
 
+**Since built (inline arrays and `str[..N]`):** the same program with `name: str[..16]` takes 0.13 s and 9 MB.
+
 ## Take
 | Idea | What you write (sketch) | Needs the checker | Size | Verdict |
 |---|---|---|---|---|

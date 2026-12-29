@@ -1668,7 +1668,7 @@ class Checker
     return ok(r)
 
   fn has_call(self, e: IExpr): bool
-    if e.kind == ExprKind.Call || e.kind == ExprKind.Builtin || e.kind == ExprKind.CCall || e.kind == ExprKind.CallPtr || e.kind == ExprKind.New
+    if e.kind == ExprKind.Call || (e.kind == ExprKind.Builtin && e.builtin != Builtin.InlAt) || e.kind == ExprKind.CCall || e.kind == ExprKind.CallPtr || e.kind == ExprKind.New
       return true
     for a in e.args
       if a != NULL && self.has_call(a as IExpr)
@@ -3085,6 +3085,23 @@ class Checker
     self.out_structs.push(ty)
     return ok(ty)
 
+  ## `i` if it is in `0..n`, else the program stops; `doing`: 0 indexing, 1 pushing, 2 popping.
+  fn inline_check(self, i: IExpr, n: IExpr, doing: i64, l: Loc): IExpr
+    let size = isize_ty(self.target)
+    let wide = ty_eq(i.ty as Ty, size) ? i : cast_to(size, i, l)
+    let e = builtin_call(Builtin.InlAt, [wide, n], l, doing)
+    e.ty = size
+    return e
+
+  ## Stop unless `extra` more bytes (those of `s`) fit after the `used` ones of `str[..cap]`.
+  @discardable
+  fn text_room(self, used: IExpr, s: Node, cap: int, n: Node): Result[bool, TexelError]
+    let l = self.loc_of(n)
+    let size = isize_ty(self.target)
+    let more = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: size, args: [self.expr(s, NULL)?], loc: l)
+    let _ = self.park_name(self.inline_check(binary(Op.Add, size, used, more, l), int_lit(size, (cap + 1) as i64, l), 3, l), n.lo, n.hi)
+    return ok(true)
+
   fn inline_len(self, o: IExpr, l: Loc): IExpr
     let t = o.ty as Ty
     return t.capped ? field(o, "tx_len", isize_ty(self.target), l) : int_lit(isize_ty(self.target), t.inl as i64, l)
@@ -3101,6 +3118,8 @@ class Checker
   fn steady(self, e: IExpr): bool
     if e.kind == ExprKind.Var || e.kind == ExprKind.Int
       return true
+    if e.kind == ExprKind.Builtin && e.builtin == Builtin.InlAt
+      return self.steady(e.args[0] as IExpr) && self.steady(e.args[1] as IExpr)
     if e.kind == ExprKind.Field || e.kind == ExprKind.Deref || e.kind == ExprKind.Cast || e.kind == ExprKind.Addr
       return self.steady(e.args[0] as IExpr)
     if e.kind == ExprKind.Index || e.kind == ExprKind.ArrAt || e.kind == ExprKind.Binary
@@ -3123,15 +3142,11 @@ class Checker
       return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(i.ty as Ty)}"))
     if i.kind == ExprKind.Int && (i.ival < 0 || i.ival >= t.inl as i64)
       return err(bad(n.kids[1], "index #{i.ival} is outside #{ty_name(t)}"))
+    var held = i
     if !self.steady(i)                       # the index first: working it out may move what holds the array
-      i = self.expr(self.park_name(i, n.kids[1].lo, n.kids[1].hi), NULL)?
+      held = self.expr(self.park_name(i, n.kids[1].lo, n.kids[1].hi), NULL)?
     let o = self.inline_base(base, n.kids[0])?
-    let inn = self.park_name(i, n.kids[1].lo, n.kids[1].hi)
-    var len_node = new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}")
-    if t.capped
-      len_node = new_node(NodeKind.Name, n.lo, n.hi, (self.park_name(self.inline_len(o, l), n.lo, n.hi)).text)
-    let at = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "_inl_at"), cast_node(inn, "int"), len_node]), NULL)?
-    return ok(self.inline_slot(o, self.expr(self.park_name(at, n.lo, n.hi), NULL)?, l))     # a variable, so `a[i][j]` sees no call
+    return ok(self.inline_slot(o, self.inline_check(held, self.inline_len(o, l), 0, l), l))
 
   ## `[a, b]` where a `T[N]` or `T[..N]` is wanted.
   fn inline_literal(self, n: Node, t: Ty, l: Loc): Result[IExpr, TexelError]
@@ -3188,7 +3203,8 @@ class Checker
     self.emit(stmt(StmtKind.Var, l, name: tn, ty: t, a: IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: t, loc: l)))
     self.scopes[(self.scopes.len as int) - 1].set(tn, VarInfo.new(ty: t, mut: true, loop_depth: self.loops))
     let made = var_ref(tn, t, l)
-    let len = self.inline_call("_inl_fill", [self.text_ptr(made, n), new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"), src], n)?
+    self.text_room(int_lit(size, 0, l), src, t.inl, n)?
+    let len = self.inline_call("_inl_fill", [self.text_ptr(made, n), src], n)?
     self.emit(stmt(StmtKind.Assign, l, a: field(made, "tx_len", size, l), b: len))
     return ok(made)
 
@@ -3234,7 +3250,8 @@ class Checker
       let size = isize_ty(self.target)
       let count = field(obj, "tx_len", size, l)
       let held = self.park_name(count, n.lo, n.hi)
-      let len = self.inline_call("_inl_append", [self.text_ptr(obj, n), held, new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"), s], n)?
+      self.text_room(count, s, t.inl, n)?
+      let len = self.inline_call("_inl_append", [self.text_ptr(obj, n), held, s], n)?
       self.emit(stmt(StmtKind.Assign, l, a: count, b: len))
       return ok(void_expr())
     if !t.capped || (name != "push" && name != "pop" && name != "clear")
@@ -3260,12 +3277,9 @@ class Checker
     if name == "clear"
       self.emit(stmt(StmtKind.Assign, l, a: count, b: int_lit(size, 0, l)))
       return ok(void_expr())
-    let held = self.park_name(count, n.lo, n.hi)
-    let check = name == "push" ? "_inl_room" : "_inl_last"
-    var args = [new_node(NodeKind.Name, n.lo, n.hi, check), held]
-    if name == "push"
-      args.push(new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"))
-    let k = self.expr(self.park_name(self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", args), NULL)?, n.lo, n.hi), NULL)?
+    let one = int_lit(size, 1, l)
+    let checked = name == "push" ? self.inline_check(count, int_lit(size, t.inl as i64, l), 1, l) : self.inline_check(binary(Op.Sub, size, count, one, l), count, 2, l)
+    let k = self.expr(self.park_name(checked, n.lo, n.hi), NULL)?
     if name == "push"
       self.emit(stmt(StmtKind.Assign, l, a: self.inline_slot(obj, k, l), b: v as IExpr))
       self.emit(stmt(StmtKind.Assign, l, a: count, b: binary(Op.Add, size, k, int_lit(size, 1, l), l)))
@@ -4733,7 +4747,7 @@ class Checker
     if pat.kind != NodeKind.Name && !two
       return err(unsupported(pat, "this pattern over an inline array"))
     var over = it
-    if it.kind != NodeKind.Name
+    if !plain_path(it)                       # anything else is worked out once, and looped over as a copy
       over = self.park_name(arr, it.lo, it.hi)
     let i = two ? pat.kids[0] : new_node(NodeKind.Name, pat.lo, pat.hi, "_at#{pat.lo}")
     let x = two ? pat.kids[1] : pat
@@ -6522,6 +6536,9 @@ fn variant_alias(name: str): str
   if name == "some" || name == "none"
     return "Option"
   return ""
+
+## A name, or fields of one: naming it again each turn of a loop costs nothing and does nothing.
+fn plain_path(n: Node): bool = n.kind == NodeKind.Name || (n.kind == NodeKind.Field && plain_path(n.kids[0]))
 
 fn to_type_node(n: Node): Node
   if n.kind == NodeKind.Propagate

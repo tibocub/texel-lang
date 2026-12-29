@@ -2063,6 +2063,11 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       if nb > 0
         copy_mem(pa(o, OBJ_HEADER + na), ld64(c), nb)
       set_str(dst, pa(o, OBJ_HEADER), na + nb, o)
+    | Builtin.InlAt =>
+      let i = wi(eval_w(f, ea(e, 0)))
+      if i < 0 || i >= wi(eval_w(f, ea(e, 1)))
+        vpanic(["index out of range of an inline array", "push onto a full inline array", "pop from an empty inline array", "string too long for the inline string"][e.ival as int], e.loc)
+      store_w(dst, ety(e), i as u64)
     | Builtin.ArrLen =>
       let a = eval_w(f, ea(e, 0))
       store_w(dst, ety(e), a == 0 ? 0 : (arr_len_of(a) as u64))
