@@ -17,6 +17,8 @@
 # Configurations: gcc -O0 with the sanitizers (and again with the IR optimizer), gcc -O2 portable, the interpreter (and with the optimizer), the TinyCC JIT
 # when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node, TEXEL_CROSS=1 `zig cc` for other CPUs and systems:
 # run under qemu-user (aarch64, arm, riscv64, big-endian ppc64 and s390x, 32-bit x86) and only built for macOS and FreeBSD. --quick runs the first one only.
+import std/fs
+import std/path as paths
 import std/os
 import std/str
 import std/testing
@@ -196,9 +198,9 @@ fn main()
 
   let t = Suite.new(name: "checks")
   for path in files
-    let src = read_file(path) ?? ""
+    let src = fs.read_file(path) ?? ""
     let sp = spec_of(src)
-    let shown = without_extension(base_name(path))
+    let shown = paths.with_extension(paths.file_name(path), "")
     # compile-error programs only need the compiler front end, once
     if sp.expect_compile_err.len > 0
       let r = exec(texelc + " ir " + flag_text(sp.extra_flags) + " " + shell_quote(path))

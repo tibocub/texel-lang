@@ -1,0 +1,53 @@
+# An imported module's name is hidden by a variable of the same name only in the function that declares it (a parameter, a local, a loop
+# variable, a name a match binds), not in the rest of the file.
+# expect: x! a/b
+# expect: y? c/d
+# expect: z# e/f
+# expect: pq g/h
+# expect: 5 i/j
+import std/path
+
+fn with_param(path: str): str
+  return path + "!"
+
+fn with_module(): str
+  return path.join_path("a", "b")
+
+class Box
+  fn method(self, path: str): str
+    return path + "?"
+
+  fn other(self): str
+    return path.join_path("c", "d")
+
+fn lambdas(): str
+  let f = fn(path: str) path + "#"
+  return f("z")
+
+fn lambdas_module(): str
+  return path.join_path("e", "f")
+
+fn looped(): str
+  var out = ""
+  for path in ["p", "q"]
+    out += path
+  return out
+
+fn looped_module(): str
+  return path.join_path("g", "h")
+
+fn bound(o: Option[int]): int
+  match o
+    | some(path) => return path
+    | none => return 0
+
+fn bound_module(): str
+  return path.join_path("i", "j")
+
+fn main()
+  let b = Box.new()
+  print("#{with_param("x")} #{with_module()}")
+  print("#{b.method("y")} #{b.other()}")
+  print("#{lambdas()} #{lambdas_module()}")
+  print("#{looped()} #{looped_module()}")
+  print("#{bound(some(5))} #{bound_module()}")

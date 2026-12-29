@@ -1,0 +1,49 @@
+# expect: closed: InvalidInput
+# expect: 4 4 2 0
+# expect: abcdefghij
+# expect: stdin kept: true
+# `File.read_into` fills a buffer you own; `stdin()`, `stdout()` and `stderr()` are files that do not close their descriptor.
+import std/fs
+import std/path
+import std/os
+
+fn main()
+  let dir = "texel_read_into_test_dir"
+  let _ = fs.remove_all(dir)
+  let _ = fs.make_dir(dir)
+  let file = path.join_path(dir, "ten.txt")
+  let _ = fs.write_file(file, "abcdefghij")
+  var counts: array[int] = []
+  var all = ""
+  match fs.open(file)
+    | err(e) => print("open failed")
+    | ok(f) =>
+      unsafe
+        let buf = alloc(u8, 4)
+        var more = true
+        while more
+          match f.read_into(buf, 4)
+            | err(e) =>
+              print("read failed")
+              more = false
+            | ok(n) =>
+              counts.push(n)
+              if n == 0
+                more = false
+              else
+                all += str_from(buf, n as usize)
+        free(buf)
+      let _ = f.close()
+      unsafe
+        let one = alloc(u8, 1)
+        match f.read_into(one, 1)
+          | ok(n) => print("read after close?")
+          | err(e) => print("closed: #{e.kind == ErrorKind.InvalidInput ? "InvalidInput" : "other"}")
+        free(one)
+  print("#{counts[0]} #{counts[1]} #{counts[2]} #{counts[3]}")
+  print(all)
+  let _ = fs.remove_all(dir)
+  # closing the standard input does not close descriptor 0: a new handle on it still has the same number
+  let a = fs.stdin()
+  let _ = a.close()
+  print("stdin kept: #{fs.stdin().fd == 0 && fs.stdout().fd == 1 && fs.stderr().fd == 2}")

@@ -4,6 +4,7 @@
 ## `finish`, or when the program aborts. This file is what answers: it reads commands from stdin (so a script can be piped in) and changes the
 ## `Debugger` or shows what the stack holds. `print EXPR` is evaluated by the caller (`eval_in`): the front end type-checks the text against the
 ## variables of the selected frame and the interpreter runs it there, so `print x + 1`, `print p.y`, `print f(3)` and even `print x = 5` all work.
+import std/path as paths
 import std/str
 import std/os
 import ir
@@ -115,7 +116,7 @@ fn break_spec(env: DbgEnv, arg: str): str
   if all_digits(num)
     let n = parse_int(num) ?? 0
     d.breaks.push(BreakAt(file: file, line: n as int))
-    return "breakpoint at #{base_name(file)}:#{num}"
+    return "breakpoint at #{paths.file_name(file)}:#{num}"
   var known = false
   if env.prog != NULL
     for fn_ in (env.prog as IProgram).funcs
@@ -186,7 +187,7 @@ fn command_loop(env: DbgEnv, why: str, running: bool): bool
         var n = 0
         for b in d.breaks
           n += 1
-          print("#{n}: #{base_name(b.file)}:#{b.line}")
+          print("#{n}: #{paths.file_name(b.file)}:#{b.line}")
         for f in d.fn_breaks
           n += 1
           print("#{n}: entering #{f}")

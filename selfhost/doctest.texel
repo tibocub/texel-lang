@@ -4,6 +4,8 @@
 ## A block that has a `fn main` is a whole program. Any other block is run inside a `fn main` written after the module's own source, so the names of the
 ## module (private ones too) are in scope. Each example runs compiled and interpreted and the two outputs must be the expected one.
 ## shortcut: the program is written to a hidden file next to the module (so its relative imports resolve) and removed afterwards; a read-only folder fails the run.
+import std/fs
+import std/path as paths
 import std/str
 import std/os
 import std/doc
@@ -55,14 +57,14 @@ fn run_once(texelc: str, file: str, mode: str, want: array[str], tag: str): str
   let st = os.run("#{texelc} run #{mode} #{file} > #{out_file} 2> #{err_file}")
   var got = ""
   var err = ""
-  match read_file(out_file)
+  match fs.read_file(out_file)
     | ok(t) => got = t
     | err(e) => got = ""
-  match read_file(err_file)
+  match fs.read_file(err_file)
     | ok(t) => err = t
     | err(e) => err = ""
-  let _ = remove_file(out_file)
-  let _ = remove_file(err_file)
+  let _ = fs.remove_file(out_file)
+  let _ = fs.remove_file(err_file)
   if st != 0
     return "failed to run (#{tag}):\n    #{first_lines(err, 6)}"
   let have = lines_of(got)
@@ -77,9 +79,9 @@ fn doctest_main(files: array[str], texelc: str): int
   var n = 0
   for f in files
     var src = ""
-    match read_file(f)
+    match fs.read_file(f)
       | err(e) =>
-        eprint("texelc: cannot read #{f}: #{e}")
+        eprint("texelc: cannot read #{f}: #{fs.message(e)}")
         return 1
       | ok(s) =>
         src = s
@@ -92,7 +94,7 @@ fn doctest_main(files: array[str], texelc: str): int
         module_item = m
     var cases: array[Case] = []
     collect(module_item as doc.Item, cases)
-    let dir = dir_name(f)
+    let dir = paths.parent_dir(f)
     for c in cases
       if c.ex.lang != "texel"
         if c.ex.lang.starts_with("texel")
@@ -109,9 +111,9 @@ fn doctest_main(files: array[str], texelc: str): int
         program = src + "\n\nfn main()\n" + indent_code(c.ex.code) + "\n"
       let file = (dir.len > 0 ? dir + "/" : "") + ".doctest_#{process_id()}_#{n}.texel"
       var wrote = false
-      match write_file(file, program)
+      match fs.write_file(file, program)
         | err(e) =>
-          print("FAIL #{f}: #{c.path}, example #{c.index}: cannot write #{file}: #{e}")
+          print("FAIL #{f}: #{c.path}, example #{c.index}: cannot write #{file}: #{fs.message(e)}")
         | ok(w) =>
           wrote = true
       if !wrote
@@ -120,7 +122,7 @@ fn doctest_main(files: array[str], texelc: str): int
       var why = run_once(texelc, file, "-O 0", c.ex.expect, "compiled")          # an example has to be right, not fast: the C compiler does least
       if why == ""
         why = run_once(texelc, file, "--interp", c.ex.expect, "interpreted")
-      let _ = remove_file(file)
+      let _ = fs.remove_file(file)
       if why != ""
         print("FAIL #{f}: #{c.path}, example #{c.index}: #{why}")
         failed += 1

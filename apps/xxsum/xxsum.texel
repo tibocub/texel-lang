@@ -41,6 +41,14 @@ class Hasher
       | Xxh64 => (self.b as Xxh64).update(piece)
       | Xxh3 => (self.c as Xxh3).update(piece)
 
+  ## The same for `n` bytes at `p`.
+  fn update_bytes(self, p: u8*, n: int)
+    unsafe
+      match self.algo
+        | Xxh32 => (self.a as Xxh32).update_bytes(p, n)
+        | Xxh64 => (self.b as Xxh64).update_bytes(p, n)
+        | Xxh3 => (self.c as Xxh3).update_bytes(p, n)
+
   ## The hash as the lines print it: 8 or 16 hexadecimal digits, high byte first.
   fn hex(self): str
     return match self.algo
@@ -57,23 +65,23 @@ fn new_hasher(algo: Algo, seed: u64): Hasher
 
 fn hash_open(f: File, algo: Algo, seed: u64): Result[str, IoError]
   let h = new_hasher(algo, seed)
-  while true
-    let piece = f.read(65536)?
-    if piece.len == 0
-      break
-    h.update(piece)
+  unsafe
+    let buf = alloc(u8, 65536)
+    while true
+      match f.read_into(buf, 65536)
+        | err(e) =>
+          free(buf)
+          return err(e)
+        | ok(n) =>
+          if n == 0
+            break
+          h.update_bytes(buf, n)
+    free(buf)
   return ok(h.hex())
-
-## Standard input as a file. Its descriptor is not ours to close.
-fn stdin_file(): File
-  return File.new(fd: 0, path: "stdin")
 
 fn hash_path(target: str, algo: Algo, seed: u64): Result[str, IoError]
   if target == "-"
-    let f = stdin_file()
-    let r = hash_open(f, algo, seed)
-    f.fd = -1
-    return r
+    return hash_open(stdin(), algo, seed)
   let f = open(target)?
   return hash_open(f, algo, seed)
 
@@ -343,10 +351,7 @@ fn check_list(source: str, text: str, o: Options): bool
 
 fn read_source(src: str): Result[str, IoError]
   if src == "-"
-    let f = stdin_file()
-    let r = f.read_all()
-    f.fd = -1
-    return r
+    return stdin().read_all()
   return fs.read_file(src)
 
 fn check_files(files: array[str], o: Options): int
@@ -385,8 +390,8 @@ fn same_bytes(a: str, b: str): bool
   let fb = open(b)
   if is_err(fa) || is_err(fb)
     return false
-  let x = fa.unwrap_or(stdin_file())
-  let y = fb.unwrap_or(stdin_file())
+  let x = fa.unwrap_or(stdin())
+  let y = fb.unwrap_or(stdin())      # (never used: both opened above)
   while true
     let pa = read_full(x, 65536)
     let pb = read_full(y, 65536)

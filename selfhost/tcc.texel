@@ -1,6 +1,7 @@
 ## The optional in-process C compiler: TinyCC's `libtcc`, loaded when it is there (never linked or embedded, because it is LGPL).
 ## Port of compiler/tccjit.nim. `texelc run --jit` compiles the generated C to memory with it and runs it; `import c "x.c"` under
 ## `--interp` compiles the C file and finds its functions by name; a file that changed since it was compiled is compiled again (the REPL picks up your edits).
+import std/path as paths
 import std/str
 import std/os
 import std/fs
@@ -36,7 +37,7 @@ fn try_load(path: str): bool
       ok = true
   return ok
 
-fn app_dir(): str = dir_name(arg(0))
+fn app_dir(): str = paths.parent_dir(arg(0))
 
 ## Is a usable libtcc present? (`TEXEL_LIBTCC` names it; otherwise `libtcc.so` next to the program, then the system.).
 fn jit_available(): bool
@@ -56,9 +57,9 @@ fn jit_available(): bool
       loaded = true
       # TinyCC's own headers and runtime library: next to the libtcc we found, or named by TEXEL_TCC_DIR
       tcc_dir = getenv("TEXEL_TCC_DIR") ?? ""
-      if tcc_dir.len == 0 && file_exists(app_dir() + "/tcc/include/tccdefs.h")
+      if tcc_dir.len == 0 && fs.exists(app_dir() + "/tcc/include/tccdefs.h")
         tcc_dir = app_dir() + "/tcc"
-      if tcc_dir.len == 0 && file_exists(app_dir() + "/tcc/libtcc1.a")
+      if tcc_dir.len == 0 && fs.exists(app_dir() + "/tcc/libtcc1.a")
         tcc_dir = app_dir() + "/tcc"
       return true
   return false
@@ -157,8 +158,8 @@ fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[st
       continue
     var path = ""
     for d in dirs
-      if path.len == 0 && file_exists(join_path(d, inc.name))
-        path = join_path(d, inc.name)
+      if path.len == 0 && fs.exists(paths.join_path(d, inc.name))
+        path = paths.join_path(d, inc.name)
     if path.len == 0
       return "cannot find the C file `#{inc.name}`"
     if !jit_available()
@@ -170,7 +171,7 @@ fn load_c_sources(includes: array[Include], dirs: array[str], inc_dirs: array[st
     if done_files.has(path) && done_files.at(path) == mtime
       continue
     compile_log = ""
-    var incs: array[str] = [dir_name(path)]
+    var incs: array[str] = [paths.parent_dir(path)]
     for d in dirs
       incs.push(d)
     for d in inc_dirs

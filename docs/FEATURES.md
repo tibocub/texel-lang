@@ -12,6 +12,7 @@ Three rings of types, from everyday to raw:
    spelling, the same types (`u8` is `uint8_t`, `usize` is `size_t`, `f64` is `double`), so both spellings mix freely and `emit-c` writes the C names. There are
    no other widths (no `i7`, no `u128`): the types are the ones C has everywhere. Literals take the type name as a suffix: `255u8`, `5i64`, `1.5f32`, `3usize`
    (C's `u`, `ll`, `ull` and `f` still work). `isize` (`ptrdiff_t`) is a signed type as wide as a pointer, its own type like `usize`: mixing it with `i64` needs `as`.
+   `T.max` and `T.min` are the limits of an integer type as constants of that type (`u64.max`, `i32.min`, `int.max`; a variable named `i32` takes the name back).
    `noreturn` is only a function's result type: `fn die(msg: str): noreturn` must end every path in `panic(...)` or another `noreturn` call (checked), may not
    `return`, and the C output marks it `_Noreturn`. A call to one counts as the end of a function that has to return a value. The check finds such functions by plain
    name, so a local function with the same name as a `noreturn` one could be mistaken for it.
@@ -702,7 +703,8 @@ a closure through it; there is no helper for that yet.
   program, and a declaration of yours replaces a prelude one.
 - Each module has its own names. When two modules define the same name (a type, function, variable or
   `_private` helper), each stays inside its module: write `import lib/a as a` and `a.name` to pick one. The plain
-  name works when only one imported module has it, and is an error saying how to qualify it when several do.
+  name works when only one imported module has it, and is an error saying how to qualify it when several do. A variable of the same name as an imported module
+  (a parameter, a local, a loop variable, a name a match binds) hides the module in its own function only; a variable at the top of the file hides it everywhere.
   (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
 - `std/utf8` (`decode`, `rune_count`, `runes`, `from_runes`, `valid`: text as code points; a bad byte reads as U+FFFD, never aborts),
   `std/random` (PCG32: `rng(seed)`, `r.below(n)`, `r.range(lo, hi)`, `r.next_float()`, `r.shuffle(xs)`, `clock_rng()`; the same seed gives the same
@@ -755,8 +757,9 @@ a closure through it; there is no helper for that yet.
 - `std/repl`: a command shell. `repl("p2p> ")` takes the same block as `cli` plus `otherwise(line)`; `help`, `quit` and Tab completion come with it, and each command runs as a task, so one that `await`s leaves the prompt free, and what tasks print goes above the line being typed. Leaving cancels what still waits (with piped input it is run to the end). See `docs/examples/17_shell.texel`.
 - `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
-- `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
-  `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
+- `std/str` (text helpers and `StringBuilder`) and `std/os` (`run`, `capture`, `getenv`, `process_id`, `exit`; files are `std/fs` and
+  file names `std/path`: the old `read_file`, `write_file`, `file_exists`, `remove_file`, `join_path`, `base_name`, `dir_name`, `extension` and
+  `without_extension` left `std/os`, and `fs.read_file` gives an `IoError`, so its text is `fs.message(e)`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 - `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),
   `shell_quote`, `with_env`, and `Suite` (`check(name, ok, detail)`, `finish()` prints "all N checks pass" or the failures and gives the exit status). The runners in
   `tests/` and `selfhost/` are written with it.
@@ -766,7 +769,8 @@ a closure through it; there is no helper for that yet.
 - `std/fs`: files and directories, errors as values (`Result[T, IoError]`; `IoError` has a portable `kind`, the OS `code`, the `op` and the `path`).
   Paths are UTF-8 `str` on every system (converted to UTF-16 only inside the Windows calls). The calls are the same on POSIX and Windows:
   - `read_file`, `write_file`, `append_file`, `write_file_atomic` (writes a temp file, syncs, then renames over the target: readers see the old file or the new one);
-  - `open(path, "r"|"w"|"a"|"x"|"r+")` gives a `File` (always binary, 64-bit offsets): `read(max)`, `read_all`, `write`, `seek(offset, Whence)`, `size`, `sync`, `close`;
+  - `open(path, "r"|"w"|"a"|"x"|"r+")` gives a `File` (always binary, 64-bit offsets): `read(max)`, `read_all`, `write`, `seek(offset, Whence)`, `size`, `sync`, `close`, and `read_into(buf, max)` (inside `unsafe`: fills a buffer you own and
+    gives the byte count, 0 at the end; no allocation, no copy), plus `stdin()`, `stdout()` and `stderr()`, files on descriptors 0, 1 and 2 that stay open when dropped or closed;
     a `File` closes itself when it is dropped. **A handle stays open as long as its value is alive** (a `match open(...)` keeps its result to the end of the
     enclosing block): `close()` it when Windows must be able to delete the file afterwards;
   - `stat`, `lstat` (a link is described, not followed), `exists`, `is_file`, `is_dir`; `FileInfo` has `kind`, `size`, `mtime_ns` and `mode`

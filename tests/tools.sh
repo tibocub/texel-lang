@@ -305,6 +305,15 @@ tx=$(realpath "$TEXELC")
 (cd "$T" && "$tx" run --measure m.texel > out 2>&1 && "$tx" run --measure m.texel > /dev/null 2>&1 && "$tx" measure m.measure.prev.json m.measure.json > cmp 2>&1)
 if grep -qE '^ +200 .* 200 +[0-9.]+  m.texel: make$' "$T/out" && grep -q 'm.texel: main @loop$' "$T/out" && grep -q '^wall ms: ' "$T/cmp"; then ok "run --measure counts, and measure compares"; else bad "run --measure"; fi
 
+# fs.stdin(): reads what is piped in, an empty input is empty, and closing it leaves descriptor 0 open for the next handle
+printf '%s\n' 'import std/fs' 'fn main()' '  let a = fs.stdin()' '  let text = a.read_all() ?? "?"' '  let _ = a.close()' '  let b = fs.stdin()' '  let rest = b.read_all() ?? "?"' '  print("#{text.len} #{rest.len}")' > "$T/si.texel"
+if [ "$(printf 'abcdef' | "$TEXELC" run "$T/si.texel" 2>&1)" = "6 0" ] && [ "$("$TEXELC" run "$T/si.texel" < /dev/null 2>&1)" = "0 0" ]; then ok "fs.stdin reads a pipe and survives close"; else bad "fs.stdin"; fi
+
+# --measure on a program that uses a macro (the `cli` block runs in the interpreter while compiling, which has no measure frames)
+printf '%s\n' 'import std/cli' 'fn main()' '  let args = ["m"]' '  cli("m")' '    opt(n, int, "-n", "--n", "a number", 3)' '    action()' '      print("n is #{n}")' > "$T/mm.texel"
+(cd "$T" && "$tx" run --measure mm.texel > out2 2>&1)
+if grep -q '^n is 3$' "$T/out2" && grep -q 'mm.texel: main$' "$T/out2"; then ok "run --measure with a macro"; else bad "run --measure with a macro: $(head -3 "$T/out2")"; fi
+
 # a program with no C import never loads libclang (with LLVM, about 40 MB); LD_DEBUG is glibc's, so elsewhere nothing is listed
 printf '%s\n' 'fn main()' '  print(1)' > "$T/h.texel"
 LD_DEBUG=libs $TEXELC run --interp "$T/h.texel" > "$T/out" 2>&1

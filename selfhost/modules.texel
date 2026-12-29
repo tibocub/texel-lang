@@ -1,5 +1,7 @@
 ## Finding, parsing and merging the files of one program. A port of compiler/modules.nim (read its header for the rules).
 ##
+import std/fs
+import std/path as paths
 import std/str
 import std/os
 import c "host_shim.h" as hs
@@ -35,7 +37,7 @@ fn host_cstr(p: c.char*): str
 ## A C compiler that is a script named `zig-cc-TARGET` (tests/programs.texel writes them: `exec zig cc -target TARGET "$@"`) builds for TARGET, for
 ## example `aarch64-macos` or `arm-linux-musleabihf`. Gives clang's triple, the tags' operating system and the CPU; empty when `cc` is not one.
 fn zig_target(cc: str): array[str]
-  let name = base_name(cc)
+  let name = paths.file_name(cc)
   if !name.starts_with("zig-cc-")
     return []
   let parts = name.tail(7).split("-")
@@ -99,7 +101,7 @@ fn host_tags(interp: bool): array[str]
 fn std_source(name: str): Result[str, str]
   let dir = getenv("TEXEL_STD") ?? ""
   if dir.len > 0
-    return read_file("#{dir}/#{name}.texel")
+    return fs.read_file("#{dir}/#{name}.texel").map_err(fn(e: fs.IoError) fs.message(e))
   if name == "prelude"
     return ok(embed("../std/prelude.texel"))
   if name == "math"
@@ -230,7 +232,7 @@ fn parent_dir(p: str): str
 
 ## The file name without its last extension: `lexer` for `a/lexer.texel`.
 fn file_stem(p: str): str
-  let b = base_name(p)
+  let b = paths.file_name(p)
   var i = b.len - 1
   while i > 0
     if b[i] == '.'
@@ -266,8 +268,12 @@ fn rename_in(n: Node, from0: str, to: str)
 fn pattern_bound(n: Node, into: Map[str, bool])
   if n.kind == NodeKind.Name
     into.set(n.text, true)
-  for k in n.kids
-    pattern_bound(k, into)
+  if n.kind == NodeKind.Field
+    return                               # `markdown.Kind.Doc`: a qualified name, it binds nothing
+  for i in 0..n.kids.len
+    if i == 0 && n.kind == NodeKind.Call
+      continue                           # `some(v)`: `some` is the variant, only `v` is bound
+    pattern_bound(n.kids[i], into)
 
 ## The names a module declares as variables: `let`/`var`, parameters, loop variables and the names patterns bind (not every name it mentions).
 fn bound_names(n: Node, into: Map[str, bool])
@@ -287,19 +293,6 @@ fn bound_names(n: Node, into: Map[str, bool])
           into.set(p.text, true)
   for k in n.kids
     bound_names(k, into)
-
-fn variable_names(n: Node, object_of_field: bool, into: Map[str, bool])
-  if n.kind == NodeKind.Import || n.kind == NodeKind.ImportC
-    return
-  if n.kind == NodeKind.Param
-    into.set(n.text, true)
-  if n.kind == NodeKind.Name && !object_of_field
-    into.set(n.text, true)
-  for i in 0..n.kids.len
-    let k = n.kids[i]
-    if i == 0 && n.kind == NodeKind.Call && k.kind == NodeKind.Name
-      continue                       # calling a function or macro does not make its name a variable (a local is seen where declared)
-    variable_names(k, n.kind == NodeKind.Field, into)
 
 class Mod
   key: str
@@ -449,21 +442,21 @@ class Loader
             src2 = s
       else
         let path = join_path(dir, n.text + ".texel")
-        if !file_exists(path)
+        if !fs.exists(path)
           return err(new_err("cannot find module `#{n.text}`", n.lo, n.hi, "looked for #{path}"))
         k2 = normalize_path(path)
         name2 = n.text + ".texel"
         shown2 = path
-        match read_file(path)
+        match fs.read_file(path)
           | err(msg) =>
-            return err(new_err(msg, n.lo, n.hi))
+            return err(new_err(fs.message(msg), n.lo, n.hi))
           | ok(s) =>
             src2 = s
         dir2 = parent_dir(path)
       if self.active.has(k2)
         return err(new_err("modules import each other in a circle (through `#{n.text}`)", n.lo, n.hi))
       self.visit(k2, name2, shown2, src2, dir2)?
-      var alias = base_name(n.text)
+      var alias = paths.file_name(n.text)
       if n.kids[0].kind == NodeKind.Name
         alias = n.kids[0].text
       if aliases.has(alias) && aliases.at(alias) != k2
@@ -609,7 +602,7 @@ class Loader
         if other != key && names.has(n.text)
           return err(new_err("field `#{n.text}` is private to module `#{self.shown_as.at(other)}`", n.lo, n.hi,
                              "fields starting with `_` can only be used in the file that defines them"))
-    if n.kind == NodeKind.Field && n.kids.len == 1 && n.kids[0].kind == NodeKind.Name && aliases.has(n.kids[0].text)
+    if n.kind == NodeKind.Field && n.kids.len == 1 && n.kids[0].kind == NodeKind.Name && aliases.has(n.kids[0].text) && !self.local_names.has(n.kids[0].text)
       let target = aliases.at(n.kids[0].text)
       if !self.declared.at(target).has(n.text)
         return err(new_err("module `#{self.shown_as.at(target)}` has no `#{n.text}`", n.lo, n.hi))
@@ -684,12 +677,17 @@ class Loader
       fields.set(m.key, mine)
     for m in self.mods
       let aliases = Map[str, str].new()
-      let vars = Map[str, bool].new()
-      variable_names(m.tree, false, vars)
+      let top = Map[str, bool].new()            # the variables declared at the top of the file; those of a function are left to `walk_names`
+      for d in m.tree.kids
+        var dd = d
+        if dd.kind == NodeKind.Annotated
+          dd = dd.kids[dd.kids.len as int - 1]
+        if (dd.kind == NodeKind.Let || dd.kind == NodeKind.Var || dd.kind == NodeKind.Const) && dd.kids.len > 0 && dd.kids[0].kind == NodeKind.Name
+          top.set(dd.kids[0].text, true)
       let bound = Map[str, bool].new()
       bound_names(m.tree, bound)
       for a, target in m.aliases
-        if !vars.has(a)                  # a variable of that name: the variable wins, as in any scope
+        if !top.has(a)                   # a variable of that name: the variable wins, as in any scope
           aliases.set(a, target)
       var seen_files: array[str] = []
       for _a, target in m.aliases
@@ -749,12 +747,12 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
   l.visit("std:prelude", "std/prelude.texel", "std/prelude.texel", prelude, "")?
   var src = text
   if src.len == 0
-    match read_file(path)
+    match fs.read_file(path)
       | err(msg) =>
-        return err(new_err(msg, 0, 0))
+        return err(new_err(fs.message(msg), 0, 0))
       | ok(s) =>
         src = s
-  l.visit(normalize_path(path), base_name(path), path, src, parent_dir(path))?
+  l.visit(normalize_path(path), paths.file_name(path), path, src, parent_dir(path))?
   l.resolve_names()?
   if l.spawns
     for d in l.decls

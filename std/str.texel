@@ -164,16 +164,21 @@ fn parse_int(self: str): Option[i64]
     i = 1
   if i >= self.len
     return none
-  var v: i64 = 0
+  let lowest: i64 = -9223372036854775807 - 1
+  var v: i64 = 0                         # built downwards, so that -2^63 fits too
   while i < self.len
     if !is_digit(self[i])
       return none
     let d = (self[i] - '0') as i64
-    if v > (9223372036854775807 - d) / 10
+    if v < (lowest + d) / 10
       return none
-    v = v * 10 + d
+    v = v * 10 - d
     i += 1
-  return some(neg ? -v : v)
+  if neg
+    return some(v)
+  if v == lowest
+    return none
+  return some(-v)
 
 ## The value 0 to 15 of a hexadecimal digit. A byte that is not one gives a meaningless number: test with `is_hex` first.
 fn hex_value(self: u8): int

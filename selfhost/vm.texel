@@ -4,6 +4,7 @@
 ## follows runtime/rt.h rule for rule. An address is a `uint64_t` (a 64-bit integer converts to and from a pointer inside `unsafe`).
 ## shortcuts: no debugger, REPL or `import c "x.c"` (those stay in the Nim interpreter); a panic prints and exits at once (there are no
 ## exceptions to unwind); output goes straight to stdout.
+import std/path as paths
 import std/str
 import std/os
 import ir
@@ -881,7 +882,7 @@ fn new_obj(size: int, di: int, l: Loc): u64
   st64(pa(p, OBJ_DROP), drop_infos[di].code)
   live += 1
   if run_leak
-    live_sites.set(p, "#{base_name(l.file)}:#{l.line}")
+    live_sites.set(p, "#{paths.file_name(l.file)}:#{l.line}")
   return p
 
 fn free_obj(p: u64)
@@ -2712,7 +2713,7 @@ fn new_session(prog: IProgram, args: array[str])
 
 # ---------------------------------------------------------------- debugging (selfhost/dbg.texel is the prompt)
 
-fn same_file(a: str, b: str): bool = base_name(a) == base_name(b)
+fn same_file(a: str, b: str): bool = paths.file_name(a) == paths.file_name(b)
 
 fn dbg_stop(why: str)
   let d = s_dbg as Debugger

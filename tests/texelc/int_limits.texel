@@ -1,0 +1,17 @@
+# `T.max` and `T.min` are the limits of an integer type, as constants of that type (a variable named like the type takes the name back).
+# expect: 18446744073709551615 -9223372036854775808 9223372036854775807 4294967295 -128 127 255 65535 -32768 -2147483648 2147483647 0 0
+# expect: 9223372036854775807 -9223372036854775808 18446744073709551615 -9223372036854775808
+# expect: true 18446744073709551614
+# expect: true
+# expect: 5
+# needs: lp64
+fn main()
+  print("#{u64.max} #{i64.min} #{i64.max} #{u32.max} #{i8.min} #{i8.max} #{u8.max} #{u16.max} #{i16.min} #{i32.min} #{i32.max} #{u8.min} #{u64.min}")
+  print("#{int.max} #{int.min} #{usize.max} #{isize.min}")
+  let big: u64 = u64.max
+  print("#{big == 18446744073709551615u64} #{big - 1}")
+  var lo = i64.max
+  lo = lo +% 1
+  print("#{lo == i64.min}")
+  let i32 = 5
+  print("#{i32}")

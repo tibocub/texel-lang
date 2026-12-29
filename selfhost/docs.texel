@@ -5,6 +5,7 @@
 ## Rules: a block of consecutive `##` lines is the doc comment of the declaration (a function, a type, a constant, a field, a variant, a method) that starts on the
 ## next line, or of the `@tag` lines right above it; a blank line or a plain `#` comment in between ties it to nothing. The block before the first token is the
 ## module's own doc when a blank line follows it or the first token is an `import`. `###` is a plain comment.
+import std/path as paths
 import std/str
 import std/doc
 import std/doc/html_page
@@ -256,7 +257,7 @@ fn scope_names(c: Ctx, stmts: array[ast.Node])
 fn doc_module(src: str, file: str): Result[doc.Item, TexelError]
   let toks = lex(src)?
   let tree = parse_module(src)?
-  let name = base_name(file).ends_with(".texel") ? base_name(file).slice(0, base_name(file).len - 6) : base_name(file)
+  let name = paths.file_name(file).ends_with(".texel") ? paths.file_name(file).slice(0, paths.file_name(file).len - 6) : paths.file_name(file)
   let c = Ctx.new(src: src, file: file, module: name, blocks: find_blocks(src, toks), starts: line_starts(src))
   scope_names(c, tree.kids)
   let m = doc.Item.new(kind: "module", name: name, path: name)
