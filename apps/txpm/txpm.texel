@@ -7,9 +7,13 @@ import std/path
 import std/str
 import edit
 import index
+import vendor/monocypher as mono
+import std/sha256
+import std/time
 import lock
 import manifest
 import resolve
+import client
 import store
 
 var exit_status: int = 0
@@ -67,7 +71,7 @@ fn show_plan(r: resolve.Resolved, prev: lock.Lock)
 ## Resolves the project, shows what changed, and writes `package.lock` and `.txpm/deps.map`. `new_text`, when it is not empty, is a new `package.yaml`:
 ## it is written first, and put back if resolving fails or `dry` is set.
 ## shortcut: a dry run still copies new packages into the store (content-addressed, so harmless); `txpm gc` will remove what nothing uses.
-fn sync(dir: str, new_text: str, relock: bool, dry: bool): int
+fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.Source]): int
   let file = path.join_path(dir, "package.yaml")
   var old_text = ""
   match fs.read_file(file)
@@ -102,7 +106,7 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool): int
       | ok(_) =>
         let _written = true
   var code = 0
-  match resolve.resolve(dir, root, prev, relock)
+  match await resolve.resolve(dir, root, prev, relock, source)
     | err(e) =>
       fail(e)
       code = 1
@@ -119,6 +123,106 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool): int
     let _ = fs.write_file_atomic(file, old_text)
   return code
 
+## The index named by the options or the environment; `none` when there is none (or when what is given is unusable: that is said once).
+fn source_of(index_opt: str, key_opt: str): Option[client.Source]
+  var state = "."
+  match store.root()
+    | ok(r) => state = r
+    | err(e) =>
+      return none
+  if index_opt.len > 0
+    match client.make_source(index_opt, key_opt.len > 0 ? key_opt : (sys.getenv("TXPM_INDEX_KEY") ?? ""), state)
+      | ok(s) => return some(s)
+      | err(e) =>
+        fail(e)
+        return none
+  match client.from_env(state)
+    | ok(s) => return s
+    | err(e) =>
+      fail(e)
+      return none
+
+## The 64-byte secret key in `file` (written as 128 hex digits by `keygen`), as raw bytes.
+fn read_secret(file: str): Result[str, str]
+  match fs.read_file(file)
+    | err(e) => return err("cannot read #{file}: #{fs.message(e)}")
+    | ok(t) =>
+      let raw = index.from_hex(t.trim())?
+      if raw.len != 64
+        return err("#{file} is not a signing key (64 bytes, as written by `txpm keygen`)")
+      return ok(raw)
+
+fn make_key(file: str): int
+  if fs.exists(file)
+    fail("#{file} exists: not overwriting a key")
+    return 1
+  var seed = ""
+  match fs.open("/dev/urandom")
+    | err(e) =>
+      fail("this machine has no /dev/urandom to take 32 random bytes from: #{fs.message(e)}")
+      return 1
+    | ok(f) =>
+      match f.read(32)
+        | ok(b) => seed = b
+        | err(e) =>
+          fail("cannot read random bytes: #{fs.message(e)}")
+          return 1
+      let _ = f.close()
+  if seed.len != 32
+    fail("got #{seed.len} random bytes, not 32")
+    return 1
+  match mono.ed25519_key_pair(seed)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(k) =>
+      match fs.write_file(file, sha256.to_hex(k.secret) + "\n")
+        | err(e) =>
+          fail("cannot write #{file}: #{fs.message(e)}")
+          return 1
+        | ok(_) =>
+          let _made = true
+      let _ = fs.set_mode(file, 384)
+      print("secret key: #{file}")
+      print("public key: #{sha256.to_hex(k.public)}")
+      return 0
+
+## Adds the record to the index in `to` and writes a fresh `meta.json` (the serial one higher, valid for 90 days).
+fn add_to_index(project: str, r: index.Record, to: str, secret_file: str): int
+  if secret_file.len == 0
+    fail("--to needs --secret-file (the key `txpm keygen` wrote)")
+    return 1
+  var secret = ""
+  match read_secret(secret_file)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(k) => secret = k
+  match index.add_publish(to, r, project, secret)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(_) =>
+      let _added = true
+  var serial = 1
+  match fs.read_file(path.join_path(to, "meta.json"))
+    | ok(t) =>
+      match index.parse_meta(t)
+        | ok(m) => serial = m.serial + 1
+        | err(e) =>
+          let _old = true
+    | err(e) =>
+      let _first = true
+  let now_s = (time.now_ms() / 1000) as int
+  match index.write_meta(to, serial, now_s + 90 * 86400, secret)
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(_) =>
+      let _meta = true
+  print("published #{r.owner}/#{r.name} #{r.version} to #{to} (index serial #{serial})")
+  return 0
+
 ## `[owner/]name` and the version text of `name@1.2`.
 fn split_spec(spec: str): array[str]
   let at = spec.find("@")
@@ -126,10 +230,14 @@ fn split_spec(spec: str): array[str]
     return [spec, ""]
   return [spec.slice(0, at), spec.tail(at + 1)]
 
-fn install_one(dir: str, spec: str, alias: str, from: str, link: str, policy: str, relock: bool, dry: bool): int
+fn install_one(dir: str, spec: str, alias: str, from: str, link: str, policy: str, relock: bool, dry: bool, source: Option[client.Source]): int
   if from.len == 0 && link.len == 0
-    fail("`#{spec}`: there is no package index yet, so say where it is: `--from DIR` (copy it into the store) or `--link DIR` (use it where it is)")
-    return 1
+    if source.is_none()
+      fail("`#{spec}`: say where it is: `--from DIR` (copy it into the store), `--link DIR` (use it where it is), or set TXPM_INDEX and TXPM_INDEX_KEY (or `--index`, `--key`) to install it from a package index")
+      return 1
+    if !spec.contains("/")
+      fail("`#{spec}`: an index package is `owner/name`, so that no one else's package of the same name can take its place")
+      return 1
   if from.len > 0 && link.len > 0
     fail("`--from` and `--link` are two ways to say where it is: give one")
     return 1
@@ -147,7 +255,7 @@ fn install_one(dir: str, spec: str, alias: str, from: str, link: str, policy: st
     | err(e) =>
       fail(e)
       return 1
-    | ok(t) => return sync(dir, t, relock, dry)
+    | ok(t) => return await sync(dir, t, relock, dry, source)
 
 fn main(args): int
   cli("txpm")
@@ -162,6 +270,8 @@ fn main(args): int
       opt(pin, bool, "", "--pin", "Keep this version until told otherwise")
       opt(notify, bool, "", "--notify", "Tell me when a newer one exists")
       opt(follow, bool, "", "--follow", "`txpm upgrade` may take newer ones")
+      opt(index, str, "", "--index", "The package index (an address: file:///..., http://..., https://...); default TXPM_INDEX")
+      opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
       opt(relock, bool, "", "--relock", "Accept that a package of the same version now has other files")
       opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
       action()
@@ -179,11 +289,11 @@ fn main(args): int
           else if follow
             policy = "follow"
           if spec.len == 0
-            exit_status = sync(d, "", relock, dry)
+            exit_status = await sync(d, "", relock, dry, source_of(index, key))
           else if spec.len > 1
             fail("one package at a time: `txpm install NAME[@RANGE] --from DIR`")
           else
-            exit_status = install_one(d, spec[0], alias_name, from, link, policy, relock, dry)
+            exit_status = await install_one(d, spec[0], alias_name, from, link, policy, relock, dry, source_of(index, key))
 
     command("remove <name>")
       alias("rm")
@@ -201,7 +311,7 @@ fn main(args): int
             | ok(text) =>
               match edit.remove_entry(text, name)
                 | err(e) => fail(e)
-                | ok(t) => exit_status = sync(d, t, true, dry)
+                | ok(t) => exit_status = await sync(d, t, true, dry, source_of("", ""))
 
     command("list")
       alias("ls")
@@ -281,8 +391,10 @@ fn main(args): int
             | ok(r) => print("ok: #{r.owner}/#{r.name} #{r.version}, #{r.files.len} file#{r.files.len == 1 ? "" : "s"}")
 
     command("publish")
-      desc("Show the record that publishing this package would add to the index, after the checks of `lint`. Nothing is sent: uploading needs a registry, which does not exist yet.")
+      desc("Show the record that publishing this package would add to the index, after the checks of `lint`. With --to FOLDER and --secret-file it adds it to the index kept in that folder (a registry you run yourself); there is no hosted registry yet.")
       opt(owner, str, "", "--owner", "Who publishes it (the first part of `owner/name`)", "owner")
+      opt(to, str, "", "--to", "An index folder to add the version to (it is made if it is not there)")
+      opt(secret_file, str, "", "--secret-file", "The signing key written by `txpm keygen`")
       action()
         var d = "."
         match project_dir(dir)
@@ -293,6 +405,14 @@ fn main(args): int
           match index.describe(d, owner)
             | err(e) => fail(e)
             | ok(r) =>
-              print(index.to_line(r))
-              print("dry run: this is the line that would be added to p/#{r.name.slice(0, 2)}/#{r.owner}/#{r.name}; nothing was sent")
+              if to.len == 0
+                print(index.to_line(r))
+                print("dry run: this is the line that would be added to p/#{r.name.slice(0, 2)}/#{r.owner}/#{r.name}; nothing was sent")
+              else
+                exit_status = add_to_index(d, r, to, secret_file)
+
+    command("keygen <file>")
+      desc("Make a signing key for an index you run: its secret goes in FILE (readable by you only), its public key is printed (what `--key` and TXPM_INDEX_KEY take). Needs /dev/urandom.")
+      action()
+        exit_status = make_key(file)
   return exit_status

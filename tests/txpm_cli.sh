@@ -47,7 +47,7 @@ cmp -s package.yaml "$work/yaml1" || bad "a dry run changed package.yaml"
 cmp -s package.lock "$work/lock2" || bad "a dry run changed the lock"
 # no source, no index
 $X install nothing > "$work/o8" 2>&1 && bad "an install with no source was accepted"
-grep -q 'no package index yet' "$work/o8" || bad "no explanation: $(cat "$work/o8")"
+grep -q 'say where it is' "$work/o8" || bad "no explanation: $(cat "$work/o8")"
 cmp -s package.yaml "$work/yaml1" || bad "a refused install changed package.yaml"
 # remove
 $X remove fmt1 > "$work/o9" 2>&1 || bad "remove failed: $(cat "$work/o9")"
@@ -69,5 +69,43 @@ grep -q 'reserved' "$work/l3" || bad "no explanation: $(cat "$work/l3")"
 printf 'name: logger\nversion: "1.2.0"\nkind: lib\nrequires:\n  fmt: fmt\n' > "$work/pub/package.yaml"
 $X -C "$work/pub" lint --owner sw4gm4n > "$work/l4" 2>&1 && bad "a library with a bare dependency was accepted"
 grep -q 'no version' "$work/l4" || bad "no explanation: $(cat "$work/l4")"
+# an index of your own: keygen, publish --to, install by name, a clone that installs from the lock, and what is refused
+cd "$work"
+$X keygen "$work/key" > "$work/k1" 2>&1 || bad "keygen failed: $(cat "$work/k1")"
+pubkey=$(sed -n 's/^public key: //p' "$work/k1")
+[ ${#pubkey} = 64 ] || bad "keygen printed no public key: $(cat "$work/k1")"
+[ -f "$work/key" ] && [ "$(wc -c < "$work/key")" = 129 ] || bad "keygen wrote no key file"
+$X keygen "$work/key" > "$work/k2" 2>&1 && bad "keygen overwrote a key"
+mkdir -p "$work/p/fmt" "$work/p/logger" "$work/p/fmt2"
+printf 'name: fmt\nversion: "1.0.0"\nkind: lib\n' > "$work/p/fmt/package.yaml"; printf 'fn style(s: str): str = "<1>" + s\n' > "$work/p/fmt/fmt.texel"
+printf 'name: fmt\nversion: "1.1.0"\nkind: lib\n' > "$work/p/fmt2/package.yaml"; printf 'fn style(s: str): str = "<1.1>" + s\n' > "$work/p/fmt2/fmt.texel"
+printf 'name: logger\nversion: "1.0.0"\nkind: lib\nrequires:\n  fmt: acme/fmt >= 1.0 < 2\n' > "$work/p/logger/package.yaml"
+printf 'import fmt\nfn log(s: str): str = fmt.style(s)\n' > "$work/p/logger/logger.texel"
+for pkg in fmt logger fmt2; do
+  $X -C "$work/p/$pkg" publish --owner acme --to "$work/idx" --secret-file "$work/key" > "$work/pub-$pkg" 2>&1 || bad "publish $pkg failed: $(cat "$work/pub-$pkg")"
+done
+grep -q 'index serial 3' "$work/pub-fmt2" || bad "serial: $(cat "$work/pub-fmt2")"
+$X -C "$work/p/fmt" publish --owner mallory --to "$work/idx" --secret-file "$work/key" > "$work/pub-x" 2>&1 && bad "a second owner took the name"
+grep -q 'belongs to' "$work/pub-x" || bad "no explanation for the name: $(cat "$work/pub-x")"
+mkdir -p "$work/c1" && printf 'name: client\nversion: "0.1.0"\nkind: app\nrequires:\n' > "$work/c1/package.yaml" && printf 'import logger\n\nfn main()\n  print(logger.log("x"))\n' > "$work/c1/main.texel"
+export TXPM_INDEX="file://$work/idx" TXPM_INDEX_KEY="$pubkey"
+$X -C "$work/c1" install acme/logger > "$work/i1" 2>&1 || bad "install from the index failed: $(cat "$work/i1")"
+grep -q 'package: acme/logger' "$work/c1/package.yaml" || bad "package.yaml: $(cat "$work/c1/package.yaml")"
+grep -q 'owner: acme' "$work/c1/package.lock" || bad "the lock has no owner: $(cat "$work/c1/package.lock")"
+got=$("$here/$T" run "$work/c1/main.texel" 2>&1)
+[ "$got" = "<1.1>x" ] || bad "the program printed: $got"
+# a clone: package.yaml and package.lock, an empty store, an index that is gone: the lock's versions install from the index, so first with the index
+cp "$work/c1/package.lock" "$work/lock-c1"
+mkdir -p "$work/c2" && cp "$work/c1/package.yaml" "$work/c1/package.lock" "$work/c1/main.texel" "$work/c2/"
+TXPM_HOME="$work/home2" $X -C "$work/c2" install > "$work/i2" 2>&1 || bad "a clone could not install: $(cat "$work/i2")"
+cmp -s "$work/c2/package.lock" "$work/lock-c1" || bad "a clone changed the lock"
+# the same clone offline: the store is already full, so nothing is asked
+TXPM_INDEX="file://$work/nowhere" TXPM_HOME="$work/home2" $X -C "$work/c2" install > "$work/i3" 2>&1 || bad "an offline install failed: $(cat "$work/i3")"
+# the wrong key, and a name with no owner
+TXPM_INDEX_KEY=$(printf '%064d' 7) TXPM_HOME="$work/home3" $X -C "$work/c2" install > "$work/i4" 2>&1 && bad "an index with the wrong key was accepted"
+grep -q 'signature' "$work/i4" || bad "no explanation for the key: $(cat "$work/i4")"
+$X -C "$work/c1" install fmt > "$work/i5" 2>&1 && bad "a name without an owner was accepted"
+grep -q 'owner/name' "$work/i5" || bad "no explanation: $(cat "$work/i5")"
+unset TXPM_INDEX TXPM_INDEX_KEY
 [ $fail = 0 ] && echo "txpm_cli ok"
 exit $fail

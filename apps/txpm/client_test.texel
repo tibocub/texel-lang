@@ -1,0 +1,161 @@
+# needs: files
+# needs: libtcc
+# expect: install: ok
+# expect: lock: ok
+# expect: offline: ok
+# expect: yanked: ok
+# expect: tampering: ok
+# expect: trust: ok
+# expect: errors: ok
+# A project that requires packages from a signed index (a folder here: `file://`), through the resolver: versions, the lock, the store, and what is refused.
+import client
+import index
+import lock
+import resolve
+import store
+import std/fs
+import std/path
+import std/sha256
+import std/str
+import vendor/monocypher as mono
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn put(root: str, rel: str, data: str)
+  let full = path.join_path(root, rel)
+  let _ = fs.make_dir_all(path.parent_dir(full))
+  let _ = fs.write_file(full, data)
+
+fn publish(idx: str, work: str, owner: str, name: str, ver: str, needs: str, secret: str): str
+  let dir = path.join_path(work, "src-#{owner}-#{name}-#{ver}")
+  var y = "name: #{name}\nversion: \"#{ver}\"\nkind: lib\n"
+  if needs.len > 0
+    y += "requires:\n" + needs
+  put(dir, "package.yaml", y)
+  put(dir, "#{name}.texel", "fn id(): str = \"#{owner}/#{name} #{ver}\"\n")
+  match index.describe(dir, owner)
+    | err(e) => return "describe: " + e
+    | ok(rec) =>
+      match index.add_publish(idx, rec, dir, secret)
+        | err(e) => return e
+        | ok(done) => return ""
+
+fn project(work: str, name: str, requires: str): str
+  let dir = path.join_path(work, name)
+  put(dir, "package.yaml", "name: #{name}\nversion: \"0.1.0\"\nkind: app\nrequires:\n" + requires)
+  return dir
+
+fn show(r: Result[resolve.Resolved, str]): str
+  match r
+    | ok(x) => return ""
+    | err(e) => return e
+
+fn main()
+  let seed = "\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"
+  var secret = ""
+  var pubkey = ""
+  match mono.ed25519_key_pair(seed)
+    | ok(k) =>
+      secret = k.secret
+      pubkey = k.public
+    | err(e) => print("no key: " + e)
+  var work = ""
+  match fs.make_temp_dir("txpm-client")
+    | ok(d) => work = d
+    | err(e) => print("no temp dir")
+  if work.len == 0 || secret.len == 0
+    return
+  let idx = path.join_path(work, "index")
+  let url = (work.starts_with("/") ? "file://" : "file:///") + idx
+  let store_root = path.join_path(work, "store")
+  let none_yet = lock.Lock(roots: [], packages: [])
+  # fmt 1.0, 1.4 and 2.0; logger 1.0 needs fmt >= 1.0 < 2 (so 1.4); a second owner has a `logger` of its own name rules apart
+  var setup = publish(idx, work, "acme", "fmt", "1.0.0", "", secret)
+  setup += publish(idx, work, "acme", "fmt", "1.4.0", "", secret)
+  setup += publish(idx, work, "acme", "fmt", "2.0.0", "", secret)
+  setup += publish(idx, work, "sw4gm4n", "logger", "1.0.0", "  fmt: acme/fmt >= 1.0 < 2\n", secret)
+  let wrote_meta = index.write_meta(idx, 5, 4000000000, secret)
+  var source = client.make_source(url, sha256.to_hex(pubkey), path.join_path(work, "state"))
+  var src = client.Source(base: "", pubkey: "", state_dir: "", now_s: 0)
+  match source
+    | ok(s) => src = s
+    | err(e) => print("source: " + e)
+  let app = project(work, "app", "  logger: sw4gm4n/logger >= 1.0\n")
+  var first = ""
+  var lk = none_yet
+  match await resolve.resolve(app, store_root, none_yet, false, some(src))
+    | err(e) => first = e
+    | ok(r) =>
+      lk = r.lk
+      var found_fmt = ""
+      var found_logger = ""
+      for p in r.lk.packages
+        if p.name == "fmt"
+          found_fmt = p.version + "/" + p.owner
+        if p.name == "logger"
+          found_logger = p.version + "/" + p.owner
+      let mapped = r.deps_map.contains("logger\t") && r.deps_map.contains("fmt\t")
+      let stored = store.list(store_root)
+      var n = 0
+      match stored
+        | ok(es) => n = es.len as int
+        | err(e) => n = -1
+      print("install: " + verdict(setup == "" && wrote_meta.is_ok() && found_fmt == "1.4.0/acme" && found_logger == "1.0.0/sw4gm4n" && mapped && n == 2))
+  if first.len > 0
+    print("install: FAILED " + first)
+  let text = lock.render(lk)
+  print("lock: " + verdict(text.contains("owner: acme") && text.contains("owner: sw4gm4n") && lock.parse(text).is_ok()))
+  # a newer fmt is published; the lock keeps 1.4.0, and with the index gone the store answers alone
+  let more = publish(idx, work, "acme", "fmt", "1.5.0", "", secret)
+  let gone = client.Source(base: "file:///nowhere/at/all", pubkey: src.pubkey, state_dir: src.state_dir, now_s: src.now_s)
+  var kept = false
+  match await resolve.resolve(app, store_root, lk, false, some(src))
+    | ok(r) =>
+      for p in r.lk.packages
+        if p.name == "fmt"
+          kept = p.version == "1.4.0"
+    | err(e) => kept = false
+  var offline = false
+  match await resolve.resolve(app, store_root, lk, false, some(gone))
+    | ok(r) => offline = lock.render(r.lk) == text
+    | err(e) => offline = false
+  print("offline: " + verdict(more == "" && kept && offline))
+  # a yanked version is not chosen for a new project, but a lock that names it still installs it
+  let yank = index.Record(event: "yank", owner: "acme", name: "fmt", version: "1.5.0", tree: "", texel: "", reason: "bug", targets: [], requires: [], files: [])
+  let yanked_ok = index.add_event(idx, yank, secret).is_ok()
+  let app2 = project(work, "app2", "  fmt: acme/fmt >= 1.0 < 2\n")
+  var picked = ""
+  match await resolve.resolve(app2, store_root, none_yet, false, some(src))
+    | ok(r) =>
+      for p in r.lk.packages
+        picked = p.version
+    | err(e) => picked = "error " + e
+  print("yanked: " + verdict(yanked_ok && picked == "1.4.0"))
+  # a changed file, a changed signature, another key, an expired index, an old copy
+  let good = "fn id(): str = \"acme/fmt 1.0.0\"\n"
+  let blob_file = path.join_path(path.join_path(path.join_path(idx, "blobs"), sha256.sha256_hex(good).slice(0, 2)), sha256.sha256_hex(good))
+  let app3 = project(work, "app3", "  fmt: acme/fmt = 1.0.0\n")
+  let store3 = path.join_path(work, "store3")
+  let _ = fs.write_file(blob_file, "fn id(): str = \"evil\"\n")
+  let tampered = show(await resolve.resolve(app3, store3, none_yet, false, some(src)))
+  let empty_store = store.list(store3)
+  var stored_none = false
+  match empty_store
+    | ok(es) => stored_none = es.len == 0
+    | err(e) => stored_none = true
+  print("tampering: " + verdict(tampered.contains("not the file the index recorded") && stored_none))
+  let other_key = client.Source(base: src.base, pubkey: "k".repeat(32), state_dir: src.state_dir, now_s: src.now_s)
+  let wrong = show(await resolve.resolve(app2, path.join_path(work, "store4"), none_yet, false, some(other_key)))
+  let late = client.Source(base: src.base, pubkey: src.pubkey, state_dir: path.join_path(work, "state5"), now_s: 4000000001)
+  let stale = show(await resolve.resolve(app2, path.join_path(work, "store5"), none_yet, false, some(late)))
+  let fresh = client.Source(base: src.base, pubkey: src.pubkey, state_dir: path.join_path(work, "state6"), now_s: 10)
+  put(path.join_path(work, "state6"), "index-serial-" + sha256.sha256_hex(src.base).slice(0, 16), "9\n")
+  let rolled = show(await resolve.resolve(app2, path.join_path(work, "store6"), none_yet, false, some(fresh)))
+  print("trust: " + verdict(wrong.contains("signature") && stale.contains("stale") && rolled.contains("went back")))
+  let no_owner = show(await resolve.resolve(project(work, "app7", "  fmt: fmt >= 1.0\n"), path.join_path(work, "store7"), none_yet, false, some(src)))
+  let no_index = show(await resolve.resolve(app2, path.join_path(work, "store8"), none_yet, false, none))
+  let no_such = show(await resolve.resolve(project(work, "app9", "  nope: acme/nope\n"), path.join_path(work, "store9"), none_yet, false, some(src)))
+  let too_new = show(await resolve.resolve(project(work, "app10", "  fmt: acme/fmt >= 9\n"), path.join_path(work, "store10"), none_yet, false, some(src)))
+  print("errors: " + verdict(no_owner.contains("owner/fmt") && no_index.contains("no package index") && no_such.contains("nope") && too_new.contains("no version satisfies")))
+  let _ = fs.remove_all(work)

@@ -1,0 +1,168 @@
+## Reading a package index (`index.texel` is the format): fetch what is needed, trust nothing that is not signed, put the files in the store.
+##
+## An index is a base address (`file:///srv/texel-index`, `http://...`, `https://...` through curl) and the 32-byte public key its files are signed with. Nothing is
+## read before its signature checks out, nothing is installed before every file's hash and then the tree hash match the signed record.
+## Where the address and the key come from: `TXPM_INDEX` and `TXPM_INDEX_KEY` (64 hex digits), or the options of `txpm install`.
+import std/fs
+import std/os as sys
+import std/path
+import std/sha256
+import std/str
+import std/time
+import std/version
+import fetch
+import index
+import store
+
+## Where an index is and who signs it.
+struct Source
+  base: str                       # no trailing `/`
+  pubkey: str                     # 32 raw bytes
+  state_dir: str                  # where the highest serial seen is kept
+  now_s: int                      # the clock (a test sets it)
+
+fn _no_slash(s: str): str
+  var n = s.len
+  while n > 0 && s[n - 1] == '/'
+    n -= 1
+  return s.slice(0, n)
+
+## The source named by `base` and `key_hex`; an error when either is not usable.
+fn make_source(base: str, key_hex: str, state_dir: str): Result[Source, str]
+  if base.len == 0
+    return err("no package index: set TXPM_INDEX (or give --index)")
+  if key_hex.len == 0
+    return err("an index needs the key it is signed with: set TXPM_INDEX_KEY (or give --key), 64 hex digits")
+  let raw = index.from_hex(key_hex.trim())
+  match raw
+    | err(e) => return err("the index key is not hex: #{e}")
+    | ok(k) =>
+      if k.len != 32
+        return err("the index key is 32 bytes (64 hex digits), got #{k.len}")
+      return ok(Source(base: _no_slash(base), pubkey: k, state_dir: state_dir, now_s: (time.now_ms() / 1000) as int))
+
+## From the environment; `none` when no index is configured.
+fn from_env(state_dir: str): Result[Option[Source], str]
+  let base = sys.getenv("TXPM_INDEX") ?? ""
+  if base.len == 0
+    return ok(none)
+  let s = make_source(base, sys.getenv("TXPM_INDEX_KEY") ?? "", state_dir)?
+  return ok(some(s))
+
+fn _get(src: Source, rel: str): Result[str, str]
+  let url = src.base + "/" + rel
+  match await fetch.get(url, 16777216)
+    | err(e) => return err("cannot fetch #{url}: #{e}")
+    | ok(r) =>
+      if r.status != 200
+        return err("#{url}: the server answered #{r.status}")
+      return ok(r.body)
+
+## A signed file of the index: its text, after the signature next to it checks out.
+fn _signed(src: Source, rel: str): Result[str, str]
+  let text = await _get(src, rel)?
+  let sig = await _get(src, rel + ".sig")?
+  if !index.verify(text, sig, src.pubkey)
+    return err("#{src.base}/#{rel}: the signature does not match the index key: refusing it")
+  return ok(text)
+
+fn _floor_file(src: Source): str
+  return path.join_path(src.state_dir, "index-serial-" + sha256.sha256_hex(src.base).slice(0, 16))
+
+fn _floor(src: Source): int
+  match fs.read_file(_floor_file(src))
+    | ok(t) => return (t.trim().parse_int() ?? 0) as int
+    | err(e) => return 0
+
+## Checks `meta.json`: signed, not expired, not older than the newest this client has seen; remembers its serial.
+fn check_index(src: Source): Result[index.Meta, str]
+  let text = await _signed(src, "meta.json")?
+  let m = index.parse_meta(text)?
+  let _ = index.check_meta(m, src.now_s, _floor(src))?
+  if m.serial > _floor(src)
+    let _ = fs.make_dir_all(src.state_dir)
+    let _ = fs.write_file_atomic(_floor_file(src), "#{m.serial}\n")
+  return ok(m)
+
+## Every event of `owner/name`, from its signed file.
+fn events_of(src: Source, owner: str, name: str): Result[array[index.Record], str]
+  let rel = "p/" + name.slice(0, 2) + "/" + owner + "/" + name
+  let text = await _signed(src, rel)?
+  var out: array[index.Record] = []
+  var n = 0
+  for line in text.lines()
+    n += 1
+    if line.trim().len == 0
+      continue
+    match index.from_line(line)
+      | ok(r) => out.push(r)
+      | err(e) => return err("#{rel}: line #{n}: #{e}")
+  for r in out
+    if r.owner != owner || r.name != name
+      return err("#{rel}: holds a record of #{r.owner}/#{r.name}")
+  return ok(out)
+
+## The version of `owner/name` to use: the newest that satisfies `c` and is not yanked. `want` (a version the lock names) is taken even if yanked, with `note` set.
+fn choose(events: array[index.Record], c: version.Constraint, want: str): Result[index.Record, str]
+  if want.len > 0
+    for r in events
+      if r.event == "publish" && r.version == want
+        return ok(r)
+    return err("the lock names version #{want}, which the index does not have")
+  let live = index.live_versions(events)?
+  var vs: array[version.Version] = []
+  for r in live
+    match version.parse(r.version)
+      | ok(v) => vs.push(v)
+      | err(e) =>
+        let _bad = true
+  match version.newest(vs, c)
+    | none =>
+      if live.len == 0
+        return err("every version is yanked or none is published")
+      return err("no version satisfies #{version.constraint_s(c)} (it has #{live.len} version#{live.len == 1 ? "" : "s"}; the newest is #{live[live.len - 1].version})")
+    | some(v) =>
+      for r in live
+        if r.version == version.to_s(v)
+          return ok(r)
+  return err("internal: the chosen version vanished")
+
+fn _blob_path(root: str, h: str): str
+  return path.join_path(path.join_path(root, h.slice(0, 2)), h)
+
+## Puts the version `rec` in the store: every file is fetched from `blobs/aa/<sha256>`, checked against the hash in the signed record, and the whole is added only if its tree hash is the one the record states.
+fn install(src: Source, store_root: str, rec: index.Record): Result[store.Entry, str]
+  match store.find(store_root, rec.tree, rec.name, rec.version)
+    | some(dir) => return ok(store.Entry(hash: rec.tree, name: rec.name, version: rec.version, dir: dir))
+    | none =>
+      let _need = true
+  let tmp = path.join_path(path.join_path(store_root, "tmp"), "fetch-" + rec.tree.slice(0, 16))
+  let _ = fs.remove_all(tmp)
+  match fs.make_dir_all(tmp)
+    | err(e) => return err("cannot make #{tmp}: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  for f in rec.files
+    if f.path.contains("..") || path.is_absolute(f.path)
+      let _ = fs.remove_all(tmp)
+      return err("the record of #{rec.name} #{rec.version} names a file outside the package: #{f.path}")
+    var body = ""
+    match await _get(src, "blobs/" + f.hash.slice(0, 2) + "/" + f.hash)
+      | err(e) =>
+        let _ = fs.remove_all(tmp)
+        return err(e)
+      | ok(b) => body = b
+    if sha256.sha256_hex(body) != f.hash || body.len != f.size
+      let _ = fs.remove_all(tmp)
+      return err("#{f.path} of #{rec.name} #{rec.version} is not the file the index recorded (its hash or size differs): refusing it")
+    let full = path.join_path(tmp, f.path)
+    let _ = fs.make_dir_all(path.parent_dir(full))
+    match fs.write_file(full, body)
+      | err(e) =>
+        let _ = fs.remove_all(tmp)
+        return err("cannot write #{full}: #{fs.message(e)}")
+      | ok(_) =>
+        let _wrote = true
+  let added = store.add(store_root, tmp, rec.name, rec.version, rec.tree)
+  let _ = fs.remove_all(tmp)
+  return added
