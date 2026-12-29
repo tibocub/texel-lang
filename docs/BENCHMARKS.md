@@ -218,7 +218,7 @@ cost time in the first version, in order of size:
    parameter: `_big_endian()` looks at how a 16-bit 1 is stored, and both compilers fold it (interleaved runs against the compile-time-tag version show no
    difference). The tags `@little_endian` / `@big_endian` were tried first and were wrong for a cross compiler texelc cannot identify, which gave
    wrong hashes on big-endian CPUs: a run-time look at memory is right everywhere. **Open item for the compiler:** the generated C defines every
-   function as an ordinary `extern` function; small hot ones should be `static inline`, and the runtime's `tx_shl_*`/`tx_shr_*` `always_inline`, so the
+   function as an ordinary `extern` function (executables are now linked with `-ffunction-sections -fdata-sections -Wl,--gc-sections`, `-dead_strip` on macOS, so the functions of an imported module that nothing calls are dropped: hello world 28 KB to 13 KB, a program that bolds one word 46 KB to 18 KB at `-O2`, nothing else changes); small hot ones should be `static inline`, and the runtime's `tx_shl_*`/`tx_shr_*` `always_inline`, so the
    result does not depend on one compiler's heuristics.
 5. **The `tx_nn` null checks** on every pointer arithmetic step looked costly in the generated C but cost nothing measurable (both compilers
    remove them in a loop whose pointer is never null).

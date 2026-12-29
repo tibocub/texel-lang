@@ -1,0 +1,54 @@
+# expect: points: 46656
+# expect: hash: ok
+# expect: spot: ok
+# expect: fg_for: ok
+# `rgb_to_256` and `rgb_to_16` against a brute-force search written in Python (the nearest of palette entries 16 to 255, the nearest of xterm's 16, the lower number on a tie):
+# the SHA-256 of "n256 n16" for every (r, g, b) of a grid of 36 values (every 15th and every value next to a tie) agrees.
+import std/sha256
+import std/str
+import std/terminal
+
+fn grid(): array[int]
+  var v: array[int] = []
+  for i in 0..18
+    v.push(i * 15)
+  for t in [47, 48, 115, 116, 155, 156, 195, 196, 235, 236, 13, 14, 23, 24, 238, 239, 240, 7, 8, 9]
+    v.push(t)
+  v.sort()
+  var out: array[int] = []
+  for x in v
+    if out.len == 0 || out[out.len as int - 1] != x
+      out.push(x)
+  return out
+
+fn show(s: str): str = s.replace(char_str(27), "<E>")
+
+fn main()
+  let vals = grid()
+  let sb = StringBuilder.new()
+  var n = 0
+  for r in vals
+    for g in vals
+      for b in vals
+        sb.add("#{terminal.rgb_to_256(r, g, b)} #{terminal.rgb_to_16(r, g, b)}\n")
+        n += 1
+  print("points: #{n}")
+  print("hash: #{sha256.sha256_hex(sb.to_str()) == "93f1d122ba99d87134d2b002632a8fff9bc8037f8c1c09b69d4fb27b9a6a1a78" ? "ok" : "FAILED"}")
+  var spot = true
+  spot = spot && terminal.rgb_to_256(255, 0, 0) == 196 && terminal.rgb_to_16(255, 0, 0) == 91
+  spot = spot && terminal.rgb_to_256(128, 128, 128) == 244 && terminal.rgb_to_16(128, 128, 128) == 90
+  spot = spot && terminal.rgb_to_256(0, 0, 0) == 16 && terminal.rgb_to_16(0, 0, 0) == 30
+  spot = spot && terminal.rgb_to_256(250, 250, 250) == 231 && terminal.rgb_to_16(250, 250, 250) == 97
+  spot = spot && terminal.rgb_to_256(95, 135, 175) == 67 && terminal.rgb_to_256(255, 128, 0) == 208
+  spot = spot && terminal.rgb_to_256(-5, 300, 0) == terminal.rgb_to_256(0, 255, 0) && terminal.rgb_to_16(-5, 300, 0) == terminal.rgb_to_16(0, 255, 0)     # out of range: clamped
+  print("spot: #{spot ? "ok" : "FAILED"}")
+  var f = true
+  f = f && show(terminal.fg_for(3, 1, 2, 3, "c")) == "<E>[38;2;1;2;3mc<E>[39m"
+  f = f && show(terminal.fg_for(2, 255, 0, 0, "c")) == "<E>[38;5;196mc<E>[39m"
+  f = f && show(terminal.fg_for(1, 255, 0, 0, "c")) == "<E>[91mc<E>[39m"
+  f = f && terminal.fg_for(0, 255, 0, 0, "c") == "c"
+  f = f && show(terminal.bg_for(3, 1, 2, 3, "c")) == "<E>[48;2;1;2;3mc<E>[49m"
+  f = f && show(terminal.bg_for(2, 255, 0, 0, "c")) == "<E>[48;5;196mc<E>[49m"
+  f = f && show(terminal.bg_for(1, 255, 0, 0, "c")) == "<E>[101mc<E>[49m"
+  f = f && terminal.bg_for(0, 255, 0, 0, "c") == "c"
+  print("fg_for: #{f ? "ok" : "FAILED"}")

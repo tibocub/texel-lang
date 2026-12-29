@@ -853,7 +853,21 @@ a closure through it; there is no helper for that yet.
 - `std/cli`: command line programs. `cli("name")` with an indented block of `desc`, `alias`, `command("add <title> [notes...]")`, `opt(name, type, "-s", "--long", "help", default)`, `action()`, `preRun()` and `postRun()`; options and arguments are variables inside the blocks, `-h`/`--help` is generated, a mistake prints the usage and exits with status 2. It reads `args`, so `main` is `fn main(args)`. The `cli` macro only makes calls on `CliCommand`, which can be used by hand. See `docs/examples/15_cli_packages.texel` and `16_cli_git.texel`.
 - `std/readline`: a line editor for prompts (movement, history, completion). `readline.Editor.new().read("> ")` gives `Input.Line(text)`, `Input.Interrupt` or `Input.Eof`; piped input is read line by line with no prompt.
 - `std/repl`: a command shell. `repl("p2p> ")` takes the same block as `cli` plus `otherwise(line)`; `help`, `quit` and Tab completion come with it, and each command runs as a task, so one that `await`s leaves the prompt free, and what tasks print goes above the line being typed. Leaving cancels what still waits (with piped input it is run to the end). See `docs/examples/17_shell.texel`.
-- `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
+- `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values. `fd_is_tty(fd)` asks about one stream and
+  `color_level(fd)` says how many colours it can show (0 none, 1 the 16, 2 the 256, 3 24-bit) by the rules of `terminal.level_for`: `NO_COLOR` set means 0
+  (https://no-color.org), `FORCE_COLOR` (0 off, 1 to 3 at least that many, even on a pipe), a pipe or `TERM=dumb` mean 0, `COLORTERM=truecolor` or a Windows
+  Terminal 3, a `TERM` ending in `256color` 2, any other `TERM` 1 (Windows: not run on a native console, only the rules are tested). **no-color.org:** `NO_COLOR` counts when
+  it is present and not empty, whatever its value; and a command-line option may override it, so a CLI that has `--color always|never|auto` calls
+  `color_level_mode(fd, mode)`: `never` is 0, `always` is at least 1 (NO_COLOR and the stream ignored), `auto` is `color_level`. texelc itself takes `--color` (and `--color=`) this way.
+- `std/terminal` (`import std/terminal`): text styles as ANSI escapes, small and with no terminal code in it (a program that bolds one word links 18 KB):
+  `bold`, `dim`, `italic`, `underline`, `strike`, `reverse` (the "highlight"), `fg(RED, s)`/`bg(...)` for the 16 colours, `fg256`/`bg256` for the 256-colour
+  palette, `rgb`/`bg_rgb` for 24 bits, `strip` and `width` for text that already holds escapes. For a terminal that cannot show 24 bits: `rgb_to_256(r, g, b)` and
+  `rgb_to_16(r, g, b)` give the nearest palette colour (by distance in RGB, the lower number on a tie; the 16 are measured against xterm's palette, which a theme may
+  change) and `fg_for(level, r, g, b, s)` / `bg_for(...)` pick the best form for a level, so one call serves every terminal. The conversions agree with a brute-force
+  search in Python on 72,000 colours (`tests/texelc/std_terminal_convert.texel`). Styles nest and never leak past their text. Whether to use them
+  is `term.color_level`'s answer, not this module's. texelc paints its own errors this way (`diag.paint`: severity bold and red or yellow, the arrow and the gutter
+  blue, the carets in the severity's colour) when standard error is a terminal that shows colour, `NO_COLOR` is not set or `FORCE_COLOR` is; the text under the escapes
+  is the same, which `tests/color.sh` checks. Not done yet: themes, ascii-art styling, colour in the REPL.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (`run`, `capture`, `getenv`, `process_id`, `exit`; files are `std/fs` and
   file names `std/path`: the old `read_file`, `write_file`, `file_exists`, `remove_file`, `join_path`, `base_name`, `dir_name`, `extension` and
