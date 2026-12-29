@@ -1,0 +1,36 @@
+# `parallel sum`: the same totals in every mode, a float total independent of the thread count, ranges of 0 and 1.
+# expect: 599990 599990 1299965
+# expect: true 12.0901
+# expect: 0.6 0 3
+struct P
+  w: f64
+
+fn sq(x: int): int = x * x
+
+fn total(a: array[int]): int = parallel sum for i in 0..a.len
+  sq(a[i])
+
+fn main()
+  var a: array[int] = []
+  for i in 0..100000
+    a.push(i % 7)
+  let ps = [P(w: 0.1), P(w: 0.2), P(w: 0.3)]
+  let k = 2
+  let s = parallel sum for i in 0..a.len
+    a[i] * k
+  var want = 0
+  for v in a
+    want += v * k
+  print("#{s} #{want} #{total(a)}")
+  let f = parallel(threads: 1) sum for i in 0..100000
+    1.0 / ((i + 1) as f64)
+  let g = parallel(threads: 4) sum for i in 0..100000
+    1.0 / ((i + 1) as f64)
+  print("#{f - g == 0.0} #{f}")               # exactly equal: the pieces do not depend on the threads
+  let h = parallel(chunk: 1) sum for i in 0..ps.len
+    ps[i].w
+  let none = parallel sum for i in 5..2
+    a[i]
+  let one = parallel sum for i in 3..4
+    a[i]
+  print("#{h} #{none} #{one}")

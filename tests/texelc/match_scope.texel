@@ -1,0 +1,31 @@
+# An arm that needs no test is still a scope of its own, so the next one may declare the same names.
+# expect: 1
+# expect: s
+# expect: onetwo! 3 a7
+class B
+  n: int = 0
+
+fn f(k: int): str
+  match k
+    | _ =>
+      let s = "a" + "#{k}"
+      return s
+
+fn main()
+  let a = match 0
+    | _ =>
+      let x = "one" + "two"
+      x + "!"
+  let b = match 0
+    | _ =>
+      let x = B.new(n: 3)
+      x
+  match 1
+    | _ =>
+      let y = 1
+      print(y)
+  match 2
+    | _ =>
+      let y = "s"
+      print(y)
+  print("#{a} #{b.n} #{f(7)}")

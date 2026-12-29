@@ -615,7 +615,21 @@ WebAssembly it is an ordinary loop. The compiler refuses what would be a race:
 Under `unsafe`, the loop may write anywhere (`p[i * 2] = i`) and races are yours to avoid. The counting rule then holds
 strictly: since anything may change, reading an array of arrays or passing a `str` element on is refused too.
 Not checked: two names for one array (`out` written, and the same array read under another name) is a race, though never a
-read or write out of bounds. There is no `parallel sum` yet: give each piece its own slot, or use threads.
+read or write out of bounds.
+
+A parallel loop cannot call a function that runs one itself.
+
+**`parallel sum`** adds up one expression over a range, and is a value:
+
+```
+let total = parallel sum for i in 0..a.len
+  a[i] * a[i]
+```
+
+It takes the type of the expression (with `u8` elements, write `a[i] as int` to sum without overflow) and is 0 for an empty
+range. The range is cut into 64 pieces (or pieces of `chunk`), whatever the number of threads, so a float total is the
+same on every machine; it can differ in the last digits from an ordinary loop, which adds in another order. For longer
+work, put it in a function and sum its calls.
 
 ### Mailboxes: talking to a running thread
 

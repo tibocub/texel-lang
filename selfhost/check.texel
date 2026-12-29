@@ -2211,7 +2211,7 @@ class Checker
       let pv = self.expr(sh.lit, m.st)?
       test = self.bin_pair(sh.lit, "==", m.sc, pv)?
     if test == NULL
-      return self.match_arm(m, i)
+      return self.match_scoped(m, i)
     let m0 = self.move_snap()
     let t = self.match_branch(m, i, true)?
     let m1 = self.move_snap()
@@ -2219,6 +2219,46 @@ class Checker
     let e = self.match_branch(m, i + 1, false)?
     self.set_moves(cat_moves(m1, self.move_snap()))
     return self.finish_select(m.n, test as IExpr, t, e)
+
+  ## An arm that needs no test is still a scope: what it declares must not meet the same names after it (in C, too).
+  fn match_scoped(self, m: MatchCtx, i: int): Result[IExpr, TexelError]
+    let saved = self.begin()
+    let v = self.match_arm(m, i)?
+    let (stmts, items) = self.finish_open(saved)
+    var declares = false
+    for s in stmts
+      if s.kind == StmtKind.Var
+        declares = true
+    if !declares                                  # nothing to keep apart: as if it had been written in place
+      for s in stmts
+        self.emit(s)
+      for it in items
+        self.frames[(self.frames.len as int) - 1].push(it)
+      return ok(v)
+    let l = m.loc
+    let t = v.ty as Ty
+    let release = release_stmts(items, l, "")
+    var body = stmts
+    if t.kind == TyKind.Void
+      let sv = self.begin()
+      self.keep_effect(v)
+      for s in self.finish(sv)
+        body.push(s)
+      for s in release
+        body.push(s)
+      self.emit(stmt(StmtKind.Block, l, body: body))
+      let none = void_expr()
+      none.ty = t                                 # an arm that never returns stays one
+      return ok(none)
+    let tmp = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: tmp, ty: t, a: NULL))
+    body.push(stmt(StmtKind.Assign, l, a: var_ref(tmp, t, l), b: self.own(v)))
+    for s in release
+      body.push(s)
+    self.emit(stmt(StmtKind.Block, l, body: body))
+    let r = var_ref(tmp, t, l)
+    r.owned = needs_rc(t)
+    return ok(r)
 
   fn match_expr(self, n: Node, hint: Ty?): Result[IExpr, TexelError]
     let l = self.loc_of(n)
@@ -5939,6 +5979,8 @@ class Checker
     if range.kind != NodeKind.Range || range.text != ".." || n.kids[0].kind != NodeKind.Name
       return err(bad(range, "`parallel for` goes over a range: `parallel for i in 0..n`"))
     leaves_parallel(n.kids[2], false)?
+    if n.has(FL_SUM)
+      return self.desugar_sum(n, unsafe_here)
     let tag = unsafe_here ? "par_ulo__" : "par_lo__"
     let inner = unsafe_here ? "  unsafe\n    for x in #{tag}..par_hi__\n      x" : "  for x in #{tag}..par_hi__\n    x"
     let call = self.synth("parallel_run__(0, 0, 0, 0, fn(#{tag}: int, par_hi__: int)\n#{inner})", n)?
@@ -5959,6 +6001,31 @@ class Checker
     n.text = call.text
     n.flags = 0
     n.kids = call.kids
+    return ok(true)
+
+  ## `parallel sum for i in lo..hi` + expression: the range is cut into pieces, each added up by a `parallel for` into its
+  ## own slot, and the slots added in order. The pieces depend on the range and `chunk` only, so a float total is the same
+  ## however many threads run. (The lambda is never called: it gives the slots the expression's type.)
+  @discardable
+  fn desugar_sum(self, n: Node, in_unsafe: bool): Result[bool, TexelError]
+    let each = "sum_n__ / sum_count__ + (sum_k__ < sum_n__ % sum_count__ ? 1 : 0)"
+    let src = "match 0\n  | _ =>\n    let sum_lo__ = LO__\n    let sum_hi__ = HI__\n    let sum_n__ = sum_hi__ > sum_lo__ ? sum_hi__ - sum_lo__ : 0\n    let sum_count__ = parallel_pieces__(sum_n__, CHUNK__)\n    let sum_parts__ = parallel_zeros__(sum_count__ + 1, fn(sum_a__: int, _sum_b__: int)\n      let I__ = sum_a__\n      VALUE__)\n    parallel(threads: THREADS__, chunk: 1) for sum_k__ in 0..sum_count__\n      let sum_a__ = sum_lo__ + sum_k__ * (sum_n__ / sum_count__) + (sum_k__ < sum_n__ % sum_count__ ? sum_k__ : sum_n__ % sum_count__)\n      var sum_sum__ = match 0\n        | _ =>\n          let I__ = sum_a__\n          VALUE__\n      for I__ in sum_a__ + 1..sum_a__ + #{each}\n        sum_sum__ += VALUE__\n      sum_parts__[sum_k__] = sum_sum__\n    var sum_total__ = sum_parts__[sum_count__]\n    for sum_k__ in 0..sum_count__\n      sum_total__ += sum_parts__[sum_k__]\n    sum_total__"
+    let made = self.synth(src, n)?
+    let parts = Map[str, Node].new()
+    let body = n.kids[2]
+    parts.set("I__", n.kids[0])
+    parts.set("LO__", n.kids[1].kids[0])
+    parts.set("HI__", n.kids[1].kids[1])
+    parts.set("VALUE__", body.kind == NodeKind.Block ? body.kids[0] : body)
+    let zero = new_node(NodeKind.Int, n.lo, n.hi, "0")
+    parts.set("THREADS__", n.kids[3].kind == NodeKind.Empty ? zero : n.kids[3])
+    parts.set("CHUNK__", n.kids[4].kind == NodeKind.Empty ? zero : n.kids[4])
+    splice(made, parts)
+    self.desugar_parallel(made, in_unsafe)?                  # the `parallel for` inside
+    n.kind = made.kind
+    n.text = made.text
+    n.flags = 0
+    n.kids = made.kids
     return ok(true)
 
   ## `spawn_thread(f, move(a))` and `box.send(move(a))` hand `a` to the other thread instead of copying it. `move` is a word
@@ -6808,6 +6875,14 @@ fn rewrite_moves(n: Node): Result[bool, TexelError]
     if rewrite_moves(k)?
       found = true
   return ok(found)
+
+## Puts a copy of `parts[name]` wherever the tree names it.
+fn splice(n: Node, parts: Map[str, Node])
+  for i in 0..n.kids.len
+    if n.kids[i].kind == NodeKind.Name && parts.has(n.kids[i].text)
+      n.kids[i] = clone_node(parts.at(n.kids[i].text))
+    else
+      splice(n.kids[i], parts)
 
 ## `return`, `?` and `break` would leave a parallel loop from one of its threads.
 @discardable
