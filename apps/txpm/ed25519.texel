@@ -17,4 +17,4 @@ fn verify(sig: str, msg: str, pubkey: str): bool
   if sig.len != 64 || pubkey.len != 32
     return false
   unsafe
-    return ed.txpm_ed25519_check(sig.ptr, pubkey.ptr, msg.ptr, msg.len as usize) == 0
+    return ed.crypto_ed25519_check(sig.ptr, pubkey.ptr, msg.ptr, msg.len as usize) == 0

@@ -1,0 +1,31 @@
+# expect: sum 10
+# expect: filled 7 7 7 7 7 0
+# expect: nonzero 4
+# expect: via pointer 100
+# C code often declares a parameter as an array (`const int v[4]`, `uint8_t out[]`): C adjusts it to a pointer to the element,
+# and so does the importer, so these functions take the same arguments as `int*` and `uint8_t*` ones.
+import c "lib/arrayparams.c" as ap
+
+fn main()
+  unsafe
+    let v = alloc(c.int, 4)
+    for i in 0..4
+      v[i] = (i + 1) as c.int
+    print("sum #{ap.ap_sum4(v)}")
+    let buf = alloc(u8, 6)
+    for i in 0..6
+      buf[i] = 0
+    ap.ap_fill(buf, 5, 7)
+    print("filled #{buf[0]} #{buf[1]} #{buf[2]} #{buf[3]} #{buf[4]} #{buf[5]}")
+    buf[1] = 0
+    buf[3] = 0
+    buf[0] = 9
+    buf[5] = 1
+    print("nonzero #{ap.ap_count_nonzero(6, buf)}")
+    v[0] = 97 as c.int
+    v[1] = 1 as c.int
+    v[2] = 1 as c.int
+    v[3] = 1 as c.int
+    print("via pointer #{ap.ap_sum4(v)}")
+    free(v)
+    free(buf)

@@ -1,3 +1,4 @@
+# needs: libtcc
 # expect: known answers: ok
 # expect: tampering: ok
 # expect: lengths: ok

@@ -1,0 +1,331 @@
+## A small HTTP client for txpm: `GET` of `http://` and `file://` addresses, and of `https://` through `curl`.
+##
+## Nothing here trusts the server. A package manager checks what it fetches against hashes and signatures (`treehash.texel`,
+## `ed25519.texel`), so this module only has to move bytes, and to never run away: the size of a response is capped, headers are
+## capped, redirects are capped, and a body that stops short of its announced length is an error, not a smaller file.
+##
+## `http://` speaks HTTP/1.1 itself over `std/net`: `Content-Length`, `Transfer-Encoding: chunked` and "until the server closes" bodies,
+## redirects (301, 302, 303, 307, 308). It asks for `Accept-Encoding: identity` and refuses anything else. `https://` has no TLS here:
+## the program `curl` does it, started without a shell so the address cannot be read as a command (`std/process`).
+import std/fs
+import std/net
+import std/process
+import std/str
+
+## The default cap on a response body: 64 MiB.
+const MAX_BODY: int = 67108864
+
+## An address taken apart. `port` is 0 for `file`.
+struct Url
+  scheme: str
+  host: str
+  port: int
+  path: str
+
+## One header of a response; `name` is lower case.
+struct Header
+  name: str
+  value: str
+
+## What came back: the status code, its reason phrase, the headers, the body.
+struct Response
+  status: int
+  reason: str
+  headers: array[Header]
+  body: str
+
+## `scheme://host[:port]/path`, for `http`, `https` and `file`. A `#fragment` is dropped. No user name or password, no IPv6 literal.
+##
+## ```texel
+## import http
+## fn main()
+##   match http.parse_url("http://example.org:8080/index/a.txt?x=1#top")
+##     | ok(u) => print("#{u.scheme} #{u.host} #{u.port} #{u.path}")
+##     | err(e) => print(e)
+## # expect: http example.org 8080 /index/a.txt?x=1
+## ```
+fn parse_url(text: str): Result[Url, str]
+  var rest = text
+  let hash = rest.find("#")
+  if hash >= 0
+    rest = rest.slice(0, hash)
+  let sep = rest.find("://")
+  if sep < 0
+    return err("`" + text + "` is not an address (scheme://...)")
+  let scheme = rest.slice(0, sep).to_lower()
+  rest = rest.tail(sep + 3)
+  if scheme == "file"
+    if rest.len == 0 || rest[0] != '/'
+      return err("`" + text + "`: a file address is file:///path")
+    return ok(Url(scheme: "file", host: "", port: 0, path: rest))
+  if !(scheme == "http" || scheme == "https")
+    return err("`" + text + "`: the scheme `" + scheme + "` is not supported (http, https, file)")
+  var authority = rest
+  var path = "/"
+  let slash = rest.find("/")
+  if slash >= 0
+    authority = rest.slice(0, slash)
+    path = rest.tail(slash)
+  else
+    let q = rest.find("?")
+    if q >= 0
+      authority = rest.slice(0, q)
+      path = "/" + rest.tail(q)
+  if authority.contains("@")
+    return err("`" + text + "`: an address with a user name or password is not supported")
+  if authority.starts_with("[")
+    return err("`" + text + "`: an IPv6 address is not supported")
+  var host = authority
+  var port = scheme == "https" ? 443 : 80
+  let colon = authority.rfind(":")
+  if colon >= 0
+    host = authority.slice(0, colon)
+    let digits = authority.tail(colon + 1)
+    if digits.len == 0 || digits.len > 5
+      return err("`" + text + "`: `" + digits + "` is not a port")
+    for i in 0..digits.len
+      if !digits[i].is_digit()
+        return err("`" + text + "`: `" + digits + "` is not a port")
+    port = (digits.parse_int() ?? 0) as int
+    if port < 1 || port > 65535
+      return err("`" + text + "`: `" + digits + "` is not a port")
+  if host.len == 0
+    return err("`" + text + "` has no host")
+  for i in 0..host.len
+    let c = host[i]
+    if c <= ' ' || c == '/' || c == '\\' || c >= '\x7f'
+      return err("`" + text + "`: `" + host + "` is not a host name")
+  for i in 0..path.len
+    if path[i] <= ' ' || path[i] >= '\x7f'
+      return err("`" + text + "`: the path has a space or a control character in it (write it as %20)")
+  return ok(Url(scheme: scheme, host: host, port: port, path: path))
+
+## The value of header `name` (any letters' case), or "" when the response has none.
+fn header(r: Response, name: str): str
+  let want = name.to_lower()
+  for h in r.headers
+    if h.name == want
+      return h.value
+  return ""
+
+## Reads a connection in pieces: whole lines, an exact number of bytes, or everything left.
+class Reader
+  conn: net.Conn
+  buf: str = ""
+  pos: int = 0
+  eof: bool = false
+
+  ## Waits for more bytes. false when the server has closed.
+  fn fill(self): Result[bool, str]
+    if self.eof
+      return ok(false)
+    let piece = await self.conn.read(65536)?
+    if piece.len == 0
+      self.eof = true
+      return ok(false)
+    if self.pos > 0 && self.pos == self.buf.len
+      self.buf = piece
+      self.pos = 0
+    else if self.pos > 65536
+      self.buf = self.buf.tail(self.pos) + piece
+      self.pos = 0
+    else
+      self.buf += piece
+    return ok(true)
+
+  ## Up to the next CRLF (not included), at most `limit` bytes of line.
+  fn line(self, limit: int): Result[str, str]
+    var from = self.pos
+    while true
+      let at = self.buf.find("\r\n", from)
+      if at >= 0
+        let out = self.buf.slice(self.pos, at)
+        self.pos = at + 2
+        return ok(out)
+      if self.buf.len - self.pos > limit
+        return err("a line longer than " + _s(limit) + " bytes")
+      from = self.buf.len - self.pos > 0 ? self.buf.len - 1 : self.buf.len
+      if from < self.pos
+        from = self.pos
+      if !(await self.fill()?)
+        return err("the server closed the connection in the middle of a line")
+      if self.pos == 0 && from > self.buf.len
+        from = 0
+    return err("unreachable")
+
+  ## Exactly `n` bytes.
+  fn take(self, n: int): Result[str, str]
+    while self.buf.len - self.pos < n
+      if !(await self.fill()?)
+        return err("the connection closed after " + _s((self.buf.len - self.pos)) + " of " + _s(n) + " announced bytes")
+    let out = self.buf.slice(self.pos, self.pos + n)
+    self.pos += n
+    return ok(out)
+
+  ## Everything until the server closes, at most `limit` bytes.
+  fn rest(self, limit: int): Result[str, str]
+    while true
+      if self.buf.len - self.pos > limit
+        return err("the response is larger than " + _s(limit) + " bytes")
+      if !(await self.fill()?)
+        break
+    let out = self.buf.tail(self.pos)
+    self.pos = self.buf.len
+    return ok(out)
+
+## An int as text.
+fn _s(n: int): str
+  return "#{n}"
+
+fn _hex_num(s: str): Result[int, str]
+  if s.len == 0 || s.len > 8
+    return err("a chunk size `" + s + "` is not a number")
+  var n = 0
+  for i in 0..s.len
+    let c = s[i]
+    if !c.is_hex()
+      return err("a chunk size `" + s + "` is not a number")
+    n = n * 16 + c.hex_value()
+  return ok(n)
+
+fn _chunked(rd: Reader, limit: int): Result[str, str]
+  var out = StringBuilder.new()
+  var total = 0
+  while true
+    var size_line = await rd.line(4096)?
+    let semi = size_line.find(";")
+    if semi >= 0
+      size_line = size_line.slice(0, semi)
+    let n = _hex_num(size_line.trim())?
+    if n == 0
+      break
+    total += n
+    if total > limit
+      return err("the response is larger than " + _s(limit) + " bytes")
+    out.add(await rd.take(n)?)
+    let crlf = await rd.take(2)?
+    if crlf != "\r\n"
+      return err("a chunk is not followed by CRLF")
+  # trailers: lines until an empty one
+  while true
+    let t = await rd.line(4096)?
+    if t.len == 0
+      break
+  return ok(out.to_str())
+
+fn _status(line: str): Result[array[str], str]
+  if !line.starts_with("HTTP/1.")
+    return err("not an HTTP/1.x response: `" + line.slice(0, line.len > 40 ? 40 : line.len) + "`")
+  let sp = line.find(" ")
+  if sp < 0
+    return err("a status line without a code")
+  let after = line.tail(sp + 1)
+  let sp2 = after.find(" ")
+  let code = sp2 < 0 ? after : after.slice(0, sp2)
+  let reason = sp2 < 0 ? "" : after.tail(sp2 + 1)
+  return ok([code, reason])
+
+fn _fetch_once(u: Url, limit: int): Result[Response, str]
+  let conn = await net.connect(u.host, u.port)?
+  let host_header = u.port == 80 ? u.host : u.host + ":" + _s(u.port)
+  await conn.write("GET " + u.path + " HTTP/1.1\r\nHost: " + host_header + "\r\nUser-Agent: txpm\r\nAccept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")?
+  let rd = Reader.new(conn: conn)
+  let first = await rd.line(8192)?
+  let parts = _status(first)?
+  let code = parts[0]
+  if code.len != 3 || !code[0].is_digit() || !code[1].is_digit() || !code[2].is_digit()
+    return err("`" + code + "` is not a status code")
+  let status = (code.parse_int() ?? 0) as int
+  if status < 200
+    return err("the server sent an interim response (" + code + ") that txpm does not handle")
+  var headers: array[Header] = []
+  var size = 0
+  while true
+    let l = await rd.line(8192)?
+    if l.len == 0
+      break
+    size += l.len
+    if size > 65536 || headers.len >= 100
+      return err("the response headers are too large")
+    let colon = l.find(":")
+    if colon <= 0
+      return err("a header line without a name: `" + l.slice(0, l.len > 40 ? 40 : l.len) + "`")
+    headers.push(Header(name: l.slice(0, colon).to_lower(), value: l.tail(colon + 1).trim()))
+  var res = Response(status: status, reason: parts[1], headers: headers, body: "")
+  let enc = header(res, "content-encoding")
+  if enc.len > 0 && enc.to_lower() != "identity"
+    return err("the server sent `" + enc + "` content, which was not asked for")
+  if status == 204 || status == 304
+    return ok(res)
+  let te = header(res, "transfer-encoding").to_lower()
+  let cl = header(res, "content-length")
+  if te.len > 0
+    if te != "chunked"
+      return err("transfer encoding `" + te + "` is not supported")
+    res.body = await _chunked(rd, limit)?
+  else if cl.len > 0
+    for i in 0..cl.len
+      if !cl[i].is_digit() || cl.len > 12
+        return err("`" + cl + "` is not a content length")
+    let n = (cl.parse_int() ?? 0) as int
+    if n > limit
+      return err("the response is larger than " + _s(limit) + " bytes (it announces " + cl + ")")
+    res.body = await rd.take(n)?
+  else
+    res.body = await rd.rest(limit)?
+  return ok(res)
+
+fn _is_redirect(status: int): bool
+  return status == 301 || status == 302 || status == 303 || status == 307 || status == 308
+
+## Where a `Location` header points, as a full address.
+fn _resolve(from: Url, loc: str): Result[str, str]
+  if loc.len == 0
+    return err("a redirect without a Location")
+  if loc.contains("://")
+    return ok(loc)
+  if loc.starts_with("//")
+    return ok(from.scheme + ":" + loc)
+  let origin = from.scheme + "://" + from.host + (from.port == (from.scheme == "https" ? 443 : 80) ? "" : ":" + _s(from.port))
+  if loc.starts_with("/")
+    return ok(origin + loc)
+  var dir = from.path
+  let q = dir.find("?")
+  if q >= 0
+    dir = dir.slice(0, q)
+  let last = dir.rfind("/")
+  dir = dir.slice(0, last + 1)
+  return ok(origin + dir + loc)
+
+fn _curl(u: Url, limit: int): Result[Response, str]
+  let out = await process.run(["curl", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "5", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", _s(limit), "--output", "-", "--url", u.scheme + "://" + u.host + (u.port == 443 ? "" : ":" + _s(u.port)) + u.path])?
+  if out.code != 0
+    let why = out.errors.trim()
+    return err("curl failed (" + _s(out.code) + "): " + (why.len > 0 ? why : "no message"))
+  if out.out.len > limit
+    return err("the response is larger than " + _s(limit) + " bytes")
+  return ok(Response(status: 200, reason: "OK", headers: [], body: out.out))
+
+## Fetches `url`. `file://` is read from disk; `http://` is fetched here, up to 5 redirects; `https://` is left to `curl`.
+## A status other than 200 is not an error here: look at `status`. A failure to connect, a truncated body or a body over
+## `limit` bytes is.
+fn get(url: str, limit: int = MAX_BODY): Result[Response, str]
+  var current = url
+  for hop in 0..6
+    let u = parse_url(current)?
+    if u.scheme == "file"
+      match read_file(u.path)
+        | ok(text) =>
+          if text.len > limit
+            return err("the file is larger than " + _s(limit) + " bytes")
+          return ok(Response(status: 200, reason: "OK", headers: [], body: text))
+        | err(e) => return err("cannot read " + u.path + ": " + message(e))
+    if u.scheme == "https"
+      return await _curl(u, limit)
+    let res = await _fetch_once(u, limit)?
+    if !_is_redirect(res.status)
+      return ok(res)
+    if hop == 5
+      return err("more than 5 redirects, the last to " + current)
+    current = _resolve(u, header(res, "location"))?
+  return err("unreachable")

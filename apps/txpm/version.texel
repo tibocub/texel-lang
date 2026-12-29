@@ -205,7 +205,7 @@ fn _cap(c: Constraint): Option[Version]
       return none
     if cl.op == ">" || cl.op == ">="
       match low
-        | some(l) => 
+        | some(l) =>
           if compare(cl.v, l) > 0
             low = some(cl.v)
         | none => low = some(cl.v)

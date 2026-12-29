@@ -1,0 +1,228 @@
+# needs: tasks
+# expect: urls: ok
+# expect: bodies: ok
+# expect: redirects: ok
+# expect: statuses: ok
+# expect: refusals: ok
+# expect: limits: ok
+# expect: file: ok
+# expect: connection refused: ok
+# expect: https: ok
+# A server in the same program (std/net) answers each path with a different kind of response, well made or not.
+import http
+import std/fs
+import std/net
+import std/path
+import std/str
+import std/task
+
+var g_port = 0
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn say(conn: net.Conn, text: str): Result[Unit, str]
+  await conn.write(text)?
+  return ok(Unit())
+
+fn request_path(head: str): str
+  let a = head.find(" ")
+  let b = head.find(" HTTP/")
+  if a < 0 || b < a
+    return ""
+  return head.slice(a + 1, b)
+
+## A client that gives up early (a limit hit, a refusal) makes the server's next write fail: that is not worth a message.
+fn handler(conn: net.Conn): Result[Unit, str]
+  let _ = await answer(conn)
+  conn.close()
+  return ok(Unit())
+
+fn answer(conn: net.Conn): Result[Unit, str]
+  var head = ""
+  while !head.contains("\r\n\r\n")
+    let piece = await conn.read()?
+    if piece.len == 0
+      return ok(Unit())
+    head += piece
+  let p = request_path(head)
+  match p
+    | "/plain" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n\r\nhello")?
+    | "/chunked" => await say(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\nA;ext=1\r\n, chunked!\r\n0\r\nTrailer: x\r\n\r\n")?
+    | "/close" => await say(conn, "HTTP/1.1 200 OK\r\n\r\nuntil the end")?
+    | "/redir" => await say(conn, "HTTP/1.1 302 Found\r\nLocation: /plain\r\nContent-Length: 0\r\n\r\n")?
+    | "/redir-abs" => await say(conn, "HTTP/1.1 301 Moved\r\nLocation: http://127.0.0.1:#{g_port}/plain\r\nContent-Length: 0\r\n\r\n")?
+    | "/dir/rel" => await say(conn, "HTTP/1.1 307 Temporary\r\nLocation: plain\r\nContent-Length: 0\r\n\r\n")?
+    | "/dir/plain" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\ndir ok")?
+    | "/loop" => await say(conn, "HTTP/1.1 302 Found\r\nLocation: /loop\r\nContent-Length: 0\r\n\r\n")?
+    | "/nowhere" => await say(conn, "HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n")?
+    | "/missing" => await say(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnope")?
+    | "/empty" => await say(conn, "HTTP/1.1 204 No Content\r\n\r\n")?
+    | "/host" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: #{head.find("Host: ") >= 0 ? head.slice(head.find("Host: ") + 6, head.find("\r\n", head.find("Host: "))).len : 0}\r\n\r\n#{head.find("Host: ") >= 0 ? head.slice(head.find("Host: ") + 6, head.find("\r\n", head.find("Host: "))) : ""}")?
+    | "/headers" => await say(conn, "HTTP/1.1 200 OK\r\nX-Mixed-CASE:   spaced value  \r\nContent-Length: 2\r\n\r\nok")?
+    | "/short" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123456789")?
+    | "/gzip" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: 2\r\n\r\nxx")?
+    | "/deflate-te" => await say(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n")?
+    | "/badstatus" => await say(conn, "SPAM/9 yes\r\n\r\n")?
+    | "/badcode" => await say(conn, "HTTP/1.1 2x0 What\r\nContent-Length: 0\r\n\r\n")?
+    | "/interim" => await say(conn, "HTTP/1.1 100 Continue\r\n\r\n")?
+    | "/chunk-bad" => await say(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nxx\r\n0\r\n\r\n")?
+    | "/chunk-nocrlf" => await say(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcXY0\r\n\r\n")?
+    | "/chunk-cut" => await say(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhel")?
+    | "/hugeline" => await say(conn, "HTTP/1.1 200 OK\r\nX: " + "a".repeat(20000))?
+    | "/manyheaders" =>
+      var h = "HTTP/1.1 200 OK\r\n"
+      for i in 0..150
+        h += "X-#{i}: v\r\n"
+      await say(conn, h + "Content-Length: 0\r\n\r\n")?
+    | "/announce" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n")?
+    | "/badlength" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 12ab\r\n\r\n")?
+    | "/two-k" => await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2000\r\n\r\n" + "k".repeat(2000))?
+    | "/big" =>
+      await say(conn, "HTTP/1.1 200 OK\r\nContent-Length: 3000000\r\n\r\n")?
+      let block = "0123456789abcdef".repeat(1000)
+      for i in 0..187
+        await say(conn, block)?
+      await say(conn, "0123456789abcdef".repeat(1000).slice(0, 8000))?
+    | "/dribble" =>
+      let msg = "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\ndribbled ok"
+      for i in 0..msg.len
+        await say(conn, msg.slice(i, i + 1))?
+        await task.sleep(0)?
+      await say(conn, "")?
+    | _ => await say(conn, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")?
+  return ok(Unit())
+
+## What a path gives, in one line: `status body` or `error: why`.
+fn fetch(path: str): str
+  match await http.get("http://127.0.0.1:#{g_port}" + path)
+    | ok(r) => return "#{r.status} #{r.body}"
+    | err(e) => return "error: " + e
+
+fn fetch_limited(path: str, limit: int): str
+  match await http.get("http://127.0.0.1:#{g_port}" + path, limit)
+    | ok(r) => return "#{r.status} #{r.body.len}"
+    | err(e) => return "error: " + e
+
+fn url_part(text: str): str
+  match http.parse_url(text)
+    | ok(u) => return "#{u.scheme} #{u.host} #{u.port} #{u.path}"
+    | err(e) => return "error: " + e
+
+fn check(want_in_name: bool, got: str, want: str, what: str): bool
+  let same = want_in_name ? got.contains(want) : got == want
+  if !same
+    print("  " + what + ": want `" + want + "`, got `" + got + "`")
+  return same
+
+fn run_all(server: net.Listener): Result[Unit, str]
+  g_port = server.port()
+  let serving = spawn server.serve(handler)
+
+  var u = true
+  u = check(false, url_part("http://example.org/a/b?x=1#frag"), "http example.org 80 /a/b?x=1", "url") && u
+  u = check(false, url_part("HTTPS://Example.org:8443"), "https Example.org 8443 /", "https default path") && u
+  u = check(false, url_part("http://h?q=1"), "http h 80 /?q=1", "query without path") && u
+  u = check(false, url_part("file:///etc/hosts"), "file  0 /etc/hosts", "file") && u
+  u = check(true, url_part("ftp://h/x"), "the scheme `ftp` is not supported", "ftp") && u
+  u = check(true, url_part("nothing"), "is not an address", "no scheme") && u
+  u = check(true, url_part("http://u:p@h/x"), "user name or password", "userinfo") && u
+  u = check(true, url_part("http://[::1]/x"), "IPv6", "ipv6") && u
+  u = check(true, url_part("http://h:0/x"), "is not a port", "port 0") && u
+  u = check(true, url_part("http://h:99999/x"), "is not a port", "port too big") && u
+  u = check(true, url_part("http://h:80a/x"), "is not a port", "port letters") && u
+  u = check(true, url_part("http://h:/x"), "is not a port", "empty port") && u
+  u = check(true, url_part("http:///x"), "has no host", "no host") && u
+  u = check(true, url_part("http://h/a b"), "space or a control character", "space in path") && u
+  u = check(true, url_part("file://relative"), "file:///path", "relative file") && u
+  print("urls: #{verdict(u)}")
+
+  var b = true
+  b = check(false, await fetch("/plain"), "200 hello", "plain") && b
+  b = check(false, await fetch("/chunked"), "200 hello, chunked!", "chunked") && b
+  b = check(false, await fetch("/close"), "200 until the end", "until close") && b
+  b = check(false, await fetch("/dribble"), "200 dribbled ok", "one byte at a time") && b
+  b = check(false, await fetch("/host"), "200 127.0.0.1:#{g_port}", "host header") && b
+  let big = await http.get("http://127.0.0.1:#{g_port}/big")
+  match big
+    | ok(r) => b = check(false, "#{r.status} #{r.body.len}", "200 3000000", "big body") && b
+    | err(e) => b = check(false, e, "", "big body") && b
+  match await http.get("http://127.0.0.1:#{g_port}/headers")
+    | ok(r) => b = check(false, http.header(r, "x-mixed-case") + "|" + http.header(r, "X-MIXED-Case") + "|" + http.header(r, "nothing"), "spaced value|spaced value|", "headers") && b
+    | err(e) => b = check(false, e, "", "headers") && b
+  print("bodies: #{verdict(b)}")
+
+  var r = true
+  r = check(false, await fetch("/redir"), "200 hello", "relative redirect") && r
+  r = check(false, await fetch("/redir-abs"), "200 hello", "absolute redirect") && r
+  r = check(false, await fetch("/dir/rel"), "200 dir ok", "redirect relative to the directory") && r
+  r = check(true, await fetch("/loop"), "more than 5 redirects", "loop") && r
+  r = check(true, await fetch("/nowhere"), "a redirect without a Location", "no location") && r
+  print("redirects: #{verdict(r)}")
+
+  var s = true
+  s = check(false, await fetch("/missing"), "404 nope", "404") && s
+  s = check(false, await fetch("/empty"), "204 ", "204") && s
+  s = check(false, await fetch("/unknown"), "404 ", "unknown path") && s
+  print("statuses: #{verdict(s)}")
+
+  var f = true
+  f = check(true, await fetch("/short"), "the connection closed after 10 of 100 announced bytes", "short body") && f
+  f = check(true, await fetch("/gzip"), "`gzip` content, which was not asked for", "content-encoding") && f
+  f = check(true, await fetch("/deflate-te"), "transfer encoding `gzip, chunked` is not supported", "transfer-encoding") && f
+  f = check(true, await fetch("/badstatus"), "not an HTTP/1.x response", "bad status line") && f
+  f = check(true, await fetch("/badcode"), "`2x0` is not a status code", "bad status code") && f
+  f = check(true, await fetch("/interim"), "interim response", "1xx") && f
+  f = check(true, await fetch("/chunk-bad"), "a chunk size `zz` is not a number", "bad chunk size") && f
+  f = check(true, await fetch("/chunk-nocrlf"), "a chunk is not followed by CRLF", "chunk without CRLF") && f
+  f = check(true, await fetch("/chunk-cut"), "the connection closed after", "cut chunk") && f
+  f = check(true, await fetch("/hugeline"), "a line longer than", "huge line") && f
+  f = check(true, await fetch("/manyheaders"), "the response headers are too large", "many headers") && f
+  f = check(true, await fetch("/badlength"), "is not a content length", "bad content length") && f
+  print("refusals: #{verdict(f)}")
+
+  var l = true
+  l = check(true, await fetch("/announce"), "is larger than 67108864 bytes (it announces 99999999999)", "announced too large") && l
+  l = check(false, await fetch_limited("/two-k", 2000), "200 2000", "exactly at the limit") && l
+  l = check(true, await fetch_limited("/two-k", 1999), "larger than 1999 bytes", "one over the limit") && l
+  l = check(true, await fetch_limited("/big", 100000), "larger than 100000 bytes", "big over a small limit") && l
+  print("limits: #{verdict(l)}")
+
+  var root = ""
+  match make_temp_dir("txpm_http")
+    | ok(d) => root = d
+    | err(e) => return err("no temp dir: " + message(e))
+  let file = join_path(root, "index.txt")
+  let _ = write_file(file, "from disk\n")
+  var fl = true
+  match await http.get("file://" + file)
+    | ok(resp) => fl = check(false, "#{resp.status} #{resp.body}", "200 from disk\n", "file") && fl
+    | err(e) => fl = check(false, e, "", "file") && fl
+  match await http.get("file://" + join_path(root, "missing.txt"))
+    | ok(resp) => fl = check(false, resp.body, "", "missing file") && false
+    | err(e) => fl = check(true, e, "cannot read", "missing file") && fl
+  match await http.get("file://" + file, 4)
+    | ok(resp) => fl = check(false, resp.body, "", "file over limit") && false
+    | err(e) => fl = check(true, e, "the file is larger than 4 bytes", "file over limit") && fl
+  let _ = remove_all(root)
+  print("file: #{verdict(fl)}")
+
+  server.close()
+  let _ = await serving.wait()
+  # the listener is closed now: nothing listens on that port any more
+  match await http.get("http://127.0.0.1:#{g_port}/plain")
+    | ok(resp) => print("connection refused: FAILED")
+    | err(e) => print("connection refused: #{verdict(e.contains("127.0.0.1"))}")
+  # https goes to curl (no shell: the address is one argument); nothing listens on this port, so it fails, saying why
+  match await http.get("https://127.0.0.1:#{g_port}/plain")
+    | ok(resp) => print("https: FAILED")
+    | err(e) => print("https: #{verdict(e.contains("curl"))}")
+  return ok(Unit())
+
+fn main()
+  match net.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      match await run_all(server)
+        | ok(_) => return
+        | err(why) => print("failed: #{why}")
