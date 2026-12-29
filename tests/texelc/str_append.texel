@@ -1,0 +1,34 @@
+# `s += x` extends one buffer in place when it can. Every string that shares it must still read as it did, also from C.
+# expect: 100 101 102 103
+# expect: true true true
+# expect: 100 101 103
+# expect: 200000 200000
+# expect: 400 true
+import c "string.h" as cs
+
+fn clen(s: str): int
+  unsafe
+    return cs.strlen(c_str(s)) as int
+
+fn main()
+  var base = ""
+  for i in 0..100
+    base += "x"
+  let a = base
+  var b = a
+  b += "1"                                       # goes into the spare room after `a`
+  var other = a
+  other += "22"                                  # `a` is no longer the longest: a new buffer
+  var c = b
+  c += "333"
+  print("#{a.len} #{b.len} #{other.len} #{c.len - 1}")
+  print("#{b == a + "1"} #{c == a + "1333"} #{other == a + "22"}")
+  print("#{clen(a)} #{clen(b)} #{clen(c) - 1}")          # C sees each one's own end
+  var big = ""
+  for i in 0..200000
+    big += "y"
+  print("#{big.len} #{clen(big)}")
+  var self_ = a
+  self_ += self_
+  self_ += self_
+  print("#{self_.len} #{self_ == a + a + a + a}")

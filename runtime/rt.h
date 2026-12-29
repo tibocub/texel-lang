@@ -511,12 +511,6 @@ static inline void tx_fib_drain(void) {
 static inline void tx_fib_crash_guard(void) { tx_crash_guard(); }
 #endif
 
-/* C reads text up to the first NUL byte, so a str holding one would silently lose its end. `s.ptr` is for the raw bytes. */
-static inline char *tx_c_str(tx_str s, const char *loc) {
-  if (s.n && TX_UNLIKELY(memchr(s.p, 0, s.n) != NULL)) tx_panic("c_str: the text holds a NUL byte, so C would see only part of it", loc);
-  return (char *)s.p;
-}
-
 /* ---- -DTX_MEASURE (texelc run --measure): time and memory per function and per `@measure` mark. Nothing of this exists without it.
  * Each open function or mark is a frame on its task's own stack, so tasks that take turns do not mix; time a task spends suspended,
  * and time the scheduler spends running others, is `waited`, not time of the functions above. The per-place totals are plain
@@ -1754,6 +1748,32 @@ TX_RT_DEF void tx_drop_plain(void *p) { (void)p; }
 #endif
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
 static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
+/* A string that is being extended lives in a buffer with room to spare, so that `s += x` in a loop is not quadratic. Strings
+ * never change, so writing past the longest one in the buffer is seen by no other; it only takes their NUL byte, which `c_str`
+ * gives back with a copy that lasts as long as the buffer. */
+typedef struct tx_strcopy { struct tx_strcopy *next; } tx_strcopy;
+typedef struct { tx_obj hdr; size_t used, cap; tx_strcopy *copies; } tx_strbuf;
+TX_RT_API void tx_drop_strbuf(void *p);
+#if TX_RT_BODIES
+TX_RT_DEF void tx_drop_strbuf(void *p) {
+  tx_strcopy *c = ((tx_strbuf *)p)->copies;
+  while (c) { tx_strcopy *next = c->next; free(c); c = next; }
+}
+#endif
+/* C reads text up to the first NUL byte, so a str holding one would silently lose its end. `s.ptr` is for the raw bytes. */
+static inline char *tx_c_str(tx_str s, const char *loc) {
+  if (s.n && TX_UNLIKELY(memchr(s.p, 0, s.n) != NULL)) tx_panic("c_str: the text holds a NUL byte, so C would see only part of it", loc);
+  if (s.own && TX_UNLIKELY(s.p[s.n] != 0)) {                 /* only an extended buffer can lack it */
+    tx_strbuf *b = (tx_strbuf *)s.own;
+    tx_strcopy *c = (tx_strcopy *)malloc(sizeof *c + s.n + 1);
+    if (!c) tx_panic("out of memory", loc);
+    char *d = (char *)(c + 1);
+    memcpy(d, s.p, s.n); d[s.n] = 0;
+    c->next = b->copies; b->copies = c;
+    return d;
+  }
+  return (char *)s.p;
+}
 static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
   tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
   TX_STAT(TXS_STR);
@@ -1899,8 +1919,28 @@ static inline uint8_t tx_str_at(tx_str s, int64_t i, const char *loc) {
   return (uint8_t)s.p[i];
 }
 static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {
-  if (a.n > SIZE_MAX - b.n - 1) tx_panic("string too long", loc);
-  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + a.n + b.n + 1, tx_drop_plain, loc);
+  if (a.n > SIZE_MAX / 2 - 64 || b.n > SIZE_MAX / 2 - a.n) tx_panic("string too long", loc);
+  size_t n = a.n + b.n;
+  if (a.own && n >= 64) {                                     /* a string is growing: append in place, or give it room */
+    tx_strbuf *s = a.own->drop == tx_drop_strbuf ? (tx_strbuf *)a.own : NULL;
+    if (s && a.p + a.n == (char *)(s + 1) + s->used && b.n <= s->cap - s->used) {
+      char *d = (char *)(s + 1) + s->used;
+      if (b.n) memcpy(d, b.p, b.n);                          /* `b` may be part of this buffer: it ends before `d` */
+      d[b.n] = 0;
+      s->used += b.n;
+      tx_retain_(a.own);
+      return (tx_str){ a.p, n, a.own };
+    }
+    s = (tx_strbuf *)tx_new_obj(sizeof(tx_strbuf) + 2 * n + 1, tx_drop_strbuf, loc);
+    s->used = n; s->cap = 2 * n; s->copies = NULL;
+    TX_STAT(TXS_STR);
+    char *d = (char *)(s + 1);
+    if (a.n) memcpy(d, a.p, a.n);
+    if (b.n) memcpy(d + a.n, b.p, b.n);
+    d[n] = 0;
+    return (tx_str){ d, n, &s->hdr };
+  }
+  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
   TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   if (a.n) memcpy(d, a.p, a.n);
