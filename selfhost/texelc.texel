@@ -532,12 +532,9 @@ class CFlags
 
 ## The link flag that drops the functions and data nothing refers to, with the `-ffunction-sections -fdata-sections` of `c_flags` that give it something to
 ## drop: every function of an imported module is in the C, used or not, and without this a program that styles one word carries all of `std/terminal`
-## (a bold-only program: 46 KB, 13 KB with it). Mach-O's linker calls it `-dead_strip`.
-@macos
-fn gc_link_flag(): str = " -Wl,-dead_strip"
-
-@!macos
-fn gc_link_flag(): str = " -Wl,--gc-sections"
+## (a bold-only program: 46 KB, 13 KB with it). Mach-O's linker calls it `-dead_strip`. Asked when texelc runs, not with `@macos`: macOS builds
+## texelc from the seed, which was written on Linux.
+fn gc_link_flag(): str = host_tags(false)[0] == "macos" ? " -Wl,-dead_strip" : " -Wl,--gc-sections"
 
 fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
   let f = CFlags.new()
