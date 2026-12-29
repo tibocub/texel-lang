@@ -101,6 +101,14 @@ In practice: `make self` rebuilds `build/texelc` from the sources in pieces (a o
 suite builds the compiler, the leak-check compiler and the golden dump tools this way, so on a warm cache the quick suite takes about 3.5 minutes instead of 6 to
 8. A cold build is bounded by the machine: on a 2-core laptop the pieces compile 1.3 times faster than one file, not 4 times.
 
+**Where the quick suite's time goes** (`tests/run.sh` prints, for every step, the seconds on the clock and the seconds of processor time; the clock figure grows when steps share the
+cores and when another program is running, so compare the processor figure). On a 4-thread i5-3320M with a warm cache (December 2026): the program matrix 155 s of processor time, `units`
+97 (now 15), `layout` 80, `golden` 69, `doctest` 68, `bootstrap` 41, `threads` 32, `verify` 31, `txpm` 30; all steps together about 690 s of processor time, 224 s on the clock; cold, 620 to 650 s
+on the clock. Changes that paid: `yaml` starts Ruby and Python once per phase, not once per document (56 s to 5 s, same results); `units` builds the compiler as `run.sh` does and
+with the caller's cache, so the objects are found (97 to 15 s). One that did not: compiling the doc examples in pieces (`doctest`), expecting the std modules' objects to be shared between
+examples, took 58 s instead of 41, because each example changes the module it is in and with it most of the pieces. What is left is mostly C compilation of generated programs under
+nine configurations, which the cache cannot share (each configuration is a different set of flags).
+
 Editing a function without changing the number of lines rebuilds one unit. Adding or removing a line shifts every `#line` and every `"file.texel:LINE"` location
 below it, so it rebuilds the units of that module (the same as a C file). The names that make this hold are described in "Names in the generated C are stable".
 
