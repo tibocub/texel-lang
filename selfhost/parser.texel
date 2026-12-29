@@ -334,8 +334,8 @@ class Parser
       if self.tk().is_op("..")
         self.advance()
         dots = ".."
-      if self.tk().kind != TokKind.Int
-        return err(fail_at(self.tk(), "the size of an inline array is a number", "as in `int[8]` or `int[..8]`"))
+      if self.tk().kind != TokKind.Int && self.tk().kind != TokKind.Ident
+        return err(fail_at(self.tk(), "the size of an inline array is a number or a constant", "as in `int[8]` or `int[..MAX]`"))
       let count = self.advance()
       self.expect_op("]")?
       ty = self.mk(NodeKind.TyGeneric, first.lo, "[#{dots}#{count.text}]", [ty])

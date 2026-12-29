@@ -114,7 +114,7 @@ var cells: f64[4][4]             # an inline array of inline arrays
 
 An index outside the array, a `push` onto a full one and a `pop` from an empty one stop the program, naming your line; a constant
 index outside is a compile error. Elements are plain values for now: numbers, `bool`, plain enums, and structs of these. No slices
-of them, no `==`, no printing of a whole one. The size is written as a number.
+of them, no `==`, no printing of a whole one. The size is a number or a `const`: `int[..MAX]`.
 
 ### Inline strings
 `str[..16]` holds up to 16 bytes of text where the value is, with no allocation.

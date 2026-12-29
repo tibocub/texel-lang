@@ -1,0 +1,14 @@
+# A constant as the size of an inline array.
+# expect: 1 8 3
+const W = 8
+
+struct B
+  g: int[W]
+  name: str[..W]
+
+fn main()
+  var a: int[..W] = []
+  a.push(1)
+  var b = B()
+  b.name = "abc"
+  print("#{a.len} #{b.g.len} #{b.name.len}")

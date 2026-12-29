@@ -926,6 +926,8 @@ class Checker
       return ok(nullable_of(inner, true))
     if n.kind == NodeKind.TyGeneric && n.text.starts_with("[")
       return self.inline_type(n)
+    if n.kind == NodeKind.TyGeneric && n.kids.len == 2 && n.kids[1].kind == NodeKind.Name && self.consts.has(n.kids[1].text) && !(n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text))
+      return self.inline_type(new_node(NodeKind.TyGeneric, n.lo, n.hi, "[#{n.kids[1].text}]", [n.kids[0]]))     # `int[W]` with `const W = 8`
     if n.kind == NodeKind.TyGeneric
       if n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
         var targs: array[Ty] = []
@@ -3058,9 +3060,12 @@ class Checker
       if !capped
         return err(bad(n, "an inline string has a capacity, not a fixed length: write `str[..N]`"))
       el = int_ty(8, false)
-    let count = n.text.slice(capped ? 3 : 1, n.text.len - 1).parse_int() ?? 0
+    var size = n.text.slice(capped ? 3 : 1, n.text.len - 1)
+    if self.consts.has(size) && self.consts.at(size).kids[2].kind == NodeKind.Int
+      size = self.consts.at(size).kids[2].text
+    let count = size.parse_int() ?? 0
     if count < 1 || count > 16000000
-      return err(bad(n, "the size of an inline array is between 1 and 16000000"))
+      return err(bad(n, "the size of an inline array is a whole number between 1 and 16000000, written or a `const`"))
     if el.kind == TyKind.Struct
       self.ensure_resolved(el.sname)?          # its definition comes first in C; `A` holding `A[..2]` contains itself
     let plain = el.kind == TyKind.Int || el.kind == TyKind.Float || el.kind == TyKind.Bool || el.kind == TyKind.Struct || is_plain_enum(el)
