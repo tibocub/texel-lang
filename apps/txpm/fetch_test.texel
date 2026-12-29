@@ -1,0 +1,58 @@
+# expect: file: ok
+# expect: http: ok
+# needs: tasks
+# needs: files
+# `fetch.get`: `file://` from disk, and the rest through `std/http` (a server in the same program).
+import fetch
+import std/fs
+import std/http
+import std/path
+import std/str
+import std/task
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn hello(req: http.Request): http.Response
+  return http.text("served " + req.path)
+
+fn run_all(server: http.Server): Result[Unit, str]
+  let serving = spawn server.serve(hello)
+  var root = ""
+  match fs.make_temp_dir("txpm_fetch")
+    | ok(d) => root = d
+    | err(e) => return err("no temp dir: " + fs.message(e))
+  let file = path.join_path(root, "index.txt")
+  let _ = fs.write_file(file, "from disk\n")
+  var f = true
+  let base = root.starts_with("/") ? "file://" : "file:///"      # a Windows path starts with a drive: `file:///C:/...`
+  match await fetch.get(base + file)
+    | ok(r) => f = r.status == 200 && r.body == "from disk\n"
+    | err(e) => f = false
+  match await fetch.get(base + path.join_path(root, "missing.txt"))
+    | ok(r) => f = false
+    | err(e) => f = f && e.contains("cannot read")
+  match await fetch.get(base + file, 4)
+    | ok(r) => f = false
+    | err(e) => f = f && e.contains("the file is larger than 4 bytes")
+  match await fetch.get("file://relative")
+    | ok(r) => f = false
+    | err(e) => f = f && e.contains("file:///path")
+  let _ = fs.remove_all(root)
+  print("file: #{verdict(f)}")
+  var h = true
+  match await fetch.get("http://127.0.0.1:#{server.port()}/x")
+    | ok(r) => h = r.status == 200 && r.body == "served /x"
+    | err(e) => h = false
+  print("http: #{verdict(h)}")
+  server.close()
+  let _ = await serving.wait()
+  return ok(Unit())
+
+fn main()
+  match http.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      match await run_all(server)
+        | ok(_) => return
+        | err(why) => print("failed: #{why}")

@@ -60,7 +60,7 @@ build_tools() {
   ./build/texelc build --units -O 0 tests/programs.texel -o build/programs || { echo "FAIL: could not build tests/programs.texel"; return 1; }
 }
 roundtrip() {
-  ./build/roundtrip docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') tests/programs/lib/*.texel tests/texelc/lib/*.texel std/*.texel selfhost/*.texel > build/roundtrip.out || { grep -v '^ok ' build/roundtrip.out; return 1; }
+  ./build/roundtrip docs/examples/*.texel $(ls tests/programs/*.texel tests/texelc/*.texel | grep -v '/error_') tests/programs/lib/*.texel tests/texelc/lib/*.texel std/*.texel vendor/*.texel selfhost/*.texel > build/roundtrip.out || { grep -v '^ok ' build/roundtrip.out; return 1; }
   tail -1 build/roundtrip.out
 }
 # the programs are split over one runner per core (the runner is one process that compiles and runs them one after the other)

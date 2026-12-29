@@ -1,0 +1,244 @@
+# needs: tasks
+# needs: files
+# expect: urls: ok
+# expect: encoding: ok
+# expect: basic: ok
+# expect: methods: ok
+# expect: redirects: ok
+# expect: head: ok
+# expect: limits: ok
+# expect: header injection: ok
+# expect: malformed: ok
+# expect: bodies: ok
+# expect: limits on the body: ok
+# expect: slow client: ok
+# expect: https: ok
+import std/http
+import std/time
+import std/net
+import std/str
+import std/task
+
+var g_port = 0
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn handler(req: http.Request): http.Response
+  match req.path
+    | "/hello" =>
+      return http.text("hello " + (req.param("name") ?? "world") + "\n")
+    | "/echo" =>
+      return http.text("#{req.method} #{req.path} [#{req.query}] #{req.body.len} x-test=#{req.header("X-Test")} body=#{req.body}")
+    | "/redir" =>
+      return http.redirect("/echo?from=redir")
+    | "/redir307" =>
+      return http.redirect("/echo", 307)
+    | "/loop" =>
+      return http.redirect("/loop")
+    | "/missing" =>
+      return http.not_found()
+    | "/teapot" =>
+      return http.reply(418, "short and stout")
+    | "/big" =>
+      return http.text("x".repeat(100000))
+    | "/inject" =>
+      let r = http.text("ok")
+      r.set_header("x-a", "one\r\nx-evil: 1")
+      return r
+    | "/page" =>
+      return http.html("<p>hi</p>")
+    | _ =>
+      return http.not_found()
+
+## What a raw connection to `port` gets back for these bytes, until the server closes.
+fn raw_at(port: int, text: str): str
+  match await net.connect("127.0.0.1", port)
+    | err(why) =>
+      return "connect: " + why
+    | ok(conn) =>
+      let _ = await conn.write(text)
+      var out = ""
+      while true
+        match await conn.read()
+          | err(why) =>
+            break
+          | ok(piece) =>
+            if piece.len == 0
+              break
+            out += piece
+      conn.close()
+      return out
+
+fn raw(text: str): str
+  return await raw_at(g_port, text)
+
+fn url(path: str): str
+  return "http://127.0.0.1:#{g_port}" + path
+
+fn body_of(r: Result[http.Response, str]): str
+  match r
+    | ok(x) => return x.body
+    | err(why) => return "ERR " + why
+
+fn status_of(r: Result[http.Response, str]): int
+  match r
+    | ok(x) => return x.status
+    | err(why) => return -1
+
+fn first_line(raw_text: str): str
+  let i = raw_text.find("\r\n")
+  return i < 0 ? raw_text : raw_text.slice(0, i)
+
+fn run_all(server: http.Server): Result[Unit, str]
+  g_port = server.port()
+  let serving = spawn server.serve(handler)
+
+  var u = true
+  match http.parse_url("http://example.org:8080/a/b?x=1#top")
+    | ok(x) => u = x.scheme == "http" && x.host == "example.org" && x.port == 8080 && x.path == "/a/b?x=1"
+    | err(why) => u = false
+  match http.parse_url("https://h")
+    | ok(x) => u = u && x.port == 443 && x.path == "/"
+    | err(why) => u = false
+  for bad in ["nothing", "ftp://h/x", "http://u:p@h/x", "http://[::1]/x", "http://h:0/x", "http://h:99999/x", "http:///x", "http://h/a b", "file:///etc/hosts"]
+    match http.parse_url(bad)
+      | ok(x) => u = false
+      | err(why) => u = u && why.len > 0
+  print("urls: #{verdict(u)}")
+
+  var e = http.url_encode("a b&c=d/é~-._") == "a%20b%26c%3Dd%2F%C3%A9~-._"
+  e = e && (http.url_decode("a%20b%26c+d", false) ?? "?") == "a b&c+d"
+  e = e && (http.url_decode("a%20b+c", true) ?? "?") == "a b c"
+  e = e && !is_some(http.url_decode("%zz")) && !is_some(http.url_decode("%4")) && !is_some(http.url_decode("100%"))
+  e = e && (http.url_decode(http.url_encode("\x00\xff bytes")) ?? "?") == "\x00\xff bytes"
+  print("encoding: #{verdict(e)}")
+
+  var b = true
+  b = b && body_of(await http.get(url("/hello"))) == "hello world\n"
+  b = b && body_of(await http.get(url("/hello?name=texel%20lang+x"))) == "hello texel lang x\n"
+  b = b && status_of(await http.get(url("/missing"))) == 404
+  b = b && status_of(await http.get(url("/teapot"))) == 418
+  match await http.get(url("/page"))
+    | ok(r) => b = b && r.header("Content-Type") == "text/html; charset=utf-8" && r.header("content-length") == "9" && r.header("connection") == "close" && r.header("date").ends_with(" GMT") && r.reason == "OK"
+    | err(why) => b = false
+  match await http.get(url("/teapot"))
+    | ok(r) => b = b && r.reason == ""
+    | err(why) => b = false
+  print("basic: #{verdict(b)}")
+
+  var m = true
+  m = m && body_of(await http.post(url("/echo?q=1"), "payload", "text/plain")) == "POST /echo [q=1] 7 x-test= body=payload"
+  m = m && body_of(await http.request("PUT", url("/echo"), [http.Header(name: "x-test", value: "yes")], "abc")) == "PUT /echo [] 3 x-test=yes body=abc"
+  m = m && body_of(await http.request("DELETE", url("/echo"))) == "DELETE /echo [] 0 x-test= body="
+  m = m && body_of(await http.request("get", url("/echo"))) == "GET /echo [] 0 x-test= body="
+  print("methods: #{verdict(m)}")
+
+  var r = true
+  r = r && body_of(await http.get(url("/redir"))) == "GET /echo [from=redir] 0 x-test= body="
+  r = r && body_of(await http.post(url("/redir"), "gone", "text/plain")) == "GET /echo [from=redir] 0 x-test= body="
+  r = r && body_of(await http.post(url("/redir307"), "kept", "text/plain")) == "POST /echo [] 4 x-test= body=kept"
+  match await http.get(url("/loop"))
+    | ok(x) => r = false
+    | err(why) => r = r && why.contains("more than 5 redirects")
+  print("redirects: #{verdict(r)}")
+
+  var h = true
+  match await http.request("HEAD", url("/hello"))
+    | ok(x) => h = x.status == 200 && x.body == "" && x.header("content-length") == "12"
+    | err(why) => h = false
+  h = h && first_line(await raw("HEAD /hello HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 200 OK"
+  print("head: #{verdict(h)}")
+
+  var l = true
+  match await http.get(url("/big"), [], 1000)
+    | ok(x) => l = false
+    | err(why) => l = why.contains("larger than 1000")
+  l = l && body_of(await http.get(url("/big"))).len == 100000
+  print("limits: #{verdict(l)}")
+
+  var i = true
+  let injected = await raw("GET /inject HTTP/1.1\r\nHost: x\r\n\r\n")
+  i = injected.contains("x-a: onex-evil: 1\r\n") && !injected.contains("\r\nx-evil: 1")
+  print("header injection: #{verdict(i)}")
+
+  var f = true
+  f = f && first_line(await raw("garbage\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("GET /hello HTTP/2.0\r\nHost: x\r\n\r\n")) == "HTTP/1.1 505 HTTP Version Not Supported"
+  f = f && first_line(await raw("GET /hello HTTP/1.1\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("GET /hello HTTP/1.0\r\n\r\n")) == "HTTP/1.1 200 OK"
+  f = f && first_line(await raw("get /hello HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("GET hello HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("GET /a b HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("GET /" + "a".repeat(9000) + " HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 414 URI Too Long"
+  f = f && first_line(await raw("GET /hello HTTP/1.1\r\nHost: x\r\nX-Big: " + "v".repeat(9000) + "\r\n\r\n")) == "HTTP/1.1 431 Request Header Fields Too Large"
+  var many = ""
+  for k in 0..120
+    many += "X-N#{k}: 1\r\n"
+  f = f && first_line(await raw("GET /hello HTTP/1.1\r\nHost: x\r\n" + many + "\r\n")) == "HTTP/1.1 431 Request Header Fields Too Large"
+  f = f && first_line(await raw("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n")) == "HTTP/1.1 501 Not Implemented"
+  f = f && first_line(await raw("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n0\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3\r\nContent-Length: 4\r\n\r\nabc")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 3x\r\n\r\nabc")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999999\r\n\r\n")) == "HTTP/1.1 413 Content Too Large"
+  f = f && first_line(await raw("GET /hello HTTP/1.1\r\nHost: x\r\n bad: fold\r\n\r\n")) == "HTTP/1.1 400 Bad Request"
+  f = f && first_line(await raw("\r\nGET /hello HTTP/1.1\r\nHost: x\r\n\r\n")) == "HTTP/1.1 200 OK"
+  print("malformed: #{verdict(f)}")
+
+  var d = true
+  let chunked = await raw("POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7;ext=1\r\n, texel\r\n0\r\nTrailer: v\r\n\r\n")
+  d = d && chunked.contains("POST /echo [] 12 x-test= body=hello, texel")
+  let expecting = await raw("POST /echo HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nhi")
+  d = d && expecting.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK") && expecting.contains("body=hi")
+  let all_at_once = "x".repeat(300000)
+  d = d && body_of(await http.post(url("/echo"), all_at_once)).len > 300000
+  print("bodies: #{verdict(d)}")
+
+  let small = http.listen(0, "127.0.0.1")?
+  small.max_body = 100
+  let serving_small = spawn small.serve(handler)
+  let sp = small.port()
+  var s = true
+  s = s && status_of(await http.post("http://127.0.0.1:#{sp}/echo", "x".repeat(101))) == 413
+  s = s && status_of(await http.post("http://127.0.0.1:#{sp}/echo", "x".repeat(100))) == 200
+  s = s && first_line(await raw_at(sp, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n65\r\n" + "x".repeat(101) + "\r\n0\r\n\r\n")) == "HTTP/1.1 413 Content Too Large"
+  s = s && first_line(await raw_at(sp, "POST /echo HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n64\r\n" + "x".repeat(100) + "\r\n0\r\n\r\n")) == "HTTP/1.1 200 OK"
+  print("limits on the body: #{verdict(s)}")
+  small.close()
+  let _ = await serving_small.wait()
+
+  let hasty = http.listen(0, "127.0.0.1")?
+  hasty.read_ms = 200
+  let serving_hasty = spawn hasty.serve(handler)
+  let started = now_ms()
+  let late = await raw_at(hasty.port(), "GET /hello HTTP/1.1\r\nHo")
+  let waited = now_ms() - started
+  let short = await raw_at(hasty.port(), "POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\nabc")       # the body stops short and the client waits
+  let sl = first_line(late) == "HTTP/1.1 408 Request Timeout" && waited >= 150 && waited < 5000 && first_line(short) == "HTTP/1.1 408 Request Timeout"
+  print("slow client: #{verdict(sl)}")
+  hasty.close()
+  let _ = await serving_hasty.wait()
+
+  var t = true
+  match await http.request("POST", "https://127.0.0.1:1/x", [], "b")
+    | ok(x) => t = false
+    | err(why) => t = why.contains("only `GET`")
+  match await http.get("https://127.0.0.1:1/x")
+    | ok(x) => t = false
+    | err(why) => t = t && why.contains("curl")
+  print("https: #{verdict(t)}")
+
+  server.close()
+  let _ = await serving.wait()
+  return ok(Unit())
+
+fn main()
+  match http.listen(0, "127.0.0.1")
+    | err(why) =>
+      print("listen: " + why)
+    | ok(server) =>
+      match await run_all(server)
+        | err(why) =>
+          print("failed: " + why)
+        | ok(_) =>
+          return

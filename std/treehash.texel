@@ -1,0 +1,76 @@
+## One hash for a whole folder: what a package, a download or a build output is, whatever way it came. `import std/treehash`.
+##
+## It is the SHA-256 of the lines `dest sha256` of every file, one line per file, sorted by `dest` byte by byte, each ending in a newline.
+## `dest` is the path under the folder, written with `/`, and `sha256` is the file's digest in 64 lowercase hex digits.
+## Directories named in `skip` (by default `.git`) are left out at any depth; a symbolic link or any file that is not a regular one is an error, because
+## the same folder must mean the same thing on every machine. The names and the contents decide, not times, owners or permissions.
+##
+## So `printf '%s %s\n' ... | sha256sum` over the same files gives the same digest, and the hash does not depend on how the folder was copied.
+##
+## Empty directories are not part of the hash (a file is what has content), and neither is the name of `root` itself.
+import std/fs
+import std/path
+import std/sha256
+import std/str
+
+fn _walk(root: str, rel: str, skip: array[str], out: array[str]): Result[bool, str]
+  let dir = rel.len == 0 ? root : join_path(root, rel)
+  var entries: array[DirEntry] = []
+  match list_dir(dir)
+    | ok(es) => entries = es
+    | err(e) => return err("cannot read " + dir + ": " + message(e))
+  for en in entries
+    let here = rel.len == 0 ? en.name : rel + "/" + en.name
+    match en.kind
+      | Directory =>
+        if !skip.has(en.name)
+          let _ = _walk(root, here, skip, out)?
+      | Regular => out.push(here)
+      | Symlink => return err("a hashed folder cannot contain a symbolic link: " + here)
+      | Other => return err("a hashed folder can hold only files and directories: " + here)
+  return ok(true)
+
+## The `dest` paths of every file under `root`, sorted; directories called any of `skip` are not entered.
+##
+## ```texel
+## import std/treehash
+## fn main()
+##   match treehash.files_of("no/such/dir")
+##     | ok(fs) => print(fs.len)
+##     | err(e) => print("failed")
+## # expect: failed
+## ```
+fn files_of(root: str, skip: array[str] = [".git"]): Result[array[str], str]
+  var out: array[str] = []
+  match _walk(root, "", skip, out)
+    | ok(b) => out.sort()
+    | err(e) => return err(e)
+  return ok(out)
+
+fn _file_digest(path: str): Result[str, str]
+  let h = sha256_stream()
+  match open(path)
+    | err(e) => return err("cannot open " + path + ": " + message(e))
+    | ok(f) =>
+      while true
+        match f.read(65536)
+          | err(e) => return err("cannot read " + path + ": " + message(e))
+          | ok(piece) =>
+            if piece.len == 0
+              break
+            h.update(piece)
+  return ok(h.hex())
+
+## The lines that are hashed, for debugging and for tests: `dest sha256` and a newline per file.
+fn manifest_lines(root: str, skip: array[str] = [".git"]): Result[str, str]
+  let files = files_of(root, skip)?
+  var text = ""
+  for f in files
+    let d = _file_digest(join_path(root, f))?
+    text += f + " " + d + "\n"
+  return ok(text)
+
+## The tree hash of the folder `root`: 64 hex digits.
+fn tree_hash(root: str, skip: array[str] = [".git"]): Result[str, str]
+  let lines = manifest_lines(root, skip)?
+  return ok(sha256_hex(lines))

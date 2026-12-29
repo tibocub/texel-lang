@@ -4,6 +4,7 @@ import std/fs
 import std/path as paths
 import std/str
 import std/os
+import std/xxhash
 import c "host_shim.h" as hs
 import c "string.h" as cs
 import diag
@@ -14,7 +15,7 @@ import std/doc
 
 ## The names of the standard modules built into the compiler: `import std/NAME` reads them from here, not from a file.
 fn std_names(): array[str]
-  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "net", "process", "thread", "gc", "path", "fs", "utf8", "random", "xxhash", "sha256", "yaml", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "stream", "stream/files", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
+  return ["prelude", "math", "ast", "build", "arena", "str", "os", "fmt", "time", "net", "process", "thread", "gc", "path", "fs", "utf8", "random", "xxhash", "sha256", "yaml", "http", "version", "treehash", "json", "date", "testing", "doc", "markdown", "markdown/html", "markdown/md", "markdown/tex", "markdown/man", "markdown/text", "terminal", "term", "task", "cli", "readline", "repl", "stream", "stream/files", "colors", "lsp", "doc/md_page", "doc/term", "doc/html_page", "doc/man_page"]
 
 fn builtin_tags(): array[str]
   return ["linux", "windows", "macos", "bsd", "freebsd", "openbsd", "netbsd", "android", "ios", "wasm", "posix",
@@ -96,6 +97,84 @@ fn host_tags(interp: bool): array[str]
     out.push("threads")
   return out
 
+## The vendored libraries: wrappers over third-party C code that texelc carries, `import vendor/NAME`. A wrapper is a texel file with the C files it
+## wraps beside it (`vendor/NAME.texel` and the folder `vendor/NAME/`); `std/` is texel and the C library, `vendor/` is code written by others.
+fn vendor_names(): array[str]
+  return ["monocypher"]
+
+## One file of a vendored library.
+struct VFile
+  name: str
+  text: str
+
+## The texel source of a vendored wrapper. TEXEL_STD, when set, names the std folder: the vendor one is `../vendor` beside it.
+fn vendor_source(name: str): Result[str, str]
+  let dir = getenv("TEXEL_STD") ?? ""
+  if dir.len > 0
+    return fs.read_file("#{dir}/../vendor/#{name}.texel").map_err(fn(e: fs.IoError) fs.message(e))
+  if name == "monocypher"
+    return ok(embed("../vendor/monocypher.texel"))
+  return err("no vendored library `#{name}`")
+
+## The C files that go with a vendored wrapper, as they are in the binary.
+fn vendor_files(name: str): array[VFile]
+  if name == "monocypher"
+    return [VFile(name: "monocypher_all.c", text: embed("../vendor/monocypher/monocypher_all.c")),
+            VFile(name: "monocypher.c", text: embed("../vendor/monocypher/monocypher.c")),
+            VFile(name: "monocypher.h", text: embed("../vendor/monocypher/monocypher.h")),
+            VFile(name: "monocypher-ed25519.c", text: embed("../vendor/monocypher/monocypher-ed25519.c")),
+            VFile(name: "monocypher-ed25519.h", text: embed("../vendor/monocypher/monocypher-ed25519.h")),
+            VFile(name: "LICENCE-Monocypher.md", text: embed("../vendor/monocypher/LICENCE-Monocypher.md"))]
+  return []
+
+## Where built objects and extracted files are kept between runs: $TEXEL_CACHE, else $XDG_CACHE_HOME/texel, else ~/.cache/texel.
+fn cache_dir(): str
+  let c = getenv("TEXEL_CACHE") ?? ""
+  if c.len > 0
+    return c
+  let x = getenv("XDG_CACHE_HOME") ?? ""
+  if x.len > 0
+    return x + "/texel"
+  return (getenv("HOME") ?? "/tmp") + "/.cache/texel"
+
+## A 128-bit name for `text`: two hashes of it with different seeds, as 32 hex digits.
+fn content_key(text: str): str
+  return hex64(xxh3_64(text)) + hex64(xxh3_64(text, 0x9E3779B97F4A7C15u64))
+
+## The folder where the C files of vendored library `name` are, written there when it is not yet: a folder named for what is in it, so two versions never
+## mix and a second program finds the files already there. With TEXEL_STD set the files are read from the source tree instead.
+fn vendor_folder(name: str): Result[str, str]
+  let std_dir = getenv("TEXEL_STD") ?? ""
+  if std_dir.len > 0
+    return ok("#{std_dir}/../vendor/#{name}")
+  let files = vendor_files(name)
+  if files.len == 0
+    return ok("")
+  var all = ""
+  for f in files
+    all += f.name + "\n" + f.text + "\n"
+  let dir = "#{cache_dir()}/vendor/#{name}-#{content_key(all)}"
+  if fs.exists("#{dir}/#{files[0].name}") && fs.exists("#{dir}/#{files[files.len as int - 1].name}")
+    return ok(dir)
+  let tmp = "#{dir}.tmp#{process_id()}"
+  let _ = fs.remove_all(tmp)
+  match fs.make_dir_all(tmp)
+    | err(e) => return err("cannot make the folder for `#{name}`'s C files: #{tmp}: #{fs.message(e)}")
+    | ok(_) =>
+      let made = true
+  for f in files
+    match fs.write_file("#{tmp}/#{f.name}", f.text)
+      | err(e) => return err("cannot write #{tmp}/#{f.name}: #{fs.message(e)}")
+      | ok(_) =>
+        let wrote = true
+  match fs.rename(tmp, dir)
+    | ok(_) => return ok(dir)
+    | err(e) =>
+      let _ = fs.remove_all(tmp)
+      if fs.exists("#{dir}/#{files[0].name}")          # another build wrote it first
+        return ok(dir)
+      return err("cannot move the C files of `#{name}` to #{dir}: #{fs.message(e)}")
+
 ## The standard library is part of the binary (`embed` reads the files when texelc is compiled), so texelc runs from any folder. TEXEL_STD names a
 ## folder to read instead (to try an edited std/ without rebuilding). Every file of std/ must be listed here (and in compiler/modules.nim, unless it uses what only texelc has: std/async and std/time).
 fn std_source(name: str): Result[str, str]
@@ -146,6 +225,12 @@ fn std_source(name: str): Result[str, str]
     return ok(embed("../std/xxhash.texel"))
   if name == "sha256"
     return ok(embed("../std/sha256.texel"))
+  if name == "http"
+    return ok(embed("../std/http.texel"))
+  if name == "version"
+    return ok(embed("../std/version.texel"))
+  if name == "treehash"
+    return ok(embed("../std/treehash.texel"))
   if name == "yaml"
     return ok(embed("../std/yaml.texel"))
   if name == "json"
@@ -299,7 +384,17 @@ class Mod
   tree: Node
   aliases: Map[str, str]            # import alias -> module key
 
+## How a C compiler started from the main program's folder `main` reaches files in module folder `dir`: what is below `main`, else `dir` itself, with the slash.
+## (A module's folder is built from the main one, `main/lib` and so on, so it starts with it unless it is an absolute folder such as a vendored library's.)
+fn c_folder(main: str, dir: str): str
+  if dir == main
+    return ""
+  if main.len > 0 && dir.starts_with(main + "/")
+    return dir.tail(main.len + 1) + "/"
+  return dir + "/"
+
 class Loader
+  main_dir: str = ""                # the folder of the program being built: where C compilers and libclang look for `import c "x.h"`
   local_names: Map[str, bool] = Map[str, bool].new()   # while renaming: what the function being walked binds
   sm: SourceMap
   tags: Map[str, bool]              # what `@linux`, `@!windows`, `@any(a, b)` test
@@ -402,6 +497,12 @@ class Loader
         tree = t
     shift(tree, base)
     self.filter_tags(tree)?
+    # `import c "x.h"` or `"x.c"` names a file next to the module that says so, not next to the main program: spell it from the main folder
+    let cdir = c_folder(self.main_dir, dir)
+    if cdir.len > 0
+      for n in tree.kids
+        if n.kind == NodeKind.ImportC && !n.text.starts_with("/") && fs.exists(paths.join_path(dir, n.text))
+          n.text = cdir + n.text
     # `spawn f(x)` brings in the scheduler by itself
     let spawning = first_spawn(tree)
     if spawning != NULL && key != "std:task"
@@ -425,7 +526,27 @@ class Loader
       var shown2 = ""
       var src2 = ""
       var dir2 = ""
-      if n.text.starts_with("std/")
+      if n.text.starts_with("vendor/")
+        let m = n.text.tail(7)
+        if !vendor_names().has(m)
+          var all: array[str] = []
+          for s in vendor_names()
+            all.push("vendor/#{s}")
+          return err(new_err("there is no module `#{n.text}`", n.lo, n.hi, "available: #{all.join(", ")}"))
+        k2 = "vendor:#{m}"
+        name2 = "vendor/#{m}.texel"
+        shown2 = name2
+        match vendor_source(m)
+          | err(msg) =>
+            return err(new_err(msg, n.lo, n.hi))
+          | ok(s) =>
+            src2 = s
+        match vendor_folder(m)
+          | err(msg) =>
+            return err(new_err(msg, n.lo, n.hi))
+          | ok(d) =>
+            dir2 = d
+      else if n.text.starts_with("std/")
         let m = n.text.tail(4)
         if !std_names().has(m)
           var all: array[str] = []
@@ -752,6 +873,7 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
         return err(new_err(fs.message(msg), 0, 0))
       | ok(s) =>
         src = s
+  l.main_dir = parent_dir(path)
   l.visit(normalize_path(path), paths.file_name(path), path, src, parent_dir(path))?
   l.resolve_names()?
   if l.spawns

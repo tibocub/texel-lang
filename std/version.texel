@@ -1,4 +1,7 @@
-## Versions and version constraints for txpm (rules: `txpm/README.md` sections 2 and 4).
+## Versions and version constraints: parse, compare, test a version against `>= 1.2 < 3`, pick the newest that fits. `import std/version`.
+##
+## This is not strict semantic versioning: a version has 1 to 4 numbers, and a constraint without an upper limit gets one (last line of this comment). It is what a package
+## manager needs to say "the newest 1.x that is at least 1.2".
 ##
 ## A version is 1 to 4 numbers separated by dots, then an optional pre-release after a dash: `1.2`, `2.0.1`, `3.0-rc1`.
 ## Missing numbers count as 0 (`1.2` equals `1.2.0`), and a pre-release is older than its release (`2.0-rc1` < `2.0`).
@@ -29,7 +32,7 @@ fn _num(v: Version, i: int): int
 ## Read a version. Errors say what is wrong with the text.
 ##
 ## ```texel
-## import version
+## import std/version
 ## fn main()
 ##   match version.parse("1.2.3-rc1")
 ##     | ok(v) => print(version.to_s(v))
@@ -143,7 +146,7 @@ fn _op_len(w: str): int
 ## Empty text is `any`.
 ##
 ## ```texel
-## import version
+## import std/version
 ## fn main()
 ##   match version.parse_constraint(">= 1.2 < 3")
 ##     | ok(c) => print(version.constraint_s(c))
@@ -229,7 +232,7 @@ fn _below_cap(v: Version, c: Constraint): bool
 ## Does `v` satisfy `c`? A pre-release satisfies only a constraint that names a pre-release of the same numbers.
 ##
 ## ```texel
-## import version
+## import std/version
 ## fn main()
 ##   match version.parse_constraint(">= 1.2")
 ##     | ok(c) =>

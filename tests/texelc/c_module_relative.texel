@@ -1,0 +1,7 @@
+# needs: libtcc
+# expect: 42
+# A C source named by a module is looked for next to that module, not next to the program that imports the module.
+import lib/cdouble
+
+fn main()
+  print("#{cdouble.twice(21)}")

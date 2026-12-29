@@ -472,20 +472,6 @@ fn absolute_dir(d: str): str
       return d
   return d
 
-## Where built runtime objects are kept between runs: $TEXEL_CACHE, else $XDG_CACHE_HOME/texel, else ~/.cache/texel.
-fn cache_dir(): str
-  let c = getenv("TEXEL_CACHE") ?? ""
-  if c.len > 0
-    return c
-  let x = getenv("XDG_CACHE_HOME") ?? ""
-  if x.len > 0
-    return x + "/texel"
-  return (getenv("HOME") ?? "/tmp") + "/.cache/texel"
-
-## A 128-bit name for `text`: two hashes of it with different seeds, as 32 hex digits.
-fn content_key(text: str): str
-  return hex64(xxh3_64(text)) + hex64(xxh3_64(text, 0x9E3779B97F4A7C15u64))
-
 var cc_ids: Map[str, str] = Map[str, str].new()
 
 ## The C compiler as it is named in a cache key: its command and the first line of what it says for `--version`, so a compiler that is updated is not trusted

@@ -5025,6 +5025,9 @@ class Checker
       if k == NodeKind.Int || k == NodeKind.Float || k == NodeKind.Str || k == NodeKind.Bool
         kids.push(a)
         continue
+      if k == NodeKind.Name && self.lookup(value.text) == NULL && self.funcs.has(value.text)
+        kids.push(a)                  # a function's name holds nothing: left as it is, it still takes the type the parameter wants (`fn await(...)`)
+        continue
       let held = "spawn#{id}_#{i}__"
       self.stmt(hold(held, value))?
       kids.push(named ? new_node(NodeKind.NamedArg, a.lo, a.hi, a.text, [name(held)]) : name(held))

@@ -50,6 +50,9 @@ fn first_lines(text: str, n: int): str
     parts = parts.sub(0, n)
   return parts.join("\n    ")
 
+## Examples whose interpreted run was left out because the program imports a C file and libtcc is not here (the compiled run still counted).
+var no_tcc = 0
+
 ## Runs one program in one mode; "" when it printed what was expected, else why not.
 fn run_once(texelc: str, file: str, mode: str, want: array[str], tag: str): str
   let out_file = "#{file}.out"
@@ -65,6 +68,9 @@ fn run_once(texelc: str, file: str, mode: str, want: array[str], tag: str): str
     | err(e) => err = ""
   let _ = fs.remove_file(out_file)
   let _ = fs.remove_file(err_file)
+  if st != 0 && tag == "interpreted" && err.contains("needs libtcc")
+    no_tcc += 1
+    return ""
   if st != 0
     return "failed to run (#{tag}):\n    #{first_lines(err, 6)}"
   let have = lines_of(got)
@@ -126,5 +132,5 @@ fn doctest_main(files: array[str], texelc: str): int
       if why != ""
         print("FAIL #{f}: #{c.path}, example #{c.index}: #{why}")
         failed += 1
-  print("doc tests: #{total} examples, #{failed} failed#{skipped > 0 ? ", #{skipped} not run (texel,ignore)" : ""}")
+  print("doc tests: #{total} examples, #{failed} failed#{skipped > 0 ? ", #{skipped} not run (texel,ignore)" : ""}#{no_tcc > 0 ? ", #{no_tcc} not run interpreted (a C file and no libtcc)" : ""}")
   return failed > 0 ? 1 : 0

@@ -2,8 +2,14 @@
 # expect: known answers: ok
 # expect: tampering: ok
 # expect: lengths: ok
-# Vectors 0 and 1 are RFC 8032 section 7.1 tests 1 and 2; the others were signed with OpenSSL, which also confirmed all of them.
-import ed25519
+# expect: sign: ok
+# expect: blake2b: ok
+# expect: x25519: ok
+# expect: aead: ok
+# expect: equal: ok
+# vendor/monocypher against answers it did not make: Ed25519 by RFC 8032 and by OpenSSL, BLAKE2b by Python's hashlib, X25519 by OpenSSL, XChaCha20-Poly1305
+# by an independent implementation that reproduces the tag of RFC 8439 section 2.8.2. Long inputs are the bytes `(i * 7 + 3) % 256`.
+import vendor/monocypher as mono
 import std/str
 
 struct Vec
@@ -22,6 +28,81 @@ fn vectors(): array[Vec]
   v.push(Vec(pk: "\x3d\x79\xbf\x9f\x00\xc4\x2d\x18\x91\xdf\xa6\x6d\x10\xc2\x01\xe6\x09\x14\x2f\xcc\x47\xe3\x58\xb2\xc0\xf7\x5d\x19\xf8\x78\xbb\xcf", msg: "\x19\x57\xe6\xaf\x2e\x61\x1c\xf3\xf3\x26\xdb\xf3\x62\x01\x00\x63\x22\xf0\xbb\xc5\xc1\xd7\x7d\xa9\xbb\x9f\xfd\x8d\xf5\x15\x25\xd5\x22\x33\x69\x7b\x11\x9e\x27\x18\x3c\x2c\x50\xf0\xf6\x40\xa6\xd7\xe7\xba\x1e\x12\x1f\xe5\x7a\xed\xdb\x49\x4b\xa2\xf1\x77\xe2\xd5\xcb\x3d\x49\xcb\xa0\x7d\x19\x11\x8f\x4d\xce\x31\x11\x8b\x8b\xc8\x84\xc7\x0e\x93\x3a\xb7\x9e\x25\x5a\x38\xca\xc1\x85\xba\x7e\xf6\x81\x5c\x1b\x4e\x45\x59\xd2\xdd\x54\x96\x6a\x78\x79\x0a\x84\x04\x3d\x9a\xf6\x4f\x63\x74\xd1\xe5\xe5\xd4\x2f\x09\x2a\xf3\x61\xec\x57\xea\x25\x92\x61\xc4\x68\x8c\x2c\x97\x20\xf9\x68\x45\xb5\x7f\xf1\x4a\x9e\x0e\x4f\x19\xd2\x92\xd9\xee\xfb\xbb\x8e\x38\x60\x31\xc3\x5e\xf6\x8d\x18\x43\xdf\x44\xb4\x2a\x5a\xce\x03\x10\xde\xa1\x6c\x69\x8d\xa4\x1a\xc0\xd1\xa4\x0c\x6e\x5b\x7a\xf0\x0c\xab\x20\x77\x38\x47\x35\x29\x83\x31\xae\x93\xd3\xca\xd7\xeb\x76\x90\xea\xcf\x4a\x0f\x1a\x30\xaf\x51\x99\xd5\x5b\xcc\xc6\x94\x07\x2b\x25\xe1\xef\xc4\x4e\x7f\xe3\x32\xa1\x10\xb5\xee\xe9\x48\x68\x70\x79\xfd\xa4\x43\x55\xa8\x0c\x81\x7d\x9c\xed\xe6\x79\x12\xd3\xa0\x6f\xdc\x64\x9a\x13\xe7\xd2\x4b\x66\x9d\x1e\x11\x3d\x4e\x2f\xf5\x93\xde\xc8\xe3\xd7\x19\x30\x40\x4a\xc9\x8d\x2f\x1b\xeb\x79\xfc\x00\x90\xe6\x6c\xb8\x51\x59\xe2\x4f\x65\xc0\xc8\x39\x8a\x6a\x84\xed\x59\xb8\x78\xaa\xbc\xc0\xdc\xe2\xd3\xa7\x72\x16\x57\x99\x7c\x9b\x31\x83\x57\xe6\xf7\xd7\x17\x72\x66\x8e\x1e\xe8\x42\xb1\x82\x94\xc2\xfa\x25\x6b\xc2\x13\xd6\x33\xc9\x94\x0c\x5d\x69\x2f\xef\x38\x6a\x7c\x24\xb6\x4b\x09\xec\xea\x22\xf1\x63\x21\xb7\xae\x1f\xd4\x1b\x4f\xe6\xb7\x94\x1d\x3e\x41\x3a\x1b\x00\x64\xe7\xb0\x16\x46\xab\x95\x8e\x9c\xd7\xdc\xc8\xa0\xe5\x12\x02\x13\xdc\xf1\x55\x82\x8e\x88\x62\xa2\x04\x36\x67\x93\xea\x4c\x16\x4c\xf0\x78\x4a\x19\x7a\x23\xe4\xad\x78\xa0\x0d\x9a\xdf\x2d\xb9\x18\x51\x1b\x9b\x18\x60\x61\x2d\x6a\x68\xd7\x1f\x2d\xbf\x68\x6d\xcb\xce\x51\x23\x88\x65\x9b\x97\xc6\x2a\xe9\x27\x7b\xf4\x65\xd3\x50\x46\xda\xd6\x40\x93\xa8\x6e\x4a\xad\xc5\xbc\x94\x5b\xe6\xd4\x60\x22\xd1\x38\x55\xe7\x37\x20\xa9\xbc\xac\x45\x33\xd6\xea\xd1\xd7\x75\x02\xa4\x51\x57\x3a\x79\x51\x68\x2c\x73\xcf\x6c\x7e\xb4\x57\x1c\x4b\x82\xe1\x0d\x75\x06\xcf\x91\x24\x00\x7e\x5d\x2b\xb3\x1b\xd0\x9d\x4b\x3e\x0a\x85\x59\x72\x24\x00\x16\x05\xd9\x5a\xaa\xbf\xe6\x32\x17\xa4\xcc\x2b\x8d\xa8\x9e\x40\x48\xc9\xa5\xdf\x8e\xb4\xb9\xa8\x55\x6c\xd2\xed\x66\xac\xe1\x5d\x21\x8d\x79\x64\x01\xb0\x0f\xc5\x8a\x4d\x02\x15\x90\x7a\x79\xb5\x49\xe4\xb6\xbb\x2b\xda\xe0\xe6\xab\xbd\x27\x86\xa9\x28\xb2\x2b\xd2\x99\x5a\xb4\x0a\x77\x76\x69\xf7\x53\x1c\xd8\xa2\xdf\xc8\x36\xb6\x87\x82\x6d\x8d\xd2\x92\xe7\xba\x91\xd9\xd7\x0a\xdc\x33\xf7\x2b\xb9\x2a\x84\x5a\x2e\xc8\xb7\xa6\x27\x70\x8d\xaa\x23\x28\xed\x0f\xfc\x62\x64\xc0\xc8\xbd\x04\x53\x4a\x0d\x85\xc5\x07\x46\x5f\xfb\x76\x2a\xe1\xa7\xda\xe1\x0f\x9d\xc0\x22\xed\x51\x3e\x2b\x89\xe0\xc8\xa0\x8d\x31\x37\xbf\x27\x1e\x18\xb3\x4a\x19\x8c\xd1\xf1\x92\xe0\x75\x72\x50\xe7\x89\x43\xce\xfe\x71\x83\xbb\x85\xc3\xf9\x07\x06\x83\xd2\x9c\xec\x51\xe8\xf0\x19\x19\xf3\x77\x15\x4e\x9e\x5f\xc4\x3e\x66\xd6\x62\xe1\x6b\xe4\x0f\x55\x62\x15\xbb\xf1\xea\xf6\xb5\x36\x50\xea\x7b\xa6\x1b\xbd\x96\x50\x33\x47\xd0\x6b\x1e\x38\x9d\xcb\x80\x26\xa2\x1c\x45\xb8\xb6\x01\x07\x37\xb4\x8c\x69\xe2\x30\xef\xb4\xb7\x48\x4e\xa4\x21\x13\xa7\x79\xba\xeb\x73\xc5\xa0\x8f\xb9\x9f\xf5\x52\x7a\xe7\x78\xe7\x6b\x04\xb2\xe6\x3f\x05\x59\x6c\x7b\x4b\x9d\x67\xd5\x5c\xb3\xb9\xb0\x1a\xba\xc0\xea\xb9\x24\xfc\xee\xd8\x82\xd3\x5f\xc0\x0b\x59\xb2\x7f\x0b\xb5\xc7\x5a\x1d\xac\xe0\x34\x32\x0e\xa4\x09\x43\xc8\x57\x04\xf2\x9d\x9a\x44\x7c\x38\x54\x29\x43\xc8\xe1\xba\xbe\x8b\x08\x3c\xe5\xa2\xc7\x9a\xf0\xe8\x74\x78\x7b\x79\x5e\xde\xb0\x4f\x0a\x12\x09\x96\x75\x1c\xcf\x94\x40\xf8\x37\xf9\x89\x20\x02\x0b\x7a\x22\xac\xc0\xfb\x4e\x8f\x73\x8e\x59\xa9\xad\xdc\x3f\x8a\xce\x05\xc1\xc7\x8e\x2c\x43\x70\xf7\x73\xa8\xce\x4c\x99\x3d\xea\xd1\x03\x9b\xfc\x5c\xaa\xb2\xfd\x17\x6d\x6e\x9c\x1f\x88\x50\x12\x65\x59\x0a\x93\xfc\x5e\xf6\xc5\x78\xdb\xd3\x90\x41\x80\x97\x06\x55\xc7\x51\xb9\xae\xaa\x71\x83\x93\x89\x8a\xfa\x2d\xf0\xa0\xda\xf6\x04\x3d\x43\xbe\xaf\x8b\x57\xe5\x64\x49\xc4\xc9\x55\xdb\x63\xa7\x3f\x5a\x92\x23\x46\x02\x8d\xa4\xcc\x79\x57\xa5\x2a\x4f\xc5\xa3\x33\x20\x15\x2d\xbb\x90\x9f\x01\xae\xed\x3a\x10\xec\x0f\xf9\xc2\x7c\x99\x21\xea\x3e\xa3\xe4\x26\x42\xa1\xff\x8c\x66\xf2\x41\xf3\x9f\xa3\x71\xfb\x8a\x86\x97\x48\x59\x6a\xf5\x9a\x47\x44\x26\x55\x51\x07\x55\x80\x77\x31\xf4\xb1\xe2\xd5\x93\x02\x44\xf4\x36\xb3\x73\x54\x2f\xcb\xf2\x2d\x7b\x9f\xb5\xe3\x8c\x91\x44\x02\xd2\x5a\x5e\x39\xc6\xc4\x67\xea\xb4\x66\x01\xed\x61\x54\x00\xfb\x40\xc9\x7f\xe7\x2b\x25\x6f\x65\x00\x8b\xf0\x2e\xde\xfb\xb2\xc5\x5d\xe7\x0a\xc8\x97\x99\x3a\xc8\x03\x5f\x66\xb7\x1e\x28\xbc\xfd\xcb\x18\x3e\x34\x5e\x99\xc5\xe4\x13\xeb\x27\x0a\xe9\x2c\x37\x33\xee\x6f\x73\xc6\x7e\x0b\x17\x86\x6c\x1f\xd3\x7c\x57\x37\xd7\xee\xf9\x59\xf5\x70\x57\x3a\x6b\x2b\x37\x80\xa5\x23\x27\x80\xc9\xe0\x99\x60\x95\x26\xc7\x9e\x32\x68\xe0\xd5\x0c\x55\xe5\x13\x32\x14\x50\x74\x1e\x59\x06\x3b\xdb\x6e\xf8\x90\xa9\x79\xa2\xfb\xcd\x1b\x9f\xc2\xfe\x9c\xe0\x52\x7b\xd7\x23\xe1\x97\xd9\x74\x3c\xff\x0d\x44\x64\xb7\x57\x16\x9a\xf9\xdd\xa3\x4b\x0d\x96\xf6\x38\x1e\xed\x08\x1b\xa3\x22\xb7\x0c\x76\xc4\x37\x24\xb1\x2f\x59\xff\xa9\x5c\x28\x6e\xb8\x74\xe3\x94\x13\xb9\xb5\x83\xcd\x62\xbc\xeb\xbf\x37\xf0\x39\xde\xfd\xfa\x42\x10\x01\xb0\xf7\xb0\x7d\xff\x41\x65\xaa\x1f\x4e\x35\xc9\x03\xa2\x6d\x47\x09\xbd\xe7\x80\x04\x6b\x26\x59\xf0\xc4\x80\xda\x58\x07\x67\x1e\xc8\x03\x7f\x45\xc1\x39\xf8\x1e\xe1\xcd\xe5\x6e\xbd\xcf\xf3\x6b\x82\xd4\xac\x5a\x1f\xdc\x52\x3b\xb7\x71\xbb\x69\xb2\x26\x37\x53\xc0\x5b\x84\x1d\xd3\x80\x52\x4f\x2d\x19\xd7\x15\xee\x34\x07\xe2\x34\x3a\x3e\xf3\x70\x1b\x59\xdd\x7f\x3b\x6b\x29\xb3\x31\xeb\x0b\x27\x37\x4b\x87\xbb\x6c\x62\x4e\xb0\xdf\x32\xf1\x57\x31\x51\x76\x36\x29\x22\x29\xe5\x04\x42\xe7\xe2\x32\xef\x6f\x8f\xc8\x2e\xc4\x98\x58\xd2\x87\x62\xfd\x51\xd6\xbf\x29\x59\x1c\x38\xc5\xc4\xff\x73\xdd\x2f\x1e\x7a\x5b\x0a\xc7\xa2\x2d\x37\xea\x98\xa6\x85\x69\xec\xda\x9f\xd6\x4c\x76\xb3\x6d\x61\x7c\xb6\xec\x4d\x4a\xdc\x76\x0b\x53\xc4\x3a\xe7\x3c\x57\xa9\x3d\xc2\xb4\x71\xa9\x2e\xd7\xe5\xc2\xbe\xfc\xe8\x33\x1a\x62\x1c\x9d\x2d\x38\xae\xe0\x2e\xd0\xd4\x38\xe4\x07\x1f\xaf\x63\x97\x39\xc8\xd3\xb3\xf0\xca\xe2\x2b\x1f\x87\x0d\x6d\x40\xdc\xbc\xe9\xa9\x64\x7d\x44\xca\xb5\xd1\x49\x4e\x5c\x8f\x7e\x24\x09\x47\x22\x1d\x29\x4f\x73\x14\x8a\xb4\xea\xd7\x99\xef\xf5\xb0\x4f\xf8\x27\x65\x60\x13\xba\x7b\x19\x7e\xbc\x67\xb0\x5b\xa2\x76\x39\x73\xac\x87\x9b\x7e\x21\x75\xbf\xa3\x57\xc1\xaf\x10\x61\xcd\xf5\x93\xea\x36\xbe\x16\xe0\x65\x5d\x62\xa4\x2a\x6d\x6e\x05\x77\xc4\xfd\x22\x50\x66\x3b\xb9\xdf\xef\xcb\x93\xc8\x6e\xa9\xd7\x07\x73\x0b\x46\xf9\x95\xb3\xcb\x33\xb5\xe4\x93\x6f\x0b\x4b\x8e\xaf\xc8\x1d\x6b\xf5\x06\xb9\x9f\x3e\xed\x74\x0c\x95\x00\x7f\x4b\x4c\x35\x35\x92\x25\x02\xa8\xd6\xc6\x6c\xe9\xfa\x1e\x4a\x8b\x4c\x90\x8c\xc0\x9f\x1a\x2f\xcc\x38\xa7\xec\x50\x2e\x1d\x45\xb8\x3c\x61\xc1\x6e\x94\x2a\xda\x96\x4c\xcb\x4f\x29\xc0\x06\xb2\xfe\xf2\x13\xa7\x79\x67\x17\x8b\xc1\x66\x47\xd9\xc1\x89\x8a\x2b\x0b\x9a\x1a\x2d\x00\xc4\x2c\xb8\x2d\xfa\xee\xcc\xf3\x1a\xd3\xb3\xf3\xf8\xc1\x18\x15\x84\x01\x1e\xf6\x1a\xe0\x80\x91\x90\xb5\x3c\x8f\xb9\x6f\xc9\xf7\x01\xbc\xfd\x3c\x96\x9a\x57\xc0\xc7\x8b\x60\x29\xdd\x4a\x0f\xe6\x95\xe2\xe2\xe3\xa6\xc7\xdb\xc5\x2f\x1d\xba\x61\xb7\x98\x65\x50\xcc\x88\xd8\x1e\x9a\x9c\x3c\xcf\x4d\x13\x3c\xea\x99\x89\x83\x04\x84\xb9\x4f\x14\xb2\xd0\xc1\xaf\x1e\x95\x15\x0c\xfb\x75\xa5\x2c\xc7\x5c\x07\xdd\x5a\xe0\xe2\xc5\x9b\x58\x86\x2f\xde\x4d\xd4\x1e\x25\xdd\xfe\xd6\xb8\xf5\xea\x9b\x90\x6b\xda\x68\xb2\x00\xa0\x84\x64\xb4\xdf\x2c\xbe\x56\x1b\xcb\xe8\x73\xab\x2a\x5e\x42\x5b\x97\x51\xfd\xb4\x3b\x3a\x35\x37\xf9\x0a\xc6\x4c\xe4\xa6\xa7\x09\xc7\x1f\x2b\x94\x0c\xe8\xc0\xbe\x60\xfe\xcd\x42\x81\x0c\x2d\x43\xc8\x61\xee\x9a\xb3\x55\xae\x27\x03\xf8\x1d\x27\xa1\x98\xcb\x91\x98\x67\xc6\x0e\xb3\x9e\x19\xfc\x9b\x71\x08\x2c\xf3\xb8\xd1\xc8\x0f\x77\x26\x82\xc1\x4b\x98\x86\xf6\xd5\xba\xfd\xf0\xd2\x7d\x3c\x53\xa9\x86\x0c\x2b\x7c\x9a\xcd\x2a\xf0\x5e\x7a\x44\x8b\xf7\xaf\xb4\x54\x43\xab\x57\xdd\xbd\x0c\x87\xe3\x28\xfd\x2b\xd1\xbf\x86\x35\x75\x05\xac\x3e\x59\x10\x8f\x29\xed\x20\x47\x0b\xe9\x54\x80\x05\xca\x7c\x99\xde\xd0\x6f\x77\xf6\x90\x9d\xe0\x5f\x71\x0a\xa4\x9a\xae\x0c\xea\xde", sig: "\x9a\x7f\xe5\xea\x37\x95\xca\x6b\x1e\x0e\x17\x02\xda\x15\x37\x9a\x6f\x30\x23\xe5\xd9\x91\x37\x5c\xd8\xf7\x97\x6c\x6d\xdc\x66\x7e\x24\x66\xa5\xd5\x4d\x54\x05\x7a\xa4\x05\xcb\x94\x17\xdd\x7c\x47\x07\x62\x89\x84\x0c\x42\x72\x74\xa9\xb1\xb2\xaf\x4e\xa7\xdc\x00"))
   return v
 
+
+const ED: array[array[str]] = [
+    ["fc2ea368df676cb940c7b3053f14bb5a7b48c8951f0602e622e09ac9db1658ad", "37ae351a42c8f0359b5ad316b7632b5cceb920c835112cb820df349ecef7315a", "", "45ad27f906efe22961379e3ad73eab9c233f8fcad92fb93c0e3a03e4222b02073b3d73bb1129b47e0b4b04f81eb09e12c8afc6fbfc4779cd8729d4607d819503"],
+    ["299cb5e6e176fedde301d7894cef011912103de802f3021c688a07e976e395c3", "f8e88239fe720114a2771b084b730b41f37e0f8f117381355569e1c9d3c7293d", "73", "0dccf591e68ebbd75bdfd203f20f38b446a0ad555792f1ed2eb477cc3086a064521f33881d5a299ba39395152ce8731cb92695ee99824c9cdefc3d41d3795b07"],
+    ["5e8ee12e948801669c384ab3bc729e03a278b41bd816aea8bfc25a826177f804", "1138d8ba7b3293678fa2526c252b11ab0d16eea2494cccd2453da40fc977698c", "b75ff2613e0ffb5b1b26bdec5cc1d8912d26b2e6c9e223e426678c38c3b1ff", "7376f74db1c9c3360e4e8fc3e56e444bcfa36989c74795d0c0fb258acbd4d1b9d50281b193aae6407efffa1331d3404694c96fe32cd11d38a61ff31c73b59400"],
+    ["ea5c613030e4dd9e5eea3ef466a7c1d70cc84c3e36534aca7dc620dc62352a2c", "679634b2afe1bc90fdb7af0c6a51156d47b4c62a57104ac663313a83f12cd24d", "984bc0ce6e873181466e3d0154e847aeb3431c984380f9dab2c52f6718593a420af169729864102f36e8813c593acedb47a3d1657bace0ecee7873b6cb151151", "ac23f663d043e61a4d7c0f00be66c0375d1fcf25c500718c82850cde0c527cb2f0744975b4300c3d6b3b826c86530f9184d8e211473a23460f20016a0187c909"],
+    ["567c532696f12c0a896cfae8f50e91b55b7e58a8f99292c6a3041c987ee3e258", "356cdac608aba95b6c9b0f856e431c9141a075c51dd5cf80372dcf25a3172be1", "38a71e49ebabd3f9e9355e3a536bc996ca0ce09e536d901904aea8da28062f2a37bfee8d750601e2148bcf3bce1659d44fb244592df456e3ea702e3d0f2d35ab8f4467d2ac967e92164c9bafbdeb1e2f425df8fe079408fe29581ef357a4c8cc04a9c54298d5a574e5ca383c0108978f173fa6012e1a5e73a7f135eaa96aca75fe63a2dd32b64f09417a09260860907f6776c3aab1d84f2f607a0c24c2fc2d4266607d024398cc84b016ba27633675e107e2c03ddf1e1cd5e55c6083faafac2d594d2e5809d97164", "90f9960c5135ecce81212502d321ef1bd927f95cb0384fcc75638528fc9371a73c6d64fe6d509d4ebf12fb03c80f63093153a1921d839a2baf64c38dd6808e06"],
+    ["fb40b5a77aa560316e25f750716f2b9588a4e096a9a9bc0c9dcdf6e3940f4198", "64dc849c8d4fd2ab844e9521a1fdfdb3d3ef19abd3d96fcc809dfcc30608736b", "pattern:1000", "e88edba71dfcb7b39fbbc5ec1952da61d0e2f3ecaa826692a649cee935388fed89d96ff284d3005b8696d1e36c164e001fd2193a7a77159f9958ba1af1e5a80c"]
+]
+
+const BLAKE: array[array[str]] = [
+    ["64", "", "", "786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce"],
+    ["64", "", "da8b03", "06666128677b160dd52cdd370ed61c2addfdde8a06794689cf722ddcb692cae47cdf28f5c4b847a0c437632cf7e581758970bfdbef46f99a34d009b6ebc583df"],
+    ["32", "", "3fa06ad1f1e43d9622324a6f03750d27528a55764f48248b971a2004216c6516fa8af140e5744f1dea46961a248519235538622881a904191a6d32cf29e089d10ac30a8530db588955ccd2ca56a760e1d807c67cbeb0019b2f209d196d25b2befda85eb4", "b7972dfc725b42c21b6f2a3c46dd9709484fdf0e26beb212fac04372bf06093b"],
+    ["1", "", "de37a69d46", "57"],
+    ["20", "", "0e476c44081a12eadf109bc14fbec4f4ebb9012c08133fa4ce67fe148a9220299518cccc7409248fd25f17ece4393cde83ae605ee86c62199b9eb08099e33897086094af95cfb3b317ec33a9f3e0723afc4845c92705d205e3f6c982153ecdb3a0f4cc9ccddd9548d67d379cd075bfebf55ebc411d79dd6ac6832efea82f184b65", "9608acd5495b0cb7fc2ede0bf4cd50e4e77fa5e9"],
+    ["64", "7b7e71876cf756463bc10fe387507a06f26db8d68b2a99b4f9e71aaf4860cef4", "c376d91efe742bef65b815751575f1f7d6741f88beb2b51bf29a8b406fc78d0529ed1c2be8193643fbe5ee7811d288a6495c4e568db29dd54993e16491632254f4b89d8c5b929d05b4198183c6064c254538ecb073a6d87abd00944c77b1a95078872189c293c8e095f87a30f7eceff9e332e04eed355bc55275a3bc2983a2101d15465fa464e305e545a8edac0a73224e710494282f096ac173a9a4f166817761c27f182990227ff53ca112cc9559a2c94b227bd6b7ae9e647a005ef265e0ddd5e0bd6c02bb4ac4", "2c7e95b99e25dfe5685780b82261575192bd2253adf85e3c7f93d13cc052594ef15a372aa307ab19ae4c914c075af893f87ff65b982dea8707b2dfae53dcad42"],
+    ["48", "7b804fda3ede36fce24c78d290d079b5406966472f59af03a351bf6990e9f9efa3b1eb086d7bfa99ac099e25540913a28ee9256cf2461147378f9870b1fa8ef2", "0a", "67ce154ecc2df3404767829efcb0fa0ec02835d6e49cfb336d1b44758d4ff8cca2778cb2736d99c5232fdc4f663dd440"],
+    ["64", "", "pattern:4096", "31404c9c7ed64c59112579f300f2afef181ee6283c3918bf026c4ed4bcde0697a7834f3a3410396622ef3d4f432602528a689498141c184cc2063554ba688dc7"]
+]
+
+const XK: array[array[str]] = [
+    ["9846fddd4372d3b00229e5e1880e133cfd3c06eff95117a3a4b2e022051f7659", "f90ecb0b85265bdaf5a6300ff3cb3f3bd6eb7145b99169e66607ea94d4b2e302", "40f26e94b0568f3bba31f148c3f790b5f2a460b596852f610667041ade45067b", "1a0fe85ddc2ab0024cc86f21f1e464e95c8fd8eb1ffba98db49c38a0a7236744", "33b5859cfc286666523a90ebb223cc9a16c201252cdb2f1306169fd08eb75922"],
+    ["a83b0f3a2a90885224960590e78d5d053e4cbc176aecf7ee4c9e992438162942", "2f14cb2520c4a5d07e5ecdcc8f7cb3751b471083e28fbcdf012010c727d0cf1c", "403b732ae5ae9d6f34034e62cc1e2f68e2f2dc1a066b23cdc5afc8b81c3a164a", "020ce706a73d15f024363de2e354b7ce5480457e6973c5d7da2dddf71926690e", "6979045290a67bf6df9ece96c52231eb0da2637add8c2a55866235bd098b9171"],
+    ["f0b2ebf832adbb1f19c77efab9168fd39183646fc728ddf85c7ebb0e4cc3af69", "4c2c940d700c969e93c8f506f96dc41c7459c602652202519f2083e72f693974", "a8bf832b44da9e753859c7255e5e8858586d77fd3a907fb3622523b006f3a562", "c7da600419c8ac03fd975a492455f372de0a1ff7088c2248d84c608d8ccc9a5e", "a59bc8fb61b4573dbffb84c2912dc46d32d15f69009078caa41bae7de0656b78"]
+]
+
+const AEAD: array[array[str]] = [
+    ["0be91f74b30cc3c3737071fa9a92e9d38e1dde6eaa7e2ecb6054c450618e30f5", "990d7240f13158c320f5467ac03ff884b196a5f9c94d2cd3", "", "", "166ade042715a9367aa34ec45afcf084"],
+    ["9d541876672dcfb2e1121b5b77ae40c65963a6fb41de95b7060b589650dcf259", "910bdb6b7c304b16b02a5da51994e33b523e869f7cbc33d7", "", "77", "38cb2b106a7f947fcfba2d642ab9baf4ef"],
+    ["2546f1b947538158bf660ffab0da00ca7c7b67dc516563f66304edf5637a8e47", "7d287260954c34cebc253116597d83dab7f680421e4ca116", "140cc780e5", "73218ca0b8a52f1ab1107bb1f4f6b0432f", "e14af41c9cd441029dd461e4f89d3690508b2d7531a973845491e161903b34e43a"],
+    ["478764b9f5399ab1ec90fc8314af27dde3c5f79e698e883a6ca61f703c76f8a2", "5864d60b1f02cb80862af1fbbd3be9571d3898b8809699b0", "fff5eead8cc95440ec6b03483247ed05", "6993c97f3da51e329ab69ffbcb8416d933045a59e163e8a316e817dce68c70ea71814912586f909a1c45b077dc3f18d659ead48000b9a32d6d74b1dc0a0993b9", "087183387072ab32ac7261276a028970ae8517ff130973eeaf943bdc449dd2eb9f304e31f2547d1fce566a3d6cfc486eeda851cda6939098de1f6999d2ea1492294ef3830e136111a5b0a3fef5e2cc16"],
+    ["19cf846c437cc25fbc17f4c54330578a246b04cef8e7ba12aab933634a8cb723", "a0f1064e8f0505de9189a276dc0488a3a6614690b7692731", "", "c3b29183e1d3d8d416b544e31a07f7a99f9c56dceb901f57edf6b35d26b44f235f45f10399845e7d08e9d91c0b79f4cc19c7fe02f56bd9fc4c6a71f2693a9c29d6", "ea34017751f29a4213fed4c5fda1c74245cb073c8e85ab2c67c3ab829eb8ebbf7761defa98acc2f9131fb68927ec282cd9b0cfccca6b3cbc895c12dd9097f355c461e4f9fd878a991eaf4a0aaa113854a0"],
+    ["c7a3f4e2777557997679259fdb8fb5b8d17c9c8fe9cd5f3986d8dd68185c0d83", "cb79e6ed1e1e3015a424bd5df7154ad49613a48f1ec9caa0", "a3879ebc0fdb028626b1d99d3484ce8065b53179513f4d3ccbd31092290bc66fe6", "39b5cd3b6156dd6084a23de03579f754dc99edd4c22c8537ed5729274200490d1364d8a789e4b9b0cfea55c36cc6b1b339143a1182c599a5a5ebb3cb7b375e57c0bd2307bd120c84b7e72d362a2ea058cba110db2565dfdf5ffc65d797618a1eb21e08bf328bf18114e0c4fdde86273561f76e516997f0bcbf2a5cd7b4a550cef5c78be4fa8201cf3c4fc52c466ce891d64e49bc7d8edbcadf57388bd0adc5853260964c02ebb2bdbb77f8d760724a68cdfea87f686ceb7ab5204ef645a7e38427b8df2096872a09", "64b05d39b8048d4b5fc59ef26db6a125a575e17280e126869ed2ae7f766d75dc5619ce3acb81ba8786a22cd8d64a462d1fe85c5ed71166e4e6058b2db07141165c7ee545c88ed31ab533b96ea24255bc8412dfe0def19dd29bf90b45a98b41e7f630da9da9be30ac44400693301fd6376d7335fc1d9f9ff74248e9ecec9154fc82f06e136758f5801cc2847071e05897d7350fff85fe0405aa3fa9d97028ca82897ea5e5652e0cd86ab97f0fae50a4c5e0f213553731293e6898fc50f7cdba526b1ac12edfbf6acd1463536c55da2bf70821f69e69e882cc"],
+    ["b11a398643a67042d21d34c25a48a8f3db790183f89170199696043dca857419", "da3c2f4da6ed40472c9ac2a0ed7e779f46af3c750872071d", "73d8fd4b099e12526aeb7370", "pattern:1000", "5fd5c28e8e8fe57def1a0ac813ece01170dbd2562008005cc71d23e51909a1931713fd08e7775ebcc912a952737f97fe416df09da7920e9252e6928655c54bb19f8c8f253ff36e73ec432c30883f4a12b018d425b195aa5317ab0499a1d91fcc0c23588e3b1864e377ccf087c576f4e781a8282a016f4719c62fbd67b98e34012f8e93f824d5eb57121ef7ef04e9de6ea796df95da27b0b8f778cd9990d9983c598085a4218ae3c373b03cb8b502a76738587699bfd6da3367f76ba09f967509b1b7d4b36ce0d994c02ecb7dd6f7f72ed3798d35c8705d552445bbe7b6ccff3af9d4aa10ca3a99c951438c8618da1c0fa455943ae29b84053974cfe22843eb0d08d5c463c0ff5e1244043dd0294230dc115c871b9865203391a17fbab58ff835ff4e3d15ecc0dfb4f9d0248d0d4e11a5563c9356c661ab045ab4df6c05ca548c5bcdeafb53bb0f0b78f2b3c1edcdd554d98e249b61466f4c89ec310dffdb48d8b41f569adcbc0ce6ca6b06e2dc083ef58150d9b77749b144d03fdb9fb0d38dd98e6dcc7f0849f731f529b66b08b22ff0cd538608eb0c05246d8a9f5301082dbf416ee49f3cab2c04afa976c6a0069a5b5d1500a47f977ac1f22cdbc67ef0ed59740c00904e8f7226b80be21c1a2e7a89bb172153cb291e8c8434a8160371b59a29d3066e110d2d5dad9f4d5f10865bc510226b34973be2f1ef466f30eb569b1cfe179716e693c050ba452170748dc875f796b5ca38c6424b3afd6b00c29ecdc0a53aecb78df4c9c379c2ec0eb9f25b1e944c8dd2ee3debac5735307190af446f1913e63e590d5911302e25e69b7995378533bb38c2ea839454e683063d23e373ce1cfaf5b9835de0ca38a9fff6d30005fd27b26d3d91df1fc7c7ac819f6dfbf9989af72a8b5ff828feff65f24c5ecf37c6222f82f0713254d03d6c12efb2cb03669d23f0e5481dd403ab439d36f7f7923829dfdcd60df647897889eab4709cc50b53db1487272489008231cdddf11eafedfd698c7ab390926b8ac63d7827217183515321362f908cee88e9aef83b84efb8e7247a86d7219ba34018c51d27d5fb7016a3628eabe5f79de0d1066ffebcf64e65df7d5ce9bc10a960a9101e3e3297e3bb5209f09f943596cfca93a43c05e38e4eb17e69b9594dc5b9c29ffba8277489e57fee54a3a3dfcfbb58497f71543455db4c1c7b062d8d449b35362a1173900d91eb421b5b3d5e86ff7bde791f0fd9730f93aafa5b5fbe92e9b6945c57c981014e9af22eddda824dbd566ed9918feecdaab260c32e53843ac28d51ee010c0cd81bd7887addd6fd1e9047e720fc1b925e42c01b86f3b84034e503b182099e7a3b25023a0fddb24e823dde4cfd4614227587306579c75e6c03e2c2fa5c21d13c27f5902020d93aaa9e65503c6805bc5fecd99906acb4a9e8"]
+]
+
+fn nibble(c: u8): int
+  if c >= 97
+    return (c - 87) as int
+  return (c - 48) as int
+
+fn from_hex(h: str): str
+  var out = ""
+  var i = 0
+  while i + 1 < h.len
+    out += ((nibble(h[i]) * 16 + nibble(h[i + 1])) as u8).char_str()
+    i += 2
+  return out
+
+## What a vector says for its input: hex, or `pattern:N` for the long ones.
+fn input_of(t: str): str
+  if t.starts_with("pattern:")
+    let n = parse_int(t.tail(8)) ?? 0
+    var out = ""
+    for i in 0..(n as int)
+      out += (((i * 7 + 3) % 256) as u8).char_str()
+    return out
+  return from_hex(t)
+
+## Whether `r` is `ok(want)`: results cannot be compared with `==`.
+fn ok_of(r: Result[str, str], want: str): bool
+  match r
+    | ok(v) => return v == want
+    | err(e) => return false
+
+## Whether `o` is `some(want)`.
+fn some_of(o: Option[str], want: str): bool
+  match o
+    | some(v) => return v == want
+    | none => return false
+
+fn all_ok(label: str, good: bool)
+  print("#{label}: #{good ? "ok" : "FAILED"}")
+
 fn flip(s: str, at: int): str
   let flipped = (s[at] ^ 1).char_str()
   return s.slice(0, at) + flipped + s.slice(at + 1, s.len)
@@ -30,20 +111,74 @@ fn main()
   let vs = vectors()
   var known = true
   for v in vs
-    known = known && ed25519.verify(v.sig, v.msg, v.pk)
+    known = known && mono.ed25519_verify(v.sig, v.msg, v.pk)
   print("known answers: #{known ? "ok" : "FAILED"}")
   var bad = true
   for v in vs
-    bad = bad && !ed25519.verify(flip(v.sig, 0), v.msg, v.pk)
-    bad = bad && !ed25519.verify(flip(v.sig, 63), v.msg, v.pk)
-    bad = bad && !ed25519.verify(flip(v.sig, 40), v.msg, v.pk)
-    bad = bad && !ed25519.verify(v.sig, v.msg + "x", v.pk)
-    bad = bad && !ed25519.verify(v.sig, v.msg, flip(v.pk, 5))
+    bad = bad && !mono.ed25519_verify(flip(v.sig, 0), v.msg, v.pk)
+    bad = bad && !mono.ed25519_verify(flip(v.sig, 63), v.msg, v.pk)
+    bad = bad && !mono.ed25519_verify(flip(v.sig, 40), v.msg, v.pk)
+    bad = bad && !mono.ed25519_verify(v.sig, v.msg + "x", v.pk)
+    bad = bad && !mono.ed25519_verify(v.sig, v.msg, flip(v.pk, 5))
     if v.sig != vs[0].sig
-      bad = bad && !ed25519.verify(vs[0].sig, v.msg, v.pk)
+      bad = bad && !mono.ed25519_verify(vs[0].sig, v.msg, v.pk)
     if v.msg.len > 0
-      bad = bad && !ed25519.verify(v.sig, flip(v.msg, v.msg.len - 1), v.pk)
+      bad = bad && !mono.ed25519_verify(v.sig, flip(v.msg, v.msg.len - 1), v.pk)
   print("tampering: #{bad ? "ok" : "FAILED"}")
   let v0 = vs[0]
   let zero64 = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
-  print("lengths: #{!ed25519.verify("", "", "") && !ed25519.verify(v0.sig + "x", v0.msg, v0.pk) && !ed25519.verify(v0.sig, v0.msg, v0.pk + "x") && !ed25519.verify(zero64, v0.msg, v0.pk) ? "ok" : "FAILED"}")
+  print("lengths: #{!mono.ed25519_verify("", "", "") && !mono.ed25519_verify(v0.sig + "x", v0.msg, v0.pk) && !mono.ed25519_verify(v0.sig, v0.msg, v0.pk + "x") && !mono.ed25519_verify(zero64, v0.msg, v0.pk) ? "ok" : "FAILED"}")
+
+  var sg = true
+  for row in ED
+    let seed = from_hex(row[0])
+    let msg = input_of(row[2])
+    match mono.ed25519_key_pair(seed)
+      | err(e) => sg = false
+      | ok(k) =>
+        sg = sg && k.public == from_hex(row[1]) && k.secret == seed + from_hex(row[1])
+        match mono.ed25519_sign(k.secret, msg)
+          | err(e) => sg = false
+          | ok(sig) => sg = sg && sig == from_hex(row[3]) && mono.ed25519_verify(sig, msg, k.public)
+  sg = sg && mono.ed25519_key_pair("short").is_err() && mono.ed25519_sign("short", "m").is_err()
+  all_ok("sign", sg)
+
+  var bl = true
+  for row in BLAKE
+    let want = from_hex(row[3])
+    let got = mono.blake2b(input_of(row[2]), (parse_int(row[0]) ?? 0) as int, from_hex(row[1]))
+    match got
+      | ok(h) => bl = bl && h == want
+      | err(e) => bl = false
+  bl = bl && mono.blake2b("x", 0).is_err() && mono.blake2b("x", 65).is_err() && mono.blake2b("x", 32, "k".repeat(65)).is_err()
+  all_ok("blake2b", bl)
+
+  var xk = true
+  for row in XK
+    let a = from_hex(row[0])
+    let b = from_hex(row[2])
+    xk = xk && ok_of(mono.x25519_public_key(a), from_hex(row[1])) && ok_of(mono.x25519_public_key(b), from_hex(row[3]))
+    xk = xk && ok_of(mono.x25519(a, from_hex(row[3])), from_hex(row[4])) && ok_of(mono.x25519(b, from_hex(row[1])), from_hex(row[4]))
+  xk = xk && mono.x25519("a".repeat(32), "\x00".repeat(32)).is_err() && mono.x25519("short", "b".repeat(32)).is_err()
+  all_ok("x25519", xk)
+
+  var ae = true
+  for row in AEAD
+    let key = from_hex(row[0])
+    let nonce = from_hex(row[1])
+    let ad = from_hex(row[2])
+    let plain = input_of(row[3])
+    let want = from_hex(row[4])
+    ae = ae && ok_of(mono.aead_lock(key, nonce, plain, ad), want)
+    ae = ae && some_of(mono.aead_unlock(key, nonce, want, ad), plain)
+    ae = ae && mono.aead_unlock(key, nonce, flip(want, 0), ad).is_none()               # the tag
+    ae = ae && mono.aead_unlock(key, nonce, flip(want, want.len - 1), ad).is_none()    # the last byte
+    ae = ae && mono.aead_unlock(flip(key, 3), nonce, want, ad).is_none()
+    ae = ae && mono.aead_unlock(key, flip(nonce, 3), want, ad).is_none()
+    ae = ae && mono.aead_unlock(key, nonce, want, ad + "x").is_none()
+    ae = ae && mono.aead_unlock(key, nonce, want.slice(0, want.len - 1), ad).is_none()
+  ae = ae && mono.aead_lock("short", "n".repeat(24), "p").is_err() && mono.aead_lock("k".repeat(32), "short", "p").is_err()
+  ae = ae && mono.aead_unlock("k".repeat(32), "n".repeat(24), "tiny").is_none()
+  all_ok("aead", ae)
+
+  all_ok("equal", mono.equal("", "") && mono.equal("abc", "abc") && !mono.equal("abc", "abd") && !mono.equal("abc", "ab") && !mono.equal("a", ""))

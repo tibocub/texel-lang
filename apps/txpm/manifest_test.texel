@@ -5,7 +5,7 @@
 # expect: defaults: ok
 # expect: errors: ok
 import manifest
-import version
+import std/version
 import std/str
 
 fn verdict(good: bool): str
