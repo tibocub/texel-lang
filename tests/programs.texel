@@ -8,6 +8,7 @@
 #   # needs: tasks          `spawn`: tasks
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
+#   # needs: files          files or sockets, which std has no WebAssembly version of: not run by the emscripten configuration
 #   # needs: libtcc         a C source file imported by a module the program imports (not by the program itself): the interpreter needs TinyCC for it
 #   # needs: lp64           the sizes of 64-bit pointers: not run on the 32-bit targets of TEXEL_CROSS=1
 #   # needs: little-endian  the byte order of the machine shows: not run on the big-endian targets of TEXEL_CROSS=1
@@ -36,6 +37,7 @@ class Spec
   needs_tasks: bool = false
   needs_threads: bool = false
   needs_posix: bool = false
+  needs_files: bool = false
   needs_lp64: bool = false      # sizes of 64-bit pointers: not run on a 32-bit target
   needs_le: bool = false        # the byte order of the machine shows: not run on a big-endian target
   needs_windows: bool = false
@@ -75,6 +77,8 @@ fn spec_of(src: str): Spec
         sp.needs_threads = true
       if t.contains("posix")
         sp.needs_posix = true
+      if t.contains("files")
+        sp.needs_files = true
       if t.contains("tasks")
         sp.needs_tasks = true
       if t.contains("lp64")
@@ -223,6 +227,8 @@ fn main()
       if sp.needs_lp64 && cross && (cfg.name.contains("arm-") || cfg.name.contains("x86-linux"))
         continue
       if sp.needs_posix && host_c_less
+        continue
+      if sp.needs_files && cfg.kind == "emcc"
         continue
       if sp.needs_threads && (cfg.mode != "cc" || host_c_less)
         continue

@@ -22,8 +22,6 @@ refused=0; accepted=0; for i in $(seq 1 ${YAML_MUTATED:-300}); do
   if head -1 "$T/got" | grep -q '^ERR '; then refused=$((refused+1)); continue; fi
   ruby tests/yaml/dump.rb "$T/m.yaml" > "$T/exp" 2> "$T/rb.err"
   if [ -s "$T/rb.err" ]; then
-    # an empty document is `false` to Psych's `parse` and an empty mapping to us
-    grep -q "undefined method 'root' for false" "$T/rb.err" && [ "$(cat "$T/got")" = "M" ] && { accepted=$((accepted+1)); continue; }
     echo "FAIL yaml: corrupted document $i is accepted but Psych refuses it"; cp "$T/m.yaml" build/yaml_accept_$i.yaml 2>/dev/null; fail=1; continue
   fi
   if cmp -s "$T/exp" "$T/got"; then accepted=$((accepted+1)); else echo "FAIL yaml: corrupted document $i is read differently from Psych"; cp "$T/m.yaml" build/yaml_diff_$i.yaml 2>/dev/null; fail=1; fi

@@ -12,7 +12,7 @@ def show(n, ind)
   end
 end
 doc = Psych.parse(File.read(ARGV[0]))
-if doc.nil?
+if !doc          # an empty document is `nil` or `false`, by the version of Psych; to us it is an empty mapping
   puts "M"
 else
   show(doc.root, "")

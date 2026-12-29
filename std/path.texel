@@ -26,14 +26,14 @@
 ## ```
 import std/str
 
-@posix
+@!windows
 fn _norm(p: str): str = p
 
 @windows
 fn _norm(p: str): str = p.replace("\\", "/")
 
 # how many bytes of `p` (already read with `/`) are a drive or a network share; none on POSIX
-@posix
+@!windows
 fn _prefix_len(p: str): int = 0
 
 @windows

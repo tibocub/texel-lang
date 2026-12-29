@@ -1,4 +1,5 @@
 # needs: tasks
+# needs: files
 # expect: urls: ok
 # expect: bodies: ok
 # expect: redirects: ok
@@ -195,13 +196,14 @@ fn run_all(server: net.Listener): Result[Unit, str]
   let file = join_path(root, "index.txt")
   let _ = write_file(file, "from disk\n")
   var fl = true
-  match await http.get("file://" + file)
+  let base = root.starts_with("/") ? "file://" : "file:///"      # a Windows path starts with a drive: `file:///C:/...`
+  match await http.get(base + file)
     | ok(resp) => fl = check(false, "#{resp.status} #{resp.body}", "200 from disk\n", "file") && fl
     | err(e) => fl = check(false, e, "", "file") && fl
-  match await http.get("file://" + join_path(root, "missing.txt"))
+  match await http.get(base + join_path(root, "missing.txt"))
     | ok(resp) => fl = check(false, resp.body, "", "missing file") && false
     | err(e) => fl = check(true, e, "cannot read", "missing file") && fl
-  match await http.get("file://" + file, 4)
+  match await http.get(base + file, 4)
     | ok(resp) => fl = check(false, resp.body, "", "file over limit") && false
     | err(e) => fl = check(true, e, "the file is larger than 4 bytes", "file over limit") && fl
   let _ = remove_all(root)

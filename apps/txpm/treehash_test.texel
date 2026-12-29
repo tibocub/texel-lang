@@ -1,3 +1,4 @@
+# needs: files
 # expect: tree hash: ok
 # expect: lines: ok
 # expect: changes: ok

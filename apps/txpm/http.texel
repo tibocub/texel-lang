@@ -34,6 +34,13 @@ struct Response
   headers: array[Header]
   body: str
 
+## The path of a `file:` address. On Windows `file:///C:/x` names `C:/x`, without the leading slash.
+@windows
+fn _file_path(p: str): str = p.len >= 3 && p[2] == ':' ? p.tail(1) : p
+
+@!windows
+fn _file_path(p: str): str = p
+
 ## `scheme://host[:port]/path`, for `http`, `https` and `file`. A `#fragment` is dropped. No user name or password, no IPv6 literal.
 ##
 ## ```texel
@@ -57,7 +64,7 @@ fn parse_url(text: str): Result[Url, str]
   if scheme == "file"
     if rest.len == 0 || rest[0] != '/'
       return err("`" + text + "`: a file address is file:///path")
-    return ok(Url(scheme: "file", host: "", port: 0, path: rest))
+    return ok(Url(scheme: "file", host: "", port: 0, path: _file_path(rest)))
   if !(scheme == "http" || scheme == "https")
     return err("`" + text + "`: the scheme `" + scheme + "` is not supported (http, https, file)")
   var authority = rest
