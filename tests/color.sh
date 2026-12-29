@@ -41,6 +41,15 @@ strip < "$D/forced2" | cmp -s - "$D/plain2" || bad "the coloured long error is n
 env -u NO_COLOR -u FORCE_COLOR $T build -O 0 "$D/warn.texel" -o "$D/x" > "$D/plain3" 2>&1
 FORCE_COLOR=1 $T build -O 0 "$D/warn.texel" -o "$D/x" > "$D/forced3" 2>&1
 strip < "$D/forced3" | cmp -s - "$D/plain3" || bad "the coloured error of a one-line statement differs from the plain one"
+# `--color` is the command-line choice that no-color.org says may override NO_COLOR, and only it
+NO_COLOR=1 $T check "$D/bad.texel" --color always 2>&1 | grep -q "$esc\\[31m" || bad "--color always did not override NO_COLOR"
+env -u NO_COLOR $T check "$D/bad.texel" --color=always 2>&1 | grep -q "$esc\\[31m" || bad "--color=always on a pipe gave no colour"
+FORCE_COLOR=1 $T check "$D/bad.texel" --color never 2>&1 | grep -q "$esc" && bad "--color never gave colour"
+env -u NO_COLOR -u FORCE_COLOR $T check "$D/bad.texel" --color auto 2>&1 | grep -q "$esc" && bad "--color auto on a pipe gave colour"
+$T check "$D/bad.texel" --color sometimes > "$D/odd" 2>&1 && bad "--color sometimes was accepted"
+grep -q "always, never or auto" "$D/odd" || bad "--color sometimes: no explanation: $(cat "$D/odd")"
+# an empty NO_COLOR does not count (no-color.org: "present and not an empty string")
+NO_COLOR= FORCE_COLOR=1 $T check "$D/bad.texel" 2>&1 | grep -q "$esc\\[31m" || bad "an empty NO_COLOR switched colour off"
 # std/term: the levels a program sees (stdout and stderr go to files here: not terminals)
 got=$(env -u NO_COLOR -u FORCE_COLOR $T run "$D/level.texel" 2>/dev/null)
 [ "$got" = "0 0" ] || bad "a program with no terminal sees levels '$got', not '0 0'"

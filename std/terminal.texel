@@ -74,6 +74,128 @@ fn fg256(self: int, s: str): str = _wrap("38;5;#{self}", "39", s)
 ## Text on a background of the 256-colour palette.
 fn bg256(self: int, s: str): str = _wrap("48;5;#{self}", "49", s)
 
+# the 16 colours as xterm draws them, for `rgb_to_16`; a terminal may draw them differently, and no program can ask which
+var _P16: array[int] = [0x000000, 0xcd0000, 0x00cd00, 0xcdcd00, 0x0000ee, 0xcd00cd, 0x00cdcd, 0xe5e5e5, 0x7f7f7f, 0xff0000, 0x00ff00, 0xffff00, 0x5c5cff, 0xff00ff, 0x00ffff, 0xffffff]
+
+fn _sq(a: int, b: int): int = (a - b) * (a - b)
+
+# the nearest of the six levels of the 256-colour cube (0, 95, 135, 175, 215, 255), the lower one on a tie
+fn _cube_index(v: int): int
+  if v < 48
+    return 0
+  if v <= 115
+    return 1
+  if v <= 155
+    return 2
+  if v <= 195
+    return 3
+  if v <= 235
+    return 4
+  return 5
+
+fn _cube_level(i: int): int = i == 0 ? 0 : 55 + 40 * i
+
+## The colour of the 256-colour palette (16 to 255; the first 16 are left to the terminal's theme) nearest to (`r`, `g`, `b`) by distance in RGB, the lower number on a
+## tie. `fg256(rgb_to_256(r, g, b), s)` is the fallback for a terminal that cannot show 24 bits.
+##
+## ```texel
+## import std/terminal
+## fn main()
+##   print(terminal.rgb_to_256(255, 0, 0))
+##   print(terminal.rgb_to_256(128, 128, 128))
+##   print(terminal.rgb_to_256(0, 0, 0))
+## # expect: 196
+## # expect: 244
+## # expect: 16
+## ```
+fn rgb_to_256(r: int, g: int, b: int): int
+  let ri = _cube_index(_clamp(r))
+  let gi = _cube_index(_clamp(g))
+  let bi = _cube_index(_clamp(b))
+  let cr = _cube_level(ri)
+  let cg = _cube_level(gi)
+  let cb = _cube_level(bi)
+  let cube_d = _sq(_clamp(r), cr) + _sq(_clamp(g), cg) + _sq(_clamp(b), cb)
+  let total = _clamp(r) + _clamp(g) + _clamp(b)
+  var step = (total - 10) / 30              # the grey ramp is 8, 18, ... 238: the step nearest to the mean of the three (the lower one on a tie)
+  if total < 24
+    step = 0
+  if step > 23
+    step = 23
+  let grey = 8 + 10 * step
+  let grey_d = _sq(_clamp(r), grey) + _sq(_clamp(g), grey) + _sq(_clamp(b), grey)
+  if grey_d < cube_d
+    return 232 + step
+  return 16 + 36 * ri + 6 * gi + bi
+
+fn _clamp(v: int): int
+  if v < 0
+    return 0
+  if v > 255
+    return 255
+  return v
+
+## The colour of the 16 (as the number `fg` and `bg` take: 30 to 37, 90 to 97) nearest to (`r`, `g`, `b`), measured against xterm's own palette; the lower on a tie.
+## Terminals draw these 16 to their theme, so this is a best guess.
+##
+## ```texel
+## import std/terminal
+## fn main()
+##   print(terminal.rgb_to_16(255, 0, 0))
+##   print(terminal.rgb_to_16(10, 10, 10))
+##   print(terminal.rgb_to_16(250, 250, 250))
+## # expect: 91
+## # expect: 30
+## # expect: 97
+## ```
+fn rgb_to_16(r: int, g: int, b: int): int
+  let rr = _clamp(r)
+  let gg = _clamp(g)
+  let bb = _clamp(b)
+  var best = 0
+  var best_d = 1 << 30
+  for i in 0..16
+    let p = _P16[i]
+    let d = _sq(rr, (p >> 16) & 255) + _sq(gg, (p >> 8) & 255) + _sq(bb, p & 255)
+    if d < best_d
+      best_d = d
+      best = i
+  return best < 8 ? 30 + best : 90 + best - 8
+
+## Text in the colour (`r`, `g`, `b`) as well as a terminal of `level` (see `level_for`) can show it: exactly at 3, the nearest of the 256 at 2, the nearest of the
+## 16 at 1, and unchanged at 0. So one call serves every terminal.
+##
+## ```texel
+## import std/terminal
+## fn main()
+##   print(terminal.fg_for(3, 255, 0, 0, "x").len)
+##   print(terminal.fg_for(2, 255, 0, 0, "x").len)
+##   print(terminal.fg_for(1, 255, 0, 0, "x").len)
+##   print(terminal.fg_for(0, 255, 0, 0, "x"))
+## # expect: 21
+## # expect: 17
+## # expect: 11
+## # expect: x
+## ```
+fn fg_for(level: int, r: int, g: int, b: int, s: str): str
+  if level >= 3
+    return rgb(r, g, b, s)
+  if level == 2
+    return fg256(rgb_to_256(r, g, b), s)
+  if level == 1
+    return fg(rgb_to_16(r, g, b), s)
+  return s
+
+## The same for a background colour.
+fn bg_for(level: int, r: int, g: int, b: int, s: str): str
+  if level >= 3
+    return bg_rgb(r, g, b, s)
+  if level == 2
+    return bg256(rgb_to_256(r, g, b), s)
+  if level == 1
+    return bg(rgb_to_16(r, g, b), s)
+  return s
+
 ## How many colours a stream can show, from what is known about it: is it a terminal, `NO_COLOR`, `FORCE_COLOR` (none when not set), `TERM`, `COLORTERM`
 ## and `WT_SESSION`. 0 is none, 1 the 16 colours, 2 the 256, 3 24-bit. `NO_COLOR` set to something gives 0 (https://no-color.org); `FORCE_COLOR` of 0 or
 ## `false` gives 0 and of 1, 2 or 3 (any other value is 1) gives at least that, even on a pipe; otherwise a stream that is not a terminal, or `TERM=dumb`,
