@@ -6,6 +6,7 @@
 ##
 ## They read and print only; nothing is checked or run, so they work on a file the checker would refuse. `expand` is the one that answers
 ## "what did my macro turn into?".
+import std/fs
 import std/str
 import std/os
 import lexer
@@ -29,7 +30,7 @@ fn kind_text(k: TokKind): str
     | Op => "Op"
 
 fn read_source(path: str): Result[str, str]
-  match read_file(path)
+  match fs.read_file(path)
     | ok(text) =>
       return ok(text)
     | err(e) =>
@@ -69,7 +70,7 @@ fn tokens_main(path: str): int
 
 fn show_node(src: str, n: Node, depth: int)
   let (line, col) = line_col(src, n.lo)
-  var s = "  ".repeat(depth) + kind_name(n.kind)
+  var s = "  ".repeat(depth) + ast.kind_name(n.kind)
   if n.kind == NodeKind.Str || n.kind == NodeKind.CStr || n.kind == NodeKind.Char
     s = s + " \"" + escape_str(n.text) + "\""
   else if n.text.len > 0
@@ -100,7 +101,7 @@ fn ast_main(path: str): int
 ## Prints the program as the checker receives it: imports loaded, macros expanded, and the result written back as source (without comments).
 ## Only what the file itself declares is shown, not the modules it imports.
 fn expand_main(path: str, tags: array[str], run: fn(str, str): str): int
-  if !file_exists(path)
+  if !fs.exists(path)
     print("cannot read #{path}")
     return 2
   let sm = SourceMap.new()

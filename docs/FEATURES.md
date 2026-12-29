@@ -12,6 +12,7 @@ Three rings of types, from everyday to raw:
    spelling, the same types (`u8` is `uint8_t`, `usize` is `size_t`, `f64` is `double`), so both spellings mix freely and `emit-c` writes the C names. There are
    no other widths (no `i7`, no `u128`): the types are the ones C has everywhere. Literals take the type name as a suffix: `255u8`, `5i64`, `1.5f32`, `3usize`
    (C's `u`, `ll`, `ull` and `f` still work). `isize` (`ptrdiff_t`) is a signed type as wide as a pointer, its own type like `usize`: mixing it with `i64` needs `as`.
+   `T.max` and `T.min` are the limits of an integer type as constants of that type (`u64.max`, `i32.min`, `int.max`; a variable named `i32` takes the name back).
    `noreturn` is only a function's result type: `fn die(msg: str): noreturn` must end every path in `panic(...)` or another `noreturn` call (checked), may not
    `return`, and the C output marks it `_Noreturn`. A call to one counts as the end of a function that has to return a value. The check finds such functions by plain
    name, so a local function with the same name as a `noreturn` one could be mistaken for it.
@@ -732,6 +733,9 @@ a closure through it; there is no helper for that yet.
   needed; jitted, the same; in the interpreter and the REPL it is compiled in memory by TinyCC and its functions are called through
   libffi. In the REPL, a changed file is compiled again on the next input (live editing); its global variables start over.
   A `static` function in the file is callable compiled but not from the interpreter (TinyCC does not export it).
+  The path is looked for next to the module whose `import c` it is (the program's own folder for the program), so a module in a folder can bring its C file.
+  Every imported C file lands in one translation unit: two files that each define a `static` helper of the same name clash (a library with several sources
+  gets one `all.c` that `#include`s them, as `vendor/monocypher/monocypher_all.c` does).
 - `texelc run --interp FILE`: run a program in the interpreter, no C compiler needed. Same behaviour as the
   compiled program (`texelc same FILE` checks it). It calls C through libffi (pass `-l NAME` for libraries); see ARCHITECTURE.md for the limits.
 
@@ -752,7 +756,8 @@ a closure through it; there is no helper for that yet.
   program, and a declaration of yours replaces a prelude one.
 - Each module has its own names. When two modules define the same name (a type, function, variable or
   `_private` helper), each stays inside its module: write `import lib/a as a` and `a.name` to pick one. The plain
-  name works when only one imported module has it, and is an error saying how to qualify it when several do.
+  name works when only one imported module has it, and is an error saying how to qualify it when several do. A variable of the same name as an imported module
+  (a parameter, a local, a loop variable, a name a match binds) hides the module in its own function only; a variable at the top of the file hides it everywhere.
   (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
 - `std/utf8` (`decode`, `rune_count`, `runes`, `from_runes`, `valid`: text as code points; a bad byte reads as U+FFFD, never aborts),
   `std/random` (PCG32: `rng(seed)`, `r.below(n)`, `r.range(lo, hi)`, `r.next_float()`, `r.shuffle(xs)`, `clock_rng()`; the same seed gives the same
@@ -764,6 +769,27 @@ a closure through it; there is no helper for that yet.
   `h.update(piece)` and non-destructive `h.hex()` / `h.raw()`; `to_hex(raw)` turns raw bytes into hex. `@nogc` on raw pointers like `std/xxhash`, so `update`
   allocates nothing. Checked against Python's `hashlib` for every length from 0 to 200, every way to cut 300 bytes in two, the NIST vectors and a million
   `a`s, in all nine configurations (compiled with sanitizers, `--opt`, in pieces, interpreted).
+- `std/http` (HTTP/1.1 client and server over `std/net`, `import std/http`; needs tasks, no wasm). **Client:** `get(url)`, `post(url, body, content_type)`, `request(method,
+  url, headers, body, limit)` give a `Result[Response, str]` (`status`, `reason`, `headers`, `body`; `r.header("name")` ignores case); redirects are followed up to 5
+  (301/302/303 become `GET`, 307/308 keep the method), bodies are cut off at `limit` bytes (64 MiB), `Content-Length`, chunked and until-close bodies work, a gzip
+  body or an interim response is an error rather than garbage. `https://` runs `curl` (started without a shell, `GET` only). **Server:** `listen(port, host)` gives a
+  `Server` and `server.serve(handler)` runs one task per connection (`handler: fn await(Request): Response`); `Request` has `method`, `path`, `query`, `headers`,
+  `body`, `param(name)`; `text`, `html`, `redirect`, `not_found` and `reply(status, body, type)` build answers. The server is strict, because it faces strangers: a
+  duplicate or conflicting `Content-Length`, a bare LF, an obsolete folded header, `Transfer-Encoding` with `Content-Length`, more than 100 headers or 64 KiB of
+  them, a body over `max_body` (16 MiB) and a stalled client (408 after `read_ms`) are refused with the right status, and header values cannot carry a CR or LF.
+  One request per connection, no keep-alive, no TLS server. Cross-checked against `curl` and Python's `http.client` and `http.server`; its tests use a server in
+  the same program and raw sockets (18 malformed requests).
+- `std/version` (versions and constraints: `parse(text)`, `compare`, constraint `>= 1.2 < 3` with the implicit cap, pre-releases, `newest(versions, constraint)`) and
+  `std/treehash` (one hash for a whole folder: SHA-256 of the sorted `path sha256` lines of its files; `.git` is skipped by default and the list is a parameter;
+  links and device files are errors). They were written for the package manager and are here because nothing in them is specific to it.
+- `vendor/monocypher` (`import vendor/monocypher`): Ed25519 signatures (`ed25519_key_pair(seed)`, `ed25519_sign(secret, msg)`, `ed25519_verify(sig, msg, pub)`), BLAKE2b
+  (`blake2b(data, size, key)`), X25519 key exchange (`x25519_public_key`, `x25519`), XChaCha20-Poly1305 (`aead_lock`, `aead_unlock`) and a constant-time
+  `equal`. Byte strings are `str`, a wrong length is an error value, no `unsafe` at the call site. `vendor/` is the folder for wrappers over other people's C
+  libraries that texel carries inside the compiler: the C files travel with it and are written once to `$TEXEL_CACHE/vendor/<name>-<hash>/` the first time a program
+  imports the wrapper, so nothing has to be installed, and a module's `import c "x.c"` is looked for next to the module (an absolute folder works too). Checked
+  against answers Monocypher did not make: RFC 8032 and OpenSSL for Ed25519, `hashlib` for BLAKE2b, OpenSSL for X25519, and an independent XChaCha20-Poly1305 that
+  reproduces the tag of RFC 8439 section 2.8.2; every altered byte, key, nonce and associated datum is refused. Randomness is yours to bring (`std/random` is not
+  secure).
 - `std/yaml` (a restricted YAML reader for configuration files such as `package.yaml`): `parse(text)` gives a `Result[Yaml, str]` whose error says `yaml: <what>
   at line L, column C`; `enum Yaml` is `Str`, `List` or `Map`, read with `get(y, key)`, `at(y, i)`, `as_str`, `items`, `keys`, and `line_of(y, key)` /
   `item_line(y, i)`, the line each key or item was written on (so a tool can edit the file as text and keep its comments). **Every scalar is a string** (`1.10`,
@@ -805,8 +831,9 @@ a closure through it; there is no helper for that yet.
 - `std/repl`: a command shell. `repl("p2p> ")` takes the same block as `cli` plus `otherwise(line)`; `help`, `quit` and Tab completion come with it, and each command runs as a task, so one that `await`s leaves the prompt free, and what tasks print goes above the line being typed. Leaving cancels what still waits (with piped input it is run to the end). See `docs/examples/17_shell.texel`.
 - `std/term`: raw mode and keys on Unix terminals and the Windows console; `decode_keys` turns bytes into `Key` values.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
-- `std/str` (text helpers and `StringBuilder`) and `std/os` (processes and the environment; its file functions are the old, simple ones: use
-  `std/fs`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
+- `std/str` (text helpers and `StringBuilder`) and `std/os` (`run`, `capture`, `getenv`, `process_id`, `exit`; files are `std/fs` and
+  file names `std/path`: the old `read_file`, `write_file`, `file_exists`, `remove_file`, `join_path`, `base_name`, `dir_name`, `extension` and
+  `without_extension` left `std/os`, and `fs.read_file` gives an `IoError`, so its text is `fs.message(e)`) are written in texel; strings also compare with `<`, `>` by bytes, and `str_slice(s, lo, hi)` copies part of one.
 - `std/testing`: what a test program needs: `exec(cmd)` runs a shell command and gives `Output { out, err, code }` (stdout, stderr and the exit status apart),
   `shell_quote`, `with_env`, and `Suite` (`check(name, ok, detail)`, `finish()` prints "all N checks pass" or the failures and gives the exit status). The runners in
   `tests/` and `selfhost/` are written with it.
@@ -816,7 +843,8 @@ a closure through it; there is no helper for that yet.
 - `std/fs`: files and directories, errors as values (`Result[T, IoError]`; `IoError` has a portable `kind`, the OS `code`, the `op` and the `path`).
   Paths are UTF-8 `str` on every system (converted to UTF-16 only inside the Windows calls). The calls are the same on POSIX and Windows:
   - `read_file`, `write_file`, `append_file`, `write_file_atomic` (writes a temp file, syncs, then renames over the target: readers see the old file or the new one);
-  - `open(path, "r"|"w"|"a"|"x"|"r+")` gives a `File` (always binary, 64-bit offsets): `read(max)`, `read_all`, `write`, `seek(offset, Whence)`, `size`, `sync`, `close`;
+  - `open(path, "r"|"w"|"a"|"x"|"r+")` gives a `File` (always binary, 64-bit offsets): `read(max)`, `read_all`, `write`, `seek(offset, Whence)`, `size`, `sync`, `close`, and `read_into(buf, max)` (inside `unsafe`: fills a buffer you own and
+    gives the byte count, 0 at the end; no allocation, no copy), plus `stdin()`, `stdout()` and `stderr()`, files on descriptors 0, 1 and 2 that stay open when dropped or closed;
     a `File` closes itself when it is dropped. **A handle stays open as long as its value is alive** (a `match open(...)` keeps its result to the end of the
     enclosing block): `close()` it when Windows must be able to delete the file afterwards;
   - `stat`, `lstat` (a link is described, not followed), `exists`, `is_file`, `is_dir`; `FileInfo` has `kind`, `size`, `mtime_ns` and `mode`

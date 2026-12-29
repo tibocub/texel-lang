@@ -182,6 +182,22 @@ fn is_dir(path: str): bool
 
 # ------------------------------------------------------------------------------------------------------------------ open files
 
+## At most `max` bytes as a new string (the same on every system, over `_sys_read_into`).
+fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
+  if max <= 0
+    return ok("")
+  unsafe
+    let buf = alloc(u8, max as usize)
+    match _sys_read_into(fd, buf, max, path)
+      | ok(n) =>
+        let text = str_from(buf, n as usize)
+        free(buf)
+        return ok(text)
+      | err(e) =>
+        free(buf)
+        return err(e)
+  return ok("")
+
 ## Where `seek` counts from.
 enum Whence
   Start
@@ -192,9 +208,10 @@ enum Whence
 class File
   fd: int
   path: str
+  owned: bool = true          # false for `stdin()`, `stdout()` and `stderr()`: the descriptor is not ours to close
 
   fn drop(self)
-    if self.fd >= 0
+    if self.fd >= 0 && self.owned
       _sys_close(self.fd)
 
   ## At most `max` bytes; `""` when the end of the file is reached.
@@ -202,6 +219,15 @@ class File
     if self.fd < 0
       return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "read", path: self.path))
     return _sys_read(self.fd, max, self.path)
+
+  ## Reads up to `max` bytes into `buf`, which must have room for them, and gives how many came (0 at the end of the file). No allocation and
+  ## no copy: use it where `read` would make a new string per call (hashing or copying a big file in chunks).
+  fn read_into(self, buf: u8*, max: int): Result[int, IoError]
+    if self.fd < 0
+      return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "read", path: self.path))
+    unsafe
+      return _sys_read_into(self.fd, buf, max, self.path)
+    return ok(0)
 
   ## Everything from here to the end.
   fn read_all(self): Result[str, IoError]
@@ -252,6 +278,8 @@ class File
       return ok(true)
     let fd = self.fd
     self.fd = -1
+    if !self.owned
+      return ok(true)
     return _sys_close_checked(fd, self.path)
 
 ## Opens a file. `mode`: "r" read (the file must exist), "w" write (created, or emptied), "a" append (created if missing), "x" write a
@@ -261,6 +289,20 @@ fn open(path: str, mode: str = "r"): Result[File, IoError]
     return err(IoError(kind: ErrorKind.InvalidInput, code: 0, op: "open (mode #{mode})", path: path))
   let fd = _sys_open(path, mode)?
   return ok(File.new(fd: fd, path: path))
+
+## The program's standard input, output and error as files (descriptors 0, 1 and 2). Dropping or closing one leaves the descriptor open.
+## Text goes through unchanged, as bytes (on Windows they are switched to binary mode, so there is no CRLF translation and no Ctrl-Z end).
+fn stdin(): File
+  _binary_mode(0)
+  return File.new(fd: 0, path: "<stdin>", owned: false)
+
+fn stdout(): File
+  _binary_mode(1)
+  return File.new(fd: 1, path: "<stdout>", owned: false)
+
+fn stderr(): File
+  _binary_mode(2)
+  return File.new(fd: 2, path: "<stderr>", owned: false)
 
 # ------------------------------------------------------------------------------------------------------------------ whole files
 
@@ -521,24 +563,23 @@ fn _sys_open(path: str, mode: str): Result[int, IoError]
   return err(_fail("open", path))
 
 @posix
-fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
+fn _sys_read_into(fd: int, buf: u8*, max: int, path: str): Result[int, IoError]
   if max <= 0
-    return ok("")
+    return ok(0)
   while true
     var got: i64 = -1
-    var text = ""
     unsafe
-      let buf = alloc(u8, max as usize)
       got = un.read(fd as c.int, buf as c.void*, max as usize) as i64
-      if got > 0
-        text = str_from(buf, got as usize)
-      free(buf)
     if got >= 0
-      return ok(text)
+      return ok(got as int)
     let e = _fail("read", path)
     if e.kind != ErrorKind.Interrupted
       return err(e)
-  return ok("")
+  return ok(0)
+
+@posix
+fn _binary_mode(fd: int)
+  return
 
 @posix
 @discardable
@@ -910,21 +951,21 @@ fn _sys_open(path: str, mode: str): Result[int, IoError]
   return err(e)
 
 @windows
-fn _sys_read(fd: int, max: int, path: str): Result[str, IoError]
+fn _sys_read_into(fd: int, buf: u8*, max: int, path: str): Result[int, IoError]
   if max <= 0
-    return ok("")
+    return ok(0)
   let want = max > 1073741824 ? 1073741824 : max
   var got = -1
-  var text = ""
   unsafe
-    let buf = alloc(u8, want as usize)
     got = wio._read(fd as c.int, buf as c.void*, want as c.uint) as int
-    if got > 0
-      text = str_from(buf, got as usize)
-    free(buf)
   if got < 0
     return err(_fail("read", path))
-  return ok(text)
+  return ok(got)
+
+@windows
+fn _binary_mode(fd: int)
+  unsafe
+    wio._setmode(fd as c.int, 0x8000)          # _O_BINARY
 
 @windows
 @discardable

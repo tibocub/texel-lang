@@ -1,0 +1,7 @@
+# expect-error: `join_path` is not a method of a str here
+# A variable named like the module hides it in its own function.
+import std/path
+
+fn main()
+  let path = "x"
+  print(path.join_path("a", "b"))

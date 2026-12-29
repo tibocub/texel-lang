@@ -6,6 +6,8 @@
 ##   ir       the typed IR; "UNSUPPORTED ..." when the checker does not handle the program
 ##   c        the generated C (`--no-line`: without the #line directives)
 ## The lexer's dump stays apart (selfhost/tokens.texel): it is tiny, and the interpreter runs it.
+import std/fs
+import std/path as paths
 import std/str
 import std/os
 import diag
@@ -19,7 +21,7 @@ import backend_c
 import tokens_fmt
 
 fn full(n: Node): str
-  var s = "#{kind_name(n.kind)}@#{n.lo}-#{n.hi} #{q(n.text)} f#{n.flags}"
+  var s = "#{ast.kind_name(n.kind)}@#{n.lo}-#{n.hi} #{q(n.text)} f#{n.flags}"
   if n.tparams.len > 0
     s = s + " <" + n.tparams.join(",") + ">"
   if n.kids.len > 0
@@ -30,7 +32,7 @@ fn full(n: Node): str
   return s
 
 fn dump_ast(file: str)
-  let src = read_file(file) ?? ""
+  let src = fs.read_file(file) ?? ""
   match parse_module(src)
     | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
     | ok(tree) =>
@@ -38,7 +40,7 @@ fn dump_ast(file: str)
         print(full(s))
 
 fn dump_print(file: str)
-  let src = read_file(file) ?? ""
+  let src = fs.read_file(file) ?? ""
   match parse_module(src)
     | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
     | ok(tree) => print(print_node(tree))
@@ -60,7 +62,7 @@ fn dump_checked(file: str, want_c: bool, lines: bool)
   match load_program(sm, file)
     | err(e) => print("ERROR #{want_c ? e.msg : q(e.msg)}")
     | ok(tree) =>
-      var dir = dir_name(file)
+      var dir = paths.parent_dir(file)
       if dir.len == 0
         dir = "."
       let slash = file.rfind("/")

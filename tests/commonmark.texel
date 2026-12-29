@@ -4,6 +4,7 @@
 # The examples are the spec's `spec.json` (version 0.31.2, 652 of them). They are text of the spec (CC BY-SA), so they are not kept in this repository:
 # tests/commonmark.sh downloads the file to build/commonmark-spec.json the first time. Prints the passes per section and, with --show, every
 # failing example. Exit status 1 when an example fails (all 652 pass).
+import std/fs
 import std/os
 import std/str
 import std/json
@@ -56,9 +57,9 @@ fn main()
       show = true
     i += 1
   var text = ""
-  match read_file(path)
+  match fs.read_file(path)
     | err(e) =>
-      print("commonmark: #{e} (tests/commonmark.sh downloads it)")
+      print("commonmark: #{fs.message(e)} (tests/commonmark.sh downloads it)")
       exit(2)
     | ok(t) =>
       text = t

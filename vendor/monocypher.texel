@@ -1,0 +1,219 @@
+## Monocypher (<https://monocypher.org>): signatures, hashing, key exchange and authenticated encryption in a few thousand lines of C. `import vendor/monocypher`.
+##
+## This is a wrapper over the vendored C library in `vendor/monocypher/`, the way a texel module wraps a C library: byte strings are `str`, a wrong length is
+## an error value (never a read past the end of a buffer), and nothing here needs `unsafe` at the call site. The C library carries no allocation and no state.
+##
+## Every key, nonce, hash and signature is raw bytes in a `str`; `sha256.to_hex` prints one. Keys are 32 bytes, an Ed25519 secret key 64 bytes (the seed, then the
+## public key), a nonce 24 bytes, a signature 64 bytes, an authentication tag 16 bytes.
+##
+## Where randomness comes from is not this module's business: a secret key is made from 32 random bytes that you bring (`/dev/urandom`, `getrandom`, the system's
+## secure generator). `std/random` is not one: it is a statistical generator and its output can be predicted.
+import c "monocypher_all.c" as mc
+import std/str
+
+const KEY_SIZE: int = 32
+const NONCE_SIZE: int = 24
+const TAG_SIZE: int = 16
+const SIGNATURE_SIZE: int = 64
+
+## The bytes at `p`, as a `str`, and the buffer freed.
+fn _take(p: u8*, n: int): str
+  var out = ""
+  unsafe
+    out = str_from(p, n)
+    free(p)
+  return out
+
+## An Ed25519 key pair: `secret` is 64 bytes (what `sign` takes), `public` 32 bytes (what `verify` takes and what you publish).
+struct KeyPair
+  secret: str
+  public: str
+
+## The key pair for a 32-byte `seed`: the same seed always gives the same pair (RFC 8032).
+##
+## ```texel
+## import vendor/monocypher as mono
+## fn main()
+##   let seed = "\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"
+##   match mono.ed25519_key_pair(seed)
+##     | ok(k) => print("#{k.secret.len} #{k.public.len}")
+##     | err(e) => print(e)
+## # expect: 64 32
+## ```
+fn ed25519_key_pair(seed: str): Result[KeyPair, str]
+  if seed.len != KEY_SIZE
+    return err("a seed is 32 bytes, got #{seed.len}")
+  var sk = ""
+  var pk = ""
+  unsafe
+    let s = alloc(u8, 64 as usize)
+    let p = alloc(u8, 32 as usize)
+    let copy = alloc(u8, 32 as usize)             # the C function wipes the seed it is given
+    cs_copy(copy, seed.ptr, 32)
+    mc.crypto_ed25519_key_pair(s, p, copy)
+    free(copy)
+    sk = _take(s, 64)
+    pk = _take(p, 32)
+  return ok(KeyPair(secret: sk, public: pk))
+
+## Copies `n` bytes. (`memcpy` is not imported here: one line of texel is smaller than a second C import.)
+fn cs_copy(to: u8*, from: u8*, n: int)
+  unsafe
+    var i = 0
+    while i < n
+      to[i] = from[i]
+      i += 1
+
+## The signature (64 bytes) of `msg` under a 64-byte `secret` key: the standard Ed25519 of RFC 8032, with SHA-512.
+fn ed25519_sign(secret: str, msg: str): Result[str, str]
+  if secret.len != 64
+    return err("an Ed25519 secret key is 64 bytes, got #{secret.len}")
+  var sig = ""
+  unsafe
+    let o = alloc(u8, 64 as usize)
+    mc.crypto_ed25519_sign(o, secret.ptr, msg.ptr, msg.len as usize)
+    sig = _take(o, 64)
+  return ok(sig)
+
+## True when `sig` (64 bytes) is a valid Ed25519 signature of `msg` under `pubkey` (32 bytes).
+## A wrong length is `false`, not an error: a damaged signature simply does not verify.
+##
+## ```texel
+## import vendor/monocypher as mono
+## fn main()
+##   print(mono.ed25519_verify("short", "msg", "key"))
+## # expect: false
+## ```
+fn ed25519_verify(sig: str, msg: str, pubkey: str): bool
+  if sig.len != 64 || pubkey.len != 32
+    return false
+  unsafe
+    return mc.crypto_ed25519_check(sig.ptr, pubkey.ptr, msg.ptr, msg.len as usize) == 0
+
+## BLAKE2b of `data` with a hash of `size` bytes (1 to 64, 64 by default), keyed when `key` is not empty (up to 64 bytes).
+##
+## ```texel
+## import vendor/monocypher as mono
+## import std/sha256
+## fn main()
+##   match mono.blake2b("abc")
+##     | ok(h) => print(sha256.to_hex(h).slice(0, 32))
+##     | err(e) => print(e)
+## # expect: ba80a53f981c4d0d6a2797b69f12f6e9
+## ```
+fn blake2b(data: str, size: int = 64, key: str = ""): Result[str, str]
+  if size < 1 || size > 64
+    return err("a BLAKE2b hash is 1 to 64 bytes, not #{size}")
+  if key.len > 64
+    return err("a BLAKE2b key is at most 64 bytes, got #{key.len}")
+  var out = ""
+  unsafe
+    let o = alloc(u8, size as usize)
+    if key.len == 0
+      mc.crypto_blake2b(o, size as usize, data.ptr, data.len as usize)
+    else
+      mc.crypto_blake2b_keyed(o, size as usize, key.ptr, key.len as usize, data.ptr, data.len as usize)
+    out = _take(o, size)
+  return ok(out)
+
+## The X25519 public key (32 bytes) for a 32-byte secret key.
+fn x25519_public_key(secret: str): Result[str, str]
+  if secret.len != KEY_SIZE
+    return err("an X25519 secret key is 32 bytes, got #{secret.len}")
+  var out = ""
+  unsafe
+    let o = alloc(u8, 32 as usize)
+    mc.crypto_x25519_public_key(o, secret.ptr)
+    out = _take(o, 32)
+  return ok(out)
+
+## The secret two parties share: yours and the other's public key give the same 32 bytes as theirs and yours. It is not uniformly random: hash it (`blake2b`)
+## before using it as a key. A public key of low order (all zero is one) gives an all-zero secret, which is an error here, because it is never a good key.
+##
+## ```texel
+## import vendor/monocypher as mono
+## fn main()
+##   let a = "a".repeat(32)
+##   let b = "b".repeat(32)
+##   let pa = mono.x25519_public_key(a) ?? ""
+##   let pb = mono.x25519_public_key(b) ?? ""
+##   let ab = mono.x25519(a, pb) ?? ""
+##   let ba = mono.x25519(b, pa) ?? ""
+##   print(ab.len == 32 && ab == ba)
+## # expect: true
+## ```
+fn x25519(secret: str, their_public: str): Result[str, str]
+  if secret.len != KEY_SIZE || their_public.len != KEY_SIZE
+    return err("an X25519 key is 32 bytes")
+  var out = ""
+  var zero = true
+  unsafe
+    let o = alloc(u8, 32 as usize)
+    mc.crypto_x25519(o, secret.ptr, their_public.ptr)
+    var i = 0
+    while i < 32
+      if o[i] != 0
+        zero = false
+      i += 1
+    out = _take(o, 32)
+  if zero
+    return err("the public key has low order: the shared secret would be all zero")
+  return ok(out)
+
+## Encrypts and authenticates `plain` with XChaCha20-Poly1305: the result is the 16-byte tag followed by the encrypted bytes (16 bytes longer than `plain`).
+## `key` is 32 bytes and `nonce` 24 bytes; never use one nonce twice with one key (24 random bytes are enough). `ad` is data that is authenticated but not
+## encrypted and not stored: `aead_unlock` must be given the same.
+fn aead_lock(key: str, nonce: str, plain: str, ad: str = ""): Result[str, str]
+  if key.len != KEY_SIZE
+    return err("a key is 32 bytes, got #{key.len}")
+  if nonce.len != NONCE_SIZE
+    return err("a nonce is 24 bytes, got #{nonce.len}")
+  var out = ""
+  unsafe
+    let n = plain.len
+    let o = alloc(u8, (16 + n) as usize)
+    mc.crypto_aead_lock(o + 16, o, key.ptr, nonce.ptr, ad.ptr, ad.len as usize, plain.ptr, n as usize)
+    out = _take(o, 16 + n)
+  return ok(out)
+
+## Decrypts what `aead_lock` made. `none` when it was altered, when the key, the nonce or `ad` differ, or when it is too short to hold a tag: nothing
+## of the plain text is released then.
+##
+## ```texel
+## import vendor/monocypher as mono
+## fn main()
+##   let key = "k".repeat(32)
+##   let nonce = "n".repeat(24)
+##   let boxed = mono.aead_lock(key, nonce, "attack at dawn", "v1") ?? ""
+##   print(mono.aead_unlock(key, nonce, boxed, "v1") ?? "refused")
+##   print(mono.aead_unlock(key, nonce, boxed, "v2") ?? "refused")
+## # expect: attack at dawn
+## # expect: refused
+## ```
+fn aead_unlock(key: str, nonce: str, boxed: str, ad: str = ""): Option[str]
+  if key.len != KEY_SIZE || nonce.len != NONCE_SIZE || boxed.len < TAG_SIZE
+    return none
+  let n = boxed.len - TAG_SIZE
+  var out = ""
+  var good = false
+  unsafe
+    let o = alloc(u8, (n + 1) as usize)
+    good = mc.crypto_aead_unlock(o, boxed.ptr, key.ptr, nonce.ptr, ad.ptr, ad.len as usize, boxed.ptr + 16, n as usize) == 0
+    if good
+      out = str_from(o, n)
+    free(o)
+  if !good
+    return none
+  return some(out)
+
+## Whether two byte strings are equal, in time that depends only on their length: use it to compare MACs, tokens and hashes, never `==`.
+fn equal(a: str, b: str): bool
+  if a.len != b.len
+    return false
+  var diff: u8 = 0
+  unsafe
+    var i = 0
+    while i < a.len
+      diff = diff | (a.ptr[i] ^ b.ptr[i])
+      i += 1
+  return diff == 0

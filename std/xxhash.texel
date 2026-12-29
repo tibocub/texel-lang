@@ -211,6 +211,11 @@ class Xxh64
     unsafe
       self._add(data.ptr, data.len as int)
 
+  ## Adds `n` bytes at `p` without making a string of them (for a buffer you fill yourself, like `File.read_into`'s). `p` must have `n` readable bytes.
+  fn update_bytes(self, p: u8*, n: int)
+    unsafe
+      self._add(p, n)
+
   @nogc
   fn _add(self, p0: u8*, n0: int)
     var p = p0
@@ -301,6 +306,11 @@ class Xxh32
   fn update(self, data: str)
     unsafe
       self._add(data.ptr, data.len as int)
+
+  ## Adds `n` bytes at `p` without making a string of them (for a buffer you fill yourself, like `File.read_into`'s). `p` must have `n` readable bytes.
+  fn update_bytes(self, p: u8*, n: int)
+    unsafe
+      self._add(p, n)
 
   @nogc
   fn _add(self, p0: u8*, n0: int)
@@ -694,6 +704,11 @@ class Xxh3
   fn update(self, data: str)
     unsafe
       self._add(data.ptr, data.len as int)
+
+  ## Adds `n` bytes at `p` without making a string of them (for a buffer you fill yourself, like `File.read_into`'s). `p` must have `n` readable bytes.
+  fn update_bytes(self, p: u8*, n: int)
+    unsafe
+      self._add(p, n)
 
   @nogc
   fn _add(self, p: u8*, n: int)

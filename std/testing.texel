@@ -40,9 +40,9 @@ fn exec(cmd: str): Output
   _n += 1
   let base = _scratch() + "/run#{_n}"
   let code = os.run("(" + cmd + ") > " + base + ".out 2> " + base + ".err")
-  let o = Output(out: os.read_file(base + ".out") ?? "", err: os.read_file(base + ".err") ?? "", code: code)
-  let _ = os.remove_file(base + ".out")
-  let _ = os.remove_file(base + ".err")
+  let o = Output(out: fs.read_file(base + ".out") ?? "", err: fs.read_file(base + ".err") ?? "", code: code)
+  let _ = fs.remove_file(base + ".out")
+  let _ = fs.remove_file(base + ".err")
   return o
 
 ## `NAME=value ` in front of a command, for the commands that need an environment variable.

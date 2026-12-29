@@ -5,6 +5,8 @@
 ## shortcuts (the Nim `texel` has all of these): no `--interp`/`--jit`, no repl, debugger or `same`; host tags are fixed to Linux x86_64 (`--tag` adds your own); the runtime header
 ## and `std/` are read from `runtime/` and `std/` above the folder the program runs from, else the current directory (or $TEXEL_RUNTIME,
 ## $TEXEL_STD) instead of being embedded; the temp directory comes from `mktemp -d`; a library is always `libNAME.so` (Linux).
+import std/fs
+import std/path as paths
 import std/str
 import std/os
 import std/json
@@ -103,7 +105,7 @@ fn apply_target(o: Opts, name: str)
       o.cc = "emcc"
     else
       let sdk = getenv("EMSDK") ?? ""
-      if sdk.len > 0 && file_exists("#{sdk}/upstream/emscripten/emcc")
+      if sdk.len > 0 && fs.exists("#{sdk}/upstream/emscripten/emcc")
         o.cc = "#{sdk}/upstream/emscripten/emcc"
       else
         die("error: --target wasm needs emscripten (emcc): install it and run `source emsdk_env.sh`, or set EMSDK")
@@ -256,7 +258,7 @@ fn clang_flags(o: Opts): array[str]
     else if zt.len > 0
       out.push("--target=" + zt[0])
     else
-      out.push("--target=#{base_name(o.cc).split("-")[0]}-w64-mingw32")
+      out.push("--target=#{paths.file_name(o.cc).split("-")[0]}-w64-mingw32")
     # the search list goes to stderr (`zig cc` knows only `-v`, which prints the same list)
     match capture("{ " + quote_shell(o.cc) + (zt.len > 0 ? " -E -v -x c /dev/null 2>&1; }" : " -E -Wp,-v -x c /dev/null 2>&1; }"))
       | err(e) =>
@@ -297,7 +299,7 @@ fn check_ir(prog: IProgram, stage: str)
     die("error: the IR broke #{probs.len} of its own rules #{stage}")
 
 fn front_end(path: str, o: Opts): IProgram
-  let src_ok = file_exists(path)
+  let src_ok = fs.exists(path)
   if !src_ok
     die("cannot read #{path}")
   let sm = SourceMap.new()
@@ -315,7 +317,7 @@ fn front_end(path: str, o: Opts): IProgram
           tree = expanded
       phase("macros:                   ")
       fe_tree = tree
-      var dir = dir_name(path)
+      var dir = paths.parent_dir(path)
       if dir.len == 0
         dir = "."
       let dirs = [dir]
@@ -325,7 +327,7 @@ fn front_end(path: str, o: Opts): IProgram
       for d in o.inc_dirs
         all_dirs.push(d)
       var found: array[TexelError] = []
-      match check_module(sm, base_name(path), tree, all_dirs, clang_flags(o), NULL, found)
+      match check_module(sm, paths.file_name(path), tree, all_dirs, clang_flags(o), NULL, found)
         | err(e) =>
           fail_at(sm, e)
         | ok(prog) =>
@@ -343,6 +345,8 @@ fn run_driver(driver: str, what: str): str
   let sm = SourceMap.new()
   driver_what = what
   var out = ""
+  let measuring = measure_on
+  measure_on = false                     # the macro runs in the interpreter, which has no measure frames: only the program being built is measured
   match load_program(sm, "<macro>", driver, g_opts.tags)
     | err(e) =>
       fail_at(sm, e)
@@ -357,22 +361,23 @@ fn run_driver(driver: str, what: str): str
             exit(1)
           out = r.output
   driver_what = ""
+  measure_on = measuring
   return out
 
 ## The nearest folder at or above `dir` that holds `.git`; `dir` itself when none does.
 fn project_root(dir: str): str
   var d = normalize_path(dir)
   while d.len > 1
-    if file_exists("#{d}/.git/HEAD")
+    if fs.exists("#{d}/.git/HEAD")
       return d
-    d = dir_name(d)
+    d = paths.parent_dir(d)
   return normalize_path(dir)
 
 ## `texelc measure A.json [B.json]`: what a saved `--measure` run holds, or what changed from A to B.
 fn load_measure(path: str): Json
   var text = ""
-  match read_file(path)
-    | err(e) => die("cannot read #{path}: #{e}")
+  match fs.read_file(path)
+    | err(e) => die("cannot read #{path}: #{fs.message(e)}")
     | ok(t) => text = t
   var out = Json.Null
   match parse(text)
@@ -450,9 +455,9 @@ fn runtime_header(): str
   let home = getenv("TEXEL_RUNTIME") ?? ""
   if home.len == 0
     return embed("../runtime/rt.h")
-  match read_file("#{home}/rt.h")
+  match fs.read_file("#{home}/rt.h")
     | err(e) =>
-      die("cannot read the runtime header: #{e}")
+      die("cannot read the runtime header: #{fs.message(e)}")
     | ok(t) =>
       return t
   return ""
@@ -466,20 +471,6 @@ fn absolute_dir(d: str): str
     | err(e) =>
       return d
   return d
-
-## Where built runtime objects are kept between runs: $TEXEL_CACHE, else $XDG_CACHE_HOME/texel, else ~/.cache/texel.
-fn cache_dir(): str
-  let c = getenv("TEXEL_CACHE") ?? ""
-  if c.len > 0
-    return c
-  let x = getenv("XDG_CACHE_HOME") ?? ""
-  if x.len > 0
-    return x + "/texel"
-  return (getenv("HOME") ?? "/tmp") + "/.cache/texel"
-
-## A 128-bit name for `text`: two hashes of it with different seeds, as 32 hex digits.
-fn content_key(text: str): str
-  return hex64(xxh3_64(text)) + hex64(xxh3_64(text, 0x9E3779B97F4A7C15u64))
 
 var cc_ids: Map[str, str] = Map[str, str].new()
 
@@ -622,7 +613,7 @@ fn compile_c(csrc: str, stem: str, o: Opts, exe: str): bool
 
 ## Write `text` to `path` unless the file already holds exactly that: a build that looks at modification times then sees an unchanged unit as unchanged.
 fn write_if_changed(path: str, text: str): bool
-  if (read_file(path) ?? "\0") == text
+  if (fs.read_file(path) ?? "\0") == text
     return false
   write_or_die(path, text)
   return true
@@ -636,7 +627,7 @@ fn header_deps_text(o: Opts, flags: str, dir: str): str
     let f = w.trim()
     if f.len == 0 || f.ends_with(":") || f == "program.h"
       continue
-    text += base_name(f) + "\n" + (read_file(f.starts_with("/") ? f : dir + "/" + f) ?? "") + "\n"          # its name, not its folder: the same build in another folder is the same
+    text += paths.file_name(f) + "\n" + (fs.read_file(f.starts_with("/") ? f : dir + "/" + f) ?? "") + "\n"          # its name, not its folder: the same build in another folder is the same
   return text
 
 ## Build a program that was written as a header and several C files (`--units`): in `dir` (kept between builds when it is `exe`.units, thrown away after a
@@ -692,7 +683,7 @@ fn compile_units(us: Units, o: Opts, exe: str, dir0: str): bool
     eprint("texelc: compiled #{jobs.len} of #{us.units.len} units (the rest came from #{od})")
   if code == 0
     let lkey = content_key(objs + keys + rt_obj + fl.lf + cc_id(o.cc))
-    var linked = run("test -f " + quote_shell(exe)) == 0 && (read_file("#{dir}/link.key") ?? "") == lkey
+    var linked = run("test -f " + quote_shell(exe)) == 0 && (fs.read_file("#{dir}/link.key") ?? "") == lkey
     if !linked
       code = run(quote_shell(o.cc) + objs + " " + quote_shell(rt_obj) + " -o " + quote_shell(exe) + fl.lf)
       if code == 0
@@ -757,8 +748,8 @@ fn same_main(path: str): int
   var k = 0
   for name in modes
     let code = run(quote_shell(me) + " run " + flags[k] + " " + quote_shell(path) + " > " + quote_shell("#{dir}/out") + " 2> " + quote_shell("#{dir}/err"))
-    let so = read_file("#{dir}/out") ?? ""
-    let es = (read_file("#{dir}/err") ?? "").trim().split("\n")
+    let so = fs.read_file("#{dir}/out") ?? ""
+    let es = (fs.read_file("#{dir}/err") ?? "").trim().split("\n")
     runs.push(SameRun(mode: name, out: so, last_err: es[(es.len as int) - 1], code: code))
     k += 1
   let _ = run("rm -rf " + quote_shell(dir))
@@ -851,9 +842,9 @@ fn unsafe_report_main(path: str, o: Opts): int
 fn fmt_main(_path: str, o: Opts): int
   var status = 0
   for f in o.rest
-    match read_file(f)
+    match fs.read_file(f)
       | err(e) =>
-        eprint("texelc: cannot read #{f}: #{e}")
+        eprint("texelc: cannot read #{f}: #{fs.message(e)}")
         status = 1
       | ok(text) =>
         match format_source(text, o.wrap)
@@ -874,18 +865,18 @@ fn fmt_main(_path: str, o: Opts): int
 
 ## `texelc doc [--format json|md] FILE...`: the documentation of the files (the model of docs/DOCGEN.md) as JSON, or as one Markdown page per file.
 fn write_or_die(path: str, text: str)
-  match write_file(path, text)
+  match fs.write_file(path, text)
     | err(e) =>
-      die("texelc: cannot write #{path}: #{e}")
+      die("texelc: cannot write #{path}: #{fs.message(e)}")
     | ok(w) =>
       return
 
 fn doc_main(o: Opts): int
   var mods: array[doc.Item] = []
   for f in o.rest
-    match read_file(f)
+    match fs.read_file(f)
       | err(e) =>
-        eprint("texelc: cannot read #{f}: #{e}")
+        eprint("texelc: cannot read #{f}: #{fs.message(e)}")
         return 1
       | ok(src) =>
         match doc_module(src, f)
@@ -949,8 +940,8 @@ fn main()
       lsp_dirs.push(d)
     exit(serve_lsp(run_driver, lsp_dirs, clang_flags(o), o.tags))
   # `texelc build` or `texelc build STEP` (no source file): run this directory's build.texel (std/build), which gets this compiler's path as its first argument
-  if cmd == "build" && (o.rest.len == 0 || (o.rest.len == 1 && !o.rest[0].ends_with(".texel") && !file_exists(o.rest[0])))
-    if !file_exists("build.texel")
+  if cmd == "build" && (o.rest.len == 0 || (o.rest.len == 1 && !o.rest[0].ends_with(".texel") && !fs.exists(o.rest[0])))
+    if !fs.exists("build.texel")
       die("error: no build.texel in this directory (to compile a file, write `texelc build FILE`)")
     var script_rest: array[str] = ["build.texel", arg(0)]
     for r in o.rest
@@ -973,7 +964,7 @@ fn main()
     match capture("pwd")
       | err(e) => die("cannot tell the current folder: #{e}")
       | ok(d) => measure_cwd = d.trim()
-    let main_dir = dir_name(path.starts_with("/") ? path : "#{measure_cwd}/#{path}")
+    let main_dir = paths.parent_dir(path.starts_with("/") ? path : "#{measure_cwd}/#{path}")
     measure_root = project_root(main_dir)
   if cmd == "test"
     if !o.doc_tests
@@ -997,7 +988,7 @@ fn main()
     exit(unsafe_report_main(path, o))
   if cmd == "check"
     g_short_errors = true
-  var stem = base_name(path)
+  var stem = paths.file_name(path)
   if stem.ends_with(".texel")
     stem = stem.slice(0, stem.len - 6)
   let prog = front_end(path, o)
@@ -1029,7 +1020,7 @@ fn main()
   if cmd == "dbg"
     # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
     load_libs(o.libs, o.lib_dirs)
-    var ddirs: array[str] = [dir_name(path)]
+    var ddirs: array[str] = [paths.parent_dir(path)]
     let derr = load_c_sources(prog.includes, ddirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
     if derr.len > 0
       die("error: #{derr}")
@@ -1041,7 +1032,7 @@ fn main()
     if cmd != "run"
       die("error: --interp is for `run`")
     load_libs(o.libs, o.lib_dirs)
-    var cdirs: array[str] = [dir_name(path)]
+    var cdirs: array[str] = [paths.parent_dir(path)]
     let cerr = load_c_sources(prog.includes, cdirs, o.inc_dirs, o.lib_dirs, o.libs, o.defines)
     if cerr.len > 0
       die("error: #{cerr}")
@@ -1123,7 +1114,7 @@ fn main()
   if cmd == "prof"
     o.debug_info = true                    # -g and frame pointers, so perf can name the functions and walk the calls
     o.opt = "2"
-  o.inc_dirs.push(dir_name(path))          # `import c "x.h"` is a quoted #include of the file next to the source
+  o.inc_dirs.push(paths.parent_dir(path))          # `import c "x.h"` is a quoted #include of the file next to the source
   if o.jit
     if cmd != "run"
       die("error: --jit is for `run`")
@@ -1152,14 +1143,14 @@ fn main()
     exit(3)
   phase("C compiler (and link):    ")
   if o.lib
-    let header = dir_name(exe) + "/" + stem + ".h"
+    let header = paths.parent_dir(exe) + "/" + stem + ".h"
     write_or_die(header, emit_header(prog, stem))
     eprint("texelc: wrote #{exe} and #{header}")
   if cmd == "debug"
     # gdb on the compiled program: its source is your .texel file (the generated C carries `#line`), and str and array values are printed as text
     # and lists (runtime/texel-gdb.py)
     write_or_die("#{run_dir}/texel-gdb.py", embed("../runtime/texel-gdb.py"))
-    var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (dir_name(path).len > 0 ? dir_name(path) : "."))
+    var gcmd = "gdb -q -ex " + quote_shell("source #{run_dir}/texel-gdb.py") + " -ex " + quote_shell("directory " + (paths.parent_dir(path).len > 0 ? paths.parent_dir(path) : "."))
     gcmd += " -ex 'set breakpoint pending on' -ex 'set debuginfod enabled off' -ex 'tbreak u_main' -ex run --args " + quote_shell(exe)
     for i in 1..(o.rest.len as int)
       gcmd += " " + quote_shell(o.rest[i])
@@ -1208,13 +1199,13 @@ fn main()
       run_cmd += " " + quote_shell(o.rest[i])
     let saved = "#{stem}.measure.json"
     if o.measure
-      if file_exists(saved)
+      if fs.exists(saved)
         let _ = run("mv -f " + quote_shell(saved) + " " + quote_shell("#{stem}.measure.prev.json"))
       run_cmd = "TEXEL_MEASURE_OUT=" + quote_shell(saved) + " " + run_cmd
     let code = run(run_cmd)
-    if o.measure && file_exists(saved)
+    if o.measure && fs.exists(saved)
       let prev = "#{stem}.measure.prev.json"
-      eprint("saved #{saved}" + (file_exists(prev) ? "; compare with the run before: texelc measure #{prev} #{saved}" : ""))
+      eprint("saved #{saved}" + (fs.exists(prev) ? "; compare with the run before: texelc measure #{prev} #{saved}" : ""))
     let _ = run("rm -rf " + quote_shell(run_dir))
     if o.safe && code == 0
       eprint(safe_summary(o, "ran clean"))

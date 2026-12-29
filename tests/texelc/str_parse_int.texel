@@ -1,0 +1,25 @@
+# `parse_int` covers all of i64 (-2^63 included) and says none instead of wrapping past it.
+# expect: -9223372036854775808: -9223372036854775808
+# expect: 9223372036854775807: 9223372036854775807
+# expect: 9223372036854775808: none
+# expect: -9223372036854775809: none
+# expect: 99999999999999999999: none
+# expect: -0: 0
+# expect: 0: 0
+# expect: 007: 7
+# expect: -12: -12
+# expect: +5: none
+# expect: : none
+# expect: -: none
+# expect: 1x: none
+# expect: -9223372036854775807: -9223372036854775807
+import std/str
+
+fn show(t: str)
+  match t.parse_int()
+    | some(v) => print("#{t}: #{v}")
+    | none => print("#{t}: none")
+
+fn main()
+  for t in ["-9223372036854775808", "9223372036854775807", "9223372036854775808", "-9223372036854775809", "99999999999999999999", "-0", "0", "007", "-12", "+5", "", "-", "1x", "-9223372036854775807"]
+    show(t)

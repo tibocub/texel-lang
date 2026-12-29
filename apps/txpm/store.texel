@@ -1,7 +1,7 @@
 ## The package store (`txpm/README.md` section 3): every package version lives once, in a directory named for what is in it.
 ##
 ## `<root>/store/<tree hash>-<name>-<version>/` holds the package's files as they were when it was added. The name carries the
-## tree hash (`treehash.texel`), so two different contents never share a directory and a directory can be checked at any time
+## tree hash (`std/treehash`), so two different contents never share a directory and a directory can be checked at any time
 ## (`verify`). A package is added by copying it into `<root>/tmp/<hash>.tmp` and renaming that directory into place, so a store
 ## entry is complete or absent, never half there.
 ##
@@ -11,7 +11,10 @@ import std/os as sys
 import std/path
 import std/str
 import std/time
-import treehash
+import std/treehash
+
+## What a package leaves out of its hash: version control and txpm's own bookkeeping.
+const SKIP: array[str] = [".git", ".txpm"]
 
 ## The root directory of the store and of txpm's other state.
 fn root(): Result[str, str]
@@ -101,7 +104,7 @@ fn find(root_dir: str, hash: str, name: str, version: str): Option[str]
 ## shortcut: two txpm processes adding the same content at once are told apart by a `<hash>.tmp` directory; one that finds it older than ten minutes
 ## takes it for a crash's leftover and removes it. Upgrade to a lock file if txpm is run by many users at once.
 fn add(root_dir: str, src: str, name: str, version: str, hash: str = ""): Result[Entry, str]
-  let actual = treehash.tree_hash(src)?
+  let actual = treehash.tree_hash(src, SKIP)?
   if hash.len > 0 && hash != actual
     return err("the content of " + src + " is " + actual + ", not the " + hash + " that was expected")
   let dest = entry_dir(root_dir, actual, name, version)
@@ -125,9 +128,9 @@ fn add(root_dir: str, src: str, name: str, version: str, hash: str = ""): Result
         let _ = _io("cannot make " + tmp, make_dir(tmp))?
       else
         return err(_fail("cannot make " + tmp, e))
-  let files = treehash.files_of(src)?
+  let files = treehash.files_of(src, SKIP)?
   let _ = _copy_tree(src, tmp, files)?
-  let copied = treehash.tree_hash(tmp)?
+  let copied = treehash.tree_hash(tmp, SKIP)?
   if copied != actual
     let _ = remove_all(tmp)
     return err("the copy of " + src + " does not match the original (" + copied + " against " + actual + "): the disk may be failing")
@@ -145,7 +148,7 @@ fn verify(dir: str): Result[bool, str]
   match parsed
     | none => return err(dir + " is not a store entry")
     | some(en) =>
-      let actual = treehash.tree_hash(dir)?
+      let actual = treehash.tree_hash(dir, SKIP)?
       if actual != en.hash
         return err(dir + " holds " + actual + ", not what its name says (" + en.hash + ")")
       return ok(true)

@@ -37,6 +37,7 @@ Modules with per-target bodies (count of tagged declarations):
 | `fs` | 30 | 24 | 2 | | | files, directories, links, modes, atomic write; macOS differs for `mkdtemp` and modification times |
 | `term` | 5 | 14 | | | | raw mode and size of the console |
 | `net` | 2 | 2 | | 1 | | TCP |
+| `http` | | | | | | over `net`: whatever `net` runs on (no wasm); `https://` also needs `curl` on the machine |
 | `os`, `path`, `cli`, `lsp` | 2 to 3 each | 1 to 3 | | | | |
 | `time` | 1 | | | | | |
 | `thread` | | | | | 3 | real threads need `-pthread` on wasm and a cross-origin-isolated page |

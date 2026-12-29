@@ -8,6 +8,7 @@
 ##   * an input that fails to check or aborts changes nothing
 ##
 ## At a terminal the lines are edited with std/readline: history (kept in `~/.texel_history`) and Tab completion.
+import std/path as paths
 import std/str
 import std/os
 import ir
@@ -304,7 +305,7 @@ fn debug_main(tree: Node, prog: IProgram, sm: SourceMap, path: str, args: array[
       r.decls.push(Decl(name: decl_name(n), text: node_text(n)))
   let d = Debugger.new(mode: DbgMode.Run, stop_at_abort: true)
   r.dbg = d
-  let env = DbgEnv.new(d: d, prog: prog, main_file: base_name(path))
+  let env = DbgEnv.new(d: d, prog: prog, main_file: paths.file_name(path))
   env.eval_in = fn(sel: int, src: str) eval_in_frame(r, sel, src)
   env.source_line = fn(file: str, line: int) program_source_line(sm, file, line)
   r.env = env
@@ -322,7 +323,7 @@ fn debug_main(tree: Node, prog: IProgram, sm: SourceMap, path: str, args: array[
 
 fn program_source_line(sm: SourceMap, file: str, line: int): str
   for f in sm.files
-    if base_name(f.name) == base_name(file) || base_name(f.shown) == base_name(file)
+    if paths.file_name(f.name) == paths.file_name(file) || paths.file_name(f.shown) == paths.file_name(file)
       let ls = f.src.split("\n")
       if line >= 1 && line <= (ls.len as int)
         return ls[line - 1]

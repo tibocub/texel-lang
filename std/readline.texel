@@ -21,6 +21,7 @@
 ## # expect: hello
 ## ```
 
+import std/fs
 import std/term
 import std/terminal
 import std/str
@@ -108,7 +109,7 @@ class Editor
 
   ## Adds the lines of the file, when there is one.
   fn load_history(self, path: str)
-    match read_file(path)
+    match fs.read_file(path)
       | ok(text) =>
         for l in text.split("\n")
           self.remember(l)
@@ -116,7 +117,7 @@ class Editor
         return
 
   fn save_history(self, path: str)
-    let _ = write_file(path, self.history.join("\n") + "\n")
+    let _ = fs.write_file(path, self.history.join("\n") + "\n")
 
   fn _set(self, text: str)
     self._buf = _chars(text)

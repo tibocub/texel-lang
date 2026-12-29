@@ -1,0 +1,18 @@
+# std/cli: an `int` option takes any value `int` holds (64 bits here), and refuses the rest.
+# expect: 5
+# expect: 4294967296
+# expect: 9223372036854775807
+# expect: 7
+import std/cli
+
+fn run(args: array[str])
+  cli("big")
+    opt(size, int, "-s", "--size", "a size", 7)
+    action()
+      print("#{size}")
+
+fn main()
+  run(["big", "--size", "5"])
+  run(["big", "--size", "4294967296"])
+  run(["big", "-s", "9223372036854775807"])
+  run(["big"])

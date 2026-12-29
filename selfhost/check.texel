@@ -3,6 +3,8 @@
 ## `for a..b`, `return`, `break`, `continue`, calls with default and named arguments, `print` with `#{}`. Anything else is
 ## reported as "not supported by the texel checker yet", so tests/check_same.sh compares exactly what both checkers accept.
 ## Errors are `Result` values, as in the parser.
+import std/fs
+import std/path as paths
 import std/str
 import std/fmt
 import std/os
@@ -876,7 +878,7 @@ class Checker
         st.fields.push(Field(name: m.text, ty: ft))
         defaults.push(m.kids[1].kind == NodeKind.Empty ? NULL : m.kids[1])
       else if m.kind != NodeKind.Fn
-        return err(unsupported(m, "`#{kind_name(m.kind)}` inside a struct"))
+        return err(unsupported(m, "`#{ast.kind_name(m.kind)}` inside a struct"))
     if st.fields.len == 0 && st.kind == TyKind.Struct
       return err(bad(n, "struct #{n.text} needs at least one field"))
     self.defaults.set(st.sname, FieldDefaults.new(list: defaults))
@@ -2435,6 +2437,16 @@ class Checker
       if et.variants[vi].fields.len > 0
         return err(bad(n, "#{ty_name(et)}.#{n.text} carries values: write #{ty_name(et)}.#{n.text}(...)"))
       return ok(IExpr.new(kind: ExprKind.VariantNew, ty: et, ival: vi as i64, loc: l))
+    if n.kind == NodeKind.Field && (n.text == "max" || n.text == "min") && n.kids[0].kind == NodeKind.Name && in_list(n.kids[0].text, ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "isize", "usize", "int"]) && !self.is_shadowed(n.kids[0].text) && !self.structs.has(n.kids[0].text) && !self.aliases.has(n.kids[0].text)
+      # `u64.max`, `i32.min`: the limits of an integer type, as a constant of that type
+      let it = self.type_of(n.kids[0])?
+      let w = it.bits as u64
+      var bits = 0ull
+      if it.signed
+        bits = n.text == "max" ? (1ull << (w - 1)) - 1ull : 0ull -% (1ull << (w - 1))
+      else if n.text == "max"
+        bits = w == 64ull ? 0ull -% 1ull : (1ull << w) - 1ull
+      return ok(int_lit(it, bits as% i64, l))
     var obj = self.expr(n.kids[0], NULL)?
     if n.kind == NodeKind.Arrow
       let ot = obj.ty as Ty
@@ -3660,10 +3672,10 @@ class Checker
     if !(n_args == declared || (v.fields.len == 0 && n_args == 0))
       var hint = ""
       if v.fields.len > 0
-        var fs: array[str] = []
+        var field_texts: array[str] = []
         for f in v.fields
-          fs.push("#{f.name}: #{ty_name(f.ty)}")
-        hint = "its fields: #{fs.join(", ")}"
+          field_texts.push("#{f.name}: #{ty_name(f.ty)}")
+        hint = "its fields: #{field_texts.join(", ")}"
       return err(bad(n, "#{ty_name(et)}.#{v.name} takes #{declared} value(s), found #{n_args}", hint))
     var vals: array[IExpr] = []
     var stored = 0
@@ -4288,8 +4300,8 @@ class Checker
       let esrc = self.sm.files[self.sm.file_at(n.lo)]
       if esrc.shown.starts_with("std/")
         return err(bad(n, "`embed` is not available in the standard library"))
-      let epath = dir_name(esrc.shown) + "/" + n.kids[1].text
-      match read_file(epath)
+      let epath = paths.parent_dir(esrc.shown) + "/" + n.kids[1].text
+      match fs.read_file(epath)
         | err(e) =>
           return err(bad(n.kids[1], "cannot read `#{epath}`"))
         | ok(text) =>
@@ -4650,7 +4662,7 @@ class Checker
       return self.call_expr(n, hint)
     if k == NodeKind.Block
       return self.block_value(n, hint)
-    return err(unsupported(n, "`#{kind_name(k)}`"))
+    return err(unsupported(n, "`#{ast.kind_name(k)}`"))
 
   # ---------------------------------------------------------------- statements
 
@@ -5018,6 +5030,9 @@ class Checker
       let k = value.kind
       if k == NodeKind.Int || k == NodeKind.Float || k == NodeKind.Str || k == NodeKind.Bool
         kids.push(a)
+        continue
+      if k == NodeKind.Name && self.lookup(value.text) == NULL && self.funcs.has(value.text)
+        kids.push(a)                  # a function's name holds nothing: left as it is, it still takes the type the parameter wants (`fn await(...)`)
         continue
       let held = "spawn#{id}_#{i}__"
       self.stmt(hold(held, value))?
@@ -8008,16 +8023,16 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
           return err(bad(n, "the name `#{vn}` is already defined"))
         c.global_decls.push(n)
       | NodeKind.ImportC =>
-        var alias = base_name(n.text)
+        var alias = paths.file_name(n.text)
         if n.kids[0].kind == NodeKind.Name
           alias = n.kids[0].text
         else
-          alias = without_extension(alias)
+          alias = paths.with_extension(alias, "")
         if c.imports.has(alias) || alias == "c"
           return err(bad(n, "the name `#{alias}` is already used by another import"))
         var quoted = false
         for d in c.include_dirs
-          if file_exists(d + "/" + n.text)
+          if fs.exists(d + "/" + n.text)
             quoted = true
         match open_header(n.text, quoted, c.include_dirs, c.target, c.cflags)
           | err(e) =>
@@ -8030,7 +8045,7 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
       | NodeKind.Let =>
         return err(bad(n, "a top-level `let` is not supported", "write `const` for a number, bool or string constant, or `var` for a variable"))
       | _ =>
-        return err(unsupported(n, "`#{kind_name(n.kind)}` at the top level"))
+        return err(unsupported(n, "`#{ast.kind_name(n.kind)}` at the top level"))
   # 1b. functions that are generic without a written `[T]`
   for n in tree.kids
     if n.kind == NodeKind.Fn

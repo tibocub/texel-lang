@@ -1,0 +1,31 @@
+## How txpm fetches an address: `file://` is read from disk, everything else is `std/http` (`http://` over `std/net`, `https://` through `curl`).
+##
+## Nothing here trusts the source. A package manager checks what it fetches against hashes and signatures (`treehash`, `std/monocypher`), so this only has
+## to move bytes and never run away: the size is capped whatever the scheme.
+import std/fs
+import std/http
+import std/str
+
+## The path of a `file:` address. On Windows `file:///C:/x` names `C:/x`, without the leading slash.
+@windows
+fn _file_path(p: str): str = p.len >= 3 && p[2] == ':' ? p.tail(1) : p
+
+@!windows
+fn _file_path(p: str): str = p
+
+## Fetches `url`. A `file:///path` address is read from disk (status 200); any other goes to `http.get`: a status other than 200 is not an error here, look at
+## `status`. A source that cannot be reached, a truncated body or one over `limit` bytes is.
+fn get(url: str, limit: int = http.MAX_BODY): Result[http.Response, str]
+  if url.to_lower().starts_with("file://")
+    let rest = url.tail(7)
+    if rest.len == 0 || rest[0] != '/'
+      return err("`" + url + "`: a file address is file:///path")
+    let path = _file_path(rest)
+    match fs.read_file(path)
+      | ok(text) =>
+        if text.len > limit
+          return err("the file is larger than #{limit} bytes")
+        return ok(http.Response.new(status: 200, reason: "OK", headers: [], body: text))
+      | err(e) =>
+        return err("cannot read " + path + ": " + fs.message(e))
+  return await http.get(url, [], limit)

@@ -11,6 +11,8 @@
 ## What it knows about a name comes from the file's declarations (the doc model, selfhost/docs.texel) and from the locals of the function the cursor is in;
 ## it does not infer the type of an expression. A receiver whose type is not written or obvious (`x.` where `x` came from a call) lists the members of every type it knows.
 ## Limits: changes to another open file are seen by the compiler after that file is saved; a column counts UTF-16 units unless the editor agrees on UTF-8.
+import std/fs
+import std/path as paths
 import c "stdio.h" as io
 import std/str
 import std/os
@@ -252,14 +254,14 @@ fn unit_of_path(srv: Server, path: str): Option[Unit]
     let u = srv.units.at(path)
     if u.open
       return some(u)
-    match read_file(path)
+    match fs.read_file(path)
       | ok(t) =>
         if t != u.text
           rebuild(srv, u, t)
         return some(u)
       | err(e) =>
         return none
-  match read_file(path)
+  match fs.read_file(path)
     | ok(t) =>
       let u = new_unit(srv, path, t)
       srv.units.set(path, u)
@@ -289,7 +291,7 @@ fn import_alias(n: Node): str
 fn imported_unit(srv: Server, from: Unit, n: Node): Option[Unit]
   if n.text.starts_with("std/")
     return unit_of_std(srv, n.text.tail(4))
-  return unit_of_path(srv, modules.join_path(parent_dir(from.path), n.text + ".texel"))
+  return unit_of_path(srv, modules.join_path(modules.parent_dir(from.path), n.text + ".texel"))
 
 ## Every module `from` imports, by alias.
 fn imports_of(srv: Server, from: Unit): Map[str, Unit]
@@ -617,10 +619,10 @@ fn check_unit(srv: Server, u: Unit)
           failed = true
           e0 = e
         | ok(tree) =>
-          var dirs = [parent_dir(u.path) == "" ? "." : parent_dir(u.path)]
+          var dirs = [modules.parent_dir(u.path) == "" ? "." : modules.parent_dir(u.path)]
           for d in srv.inc_dirs
             dirs.push(d)
-          match check_module(sm, base_name(u.path), tree, dirs, srv.cflags, NULL, warnings)
+          match check_module(sm, paths.file_name(u.path), tree, dirs, srv.cflags, NULL, warnings)
             | err(e) =>
               failed = true
               e0 = e

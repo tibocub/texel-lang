@@ -14,7 +14,7 @@
 ## Every error says `package.yaml: line N: what is wrong`.
 import std/str
 import std/yaml
-import version
+import std/version
 
 ## One dependency, from `requires` or `native`.
 struct Dep

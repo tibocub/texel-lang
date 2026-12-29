@@ -5,7 +5,7 @@
 # expect: skipped: ok
 # expect: errors: ok
 # The expected values come from Python's hashlib over the same files (sorted by bytes: `a-b` < `a.txt` < `a/b`).
-import treehash
+import std/treehash
 import std/fs
 import std/path
 import std/str
@@ -38,8 +38,11 @@ fn all_bytes(): str
     out += (i as u8).char_str()
   return out
 
+## What a package leaves out (txpm's choice): the default of `treehash` is `.git` alone.
+const SKIP: array[str] = [".git", ".txpm"]
+
 fn hash_of(root: str): str
-  match treehash.tree_hash(root)
+  match treehash.tree_hash(root, SKIP)
     | ok(h) => return h
     | err(e) => return "error: " + e
 
@@ -83,7 +86,7 @@ fn main()
   print("tree hash: #{verdict(hash_of(root) == want)}")
 
   var lines = ""
-  match treehash.manifest_lines(root)
+  match treehash.manifest_lines(root, SKIP)
     | ok(t) => lines = t
     | err(e) => lines = e
   let first = "Upper.txt 0bfe935e70c321c7ca3afc75ce0d0ca2f98b5422e008bb31c00c6d7f1f1c0ad6\na-b af9d2c92ddc38ca77b3cd29e944c9b61928032808d3a3cb6c3a3c8965067291e\na.txt 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\na/b 939d59d1285efa522f3964451c00cbfea1e22d19a6769b9aa00317fecd681e93\n"
@@ -105,12 +108,16 @@ fn main()
 
   put(root, ".git/more", "changing what is skipped changes nothing")
   let _ = make_dir_all(join_path(root, "emptier"))
-  print("skipped: #{verdict(hash_of(root) == want)}")
+  var by_default = ""
+  match treehash.tree_hash(root)
+    | ok(h) => by_default = h
+    | err(e) => by_default = e
+  print("skipped: #{verdict(hash_of(root) == want && by_default != want)}")           # with the default, `.txpm/state` counts
 
   var errs = hash_of(join_path(root, "missing")).starts_with("error: cannot read ")
   let linked = link("a.txt", join_path(root, "ln"))
   errs = errs && linked == links_work()
   if linked
-    errs = errs && hash_of(root) == "error: a package cannot contain a symbolic link: ln"
+    errs = errs && hash_of(root) == "error: a hashed folder cannot contain a symbolic link: ln"
   print("errors: #{verdict(errs)}")
   let _ = remove_all(root)

@@ -1,4 +1,5 @@
 ## Prints the token stream of a file in a fixed numeric format that the lexer tests compare; `texelc tokens` is the readable form.
+import std/fs
 import std/str
 import std/os
 import lexer
@@ -11,7 +12,7 @@ fn main()
   if arg_count() < 2
     print("usage: tokens FILE")
     exit(2)
-  let src = read_file(arg(1)) ?? ""
+  let src = fs.read_file(arg(1)) ?? ""
   match lex(src)
     | err(e) => print("ERROR #{q(e.msg)} #{e.lo} #{e.hi} #{q(e.hint)}")
     | ok(toks) =>

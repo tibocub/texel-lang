@@ -6,7 +6,7 @@
 # expect: prereleases: ok
 # expect: newest: ok
 # expect: order laws: ok
-import version
+import std/version
 import std/str
 
 fn v(text: str): version.Version

@@ -6,6 +6,7 @@
 ##    header never needs the library, and the texel compiler is not linked against it.
 ##  - errors are values (`Result[.., str]`), not exceptions; libclang's visitor callbacks keep their state in globals,
 ##    saved and restored around the one nested visit (a struct field that is itself a struct).
+import std/fs
 import c "clang_shim.h" as cl
 import c "string.h" as cstr
 import std/str
@@ -72,7 +73,7 @@ fn installed_resource_dir(): str
     return ""
   let major = version.tail(at + 8).split(".")[0]
   for dir in ["/usr/lib/clang/#{major}", "/usr/lib64/clang/#{major}"]
-    if file_exists(dir + "/include/stddef.h")
+    if fs.exists(dir + "/include/stddef.h")
       return dir
   return ""
 

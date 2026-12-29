@@ -232,7 +232,7 @@ fn cli_set(o: CliOption, flag: str, value: str): Result[bool, str]
   if o.kind == "int"
     match value.parse_int()
       | some(n) =>
-        if n < -2147483648 || n > 2147483647
+        if ((n as int) as i64) != n          # `int` is pointer-sized: 64 bits here, 32 on wasm32
           return err("#{flag}: #{value} is out of range")
       | none =>
         return err("#{flag} takes a whole number, not '#{value}'")

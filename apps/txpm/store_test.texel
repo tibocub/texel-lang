@@ -9,7 +9,7 @@
 # expect: modes: ok
 # expect: remove: ok
 import store
-import treehash
+import std/treehash
 import std/fs
 import std/path
 import std/str

@@ -1,0 +1,8 @@
+## A module that brings its own C file: `import c "cdouble.c"` is found next to this file, wherever the program that imports it lives.
+import c "cdouble.c" as cd
+
+fn twice(x: int): int
+  var r = 0
+  unsafe
+    r = cd.cdouble_twice(x as c.int) as int
+  return r
