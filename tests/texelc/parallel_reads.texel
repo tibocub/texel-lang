@@ -1,0 +1,35 @@
+# A parallel loop reads arrays of arrays, strings and structs that hold arrays, without counting them.
+# expect: 60394 119894
+struct R
+  v: array[int]
+
+fn get(rows: array[array[int]], i: int): int
+  var t = 0
+  for row in rows
+    t += row[i]
+  return t
+
+fn len2(s: str): int = s.len
+
+fn main()
+  var rows: array[array[int]] = []
+  var words: array[str] = []
+  for r in 0..200
+    var row: array[int] = []
+    for c in 0..100
+      row.push(r + c)
+    rows.push(row)
+    words.push("w#{r}")
+  var out = [...rows[0]]
+  let held = [R(v: [1, 2])]
+  parallel(chunk: 1) for i in 0..out.len
+    let row = rows[1]
+    var t = row[i] + get(rows, i) + len2(words[i]) + held[0].v[0]
+    for r in 0..rows.len
+      t += rows[r][i]
+    for other in rows
+      t += other[i]
+    for w in words
+      t += w.len
+    out[i] = t
+  print("#{out[0]} #{out[99]}")

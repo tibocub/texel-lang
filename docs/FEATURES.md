@@ -606,12 +606,12 @@ WebAssembly it is an ordinary loop. The compiler refuses what would be a race:
 
 - The loop writes its own locals and `out[i]` (a field of it too), where `i` is the loop's variable. An array written that way
   is used only as `out[i]` and `out.len`. Functions the loop calls write only their own locals.
-- Nothing inside may count references (the `@nogc` rule), since counts are not thread-safe: no new strings, arrays or
-  objects, no `str` element passed on, and no reading of an array of arrays (keep a grid in one flat array,
-  `cells[y * w + x]`).
+- It may read anything (arrays of arrays, strings, objects), but may not create a string, array or object, nor keep or
+  return a reference to one (the `@nogc` rule): reference counts are not thread-safe.
 - No `break` or `return` (`continue` is fine), and no function pointers or stored functions.
 
-Under `unsafe`, the loop may write anywhere (`p[i * 2] = i`) and races are yours to avoid; the counting rule still holds.
+Under `unsafe`, the loop may write anywhere (`p[i * 2] = i`) and races are yours to avoid. The counting rule then holds
+strictly: since anything may change, reading an array of arrays or passing a `str` element on is refused too.
 Not checked: two names for one array (`out` written, and the same array read under another name) is a race, though never a
 read or write out of bounds. There is no `parallel sum` yet: give each piece its own slot, or use threads.
 

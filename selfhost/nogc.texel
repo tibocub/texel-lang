@@ -221,10 +221,18 @@ fn check_parallel(prog: IProgram): Result[bool, TexelError]
       captures.set(f.name, borrow_captures(f))
   if bodies.len == 0
     return ok(true)
-  let found = survey(NoGcWalk.new(prog: prog))
   var funcs: Map[str, IFunc] = Map[str, IFunc].new()
   for f in prog.funcs
     funcs.set(f.name, f)
+  # What passes the checks below writes nothing other code can see, so nothing it reads can be freed under it: the
+  # counts protecting its reads are not needed. Without them it may read arrays of arrays, and pass strings on.
+  let before = survey(NoGcWalk.new(prog: prog))
+  for f in bodies
+    if f.params[f.env > 0 ? 1 : 0].name == "par_lo__"
+      borrow_reads(f)
+      for name in reachable(before, funcs, f.name)
+        borrow_reads(funcs.at(name))
+  let found = survey(NoGcWalk.new(prog: prog))
   var globals: Map[str, bool] = Map[str, bool].new()
   for g in prog.globals
     globals.set(g.name, true)
@@ -241,20 +249,78 @@ fn check_parallel(prog: IProgram): Result[bool, TexelError]
     let body = ParWalk.new(globals: globals, shared: captures.at(f.name), index: loop_var, fname: "")
     body.stmts(f.body)?
     body.reads(f.body)?
-    var seen: Map[str, bool] = Map[str, bool].new()
-    var todo: array[str] = []
-    for cs in found.calls.at(f.name)
-      todo.push(cs.callee)
-    while todo.len > 0
-      let name = todo.pop()
-      if seen.has(name) || !funcs.has(name)
-        continue
-      seen.set(name, true)
-      let callee = funcs.at(name)
-      ParWalk.new(globals: globals, fname: name).stmts(callee.body)?
-      for cs in found.calls.at(name)
-        todo.push(cs.callee)
+    for name in reachable(found, funcs, f.name)
+      ParWalk.new(globals: globals, fname: name).stmts(funcs.at(name).body)?
   return ok(true)
+
+## The functions of the program that `from` calls, directly or through others.
+fn reachable(found: Found, funcs: Map[str, IFunc], from: str): array[str]
+  var seen: Map[str, bool] = Map[str, bool].new()
+  var out: array[str] = []
+  var todo: array[str] = [from]
+  while todo.len > 0
+    let name = todo.pop()
+    for cs in found.calls.at(name)
+      if !seen.has(cs.callee) && funcs.has(cs.callee)
+        seen.set(cs.callee, true)
+        out.push(cs.callee)
+        todo.push(cs.callee)
+  return out
+
+## `var v = retain(place)` ... `release v` becomes a plain borrow, unless `v` is handed on whole (returned, stored).
+fn borrow_reads(f: IFunc)
+  var handed: Map[str, bool] = Map[str, bool].new()
+  handed_on(f.body, handed)
+  var gone: Map[str, bool] = Map[str, bool].new()
+  drop_counts(f.body, handed, gone)
+  if gone.len > 0
+    f.body = drop_releases(f.body, gone)
+
+fn handed_on(ss: array[IStmt], out: Map[str, bool])
+  for s in ss
+    if s.kind == StmtKind.Return || s.kind == StmtKind.Var
+      named(s.a, out)
+    if s.kind == StmtKind.Assign
+      named(s.a, out)                             # assigned again: not one value
+      named(s.b, out)
+    built_from(s.a, out)
+    built_from(s.b, out)
+    handed_on(s.body, out)
+    handed_on(s.els, out)
+
+fn named(e: IExpr?, out: Map[str, bool])
+  if e != NULL && (e as IExpr).kind == ExprKind.Var
+    out.set((e as IExpr).sval, true)
+
+fn built_from(e: IExpr?, out: Map[str, bool])
+  if e == NULL
+    return
+  let x = e as IExpr
+  let builds = x.kind == ExprKind.StructLit || x.kind == ExprKind.VariantNew || x.kind == ExprKind.Box
+  for a in x.args
+    if builds
+      named(a, out)
+    built_from(a, out)
+
+fn drop_counts(ss: array[IStmt], handed: Map[str, bool], gone: Map[str, bool])
+  for s in ss
+    if s.kind == StmtKind.Var && s.a != NULL && (s.a as IExpr).kind == ExprKind.Retain && !handed.has(s.name)
+      let inner = (s.a as IExpr).args[0]
+      if inner != NULL && (inner as IExpr).kind != ExprKind.EnvField
+        s.a = inner
+        gone.set(s.name, true)
+    drop_counts(s.body, handed, gone)
+    drop_counts(s.els, handed, gone)
+
+fn drop_releases(ss: array[IStmt], gone: Map[str, bool]): array[IStmt]
+  var out: array[IStmt] = []
+  for s in ss
+    if s.kind == StmtKind.Release && s.a != NULL && (s.a as IExpr).kind == ExprKind.Var && gone.has((s.a as IExpr).sval)
+      continue
+    s.body = drop_releases(s.body, gone)
+    s.els = drop_releases(s.els, gone)
+    out.push(s)
+  return out
 
 fn has_name(names: array[str], name: str): bool
   for n in names
