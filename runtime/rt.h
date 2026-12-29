@@ -1007,7 +1007,13 @@ typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t 
 #define TX_F_WHITE 0x04000000
 #define TX_F_COLOR (TX_F_GRAY | TX_F_WHITE)
 
-TX_RT_VARI(tx_counter tx_live, 0); /* objects alive now (all threads); checked at exit with -DTX_LEAKCHECK */
+/* Objects alive now. The leak check (-DTX_LEAKCHECK) needs one count for the whole program; otherwise only collect_cycles()
+ * reads it, and each thread counts for itself: a shared atomic made every allocation and free fight over one cache line. */
+#ifdef TX_LEAKCHECK
+TX_RT_VARI(tx_counter tx_live, 0);
+#else
+TX_RT_VARI(TX_TLS long tx_live, 0);
+#endif
 TX_RT_VARI(TX_TLS void **tx_pending, NULL);
 TX_RT_VARI(TX_TLS size_t tx_npending, 0);
 TX_RT_VARI(TX_TLS size_t tx_cappending, 0);
