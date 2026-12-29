@@ -977,8 +977,16 @@ static inline void tx_write_fmt(const char *f, ...) {
     tx_put(big, (size_t)n); free(big);
   } else if (n > 0) tx_put(tmp, (size_t)n);
 }
-static inline void tx_write_i64(int64_t v) { tx_write_fmt("%lld", (long long)v); }
-static inline void tx_write_u64(uint64_t v) { tx_write_fmt("%llu", (unsigned long long)v); }
+/* Integers are written by hand: printf spends most of its time reading the format. */
+static inline void tx_write_digits(uint64_t v, int neg) {
+  char tmp[24];
+  char *e = tmp + sizeof tmp, *p = e;
+  do { *--p = (char)('0' + v % 10); v /= 10; } while (v);
+  if (neg) *--p = '-';
+  tx_put(p, (size_t)(e - p));
+}
+static inline void tx_write_i64(int64_t v) { tx_write_digits(v < 0 ? 0 - (uint64_t)v : (uint64_t)v, v < 0); }
+static inline void tx_write_u64(uint64_t v) { tx_write_digits(v, 0); }
 static inline void tx_write_f64(double v, int digits) {
   if (digits >= 0) tx_write_fmt("%.*f", digits, v); else tx_write_fmt("%g", v); }
 static inline void tx_write_bool(bool b) { if (b) tx_put("true", 4); else tx_put("false", 5); }
@@ -1050,6 +1058,7 @@ TX_RT_DEF int tx_cand_remove(void *o) {
 TX_RT_API void tx_thread_free(void);
 #if TX_RT_BODIES
 TX_RT_DEF void tx_thread_free(void) {
+  for (size_t i = 0; i < tx_capsinks; i++) free(tx_sinks[i].p);
   free(tx_sinks); tx_sinks = NULL; tx_nsinks = tx_capsinks = 0;
   free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;
   free(tx_cand); tx_cand = NULL; tx_ncand = tx_capcand = 0;
@@ -1719,13 +1728,14 @@ static inline void tx_sink_push(void) {
     tx_capsinks = tx_capsinks ? tx_capsinks * 2 : 8;
     tx_sinks = (tx_buf *)realloc(tx_sinks, tx_capsinks * sizeof(tx_buf));
     if (!tx_sinks) { fputs("texel: out of memory\n", stderr); exit(101); }
+    memset(tx_sinks + tx_nsinks, 0, (tx_capsinks - tx_nsinks) * sizeof(tx_buf));
   }
-  tx_sinks[tx_nsinks++] = (tx_buf){ NULL, 0, 0 };
+  tx_sinks[tx_nsinks++].n = 0;   /* the buffer of this depth is kept from last time */
 }
 static inline tx_str tx_sink_pop(const char *loc) {
-  tx_buf b = tx_sinks[--tx_nsinks];
-  tx_str s = tx_str_new(b.p, b.n, loc);
-  free(b.p);
+  tx_buf *b = &tx_sinks[--tx_nsinks];
+  tx_str s = tx_str_new(b->p, b->n, loc);
+  if (b->cap > 65536) { free(b->p); b->p = NULL; b->cap = 0; }   /* one huge string does not stay reserved */
   return s;
 }
 static inline bool tx_str_eq(tx_str a, tx_str b) { return a.n == b.n && (a.n == 0 || memcmp(a.p, b.p, a.n) == 0); }
