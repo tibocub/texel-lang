@@ -581,6 +581,8 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   (`var s: st.stat`) or made with `zeroed(st.stat)`: all bytes 0, like `= {0}`. Both are allowed only for C structs. A C `union` is a struct whose
   members share their bytes: `Num(i: 5)` sets one member, any can be read. Bit-fields (`s.a`, wrapping to their width) and nameless struct or union
   members (`s.i`) work like ordinary members; a struct with a member of an unnamed type stays opaque (pointers still work, and the error says why).
+  A function parameter written as an array (`const uint8_t sig[64]`, `uint8_t out[]`) is a pointer to its element, as C adjusts it; an array of
+  arrays (`const int m[][2]`) is not supported yet.
 - **Pooled structs.** `pool struct Node` makes `Node` a handle into a `Pool[Node]` (`var nodes = Pool[Node].new()`, `nodes.add(val: 1)`,
   `nodes.remove(a)`, `for n in nodes`, `nodes.len`, `a.alive`). Fields read and write like a class; a removed node's handle stops the
   program. See `POOLS.md`.
@@ -707,6 +709,19 @@ a closure through it; there is no helper for that yet.
   numbers everywhere) and `std/json` (`parse(text)`: a `Result[Json, str]` whose error names the line and column; `stringify`, `pretty`, `get`, `at`,
   `as_str`/`as_num`/`as_bool`, `put`; `enum Json` with `Null, Bool, Num, Str, Arr, Obj`, so `Json.Num(1.0)` builds and `| Num(n) =>` matches). The
   JSON parser agrees with Python's `json` on 700 random and corrupted documents; numbers are doubles, nesting is limited to 200.
+- `std/sha256` (SHA-256, FIPS 180-4, for when a hash has to stand for the data: a download, a file named by its content, a package's tree): `sha256_hex(data)` (64
+  lowercase hex digits, what `sha256sum` prints), `sha256_raw(data)` (the 32 bytes) and, for data you do not want to hold whole, `sha256_stream()` with
+  `h.update(piece)` and non-destructive `h.hex()` / `h.raw()`; `to_hex(raw)` turns raw bytes into hex. `@nogc` on raw pointers like `std/xxhash`, so `update`
+  allocates nothing. Checked against Python's `hashlib` for every length from 0 to 200, every way to cut 300 bytes in two, the NIST vectors and a million
+  `a`s, in all nine configurations (compiled with sanitizers, `--opt`, in pieces, interpreted).
+- `std/yaml` (a restricted YAML reader for configuration files such as `package.yaml`): `parse(text)` gives a `Result[Yaml, str]` whose error says `yaml: <what>
+  at line L, column C`; `enum Yaml` is `Str`, `List` or `Map`, read with `get(y, key)`, `at(y, i)`, `as_str`, `items`, `keys`, and `line_of(y, key)` /
+  `item_line(y, i)`, the line each key or item was written on (so a tool can edit the file as text and keep its comments). **Every scalar is a string** (`1.10`,
+  `no`, `0123` and `~` stay as written). It reads block mappings and lists (a list may sit at its key's indent, an item may be a mapping), plain and quoted
+  strings, one-line flow lists of strings and `#` comments; it refuses tabs for indentation, anchors, tags, merge keys, block scalars, flow mappings, document
+  markers, `: ` in a plain value and a repeated key, each with its own message. Checked against Ruby's Psych (`tests/yaml.sh`): documents generated in the
+  subset read identically (600 compared by hand during development, 150 in the suite), and 3,000 randomly corrupted ones never crashed it and were never accepted when Psych
+  refuses them or read differently (it is stricter than Psych on purpose, and the comparison found and fixed eight places where it was not).
 - `std/xxhash` (very fast hashes that are **not cryptographic**: for comparing files, finding duplicates and keying tables, never for secrets or
   anything an attacker chooses): `xxh3_64(data, seed = 0)` (XXH3, the best on short input and the one to pick by default), `xxh64(data, seed = 0)` and
   `xxh32(data, seed = 0)`; for data you do not want to hold whole, `xxh3_stream(seed)`, `xxh64_stream(seed)` and `xxh32_stream(seed)` with `h.update(piece)`

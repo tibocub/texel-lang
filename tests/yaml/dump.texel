@@ -1,0 +1,25 @@
+import std/yaml
+import std/fs
+
+
+fn show(y: yaml.Yaml, ind: str)
+  match y
+    | Str(s) => print(ind + "S:" + "#{s.len}" + ":" + s)
+    | List(items, lines) =>
+      print(ind + "L")
+      for i in 0..items.len
+        show(items[i], ind + "  ")
+    | Map(keys, vals, lines) =>
+      print(ind + "M")
+      for i in 0..keys.len
+        print(ind + " K:" + keys[i])
+        show(vals[i], ind + "  ")
+
+fn main(args: array[str]): int
+  match fs.read_file(args[1])
+    | ok(text) =>
+      match yaml.parse(text)
+        | ok(y) => show(y, "")
+        | err(e) => print("ERR " + e)
+    | err(e) => print("cannot read")
+  return 0

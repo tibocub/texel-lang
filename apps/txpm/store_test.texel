@@ -1,0 +1,160 @@
+# expect: names: ok
+# expect: add: ok
+# expect: again: ok
+# expect: find and list: ok
+# expect: verify: ok
+# expect: expected hash: ok
+# expect: leftovers: ok
+# expect: modes: ok
+# expect: remove: ok
+import store
+import treehash
+import std/fs
+import std/path
+import std/str
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn put(root: str, rel: str, data: str)
+  let full = join_path(root, rel)
+  let _ = make_dir_all(parent_dir(full))
+  let _ = write_file(full, data)
+
+## Whether the stored copy of `bin/tool` kept its executable bit (Windows has no such bit: always true there).
+@posix
+fn exec_kept(dir: str): bool
+  match stat(join_path(dir, "bin/tool"))
+    | ok(info) => return (info.mode & 0111) == 0111
+    | err(e) => return false
+
+@windows
+fn exec_kept(dir: str): bool
+  return true
+
+@posix
+fn make_exec(file: str)
+  let _ = set_mode(file, 0755)
+
+@windows
+fn make_exec(file: str)
+  let _ = 0
+
+fn entry_name(dirname: str): str
+  match store.parse_entry(dirname)
+    | some(e) => return "#{e.name}|#{e.version}"
+    | none => return "none"
+
+fn added(root: str, src: str, name: str, version: str, hash: str = ""): str
+  match store.add(root, src, name, version, hash)
+    | ok(e) => return e.dir
+    | err(e) => return "error: " + e
+
+fn main()
+  let h = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  print("names: #{verdict(entry_name(h + "-logger-1.2.3") == "logger|1.2.3" && entry_name(h + "-my-lib-0.1") == "my-lib|0.1" && entry_name(h + "-json-2.0-rc1") == "json|2.0-rc1" && entry_name(h + "-a-b-c-10") == "a-b-c|10" && entry_name(h + "-nover") == "none" && entry_name("short-1.0") == "none" && entry_name("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef-x-1") == "none" && entry_name(h + "x-a-1") == "none" && store.entry_dir("/r", h, "n", "1.0") == "/r/store/" + h + "-n-1.0")}")
+
+  var base = ""
+  match make_temp_dir("txpm_store")
+    | ok(d) => base = d
+    | err(e) =>
+      print("no temp dir: " + message(e))
+      return
+  let src = join_path(base, "src")
+  put(src, "lib.texel", "fn one(): int\n  return 1\n")
+  put(src, "sub/data.bin", "\x00\x01\x02")
+  put(src, ".git/ignored", "x")
+  put(src, "bin/tool", "#!/bin/sh\n")
+  make_exec(join_path(src, "bin/tool"))
+  let root = join_path(base, "root")
+  var want_hash = ""
+  match treehash.tree_hash(src)
+    | ok(x) => want_hash = x
+    | err(e) => print("hash failed: " + e)
+  let dir = added(root, src, "demo", "1.0")
+  let expected_dir = store.entry_dir(root, want_hash, "demo", "1.0")
+  print("add: #{verdict(dir == expected_dir && is_dir(dir) && is_file(join_path(dir, "lib.texel")) && is_file(join_path(dir, "sub/data.bin")) && !exists(join_path(dir, ".git")) && !exists(join_path(root, "tmp/" + want_hash + ".tmp")))}")
+  print("again: #{verdict(added(root, src, "demo", "1.0") == dir)}")
+
+  var found = ""
+  match store.find(root, want_hash, "demo", "1.0")
+    | some(d) => found = d
+    | none => found = "none"
+  let _ = added(root, src, "demo", "1.1")
+  let other = join_path(base, "other")
+  put(other, "x", "x")
+  let _ = added(root, other, "zed", "0.2")
+  var names: array[str] = []
+  match store.list(root)
+    | ok(es) =>
+      for e in es
+        names.push(e.name + "@" + e.version)
+    | err(e) => names.push(e)
+  names.sort()
+  var none_found = true
+  match store.find(root, want_hash, "demo", "9.9")
+    | some(d) => none_found = false
+    | none => none_found = true
+  var empty_list = false
+  match store.list(join_path(base, "nowhere"))
+    | ok(es) => empty_list = es.len == 0
+    | err(e) => empty_list = false
+  print("find and list: #{verdict(found == dir && none_found && empty_list && names.len == 3 && names[0] == "demo@1.0" && names[1] == "demo@1.1" && names[2] == "zed@0.2")}")
+
+  var v = true
+  match store.verify(dir)
+    | ok(b) => v = b
+    | err(e) => v = false
+  put(dir, "lib.texel", "fn one(): int\n  return 2\n")
+  match store.verify(dir)
+    | ok(b) => v = false
+    | err(e) => v = v && e.contains("not what its name says")
+  match store.verify(join_path(base, "src"))
+    | ok(b) => v = false
+    | err(e) => v = v && e.contains("is not a store entry")
+  print("verify: #{verdict(v)}")
+
+  var eh = true
+  let other2 = join_path(base, "other2")
+  put(other2, "y", "y")
+  let bad = added(root, other2, "zed", "0.3", h)
+  eh = eh && bad.starts_with("error: the content of ") && bad.contains("is ") && bad.contains(" not the " + h + " that was expected")
+  eh = eh && !exists(join_path(root, "store/" + h + "-zed-0.3"))
+  var other2_hash = ""
+  match treehash.tree_hash(other2)
+    | ok(x) => other2_hash = x
+    | err(e) => other2_hash = e
+  eh = eh && added(root, other2, "zed", "0.3", other2_hash) == store.entry_dir(root, other2_hash, "zed", "0.3")
+  print("expected hash: #{verdict(eh)}")
+
+  # a fresh `<hash>.tmp` means another txpm is working on it; a source with a symlink is refused and leaves nothing behind
+  let third = join_path(base, "third")
+  put(third, "z", "z")
+  var third_hash = ""
+  match treehash.tree_hash(third)
+    | ok(x) => third_hash = x
+    | err(e) => third_hash = e
+  let _ = make_dir_all(join_path(root, "tmp/" + third_hash + ".tmp"))
+  let busy = added(root, third, "third", "1")
+  let left = busy.starts_with("error: another txpm is adding this package") && !exists(join_path(root, "store/" + third_hash + "-third-1"))
+  let _ = remove_all(join_path(root, "tmp/" + third_hash + ".tmp"))
+  print("leftovers: #{verdict(left && added(root, third, "third", "1") == store.entry_dir(root, third_hash, "third", "1"))}")
+
+  var modes = true
+  match stat(join_path(dir, "sub/data.bin"))
+    | ok(info) => modes = info.size == 3 && exec_kept(src) && exec_kept(dir)
+    | err(e) => modes = false
+  print("modes: #{verdict(modes)}")
+
+  var rm = true
+  match store.remove(root, want_hash, "demo", "1.1")
+    | ok(b) => rm = true
+    | err(e) => rm = false
+  match store.remove(root, want_hash, "demo", "1.0")
+    | ok(b) => rm = rm && !is_dir(dir)
+    | err(e) => rm = false
+  match store.remove(root, want_hash, "demo", "1.0")
+    | ok(b) => rm = rm && true
+    | err(e) => rm = false
+  print("remove: #{verdict(rm)}")
+  let _ = remove_all(base)

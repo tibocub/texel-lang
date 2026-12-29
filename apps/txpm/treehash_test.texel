@@ -1,0 +1,115 @@
+# expect: tree hash: ok
+# expect: lines: ok
+# expect: changes: ok
+# expect: skipped: ok
+# expect: errors: ok
+# The expected values come from Python's hashlib over the same files (sorted by bytes: `a-b` < `a.txt` < `a/b`).
+import treehash
+import std/fs
+import std/path
+import std/str
+@posix
+import c "unistd.h" as un
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn put(root: str, rel: str, data: str)
+  let full = join_path(root, rel)
+  let _ = make_dir_all(parent_dir(full))
+  let _ = write_file(full, data)
+
+fn big(): str
+  var out = ""
+  var i = 0
+  var piece = ""
+  while i < 200000
+    piece += (((i * 7 + 3) % 256) as u8).char_str()
+    if piece.len == 4096
+      out += piece
+      piece = ""
+    i += 1
+  return out + piece
+
+fn all_bytes(): str
+  var out = ""
+  for i in 0..256
+    out += (i as u8).char_str()
+  return out
+
+fn hash_of(root: str): str
+  match treehash.tree_hash(root)
+    | ok(h) => return h
+    | err(e) => return "error: " + e
+
+@posix
+fn link(target: str, at: str): bool
+  unsafe
+    return un.symlink(c_str(target), c_str(at)) == 0
+
+@windows
+fn link(target: str, at: str): bool
+  return false
+
+## Whether this system lets the test make a symbolic link at all (Windows needs a privilege).
+@posix
+fn links_work(): bool
+  return true
+
+@windows
+fn links_work(): bool
+  return false
+
+fn main()
+  var root = ""
+  match make_temp_dir("txpm_tree")
+    | ok(d) => root = d
+    | err(e) =>
+      print("no temp dir: " + message(e))
+      return
+  put(root, "a.txt", "hello\n")
+  put(root, "sub/b.bin", all_bytes())
+  put(root, "sub/deep/c", "")
+  put(root, "z", big())
+  put(root, "Upper.txt", "u")
+  put(root, "a-b", "dash")
+  put(root, "a/b", "slash")
+  put(root, ".git/ignored", "x")
+  put(root, "sub/.git/also", "y")
+  put(root, ".txpm/state", "z")
+  let _ = make_dir_all(join_path(root, "empty/dir"))
+  let want = "8d336952c7a23b744f5d5f2b745775b839e4eec031ff0a2416453457beed4c5f"
+  print("tree hash: #{verdict(hash_of(root) == want)}")
+
+  var lines = ""
+  match treehash.manifest_lines(root)
+    | ok(t) => lines = t
+    | err(e) => lines = e
+  let first = "Upper.txt 0bfe935e70c321c7ca3afc75ce0d0ca2f98b5422e008bb31c00c6d7f1f1c0ad6\na-b af9d2c92ddc38ca77b3cd29e944c9b61928032808d3a3cb6c3a3c8965067291e\na.txt 5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03\na/b 939d59d1285efa522f3964451c00cbfea1e22d19a6769b9aa00317fecd681e93\n"
+  print("lines: #{verdict(lines.starts_with(first) && lines.ends_with("z ec0ebf98b6f2954bf0f7b839402b1ba245996c39d18e155414e91a2b4353c157\n") && lines.count("\n") == 7)}")
+
+  var changes = true
+  put(root, "a.txt", "hellO\n")
+  changes = changes && hash_of(root) != want
+  put(root, "a.txt", "hello\n")
+  changes = changes && hash_of(root) == want
+  let _ = rename(join_path(root, "a-b"), join_path(root, "a-c"))
+  changes = changes && hash_of(root) != want
+  let _ = rename(join_path(root, "a-c"), join_path(root, "a-b"))
+  put(root, "new", "")
+  changes = changes && hash_of(root) != want
+  let _ = remove_file(join_path(root, "new"))
+  changes = changes && hash_of(root) == want
+  print("changes: #{verdict(changes)}")
+
+  put(root, ".git/more", "changing what is skipped changes nothing")
+  let _ = make_dir_all(join_path(root, "emptier"))
+  print("skipped: #{verdict(hash_of(root) == want)}")
+
+  var errs = hash_of(join_path(root, "missing")).starts_with("error: cannot read ")
+  let linked = link("a.txt", join_path(root, "ln"))
+  errs = errs && linked == links_work()
+  if linked
+    errs = errs && hash_of(root) == "error: a package cannot contain a symbolic link: ln"
+  print("errors: #{verdict(errs)}")
+  let _ = remove_all(root)

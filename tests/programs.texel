@@ -8,6 +8,7 @@
 #   # needs: tasks          `spawn`: tasks
 #   # needs: posix          POSIX calls (symbolic links, user ids): not run by the mingw or emscripten configurations
 #   # needs: windows        Windows paths and calls: run only by the mingw configuration
+#   # needs: libtcc         a C source file imported by a module the program imports (not by the program itself): the interpreter needs TinyCC for it
 #   # needs: lp64           the sizes of 64-bit pointers: not run on the 32-bit targets of TEXEL_CROSS=1
 #   # needs: little-endian  the byte order of the machine shows: not run on the big-endian targets of TEXEL_CROSS=1
 #   # flags: ...            more options for the compiler
@@ -38,6 +39,7 @@ class Spec
   needs_lp64: bool = false      # sizes of 64-bit pointers: not run on a 32-bit target
   needs_le: bool = false        # the byte order of the machine shows: not run on a big-endian target
   needs_windows: bool = false
+  needs_tcc: bool = false       # a C source imported by one of its modules: the interpreter compiles it with TinyCC
   expect_err: array[str] = []
   expect_compile_err: array[str] = []
   extra_flags: array[str] = []
@@ -81,6 +83,8 @@ fn spec_of(src: str): Spec
         sp.needs_le = true
       if t.contains("windows")
         sp.needs_windows = true
+      if t.contains("libtcc")
+        sp.needs_tcc = true
     else if t.starts_with("flags:")
       sp.extra_flags = words(t.tail(6).trim())
     else if t.starts_with("expect-error:")
@@ -223,7 +227,7 @@ fn main()
       if sp.needs_threads && (cfg.mode != "cc" || host_c_less)
         continue
       # a C source file imported into the interpreter is compiled with TinyCC
-      if cfg.mode == "interp" && !jit_there && src.contains(".c\" as")
+      if cfg.mode == "interp" && !jit_there && (src.contains(".c\" as") || sp.needs_tcc)
         continue
       # sqlite is not installed for mingw; every other header comes from mingw's own directories
       if host_c_less && src.contains("sqlite3.h")

@@ -1,0 +1,481 @@
+## A restricted YAML reader. `import std/yaml`.
+##
+## It reads the part of YAML that configuration files use, and refuses the rest with an error that says where, instead of guessing. **Every scalar is a
+## string**: `1.10` stays `"1.10"`, `no` stays `"no"` and `0123` stays `"0123"`; the program that reads the file decides what a field means. (That is the
+## trap of full YAML this reader avoids: libraries that retype `no` as false and `1.10` as the number 1.1.) It is written for `package.yaml`, and any
+## ordinary YAML library reads the same files.
+##
+## What it reads: block mappings (`key: value`, `key:` followed by an indented block), block lists (`- item`, and `- key: value` for a list of mappings,
+## also a list at the same indent as its key), plain, `"double"` and `'single'` quoted strings, flow lists of strings on one line (`[a, "b c"]`), and
+## `#` comments. What it refuses: tabs in indentation, anchors and aliases (`&a`, `*a`), tags (`!x`), merge keys (`<<`), block scalars (`|`, `>`), flow
+## mappings (`{}`), nested flow lists, document markers (`---`), a plain value that holds `: `, and two equal keys in one mapping.
+##
+## Every key and list item remembers the line it was written on, so a tool can edit the file as text and leave comments, order and spacing alone.
+##
+## # Examples
+## ```texel
+## import std/yaml
+## fn main()
+##   match yaml.parse("name: demo\nversion: \"0.3.0\"   # quote versions\ntargets: [linux, macos]\nrequires:\n  logger: owner/logger >= 1.2\n")
+##     | ok(y) =>
+##       print(yaml.as_str(yaml.get(y, "name") ?? yaml.Yaml.Str("")) ?? "?")
+##       print(yaml.items(yaml.get(y, "targets") ?? yaml.Yaml.Str("")).len)
+##       let req = yaml.get(y, "requires") ?? yaml.Yaml.Str("")
+##       print(yaml.as_str(yaml.get(req, "logger") ?? yaml.Yaml.Str("")) ?? "?")
+##       print(yaml.line_of(req, "logger"))
+##     | err(e) =>
+##       print(e)
+##   match yaml.parse("a: 1\nb: &x 2\n")
+##     | ok(y) =>
+##       print("parsed")
+##     | err(e) =>
+##       print(e)
+## # expect: demo
+## # expect: 2
+## # expect: owner/logger >= 1.2
+## # expect: 5
+## # expect: yaml: anchors and aliases are not supported at line 2, column 4
+## ```
+import std/str
+
+## One value. A `Map` keeps its keys in the order they were written: `keys[i]`, `vals[i]` and `lines[i]` go together, `lines` being 1-based line numbers.
+## A `List` has the line of each item in `lines`.
+enum Yaml
+  Str(s: str)
+  List(items: array[Yaml], lines: array[int])
+  Map(keys: array[str], vals: array[Yaml], lines: array[int])
+
+const _MAX_DEPTH = 64
+
+## One line of the file that holds something: its indent, its text without indent, comment and trailing spaces, and its number.
+class _Line
+  indent: int = 0
+  text: str = ""
+  no: int = 0
+
+## A `key: rest` line taken apart: `col` is where `rest` starts in the line's text.
+class _Entry
+  key: str = ""
+  rest: str = ""
+  col: int = 0
+
+fn _is_dash(t: str): bool = t == "-" || t.starts_with("- ")
+
+## The text before a comment: a `#` that follows a space (or starts the line) outside quotes begins one. A quote opens only where a value can start.
+fn _strip_comment(s: str): str
+  var i = 0
+  let n = s.len
+  while i < n
+    let c = s[i]
+    let before = i == 0 ? ' ' : (s[i - 1] == '\t' ? ' ' : s[i - 1])
+    if c == '"' && (before == ' ' || before == '[' || before == ',')
+      i += 1
+      while i < n && s[i] != '"'
+        if s[i] == '\\'
+          i += 1
+        i += 1
+    else if c == '\'' && (before == ' ' || before == '[' || before == ',')
+      i += 1
+      while i < n
+        if s[i] == '\''
+          if i + 1 < n && s[i + 1] == '\''
+            i += 1
+          else
+            break
+        i += 1
+    else if c == '#' && before == ' '
+      return s.slice(0, i).trim()
+    i += 1
+  return s.trim()
+
+class _P
+  lines: array[_Line] = []
+  pos: int = 0
+  depth: int = 0
+
+  fn fail_at(self, ln: _Line, col: int, what: str): str
+    return "yaml: #{what} at line #{ln.no}, column #{ln.indent + col + 1}"
+
+  fn more(self): bool = self.pos < self.lines.len
+
+  ## The text after the `:` of `key: rest`, the key, and where the rest starts in the line; or an error.
+  fn split_key(self, ln: _Line): Result[_Entry, str]
+    let t = ln.text
+    var key = ""
+    var after = 0
+    if t[0] == '"' || t[0] == '\''
+      let q = t[0]
+      var i = 1
+      while i < t.len && t[i] != q
+        if q == '"' && t[i] == '\\'
+          i += 1
+        i += 1
+      if i >= t.len
+        return err(self.fail_at(ln, 0, "a quoted key is not closed"))
+      key = self.unquote(ln, 0, t.slice(0, i + 1))?
+      after = i + 1
+      while after < t.len && t[after] == ' '
+        after += 1
+      if after >= t.len || t[after] != ':'
+        return err(self.fail_at(ln, after, "expected `:` after the key"))
+      after += 1
+      if after < t.len && t[after] != ' ' && t[after] != '\t'
+        return err(self.fail_at(ln, after, "expected a space after the `:`"))
+    else
+      var i = 0
+      var found = -1
+      while i < t.len
+        if t[i] == ':' && (i + 1 == t.len || t[i + 1] == ' ' || t[i + 1] == '\t')
+          found = i
+          break
+        i += 1
+      if found < 0
+        return err(self.fail_at(ln, 0, "expected `key: value`"))
+      key = t.slice(0, found).trim()
+      after = found + 1
+      if key.len == 0
+        return err(self.fail_at(ln, 0, "the key is empty"))
+      if key == "<<"
+        return err(self.fail_at(ln, 0, "merge keys are not supported"))
+      let c = key[0]
+      if c == '&' || c == '*' || c == '!' || c == '|' || c == '>' || c == '{' || c == '[' || c == '?' || c == '%' || c == '@' || c == '`' || c == ',' || c == ']' || c == '}'
+        return err(self.fail_at(ln, 0, "`" + c.char_str() + "` cannot start a key (quote it, or it is not supported)"))
+    var rs = after
+    while rs < t.len && (t[rs] == ' ' || t[rs] == '\t')
+      rs += 1
+    return ok(_Entry.new(key: key, rest: t.slice(rs, t.len), col: rs))
+
+  ## The text of a quoted scalar (`"..."` with escapes or `'...'` with `''`), which must fill `s` exactly.
+  fn unquote(self, ln: _Line, col: int, s: str): Result[str, str]
+    let q = s[0]
+    var out = StringBuilder.new()
+    var i = 1
+    while i < s.len
+      let c = s[i]
+      if q == '\''
+        if c == '\''
+          if i + 1 < s.len && s[i + 1] == '\''
+            out.add("'")
+            i += 2
+            continue
+          if i + 1 != s.len
+            return err(self.fail_at(ln, col + i + 1, "text after the closing quote"))
+          return ok(out.to_str())
+        out.add_byte(c)
+        i += 1
+        continue
+      if c == '"'
+        if i + 1 != s.len
+          return err(self.fail_at(ln, col + i + 1, "text after the closing quote"))
+        return ok(out.to_str())
+      if c != '\\'
+        out.add_byte(c)
+        i += 1
+        continue
+      i += 1
+      if i >= s.len
+        break
+      let e = s[i]
+      if e == 'n'
+        out.add("\n")
+      else if e == 't'
+        out.add("\t")
+      else if e == 'r'
+        out.add("\r")
+      else if e == '0'
+        out.add_byte(0)
+      else if e == '\\' || e == '"' || e == '/'
+        out.add_byte(e)
+      else if e == 'x' || e == 'u'
+        let n = e == 'x' ? 2 : 4
+        if i + n >= s.len
+          return err(self.fail_at(ln, col + i, "a `\\" + e.char_str() + "` escape needs " + (e == 'x' ? "2" : "4") + " hex digits"))
+        var v = 0
+        for k in 1..(n + 1)
+          let h = s[i + k]
+          var d = -1
+          if h >= '0' && h <= '9'
+            d = (h - '0') as int
+          else if h >= 'a' && h <= 'f'
+            d = (h - 'a') as int + 10
+          else if h >= 'A' && h <= 'F'
+            d = (h - 'A') as int + 10
+          if d < 0
+            return err(self.fail_at(ln, col + i + k, "not a hex digit"))
+          v = v * 16 + d
+        i += n
+        if e == 'x' || v < 128
+          out.add_byte(v as u8)
+        else if v < 2048
+          out.add_byte((192 + v / 64) as u8)
+          out.add_byte((128 + v % 64) as u8)
+        else if v >= 55296 && v < 57344
+          return err(self.fail_at(ln, col + i, "a surrogate is not a character"))
+        else
+          out.add_byte((224 + v / 4096) as u8)
+          out.add_byte((128 + (v / 64) % 64) as u8)
+          out.add_byte((128 + v % 64) as u8)
+      else
+        return err(self.fail_at(ln, col + i, "unknown escape `\\" + e.char_str() + "`"))
+      i += 1
+    return err(self.fail_at(ln, col, "a quoted string is not closed"))
+
+  ## A flow list: `[a, "b c", d]` on one line, of plain and quoted strings.
+  fn flow_list(self, ln: _Line, col: int, s: str): Result[Yaml, str]
+    var items: array[Yaml] = []
+    var lines: array[int] = []
+    var i = 1
+    while true
+      while i < s.len && s[i] == ' '
+        i += 1
+      if i >= s.len
+        return err(self.fail_at(ln, col + i, "a flow list must close with `]` on the same line"))
+      if s[i] == ']'
+        i += 1
+        break
+      let c = s[i]
+      if c == '"' || c == '\''
+        var j = i + 1
+        while j < s.len && s[j] != c
+          if c == '"' && s[j] == '\\'
+            j += 1
+          j += 1
+        if j >= s.len
+          return err(self.fail_at(ln, col + i, "a quoted string is not closed"))
+        items.push(Yaml.Str(self.unquote(ln, col + i, s.slice(i, j + 1))?))
+        i = j + 1
+      else
+        if c == '[' || c == '{' || c == '&' || c == '*' || c == '!' || c == ',' || c == '|' || c == '>' || c == '%' || c == '@' || c == '`' || c == '}' || c == '?' || c == '#'
+          return err(self.fail_at(ln, col + i, "a flow list holds plain or quoted strings only"))
+        if c == ':' || (c == '-' && (i + 1 >= s.len || s[i + 1] == ' ' || s[i + 1] == ',' || s[i + 1] == ']'))
+          return err(self.fail_at(ln, col + i, "a flow list holds plain or quoted strings only"))
+        var j = i
+        while j < s.len && s[j] != ',' && s[j] != ']'
+          if s[j] == '[' || s[j] == '{' || s[j] == '}'
+            return err(self.fail_at(ln, col + j, "a flow list holds plain or quoted strings only"))
+          if s[j] == ':' && (j + 1 >= s.len || s[j + 1] == ' ' || s[j + 1] == '\t' || s[j + 1] == ',' || s[j + 1] == ']')
+            return err(self.fail_at(ln, col + j, "a `:` ending a word in a flow list would make it a pair (put the word in quotes)"))
+          j += 1
+        items.push(Yaml.Str(s.slice(i, j).trim()))
+        i = j
+      lines.push(ln.no)
+      while i < s.len && s[i] == ' '
+        i += 1
+      if i < s.len && s[i] == ','
+        i += 1
+    while i < s.len
+      if s[i] != ' '
+        return err(self.fail_at(ln, col + i, "text after the closing `]`"))
+      i += 1
+    return ok(Yaml.List(items, lines))
+
+  ## The value written on the line after the key or the dash: a scalar or a flow list.
+  fn scalar(self, ln: _Line, col: int, s: str): Result[Yaml, str]
+    let c = s[0]
+    if c == '"' || c == '\''
+      return ok(Yaml.Str(self.unquote(ln, col, s)?))
+    if c == '['
+      return self.flow_list(ln, col, s)
+    if c == '&' || c == '*'
+      return err(self.fail_at(ln, col, "anchors and aliases are not supported"))
+    if c == '!'
+      return err(self.fail_at(ln, col, "tags are not supported"))
+    if c == '|' || c == '>'
+      return err(self.fail_at(ln, col, "block scalars are not supported (write the string in quotes)"))
+    if c == '{'
+      return err(self.fail_at(ln, col, "flow mappings are not supported (write a block mapping)"))
+    if c == '@' || c == '`' || c == '%' || c == ',' || c == ']' || c == '}'
+      return err(self.fail_at(ln, col, "`" + c.char_str() + "` cannot start a plain value (put it in quotes)"))
+    if (c == '?' || c == ':' || c == '-') && (s.len == 1 || s[1] == ' ' || s[1] == '\t')
+      return err(self.fail_at(ln, col, "`" + c.char_str() + "` followed by a space cannot start a plain value (put it in quotes)"))
+    let at = s.find(": ")
+    if at >= 0
+      return err(self.fail_at(ln, col + at, "a plain value cannot hold `: ` (put it in quotes)"))
+    if s.ends_with(":")
+      return err(self.fail_at(ln, col + s.len - 1, "a plain value cannot end in `:` (put it in quotes)"))
+    return ok(Yaml.Str(s))
+
+  ## What follows a key or a dash when nothing is written there: an indented block, a list at the key's own indent, or the empty string.
+  fn nested(self, indent: int, allow_same_list: bool): Result[Yaml, str]
+    if self.more()
+      let nx = self.lines[self.pos]
+      if nx.indent > indent
+        return self.block(nx.indent)
+      if allow_same_list && nx.indent == indent && _is_dash(nx.text)
+        return self.block(indent)
+    return ok(Yaml.Str(""))
+
+  fn block(self, indent: int): Result[Yaml, str]
+    if self.depth >= _MAX_DEPTH
+      return err(self.fail_at(self.lines[self.pos], 0, "nested deeper than 64"))
+    self.depth += 1
+    let ln = self.lines[self.pos]
+    let r = _is_dash(ln.text) ? self.list(indent) : self.map(indent)
+    self.depth -= 1
+    return r
+
+  fn map(self, indent: int): Result[Yaml, str]
+    var keys: array[str] = []
+    var vals: array[Yaml] = []
+    var lines: array[int] = []
+    while self.more()
+      let ln = self.lines[self.pos]
+      if ln.indent < indent
+        break
+      if ln.indent > indent
+        return err(self.fail_at(ln, 0, "unexpected indentation"))
+      if _is_dash(ln.text)
+        return err(self.fail_at(ln, 0, "a list item where a key was expected"))
+      let ent = self.split_key(ln)?
+      let key = ent.key
+      for k in 0..keys.len
+        if keys[k] == key
+          return err(self.fail_at(ln, 0, "the key `" + key + "` is written twice (first on line #{lines[k]})"))
+      self.pos += 1
+      var v = Yaml.Str("")
+      if ent.rest.len == 0
+        v = self.nested(indent, true)?
+      else
+        v = self.scalar(ln, ent.col, ent.rest)?
+        if self.more() && self.lines[self.pos].indent > indent
+          return err(self.fail_at(self.lines[self.pos], 0, "unexpected indentation after a value"))
+      keys.push(key)
+      vals.push(v)
+      lines.push(ln.no)
+    return ok(Yaml.Map(keys, vals, lines))
+
+  fn list(self, indent: int): Result[Yaml, str]
+    var items: array[Yaml] = []
+    var lines: array[int] = []
+    while self.more()
+      let ln = self.lines[self.pos]
+      if ln.indent < indent
+        break
+      if ln.indent > indent
+        return err(self.fail_at(ln, 0, "unexpected indentation"))
+      if !_is_dash(ln.text)
+        break
+      var skip = 1
+      while skip < ln.text.len && ln.text[skip] == ' '
+        skip += 1
+      let rest = ln.text.slice(skip, ln.text.len)
+      if rest.len > 0 && rest[0] == '\t'
+        return err(self.fail_at(ln, skip, "a tab cannot follow the dash (use a space)"))
+      lines.push(ln.no)
+      if rest.len == 0
+        self.pos += 1
+        items.push(self.nested(indent, false)?)
+        continue
+      if _is_dash(rest)
+        return err(self.fail_at(ln, skip, "a list inside a list item is not supported"))
+      # `- key: value`: the item is a mapping whose keys start after the dash; read it as a line of its own
+      let probe = _Line.new(indent: indent + skip, text: rest, no: ln.no)
+      var is_entry = false
+      match self.split_key(probe)
+        | ok(ent) => is_entry = true
+        | err(e) => is_entry = false
+      if is_entry
+        self.lines[self.pos] = probe
+        items.push(self.map(indent + skip)?)
+        continue
+      self.pos += 1
+      items.push(self.scalar(ln, skip, rest)?)
+      if self.more() && self.lines[self.pos].indent > indent
+        return err(self.fail_at(self.lines[self.pos], 0, "unexpected indentation after a value"))
+    return ok(Yaml.List(items, lines))
+
+## Reads one document. The `err` text names what is wrong and where: `yaml: <what> at line L, column C`. An empty document (or one with only comments) is
+## an empty `Map`.
+fn parse(text: str): Result[Yaml, str]
+  let p = _P.new()
+  var no = 0
+  for raw in text.split("\n")
+    no += 1
+    var s = raw
+    if s.ends_with("\r")
+      s = s.slice(0, s.len - 1)
+    var indent = 0
+    while indent < s.len && s[indent] == ' '
+      indent += 1
+    if indent < s.len && s[indent] == '\t'
+      return err("yaml: a tab cannot indent a line (use spaces) at line #{no}, column #{indent + 1}")
+    let body = _strip_comment(s.slice(indent, s.len))
+    if body.len == 0
+      continue
+    if indent == 0 && (body == "---" || body == "..." || body.starts_with("--- "))
+      return err("yaml: document markers are not supported at line #{no}, column 1")
+    p.lines.push(_Line.new(indent: indent, text: body, no: no))
+  if p.lines.len == 0
+    return ok(Yaml.Map([], [], []))
+  let first = p.lines[0]
+  if first.indent != 0
+    return err(p.fail_at(first, 0, "the first line must not be indented"))
+  let v = p.block(0)?
+  if p.more()
+    let ln = p.lines[p.pos]
+    if _is_dash(first.text)
+      return err(p.fail_at(ln, 0, "expected a list item (`- `) here"))
+    return err(p.fail_at(ln, 0, "unexpected indentation"))
+  return ok(v)
+
+fn _find(keys: array[str], key: str): int
+  for i in 0..keys.len
+    if keys[i] == key
+      return i as int
+  return -1
+
+## The value of `key` in a mapping; `none` for another kind of value or a missing key.
+fn get(self: Yaml, key: str): Option[Yaml]
+  match self
+    | Map(keys, vals, lines) =>
+      let i = _find(keys, key)
+      if i >= 0
+        return some(vals[i])
+      return none
+    | _ => return none
+
+## The `i`th item of a list (from 0); `none` for another kind of value or an index out of range.
+fn at(self: Yaml, i: int): Option[Yaml]
+  match self
+    | List(items, lines) =>
+      if i >= 0 && i < items.len
+        return some(items[i])
+      return none
+    | _ => return none
+
+## The string of a scalar; `none` for a list or a mapping.
+fn as_str(self: Yaml): Option[str]
+  match self
+    | Str(s) => return some(s)
+    | _ => return none
+
+## The items of a list; empty for anything else.
+fn items(self: Yaml): array[Yaml]
+  match self
+    | List(items, lines) => return items
+    | _ => return []
+
+## The keys of a mapping, in the order written; empty for anything else.
+fn keys(self: Yaml): array[str]
+  match self
+    | Map(keys, vals, lines) => return keys
+    | _ => return []
+
+## The line (from 1) where `key` is written in a mapping; 0 when there is no such key.
+fn line_of(self: Yaml, key: str): int
+  match self
+    | Map(keys, vals, lines) =>
+      let i = _find(keys, key)
+      if i >= 0
+        return lines[i]
+      return 0
+    | _ => return 0
+
+## The line (from 1) of the `i`th item of a list; 0 when there is none.
+fn item_line(self: Yaml, i: int): int
+  match self
+    | List(items, lines) =>
+      if i >= 0 && i < lines.len
+        return lines[i]
+      return 0
+    | _ => return 0

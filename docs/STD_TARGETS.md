@@ -26,7 +26,7 @@ Rules that follow:
 ## Where std stands today (measured 2026-12-28)
 
 Modules with **no** target tags (portable by construction, because they use only the language and the prelude):
-`arena ast build colors date doc fmt gc json markdown math prelude process random readline repl stream str task terminal testing utf8 xxhash`.
+`arena ast build colors date doc fmt gc json markdown math prelude process random readline repl sha256 stream str task terminal testing utf8 xxhash yaml`.
 ("No tags" is a statement about a module's own text, not a promise: nothing states whether a wasm page can start a process, or read a terminal.
 `process`, `readline` and `terminal` each need an honest `# Targets` line.)
 

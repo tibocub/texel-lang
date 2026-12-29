@@ -1,0 +1,77 @@
+## The tree hash that names a package's content (`txpm/README.md` section 2, "lock digest").
+##
+## It is the SHA-256 of the lines `dest sha256` of every file, one line per file, sorted by `dest` byte by byte, each ending in a newline.
+## `dest` is the path under the package root, written with `/`, and `sha256` is the file's digest in 64 lowercase hex digits.
+## `.git` and `.txpm` directories are left out; a symbolic link or any file that is not a regular one is an error, because
+## a package must mean the same thing on every machine. The names and the contents decide, not times, owners or permissions.
+##
+## So `printf '%s %s\n' ... | sha256sum` over the same files gives the same digest, and the hash does not depend on how the package was fetched.
+import std/fs
+import std/path
+import std/sha256
+import std/str
+
+fn _is_skipped(name: str): bool
+  return name == ".git" || name == ".txpm"
+
+fn _walk(root: str, rel: str, out: array[str]): Result[bool, str]
+  let dir = rel.len == 0 ? root : join_path(root, rel)
+  var entries: array[DirEntry] = []
+  match list_dir(dir)
+    | ok(es) => entries = es
+    | err(e) => return err("cannot read " + dir + ": " + message(e))
+  for en in entries
+    let here = rel.len == 0 ? en.name : rel + "/" + en.name
+    match en.kind
+      | Directory =>
+        if !_is_skipped(en.name)
+          let _ = _walk(root, here, out)?
+      | Regular => out.push(here)
+      | Symlink => return err("a package cannot contain a symbolic link: " + here)
+      | Other => return err("a package can hold only files and directories: " + here)
+  return ok(true)
+
+## The `dest` paths of every file under `root`, sorted.
+##
+## ```texel
+## import treehash
+## fn main()
+##   match treehash.files_of("no/such/dir")
+##     | ok(fs) => print(fs.len)
+##     | err(e) => print("failed")
+## # expect: failed
+## ```
+fn files_of(root: str): Result[array[str], str]
+  var out: array[str] = []
+  match _walk(root, "", out)
+    | ok(b) => out.sort()
+    | err(e) => return err(e)
+  return ok(out)
+
+fn _file_digest(path: str): Result[str, str]
+  let h = sha256_stream()
+  match open(path)
+    | err(e) => return err("cannot open " + path + ": " + message(e))
+    | ok(f) =>
+      while true
+        match f.read(65536)
+          | err(e) => return err("cannot read " + path + ": " + message(e))
+          | ok(piece) =>
+            if piece.len == 0
+              break
+            h.update(piece)
+  return ok(h.hex())
+
+## The lines that are hashed, for debugging and for tests: `dest sha256` and a newline per file.
+fn manifest_lines(root: str): Result[str, str]
+  let files = files_of(root)?
+  var text = ""
+  for f in files
+    let d = _file_digest(join_path(root, f))?
+    text += f + " " + d + "\n"
+  return ok(text)
+
+## The tree hash of the package in `root`: 64 hex digits.
+fn tree_hash(root: str): Result[str, str]
+  let lines = manifest_lines(root)?
+  return ok(sha256_hex(lines))

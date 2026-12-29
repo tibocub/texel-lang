@@ -1,0 +1,256 @@
+## Reading `package.yaml` (the format: `txpm/README.md` section 2).
+##
+## ```yaml
+## name: myapp
+## version: "0.3.0"
+## kind: app
+## requires:
+##   logger: sw4gm4n/logger >= 1.2
+##   json:   json
+## ```
+##
+## An entry is `key: [owner/]name [constraint] [policy]`, or a map with `package`, `version`, `update` and `link`.
+## No constraint means any version and the policy `notify`; a written constraint makes the default policy `pin`.
+## Every error says `package.yaml: line N: what is wrong`.
+import std/str
+import std/yaml
+import version
+
+## One dependency, from `requires` or `native`.
+struct Dep
+  key: str
+  owner: str
+  name: str
+  constraint: version.Constraint
+  constraint_text: str
+  policy: str
+  link: str
+  line: int
+
+## A whole package file.
+struct Manifest
+  name: str
+  version: version.Version
+  kind: str
+  description: str
+  license: str
+  source: str
+  entry: str
+  targets: array[str]
+  requires: array[Dep]
+  native: array[Dep]
+
+fn _is_map(y: yaml.Yaml): bool
+  match y
+    | Map(ks, vs, ls) => return true
+    | _ => return false
+
+fn _fail(line: int, what: str): str
+  return "package.yaml: line #{line}: " + what
+
+## A package or key name: lowercase letters, digits, `_` and `-`, not starting with a dash.
+fn _name_ok(s: str): bool
+  if s.len == 0 || s[0] == '-'
+    return false
+  for i in 0..s.len
+    let c = s[i]
+    if !(c.is_lower() || c.is_digit() || c == '_' || c == '-')
+      return false
+  return true
+
+## A key is what code writes after `import`, so it must be an identifier.
+fn _key_ok(s: str): bool
+  if s.len == 0 || s[0].is_digit()
+    return false
+  for i in 0..s.len
+    let c = s[i]
+    if !(c.is_lower() || c.is_digit() || c == '_')
+      return false
+  return true
+
+fn _is_policy(w: str): bool
+  return w == "pin" || w == "notify" || w == "follow"
+
+fn _words(text: str): array[str]
+  var out: array[str] = []
+  for w in text.replace("\t", " ").split(" ")
+    if w.len > 0
+      out.push(w)
+  return out
+
+## `owner/name` or `name`.
+fn _split_ref(ref_text: str, line: int): Result[array[str], str]
+  let parts = ref_text.split("/")
+  if parts.len > 2
+    return err(_fail(line, "`" + ref_text + "` has more than one `/` (write `owner/name`)"))
+  for p in parts
+    if !_name_ok(p)
+      return err(_fail(line, "`" + ref_text + "` is not a package name (lowercase letters, digits, `_` and `-`)"))
+  if parts.len == 2
+    return ok([parts[0], parts[1]])
+  return ok(["", parts[0]])
+
+fn _dep(key: str, ref_text: str, cons_text: str, policy_in: str, link: str, line: int): Result[Dep, str]
+  if !_key_ok(key)
+    return err(_fail(line, "`" + key + "` cannot be an import name (lowercase letters, digits and `_`, not starting with a digit)"))
+  var owner = ""
+  var name = ""
+  match _split_ref(ref_text, line)
+    | ok(p) =>
+      owner = p[0]
+      name = p[1]
+    | err(e) => return err(e)
+  var cons = version.Constraint(clauses: [], any: true)
+  match version.parse_constraint(cons_text)
+    | ok(c) => cons = c
+    | err(e) => return err(_fail(line, e))
+  var policy = policy_in
+  if policy.len == 0
+    policy = cons.any ? "notify" : "pin"
+  return ok(Dep(key: key, owner: owner, name: name, constraint: cons, constraint_text: cons_text.trim(), policy: policy, link: link, line: line))
+
+## `[owner/]name clause... [policy]` in one string.
+fn _short(key: str, text: str, line: int): Result[Dep, str]
+  var words = _words(text)
+  if words.len == 0
+    return err(_fail(line, "`" + key + "` needs a package name"))
+  let ref_text = words[0]
+  var policy = ""
+  var rest: array[str] = []
+  for i in 1..words.len
+    if i == words.len - 1 && _is_policy(words[i])
+      policy = words[i]
+    else
+      rest.push(words[i])
+  var cons_text = ""
+  for i in 0..rest.len
+    cons_text += (i > 0 ? " " : "") + rest[i]
+  return _dep(key, ref_text, cons_text, policy, "", line)
+
+fn _nested(key: str, m: yaml.Yaml, line: int): Result[Dep, str]
+  for k in yaml.keys(m)
+    if !(k == "package" || k == "version" || k == "update" || k == "link")
+      return err(_fail(yaml.line_of(m, k), "unknown field `" + k + "` in `" + key + "` (package, version, update, link)"))
+  var pkg = ""
+  match yaml.get(m, "package")
+    | some(y) => pkg = yaml.as_str(y) ?? ""
+    | none => return err(_fail(line, "`" + key + "` needs a `package`"))
+  var cons_text = ""
+  match yaml.get(m, "version")
+    | some(y) => cons_text = yaml.as_str(y) ?? ""
+    | none => cons_text = ""
+  var policy = ""
+  match yaml.get(m, "update")
+    | some(y) =>
+      policy = yaml.as_str(y) ?? ""
+      if !_is_policy(policy)
+        return err(_fail(yaml.line_of(m, "update"), "`update` is pin, notify or follow, not `" + policy + "`"))
+    | none => policy = ""
+  var link = ""
+  match yaml.get(m, "link")
+    | some(y) => link = yaml.as_str(y) ?? ""
+    | none => link = ""
+  return _dep(key, pkg.trim(), cons_text, policy, link, line)
+
+fn _deps(section: yaml.Yaml, what: str): Result[array[Dep], str]
+  var out: array[Dep] = []
+  for key in yaml.keys(section)
+    let line = yaml.line_of(section, key)
+    match yaml.get(section, key)
+      | none => return err(_fail(line, "`" + key + "` has no value"))
+      | some(y) =>
+        match y
+          | Str(s) =>
+            match _short(key, s, line)
+              | ok(d) => out.push(d)
+              | err(e) => return err(e)
+          | Map(ks, vs, ls) =>
+            match _nested(key, y, line)
+              | ok(d) => out.push(d)
+              | err(e) => return err(e)
+          | List(xs, ls) => return err(_fail(line, "`" + key + "` in `" + what + "` must be `name constraint` or a map, not a list"))
+  return ok(out)
+
+fn _str_field(m: yaml.Yaml, key: str, fallback: str): Result[str, str]
+  match yaml.get(m, key)
+    | none => return ok(fallback)
+    | some(y) =>
+      match yaml.as_str(y)
+        | some(s) => return ok(s)
+        | none => return err(_fail(yaml.line_of(m, key), "`" + key + "` must be a single value"))
+
+## Read a package file's text.
+##
+## ```texel
+## import manifest
+## fn main()
+##   match manifest.parse("name: demo\nversion: \"1.0\"\nrequires:\n  logger: sw4gm4n/logger >= 1.2\n")
+##     | ok(m) => print("#{m.name} #{m.requires[0].key} #{m.requires[0].owner} #{m.requires[0].policy}")
+##     | err(e) => print(e)
+## # expect: demo logger sw4gm4n pin
+## ```
+fn parse(text: str): Result[Manifest, str]
+  var doc = yaml.Yaml.Str("")
+  match yaml.parse(text)
+    | ok(y) => doc = y
+    | err(e) => return err("package.yaml: " + e.tail(6))
+  if !_is_map(doc)
+    return err("package.yaml: line 1: the file must be a list of `key: value` lines")
+  for k in yaml.keys(doc)
+    if !(k == "name" || k == "version" || k == "kind" || k == "description" || k == "license" || k == "source" || k == "entry" || k == "targets" || k == "requires" || k == "native")
+      return err(_fail(yaml.line_of(doc, k), "unknown field `" + k + "` (name, version, kind, description, license, source, entry, targets, requires, native)"))
+  var m = Manifest(name: "", version: version.Version(nums: [], pre: ""), kind: "lib", description: "", license: "", source: ".", entry: "", targets: [], requires: [], native: [])
+  match _str_field(doc, "name", "")
+    | ok(s) => m.name = s
+    | err(e) => return err(e)
+  if m.name.len == 0
+    return err(_fail(1, "`name` is missing"))
+  if !_name_ok(m.name)
+    return err(_fail(yaml.line_of(doc, "name"), "`" + m.name + "` is not a package name (lowercase letters, digits, `_` and `-`)"))
+  var vtext = ""
+  match _str_field(doc, "version", "")
+    | ok(s) => vtext = s
+    | err(e) => return err(e)
+  if vtext.len == 0
+    return err(_fail(1, "`version` is missing"))
+  match version.parse(vtext)
+    | ok(v) => m.version = v
+    | err(e) => return err(_fail(yaml.line_of(doc, "version"), e))
+  match _str_field(doc, "kind", "lib")
+    | ok(s) => m.kind = s
+    | err(e) => return err(e)
+  if !(m.kind == "lib" || m.kind == "app" || m.kind == "tool")
+    return err(_fail(yaml.line_of(doc, "kind"), "`kind` is lib, app or tool, not `" + m.kind + "`"))
+  match _str_field(doc, "description", "")
+    | ok(s) => m.description = s
+    | err(e) => return err(e)
+  match _str_field(doc, "license", "")
+    | ok(s) => m.license = s
+    | err(e) => return err(e)
+  match _str_field(doc, "source", ".")
+    | ok(s) => m.source = s
+    | err(e) => return err(e)
+  match _str_field(doc, "entry", "")
+    | ok(s) => m.entry = s
+    | err(e) => return err(e)
+  match yaml.get(doc, "targets")
+    | none => m.targets = []
+    | some(y) =>
+      for t in yaml.items(y)
+        let w = yaml.as_str(t) ?? ""
+        if !_name_ok(w)
+          return err(_fail(yaml.line_of(doc, "targets"), "`" + w + "` is not a target name"))
+        m.targets.push(w)
+  match yaml.get(doc, "requires")
+    | none => m.requires = []
+    | some(y) =>
+      match _deps(y, "requires")
+        | ok(ds) => m.requires = ds
+        | err(e) => return err(e)
+  match yaml.get(doc, "native")
+    | none => m.native = []
+    | some(y) =>
+      match _deps(y, "native")
+        | ok(ds) => m.native = ds
+        | err(e) => return err(e)
+  return ok(m)

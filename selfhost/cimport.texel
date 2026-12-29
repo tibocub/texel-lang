@@ -168,10 +168,22 @@ fn fn_ty(h: Header, ft: cl.CXType): Result[Ty, str]
   for i in 0..n
     var at = ft
     var sp = ""
+    var elem = ft
+    var decays = false
     unsafe
       at = cl.tx_clang_getArgType(ft, i as c.uint)
       sp = spell(cl.tx_clang_getTypeSpelling(at))
-    let pt = cvt(h, at, "")?
+      let ak = type_kind(at)
+      # `const uint8_t sig[64]`: C adjusts an array parameter to a pointer to its element, and so do we
+      if ak == 112 || ak == 114 || ak == 115
+        elem = cl.tx_clang_getArrayElementType(at)
+        decays = true
+        sp = spell(cl.tx_clang_getTypeSpelling(elem)) + " *"
+    var pt = t_void()
+    if decays
+      pt = ptr_to(cvt(h, elem, "")?)
+    else
+      pt = cvt(h, at, "")?
     r.params.push(pt)
     # remember C's own spelling of pointer parameters with a `const` inside (`const char **`), so the call can cast to
     # exactly that: C rejects `char **` for it, texel drops `const`
