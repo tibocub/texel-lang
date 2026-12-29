@@ -211,7 +211,7 @@ fn check_await(prog: IProgram, awaited: Map[str, Loc], spawned: Map[str, bool], 
       if hidden_wait(cs.callee) || (hidden_wait(f.name) && f.name != "tx_user_main")
         continue
       if !awaited.has(key) && !spawned.has(key)
-        var e = new_err("this call may let other tasks run: write `await` in front of it", cs.loc.lo, cs.loc.hi, why_waits(found.why.at(cs.callee).msg))
+        var e = new_err("this call may let other tasks run: write `await` in front of it", cs.loc.lo, cs.loc.hi, "`#{f.name}` calls `#{cs.callee}`: " + why_waits(found.why.at(cs.callee).msg))
         e.code = "needs-await"
         e.fixes.push(Fix(label: "add `await`", lo: cs.loc.lo, hi: cs.loc.lo, text: "await "))
         return err(e)

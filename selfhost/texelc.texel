@@ -61,7 +61,7 @@ class Opts
   stats: bool = false
   time: bool = false
   verify: bool = false     # --verify: check the IR's own rules (verify.texel) before and after the optimizer
-  optimize: bool = false   # --opt: run the IR optimizer (opt.texel); off by default while the language is young
+  optimize: bool = false   # --opt: run the IR optimizer (opt.texel); -O 2 and above run it too (`wants_opt`)
   runner: str = ""
   debug_info: bool = false
   measure: bool = false
@@ -306,6 +306,15 @@ fn check_ir(prog: IProgram, stage: str)
     for p in probs
       eprint("verify (#{stage}): #{p}")
     die("error: the IR broke #{probs.len} of its own rules #{stage}")
+
+## The IR optimizer (opt.texel) runs with `--opt` and whenever the C compiler gets -O 2 or more: `-O 2`, `-O 3`, and
+## `build` and `prof`, which are -O 2 unless told otherwise.
+fn wants_opt(o: Opts, cmd: str): bool
+  if cmd == "dbg" || cmd == "layout-check" || cmd == "debug"
+    return false
+  if o.opt_set
+    return o.optimize || o.opt == "2" || o.opt == "3"
+  return o.optimize || cmd == "build" || cmd == "prof"
 
 fn front_end(path: str, o: Opts): IProgram
   let src_ok = fs.exists(path)
@@ -1012,7 +1021,7 @@ fn main()
   let prog = front_end(path, o)
   if o.verify
     check_ir(prog, "after the checker")
-  if o.optimize && cmd != "dbg" && cmd != "layout-check"
+  if wants_opt(o, cmd)
     let gone = optimize(prog)
     phase("optimize (#{gone} retains gone):")
     if o.verify

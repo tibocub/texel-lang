@@ -159,7 +159,7 @@ The rule is still: understand first, optimize late. Two things were done, both m
 | change | where | measured |
 |---|---|---|
 | failing checks are marked cold and unlikely (`TX_COLD`, `TX_UNLIKELY`), narrow signed `+ - *` use the compiler's overflow built-ins, the zero-count path of `release` is out of line, objects use `malloc` + `memset` | `runtime/rt.h`, a few lines | fib 0.74 to 0.64 s, binary_trees 0.51 to 0.44 s; the other 11 programs within noise |
-| retain/release pairs the checker added "just in case" are removed when nothing between them can change what they protect | `selfhost/opt.texel`, **opt-in with `--opt`** | lexer 0.75 to 0.59 s; 4,273 of the compiler's own 6,254 retains go (68%); the analysis takes 190 ms on the compiler's source |
+| retain/release pairs the checker added "just in case" are removed when nothing between them can change what they protect | `selfhost/opt.texel`, on with `-O 2` and above (`build`'s default), or `--opt` | lexer 0.75 to 0.59 s; 4,273 of the compiler's own 6,254 retains go (68%); the analysis takes 190 ms on the compiler's source |
 
 Not done, waiting until the language settles: a bytecode interpreter, a faster allocator, a native `Map`.
 
@@ -192,7 +192,7 @@ What is still quadratic **by nature**, and is not a bug: `s = s + x` in a user l
 `Map`'s own constant factor: a profile of the hashmap benchmark puts 69% in `Map.find`, and 22% of the run in `tx_release_` from the
 retain/release pairs around `self.slots[i]`, `self.alive[e]` and `self.keys[e]`. `--opt` removes them (0.74 to 0.65 s). The checker cannot
 drop them itself, because the same lowering also serves `&a[i]`, `var` arguments and assignment targets, where the hold protects a pointer.
-That is another reason `--opt` is worth making the default once it has had time.
+(Since 2026-12-29 it runs at `-O 2` and above, so `build` has it.)
 
 ## Writing texel for speed: what `std/xxhash` taught (December 2026)
 
@@ -234,7 +234,7 @@ paths makes them noisy).
 | `texelc ir --verify [--opt] FILE` | checks the IR's own rules (`ARCHITECTURE.md`, "IR rules"); not a speed tool, but what keeps an optimizer honest |
 | `texelc run --stats FILE` | counters printed at exit: objects made (and how many are strings, bytes), retains, releases, frees, `alloc()` calls, array growths, checked arithmetic operations, bounds checks. Compiled and `--jit` (defines `TX_STATS`; free when off). With `--interp` it prints a **per-function profile**: calls, own time, time with callees, IR nodes run, plus the same object counts |
 | `texelc prof FILE [args]` | builds with `-O2 -g` and runs `perf`: time **by library** (your program, libc, ...), **by function** (the generated names turned back into `fib`, `Account.deposit`; `tx_*` is the runtime) and **by source line** (your `.texel` lines through `#line`, or `rt.h`'s). Self time only: call graphs need `kernel.perf_event_paranoid` lowered. Needs Linux `perf` |
-| `texelc build --time FILE` | how long each phase of the compiler took: read and parse, macros, type check, optimize (with `--opt`), emit C, the C compiler |
+| `texelc build --time FILE` | how long each phase of the compiler took: read and parse, macros, type check, optimize (at `-O 2` or `--opt`), emit C, the C compiler |
 | `python3 bench/run.py` | the comparison above |
 
 Reading the output: if most of the time is in `libc` (`malloc`, `free`), the program allocates a lot; look at `--stats` objects made and

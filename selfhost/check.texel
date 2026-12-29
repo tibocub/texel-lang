@@ -7994,6 +7994,13 @@ fn body_waits(n: Node): bool
       return true
   return false
 
+## Whether the loader put `defer task_finish__()` first in this `main` (the program starts tasks): it waits, so `fn main(args)`'s wrapper must `await` it.
+fn finishes_tasks(body: Node): bool
+  for k in body.kids
+    if k.kind == NodeKind.Defer && k.kids[0].kind == NodeKind.Call && k.kids[0].kids[0].text == "task_finish__"
+      return true
+  return false
+
 ## Attributes: `@export` is recorded, `@cabi` is a no-op for now, `@nogc` marks a function (or a method) for the check.
 ## The tree comes back without the `Annotated` wrappers.
 @discardable
@@ -8102,7 +8109,7 @@ fn main_with_args(tree: Node): Result[Node, TexelError]
     kids.push(f)
     let back = f.kids[1].kind == NodeKind.Empty ? "" : "return "
     let ret = f.kids[1].kind == NodeKind.Empty ? "" : ": int"
-    let waits = n.has(FL_AWAITS) || body_waits(n.kids[2]) ? "await " : ""
+    let waits = n.has(FL_AWAITS) || body_waits(n.kids[2]) || finishes_tasks(n.kids[2]) ? "await " : ""
     wrapper = "fn main()#{ret}\n  var a: array[str] = []\n  for i in 0..tx_arg_count()\n    a.push(tx_arg(i))\n  #{back}#{waits}args_main_(a)\n"
   if wrapper.len == 0
     return ok(tree)

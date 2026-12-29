@@ -57,7 +57,27 @@ table of names, written sorted so the same resolution writes the same bytes), `r
 the compiler reads: `FEATURES.md`, "Dependencies"), `edit.texel` (add or remove one entry of `package.yaml` as text, keeping comments and order) and `txpm.texel`, the command line:
 `txpm install [NAME[@RANGE] --from DIR | --link DIR] [--as ALIAS] [--pin|--notify|--follow] [--relock] [-n]`, `remove`, `list`, `check`, with `-C DIR` for another project folder. There is
 no package index yet, so a dependency says where it is: `from:` copies a folder into the store (its tree hash goes into the lock; the same version with other files is refused until
-`--relock`), `link:` uses a folder where it is. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
+`--relock`), `link:` uses a folder where it is.
+`index.texel` is the index format, pure and tested (`index_test`, `index_write_test`): the name rules (2 to 64 characters, lower-case ASCII, `-` and `_`, names equal without `-`/`_` are one name, a few reserved
+words), the record of a published version (one JSON line: event, owner, name, version, tree hash, files with size and sha-256, targets, requires), the event log (`publish`, `yank`,
+`unyank`; a version is never replaced), ed25519 signatures as hex next to each file, `meta.json`'s serial floor and `expires`, and the registry's half: `add_publish` (a valid name, the first publisher owns it and a
+look-alike name is refused, files go to `blobs/aa/<sha256>` before the record, the file is signed again), `add_event`, `write_meta`.
+`client.texel` reads an index (`client_test`): `file://`, `http://` or `https://` (curl), the base address and the 32-byte public key from `TXPM_INDEX` and `TXPM_INDEX_KEY` or `--index` and `--key`. Nothing is read
+before its signature checks out, an expired `meta.json` or a lower serial than the highest seen is refused (the serial is kept in the store's folder), every file is checked against the hash in the signed
+record and then the tree hash must be the one recorded before anything enters the store. A dependency with no `from:`/`link:` is looked up as `owner/name` (a bare name is refused: the owner is what keeps one
+package from taking another's place); the newest version that fits and is not yanked is taken, or the version the lock names (the lock records the owner), which needs no network when the store has it and is taken
+even if yanked. `txpm install owner/name`, `txpm keygen FILE` (secret key, readable by you only; prints the public key) and `txpm publish --to FOLDER --secret-file FILE` (adds the version to an index kept in a folder, a
+registry you run yourself) make the whole round trip, tested in `tests/txpm_cli.sh`. `txpm lint` and `txpm publish --owner NAME` run the checks on a package folder; without `--to`, `publish` is a dry run.
+The resolver is now async (`await resolve.resolve`) because fetching waits.
+`update.texel` is the policy half (`update_test`): `txpm outdated` lists, for each entry of package.yaml that comes from the index, what is newer than the lock by its policy (`pin` says nothing; `notify` lists every newer version and marks a new major;
+`follow` lists what `upgrade` would take and says when a newer one is outside the constraint). `txpm upgrade [NAME...]` drops the named entries' packages (any policy; with no names the `follow` ones) from the lock it resolves with, so the newest that fits
+is taken, after the usual plan (`-n` stops there). `txpm info owner/name` prints the versions (yanked marked) and the newest one's dependencies and targets, and `txpm search TEXT` matches owner/name and the description in the index's signed `names` file
+(one line per package, kept by `add_publish`), which is what makes it work over HTTP, where a folder cannot be listed.
+`graph.texel` answers from the lock (`graph_test`): `txpm why NAME` prints every chain from package.yaml down to a package (`client > logger 2.0.0 > fmt 1.2.0`, at most 20, NAME an import name, a package name or `owner/name`) and says when you asked for it yourself;
+`txpm world` lists what the project asked for with the locked version and the policy. `prune.texel` takes back store space (`prune_test`): `txpm install` records the project's folder in `<store root>/projects`, and `txpm gc` (alias `clean`; `-n` to look first)
+removes the store entries that no recorded project's `package.lock` names, forgetting projects whose folder or lock is gone. A lock that does not parse stops it, so nothing a broken lock needs is lost.
+Shortcut in `prune.texel`: no lock between `gc` and an `install` running at the same moment.
+Not built: a hosted registry and uploading to one, advisories, a key-rotation procedure, `install -g` programs, and the lock does not record which index a package came from. Tests: `lock_test`, `resolve_test`, `edit_test` and `manifest_test` in `tests/txpm.sh`, `tests/deps.sh` (the compiler's side: two
 versions of one package in one program) and `tests/txpm_cli.sh` (the whole command line, then compiling a program against what it wrote).
 Not built: the index, `outdated`/`upgrade` and the policies' effect, `publish`, `audit`, `gc`, programs (`install -g`), `native`, `vendor`.
 

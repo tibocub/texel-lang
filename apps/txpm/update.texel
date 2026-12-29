@@ -1,0 +1,166 @@
+## What `txpm outdated`, `upgrade` and `info` say, from the index and the lock (`txpm/README.md` section 5).
+##
+## Only a project's own entries (the `requires` of package.yaml that come from the index) are looked at; what they pull in follows from them. The policy of an entry
+## says who decides: `pin` never proposes anything, `notify` lists every newer version (a new major marked), `follow` is what `txpm upgrade` takes with no names.
+import std/str
+import std/version
+import client
+import index
+import lock
+import manifest
+
+## A newer version of one entry.
+struct Newer
+  key: str
+  owner: str
+  name: str
+  policy: str
+  current: str
+  within: str                     # the newest that satisfies the written constraint ("" if it is the one in the lock)
+  latest: str                     # the newest of all ("" if it is the one in the lock)
+  major: bool                     # `latest` starts a new major version
+
+fn _major(v: version.Version): int
+  if v.nums.len == 0
+    return 0
+  return v.nums[0]
+
+## The newest of `vs` (anything goes), or none.
+fn _newest_any(vs: array[version.Version]): Option[version.Version]
+  var best: Option[version.Version] = none
+  for v in vs
+    match best
+      | some(b) =>
+        if version.compare(v, b) > 0
+          best = some(v)
+      | none => best = some(v)
+  return best
+
+## Where the project's lock holds `key`'s package, or none (it is not from the index, or not locked yet).
+fn locked_of(lk: lock.Lock, key: str): Option[lock.Locked]
+  for r in lk.roots
+    if r.alias == key
+      match lock.find(lk, r.id)
+        | some(p) =>
+          if p.owner.len > 0
+            return some(p)
+        | none =>
+          let _gone = true
+  return none
+
+## Every entry of `m` that the index has a newer version of than the lock holds, with what its policy makes of it.
+fn outdated(src: client.Source, m: manifest.Manifest, lk: lock.Lock): Result[array[Newer], str]
+  var out: array[Newer] = []
+  let _ = await client.check_index(src)?
+  for d in m.requires
+    if d.link.len > 0 || d.from.len > 0 || d.owner.len == 0
+      continue
+    match locked_of(lk, d.key)
+      | none =>
+        let _unlocked = true
+      | some(p) =>
+        let cur = version.parse(p.version)?
+        let events = await client.events_of(src, d.owner, d.name)?
+        let live = index.live_versions(events)?
+        var vs: array[version.Version] = []
+        for r in live
+          match version.parse(r.version)
+            | ok(v) => vs.push(v)
+            | err(e) =>
+              let _bad = true
+        var within = ""
+        var latest = ""
+        var major = false
+        match version.newest(vs, d.constraint)
+          | some(w) =>
+            if version.compare(w, cur) > 0
+              within = version.to_s(w)
+          | none =>
+            let _none = true
+        match _newest_any(vs)
+          | some(l) =>
+            if version.compare(l, cur) > 0
+              latest = version.to_s(l)
+              major = _major(l) > _major(cur)
+          | none =>
+            let _none2 = true
+        if within.len > 0 || latest.len > 0
+          out.push(Newer(key: d.key, owner: d.owner, name: d.name, policy: d.policy, current: p.version, within: within, latest: latest, major: major))
+  return ok(out)
+
+## The line `outdated` prints for an entry, or "" when its policy keeps quiet about it.
+fn line_for(n: Newer): str
+  if n.policy == "pin"
+    return ""
+  var to = n.policy == "follow" ? n.within : n.latest
+  if n.policy == "notify" && to.len == 0
+    to = n.within
+  if to.len == 0
+    return ""
+  let mark = n.policy == "notify" && n.major && to == n.latest ? "  (new major)" : ""
+  let held = n.policy == "follow" && n.latest.len > 0 && n.latest != n.within ? "  (#{n.latest} is outside the constraint)" : ""
+  return "#{n.key}  #{n.owner}/#{n.name}  #{n.current} -> #{to}  [#{n.policy}]#{mark}#{held}"
+
+## Which entries `upgrade` takes: the ones named (by key, `name` or `owner/name`; any policy), or with no names the `follow` ones.
+fn chosen(m: manifest.Manifest, names: array[str]): Result[array[manifest.Dep], str]
+  var out: array[manifest.Dep] = []
+  if names.len == 0
+    for d in m.requires
+      if d.policy == "follow" && d.link.len == 0 && d.from.len == 0 && d.owner.len > 0
+        out.push(d)
+    return ok(out)
+  for want in names
+    var found = false
+    for d in m.requires
+      if d.key == want || d.name == want || d.owner + "/" + d.name == want
+        if d.link.len > 0 || d.from.len > 0 || d.owner.len == 0
+          return err("`#{want}` does not come from an index: there is nothing to upgrade")
+        out.push(d)
+        found = true
+    if !found
+      return err("`#{want}` is not in package.yaml")
+  return ok(out)
+
+## The ids of the locked packages of `entries`: dropped from the lock before resolving, so the resolver picks the newest that fits instead of keeping them.
+fn ids_to_forget(lk: lock.Lock, entries: array[manifest.Dep]): array[str]
+  var ids: array[str] = []
+  for d in entries
+    match locked_of(lk, d.key)
+      | some(p) => ids.push(p.id)
+      | none =>
+        let _unlocked = true
+  return ids
+
+## What `txpm info` prints for a package: its versions (yanked ones marked), the newest one's dependencies and targets.
+fn describe(owner: str, name: str, events: array[index.Record]): Result[array[str], str]
+  var out: array[str] = []
+  let live = index.live_versions(events)?
+  var newest: Option[index.Record] = none
+  var versions: array[str] = []
+  for e in events
+    if e.event != "publish"
+      continue
+    var yanked = true
+    for l in live
+      if l.version == e.version
+        yanked = false
+    versions.push(yanked ? e.version + " (yanked)" : e.version)
+    if !yanked
+      newest = some(e)
+  out.push("#{owner}/#{name}")
+  match newest
+    | none =>
+      out.push("  every version is yanked")
+    | some(r) =>
+      if r.description.len > 0
+        out.push("  #{r.description}")
+      out.push("  newest: #{r.version}  (tree #{r.tree.slice(0, 12)}...)")
+      if r.targets.len > 0
+        out.push("  targets: #{r.targets.join(" ")}")
+      if r.texel.len > 0
+        out.push("  texel: #{r.texel}")
+      out.push("  files: #{r.files.len}")
+      for q in r.requires
+        out.push("  requires: #{q}")
+  out.push("  versions: #{versions.join(", ")}")
+  return ok(out)

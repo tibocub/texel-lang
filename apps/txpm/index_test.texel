@@ -1,0 +1,113 @@
+# needs: libtcc
+# expect: names: ok
+# expect: canonical: ok
+# expect: round trip: ok
+# expect: bad records: ok
+# expect: live versions: ok
+# expect: signature: ok
+# expect: meta: ok
+# expect: describe: ok
+import index
+import std/fs
+import std/os as sys
+import std/path
+import std/sha256
+import vendor/monocypher as mono
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+const T1: str = "3fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa93fa9"
+
+fn pub(v: str): index.Record
+  return index.Record(event: "publish", owner: "sw4gm4n", name: "logger", version: v, tree: T1, texel: "", reason: "", targets: ["linux", "wasm"],
+                      requires: ["fmt: fmt >= 1.0"], files: [index.FileRec(path: "main.texel", size: 12, hash: T1)])
+
+fn ev(kind: str, v: str): index.Record
+  return index.Record(event: kind, owner: "sw4gm4n", name: "logger", version: v, tree: "", texel: "", reason: "bug", targets: [], requires: [], files: [])
+
+fn error_of(line: str): str
+  match index.from_line(line)
+    | ok(r) => return ""
+    | err(e) => return e
+
+fn meta_ok(text: str): bool
+  match index.parse_meta(text)
+    | ok(m) => return true
+    | err(e) => return false
+
+fn main()
+  print("names: " + verdict(index.publishable_name("logger") == "" && index.publishable_name("x") != "" && index.publishable_name("Logger") != ""
+        && index.publishable_name("std") != "" && index.publishable_name("1abc") != "" && index.publishable_name("my pkg") != ""
+        && index.publishable_name("T_e-x_e-l") != ""))
+  print("canonical: " + verdict(index.canonical("my-pkg") == "mypkg" && index.canonical("my_pkg") == index.canonical("mypkg")
+        && index.publishable_name("t-e-x-e-l") != ""))
+  let line = index.to_line(pub("1.2.0"))
+  match index.from_line(line)
+    | ok(r) => print("round trip: " + verdict(index.to_line(r) == line && r.files.len == 1 && r.files[0].size == 12 && r.requires.len == 1 && r.targets.len == 2))
+    | err(e) => print("round trip: FAILED " + e)
+  print("bad records: " + verdict(error_of("{\"event\":\"delete\"}") != "" && error_of("{\"event\":\"publish\",\"owner\":\"a\"}") != ""
+        && error_of(line.replace("1.2.0", "one")) != "" && error_of(line.replace(T1, "abc")) != "" && error_of("not json") != ""))
+  match index.live_versions([pub("1.0.0"), pub("1.1.0"), ev("yank", "1.0.0"), pub("1.2.0")])
+    | ok(v) =>
+      var names = ""
+      for r in v
+        names += r.version + " "
+      let again = index.live_versions([pub("1.0.0"), ev("yank", "1.0.0"), ev("unyank", "1.0.0")])
+      var back = 0
+      match again
+        | ok(w) => back = w.len as int
+        | err(e) => back = -1
+      var dup = ""
+      match index.live_versions([pub("1.0.0"), pub("1.0.0")])
+        | ok(w) => dup = "accepted"
+        | err(e) => dup = e
+      var ghost = ""
+      match index.live_versions([ev("yank", "9.9.9")])
+        | ok(w) => ghost = "accepted"
+        | err(e) => ghost = e
+      print("live versions: " + verdict(names == "1.1.0 1.2.0 " && back == 1 && dup != "accepted" && ghost != "accepted"))
+    | err(e) => print("live versions: FAILED " + e)
+  let seed = "\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60"
+  match mono.ed25519_key_pair(seed)
+    | err(e) => print("signature: FAILED " + e)
+    | ok(k) =>
+      match index.sign(line, k.secret)
+        | err(e) => print("signature: FAILED " + e)
+        | ok(sig) =>
+          print("signature: " + verdict(sig.len == 128 && index.verify(line, sig, k.public) && !index.verify(line + " ", sig, k.public)
+                && !index.verify(line, sig.replace("0", "1"), k.public) && !index.verify(line, "zz", k.public)))
+  match index.parse_meta("{\"serial\": 7, \"expires\": 2000}")
+    | err(e) => print("meta: FAILED " + e)
+    | ok(m) =>
+      var fresh = false
+      match index.check_meta(m, 1000, 7)
+        | ok(b) => fresh = b
+        | err(e) => fresh = false
+      var stale = false
+      match index.check_meta(m, 3000, 7)
+        | ok(b) => stale = false
+        | err(e) => stale = e.contains("stale")
+      var rolled = false
+      match index.check_meta(m, 1000, 8)
+        | ok(b) => rolled = false
+        | err(e) => rolled = e.contains("went back")
+      print("meta: " + verdict(m.serial == 7 && fresh && stale && rolled && !meta_ok("{}") && !meta_ok("{\"serial\": 1}")))
+  var dir = ""
+  match fs.make_temp_dir("txpm-index")
+    | ok(d) => dir = d
+    | err(e) => print("describe: FAILED no temp dir")
+  if dir.len > 0
+    let _ = fs.write_file(path.join_path(dir, "package.yaml"), "name: logger\nversion: \"1.2.0\"\nkind: lib\nrequires:\n  fmt: fmt >= 1.0\n")
+    let _ = fs.write_file(path.join_path(dir, "main.texel"), "fn main()\n  print(\"hi\")\n")
+    match index.describe(dir, "sw4gm4n")
+      | err(e) => print("describe: FAILED " + e)
+      | ok(r) =>
+        let one = r.files.len == 2 && r.files[0].hash == sha256.sha256_hex("fn main()\n  print(\"hi\")\n") && r.files[0].size == 24 && r.files[0].path == "main.texel"
+        let _ = fs.write_file(path.join_path(dir, "package.yaml"), "name: logger\nversion: \"1.2.0\"\nkind: lib\nrequires:\n  fmt: fmt\n")
+        var bare = ""
+        match index.describe(dir, "sw4gm4n")
+          | ok(x) => bare = "accepted"
+          | err(e) => bare = e
+        print("describe: " + verdict(one && r.tree.len == 64 && r.name == "logger" && r.requires == ["fmt: fmt >= 1.0"] && bare.contains("no version")))
+    let _ = fs.remove_all(dir)

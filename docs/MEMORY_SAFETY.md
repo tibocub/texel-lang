@@ -64,7 +64,7 @@ asked for. A program that uses no counted type pays for no counting. (The cycle 
 themselves, but today every object header is 24 bytes, with or without it.)
 
 Where the speed can still come from, most value first:
-1. **`--opt` on by default.** It removes 68% of the compiler's own retains (`BENCHMARKS.md`). The `l0` example above shows the need:
+1. **`--opt` on by default** (done 2026-12-29 for `-O 2` and above). It removes 68% of the compiler's own retains (`BENCHMARKS.md`). The `l0` example above shows the need:
    10 million retains for a loop that keeps nothing.
 2. **Moves at last use and borrowed loop variables.** Lobster reports that ownership analysis removes about 95% of its run-time count
    operations, on the author's own test programs (not measured here).
@@ -163,7 +163,7 @@ The C11 output stays the reference: nothing in the model may depend on something
 ## 8. Order
 
 Done: the `--safe` flags, `return` inside `unsafe`, ignored results, pointer signatures and fields, the array-changed abort, checked `as`, and
-the first warnings (details in `PLAN_SAFETY.md`). Left: a stack overflow message, the remaining warnings, `--opt` by default, `Pool[T]`.
+the first warnings (details in `PLAN_SAFETY.md`). Left: a stack overflow message, the remaining warnings, `Pool[T]`.
 
 ## To decide
 

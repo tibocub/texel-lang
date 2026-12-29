@@ -1,0 +1,17 @@
+# needs: tasks
+# `fn main(args)` in a program that starts tasks: the compiler ends `main` by waiting for them, so the wrapper that collects the command line must wait too
+# (a task starts running when `main` has nothing left to do; it did not wait, and the program was refused with "this call may let other tasks run" pointing into the prelude)
+# expect: done
+# expect: started
+import std/task
+
+fn work(): int
+  print("started")
+  return 1
+
+fn start()
+  let _t = spawn work()
+
+fn main(_args)
+  start()
+  print("done")

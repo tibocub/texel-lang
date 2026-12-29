@@ -1,0 +1,80 @@
+# needs: files
+# expect: plan: ok
+# expect: apply: ok
+# expect: forgets: ok
+# expect: bad lock: ok
+import lock
+import prune
+import store
+import std/fs
+import std/path
+import std/str
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn put(file: str, data: str)
+  let _ = fs.make_dir_all(path.parent_dir(file))
+  let _ = fs.write_file(file, data)
+
+fn pkg(base: str, name: str, ver: str): store.Entry
+  let src = path.join_path(base, "src-#{name}-#{ver}")
+  put(path.join_path(src, "package.yaml"), "name: #{name}\nversion: \"#{ver}\"\n")
+  put(path.join_path(src, "#{name}.texel"), "fn id(): str = \"#{name} #{ver}\"\n")
+  match store.add(path.join_path(base, "root"), src, name, ver)
+    | ok(e) => return e
+    | err(e) => return store.Entry(hash: "", name: name, version: ver, dir: e)
+
+fn lock_of(es: array[store.Entry]): str
+  var packages: array[lock.Locked] = []
+  var roots: array[lock.Ref] = []
+  for e in es
+    packages.push(lock.Locked(id: e.hash + "-" + e.name + "-" + e.version, name: e.name, version: e.version, hash: e.hash, link: "", requires: []))
+    roots.push(lock.Ref(alias: e.name, id: e.hash + "-" + e.name + "-" + e.version))
+  return lock.render(lock.Lock(roots: roots, packages: packages))
+
+fn main()
+  var base = ""
+  match fs.make_temp_dir("txpm-prune")
+    | ok(d) => base = d
+    | err(e) => print("no temp dir")
+  if base.len == 0
+    return
+  let root = path.join_path(base, "root")
+  let a = pkg(base, "alpha", "1.0.0")
+  let b = pkg(base, "beta", "1.0.0")
+  let _c = pkg(base, "gamma", "1.0.0")
+  let _d = pkg(base, "delta", "1.0.0")
+  put(path.join_path(base, "p1/package.lock"), lock_of([a, b]))
+  put(path.join_path(base, "p2/package.lock"), lock_of([b]))
+  let _ = prune.record(root, path.join_path(base, "p1"))
+  let _ = prune.record(root, path.join_path(base, "p1"))
+  let _ = prune.record(root, path.join_path(base, "p2"))
+  let _ = prune.record(root, path.join_path(base, "ghost"))
+  var plan_ok = false
+  match prune.plan(root)
+    | err(e) => print("plan: FAILED " + e)
+    | ok(p) =>
+      var dropped = ""
+      for en in p.drop
+        dropped += en.name + " "
+      plan_ok = prune.projects(root).len == 3 && p.live.len == 2 && p.gone.len == 1 && p.keep.len == 2 && dropped.contains("delta ") && dropped.contains("gamma ") && dropped.len == 12
+      print("plan: " + verdict(plan_ok))
+      match prune.apply(root, p)
+        | err(e) => print("apply: FAILED " + e)
+        | ok(n) =>
+          var left = ""
+          match store.list(root)
+            | ok(es) =>
+              for en in es
+                left += en.name + " "
+            | err(e) => left = "error"
+          print("apply: " + verdict(n == 2 && left.contains("alpha ") && left.contains("beta ") && left.len == 11))
+          print("forgets: " + verdict(prune.projects(root).len == 2))
+  put(path.join_path(base, "p2/package.lock"), "this is not a lock\n")
+  var refused = ""
+  match prune.plan(root)
+    | ok(p) => refused = "accepted"
+    | err(e) => refused = e
+  print("bad lock: " + verdict(refused.contains("fix or remove the lock")))
+  let _ = fs.remove_all(base)

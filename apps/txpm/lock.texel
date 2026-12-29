@@ -34,6 +34,7 @@ struct Locked
   hash: str
   link: str
   requires: array[Ref]
+  owner: str = ""                 # who published it in the package index ("" for a package copied from a folder or used in place)
 
 ## The whole lock.
 struct Lock
@@ -78,6 +79,8 @@ fn render(lk: Lock): str
   for id in ids
     let p = find(lk, id) ?? Locked(id: "", name: "", version: "", hash: "", link: "", requires: [])
     out += "  " + p.id + ":\n"
+    if p.owner.len > 0
+      out += "    owner: " + p.owner + "\n"
     out += "    name: " + p.name + "\n"
     out += "    version: " + _q(p.version) + "\n"
     if p.link.len > 0
@@ -157,9 +160,9 @@ fn parse(text: str): Result[Lock, str]
           if !_is_map(pm)
             return err(_fail(line, "`#{id}` must have `name` and `version`"))
           for k in yaml.keys(pm)
-            if !(k == "name" || k == "version" || k == "hash" || k == "link" || k == "requires")
-              return err(_fail(yaml.line_of(pm, k), "unknown field `#{k}` in `#{id}` (name, version, hash, link, requires)"))
-          let p = Locked(id: id, name: _text(pm, "name", id)?, version: _text(pm, "version", id)?, hash: _opt(pm, "hash"), link: _opt(pm, "link"), requires: _refs(pm, "requires", id)?)
+            if !(k == "name" || k == "owner" || k == "version" || k == "hash" || k == "link" || k == "requires")
+              return err(_fail(yaml.line_of(pm, k), "unknown field `#{k}` in `#{id}` (name, owner, version, hash, link, requires)"))
+          let p = Locked(id: id, name: _text(pm, "name", id)?, version: _text(pm, "version", id)?, hash: _opt(pm, "hash"), link: _opt(pm, "link"), requires: _refs(pm, "requires", id)?, owner: _opt(pm, "owner"))
           if p.link.len == 0
             if p.hash.len != 64 || id != p.hash + "-" + p.name + "-" + p.version
               return err(_fail(line, "`#{id}` is not `<hash>-<name>-<version>` of its own fields (a package used in place has `link` instead)"))

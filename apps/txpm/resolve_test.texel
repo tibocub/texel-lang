@@ -1,3 +1,4 @@
+# needs: libtcc
 # needs: files
 # expect: resolve: ok
 # expect: map: ok
@@ -42,7 +43,7 @@ fn main()
       print("no temp dir: " + message(e))
       return
   let store_root = join_path(base, "store")
-  let none = lock.Lock(roots: [], packages: [])
+  let nolock = lock.Lock(roots: [], packages: [])
   # app -> logger 1.4 -> fmt 2.0, and app -> fmt 1.0 (another version of the same package, under another name)
   pkg(base, "fmt2", "fmt", "2.0.0", "")
   pkg(base, "fmt1", "fmt", "1.0.0", "")
@@ -50,7 +51,7 @@ fn main()
   put(base, "app/package.yaml", "name: app\nversion: \"0.1.0\"\nkind: app\nrequires:\n  logger:\n    package: me/logger\n    version: \">= 1.2\"\n    from: ../logger\n  fmt1:\n    package: fmt\n    version: \"< 2\"\n    from: ../fmt1\n  dev:\n    package: dev\n    link: ../dev\n")
   pkg(base, "dev", "dev", "0.0.1", "")
   let app = join_path(base, "app")
-  match resolve.resolve(app, store_root, none, false)
+  match await resolve.resolve(app, store_root, nolock, false)
     | err(e) =>
       print("resolve: FAILED " + e)
       return
@@ -72,14 +73,14 @@ fn main()
         if p.name == "fmt"
           fmts += 1
       print("two versions: " + verdict(fmts == 2))
-      match resolve.resolve(app, store_root, none, false)
+      match await resolve.resolve(app, store_root, nolock, false)
         | ok(again) => print("determinism: " + verdict(lock.render(again.lk) == lock.render(lk) && again.deps_map == r.deps_map))
         | err(e) => print("determinism: FAILED " + e)
       # the fmt 2.0.0 sources change but its version does not: the lock refuses it
       put(base, "fmt2/fmt.texel", "fn id(): str = \"changed\"\n")
-      let msg = failed(resolve.resolve(app, store_root, lk, false))
+      let msg = failed(await resolve.resolve(app, store_root, lk, false))
       print("changed source: " + verdict(msg.contains("fmt 2.0.0 as before, but its files are not the ones in the lock")))
-      match resolve.resolve(app, store_root, lk, true)
+      match await resolve.resolve(app, store_root, lk, true)
         | ok(x) => print("relock: " + verdict(x.lk.packages.len == 4 && lock.render(x.lk) != lock.render(lk)))
         | err(e) => print("relock: FAILED " + e)
   # errors
@@ -91,11 +92,11 @@ fn main()
   put(base, "bad5/package.yaml", "name: bad5\nversion: \"1.0\"\nrequires:\n  nofile:\n    package: nofile\n    from: ../nofile\n")
   put(base, "nofile/package.yaml", "name: nofile\nversion: \"1.0\"\n")
   var good = true
-  good = good && failed(resolve.resolve(join_path(base, "bad1"), store_root, none, false)).contains("has no `from:` or `link:` yet")
-  good = good && failed(resolve.resolve(join_path(base, "bad2"), store_root, none, false)).contains("needs fmt >= 3, and")
-  good = good && failed(resolve.resolve(join_path(base, "bad3"), store_root, none, false)).contains("asks for package `other`, but")
-  good = good && failed(resolve.resolve(join_path(base, "loopa"), store_root, none, false)).contains("leads back to itself")
-  good = good && failed(resolve.resolve(join_path(base, "bad5"), store_root, none, false)).contains("has no entry module `nofile.texel`")
-  good = good && failed(resolve.resolve(join_path(base, "missing"), store_root, none, false)).contains("cannot read")
+  good = good && failed(await resolve.resolve(join_path(base, "bad1"), store_root, nolock, false)).contains("no package index is set")
+  good = good && failed(await resolve.resolve(join_path(base, "bad2"), store_root, nolock, false)).contains("needs fmt >= 3, and")
+  good = good && failed(await resolve.resolve(join_path(base, "bad3"), store_root, nolock, false)).contains("asks for package `other`, but")
+  good = good && failed(await resolve.resolve(join_path(base, "loopa"), store_root, nolock, false)).contains("leads back to itself")
+  good = good && failed(await resolve.resolve(join_path(base, "bad5"), store_root, nolock, false)).contains("has no entry module `nofile.texel`")
+  good = good && failed(await resolve.resolve(join_path(base, "missing"), store_root, nolock, false)).contains("cannot read")
   print("errors: " + verdict(good))
   let _ = remove_all(base)

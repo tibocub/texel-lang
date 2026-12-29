@@ -1,8 +1,9 @@
 ## Turning a project's `requires` into a lock and a name table (`txpm/README.md` sections 3 and 4).
 ##
-## There is no package index yet, so every dependency says where it is: `from: DIR` copies that folder into the store (the package then lives at
-## `<tree hash>-<name>-<version>`, and later changes to DIR change nothing until you ask), `link: DIR` uses DIR as it is (development). A dependency's own
-## `requires` are read from its folder, with `from` and `link` relative to that folder. The same package reached twice is one entry.
+## A dependency says where it is, or is looked up in the package index (`client.texel`): `from: DIR` copies that folder into the store (the package then lives at
+## `<tree hash>-<name>-<version>`, and later changes to DIR change nothing until you ask), `link: DIR` uses DIR as it is (development), and with neither the index is
+## asked for `owner/name`: the newest version that satisfies the constraint, or the version the lock names (which needs no network when the store has it).
+## A dependency's own `requires` are read from its folder, with `from` and `link` relative to that folder. The same package reached twice is one entry.
 ##
 ## What comes out: the lock (`lock.texel`), and the text of `.txpm/deps.map`, the one flat file the compiler reads (`selfhost/modules.texel`): one line
 ## `NAME<TAB>ROOT<TAB>ENTRY` for each name the project may `import`, and under `[ROOT]` the names that package's own files may import.
@@ -13,6 +14,8 @@ import std/version
 import manifest
 import lock
 import store
+import client
+import index
 
 ## What `resolve` found.
 struct Resolved
@@ -21,6 +24,9 @@ struct Resolved
   notes: array[str]
 
 class _Ctx
+  has_index: bool = false
+  index_src: client.Source = client.Source(base: "", pubkey: "", state_dir: "", now_s: 0)
+  index_checked: bool = false
   store_root: str
   prev: lock.Lock
   relock: bool
@@ -48,16 +54,52 @@ fn _requires(ctx: _Ctx, dir: str, m: manifest.Manifest): Result[array[lock.Ref],
   if m.native.len > 0
     ctx.notes.push("#{path.join_path(dir, "package.yaml")}: `native` entries are not handled yet and were skipped")
   for d in m.requires
-    let id = _add(ctx, dir, d)?
+    let id = await _add(ctx, dir, d)?
     refs.push(lock.Ref(alias: d.key, id: id))
   return ok(refs)
+
+## The folder in the store that holds `owner/name` for the constraint of `d`, fetched from the index when it is not there yet.
+fn _from_index(ctx: _Ctx, d: manifest.Dep, where: str): Result[str, str]
+  if !ctx.has_index
+    return err(where + "`#{d.key}` has no `from:` or `link:`, and no package index is set (TXPM_INDEX and TXPM_INDEX_KEY) to look `#{d.name}` up in")
+  if d.owner.len == 0
+    return err(where + "`#{d.key}`: say whose `#{d.name}` it is, as `owner/#{d.name}`")
+  # the version the lock chose, if it still fits: nothing to ask the network when the store has it
+  var want = ""
+  var want_hash = ""
+  if !ctx.relock
+    for p in ctx.prev.packages
+      if p.owner == d.owner && p.name == d.name && p.hash.len > 0
+        match version.parse(p.version)
+          | ok(pv) =>
+            if version.satisfies(pv, d.constraint)
+              want = p.version
+              want_hash = p.hash
+          | err(e) =>
+            let _bad = true
+    if want.len > 0
+      match store.find(ctx.store_root, want_hash, d.name, want)
+        | some(dir) => return ok(dir)
+        | none =>
+          let _fetch = true
+  if !ctx.index_checked
+    let _ = await client.check_index(ctx.index_src)?
+    ctx.index_checked = true
+  let events = await client.events_of(ctx.index_src, d.owner, d.name)?
+  let rec = client.choose(events, d.constraint, want)?
+  if want_hash.len > 0 && rec.tree != want_hash
+    return err(where + "#{d.owner}/#{d.name} #{rec.version} is not what the lock has (#{want_hash.slice(0, 12)}... then, #{rec.tree.slice(0, 12)}... now): the index changed a published version; run `txpm install --relock` if you trust it")
+  let e = await client.install(ctx.index_src, ctx.store_root, rec)?
+  return ok(e.dir)
 
 ## Brings in one dependency of the package in `dir`, and everything it needs; returns its id in the lock.
 fn _add(ctx: _Ctx, dir: str, d: manifest.Dep): Result[str, str]
   let where = path.join_path(dir, "package.yaml") + ": line #{d.line}: "
+  var src = ""
   if d.from.len == 0 && d.link.len == 0
-    return err(where + "`#{d.key}` has no `from:` or `link:` yet, and there is no package index to look `#{d.name}` up in")
-  let src = path.clean_path(path.join_path(dir, d.link.len > 0 ? d.link : d.from))
+    src = await _from_index(ctx, d, where)?
+  else
+    src = path.clean_path(path.join_path(dir, d.link.len > 0 ? d.link : d.from))
   if !fs.is_dir(src)
     return err(where + "`#{d.key}`: #{src} is not a folder")
   let dm = read_manifest(src)?
@@ -87,7 +129,7 @@ fn _add(ctx: _Ctx, dir: str, d: manifest.Dep): Result[str, str]
   if ctx.active.has(id) && ctx.active.at(id)
     return err(where + "`#{d.key}` leads back to itself: #{dm.name} needs #{dm.name}, through the packages it requires")
   ctx.active.set(id, true)
-  let refs = _requires(ctx, src, dm)?
+  let refs = await _requires(ctx, src, dm)?
   ctx.active.set(id, false)
   let root = path.clean_path(path.join_path(held, dm.source))
   if !fs.exists(path.join_path(root, entry))
@@ -100,6 +142,8 @@ fn _add(ctx: _Ctx, dir: str, d: manifest.Dep): Result[str, str]
     p.link = d.link
   else
     p.hash = id.slice(0, 64)
+    if d.from.len == 0
+      p.owner = d.owner
   ctx.locked.push(p)
   return ok(id)
 
@@ -110,7 +154,7 @@ fn _lines_for(ctx: _Ctx, refs: array[lock.Ref]): str
   return out
 
 ## Resolves the project in `project_dir` (made absolute first). `prev` is the lock to keep; a source whose content changed under it is refused unless `relock`.
-fn resolve(project_dir: str, store_root: str, prev: lock.Lock, relock: bool): Result[Resolved, str]
+fn resolve(project_dir: str, store_root: str, prev: lock.Lock, relock: bool, source: Option[client.Source] = none): Result[Resolved, str]
   var dir = project_dir
   if !path.is_absolute(dir)
     match fs.current_dir()
@@ -119,7 +163,13 @@ fn resolve(project_dir: str, store_root: str, prev: lock.Lock, relock: bool): Re
   dir = path.clean_path(dir)
   let m = read_manifest(dir)?
   let ctx = _Ctx.new(store_root: store_root, prev: prev, relock: relock)
-  let refs = _requires(ctx, dir, m)?
+  match source
+    | some(s) =>
+      ctx.has_index = true
+      ctx.index_src = s
+    | none =>
+      let _local = true
+  let refs = await _requires(ctx, dir, m)?
   var text = "# Written by txpm: what `import NAME` means here, and in each package. Not meant to be edited or committed.\n"
   text += _lines_for(ctx, refs)
   for p in ctx.locked
