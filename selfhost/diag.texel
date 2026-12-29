@@ -1,6 +1,7 @@
 ## Diagnostics: one error type with a source span, rendered rustc-style. A port of compiler/diag.nim.
 ## An error is a value (`Result[..., TexelError]`), not an exception.
 import std/str
+import std/terminal
 
 ## An edit that would settle an error: replace the bytes `lo` to `hi` with `text`.
 struct Fix
@@ -59,6 +60,50 @@ fn render(file: str, src: str, e: TexelError): str
   if e.hint.len > 0
     out = out + " " + e.hint
   return out
+
+## Where a bar `|` of a rendered line is, when the text before it is only spaces and a line number; -1 when the line is not a gutter line.
+fn gutter_bar(line: str): int
+  var i = 0
+  while i < line.len && (line[i] == ' ' || (line[i] >= '0' && line[i] <= '9'))
+    i += 1
+  return i < line.len && line[i] == '|' ? i : -1
+
+## `render`'s text in colour, rustc's way: the severity word bold and red (yellow for a warning) and the message bold, the arrow and the gutter blue, the carets and
+## the hint in the colour of the severity. The text is only wrapped in escapes, so `terminal.strip` gives `render`'s text back; anything of another shape (a message with
+## no source line, a macro error that comes with its own lines) is painted as far as it fits.
+fn paint(rendered: str): str
+  let lines = rendered.split("\n")
+  let warn = rendered.starts_with("warning")
+  let hot = warn ? terminal.YELLOW : terminal.RED
+  var out: array[str] = []
+  var in_header = true
+  for k in 0..lines.len
+    let line = lines[k]
+    let a = line.find("--> ")
+    if a >= 0 && line.slice(0, a).trim().len == 0
+      in_header = false
+      out.push(line.slice(0, a) + terminal.bold(terminal.fg(terminal.BLUE, "-->")) + line.slice(a + 3, line.len))
+    else if in_header
+      let sev = warn ? "warning" : "error"
+      var at = -1                                  # where the severity word starts: after `file:line:col: ` in the short form, at 0 in the long one
+      if k == 0
+        at = line.starts_with(sev + ": ") ? 0 : line.find(": " + sev + ": ")
+        if at > 0
+          at += 2
+      if k == 0 && at >= 0
+        out.push(terminal.bold(line.slice(0, at)) + terminal.bold(terminal.fg(hot, sev)) + terminal.bold(line.slice(at + sev.len, line.len)))
+      else
+        out.push(line)
+    else
+      let b = gutter_bar(line)
+      if b < 0
+        out.push(line)
+      else
+        let carets = line.slice(b + 1, line.len).trim_start().starts_with("^")
+        let head = line.slice(0, b + 1)
+        let rest = line.slice(b + 1, line.len)
+        out.push(terminal.bold(terminal.fg(terminal.BLUE, head)) + (carets ? terminal.bold(terminal.fg(hot, rest)) : rest))
+  return out.join("\n")
 
 # ---- several source files in one address space ----
 # Every node's byte offsets are global: file k covers [base, base + len]. This lets a tree built from

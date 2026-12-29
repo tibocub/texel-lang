@@ -9,6 +9,7 @@ import std/fs
 import std/path as paths
 import std/str
 import std/os
+import std/term as tty
 import std/json
 import std/xxhash
 import diag
@@ -87,8 +88,16 @@ var driver_what: str = ""                      # while a compile-time (macro) pr
 
 var g_short_errors: bool = false              # `texelc check`: one line per error, `file:line:col: error: message`
 
+var g_color: int = -1                          # whether errors are painted: decided once, from stderr and the environment (-1 not yet)
+
+## `text`, painted when standard error is a terminal that shows colour and `NO_COLOR` is not set (`FORCE_COLOR` forces it).
+fn painted(text: str): str
+  if g_color < 0
+    g_color = tty.color_level(2) > 0 ? 1 : 0
+  return g_color == 1 ? diag.paint(text) : text
+
 fn fail_at(sm: SourceMap, e: TexelError)
-  eprint(g_short_errors ? sm.render_short(e) : sm.render_error(e))
+  eprint(painted(g_short_errors ? sm.render_short(e) : sm.render_error(e)))
   if driver_what.len > 0
     eprint("texelc: this is in the compile-time program for #{driver_what}")
   exit(1)
@@ -333,7 +342,7 @@ fn front_end(path: str, o: Opts): IProgram
         | ok(prog) =>
           phase("type check to IR:         ")
           for w in found
-            eprint(g_short_errors ? sm.render_short(w) : sm.render_error(w))
+            eprint(painted(g_short_errors ? sm.render_short(w) : sm.render_error(w)))
           if o.deny_warnings && found.len > 0
             exit(1)
           return prog
@@ -521,6 +530,15 @@ class CFlags
   feat: str = ""        # the part of `defs` that changes what rt.h holds: the runtime object is built with these and the user's -Ds
   lf: str = ""
 
+## The link flag that drops the functions and data nothing refers to, with the `-ffunction-sections -fdata-sections` of `c_flags` that give it something to
+## drop: every function of an imported module is in the C, used or not, and without this a program that styles one word carries all of `std/terminal`
+## (a bold-only program: 46 KB, 13 KB with it). Mach-O's linker calls it `-dead_strip`.
+@macos
+fn gc_link_flag(): str = " -Wl,-dead_strip"
+
+@!macos
+fn gc_link_flag(): str = " -Wl,--gc-sections"
+
 fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
   let f = CFlags.new()
   var cf = " -std=c11 -Wall -Wextra -pedantic -Wno-unused-variable -Wno-unused-but-set-variable -Wno-unused-parameter -Wno-unused-result -O#{o.opt}"
@@ -550,6 +568,9 @@ fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
   if o.lib
     cf += " -fPIC -fvisibility=hidden"
     lf += " -shared"
+  else if !o.cc.contains("emcc") && !o.cc.contains("zig")           # emscripten's linker already does it; for zig the target may not be the host's
+    cf += " -ffunction-sections -fdata-sections"
+    lf += o.cc.contains("mingw") || o.cc.ends_with(".exe") ? " -Wl,--gc-sections" : gc_link_flag()
   if o.cc.contains("mingw")
     cf += " -Wno-format"        # some MinGW GCCs reject C99's %zu in a format they declare they accept; texel checks formats itself
   if o.werror
@@ -881,7 +902,7 @@ fn doc_main(o: Opts): int
       | ok(src) =>
         match doc_module(src, f)
           | err(e) =>
-            eprint(diag.render(f, src, e))
+            eprint(painted(diag.render(f, src, e)))
             return 1
           | ok(m) =>
             if o.item == ""

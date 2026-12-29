@@ -1,8 +1,9 @@
 ## Styles for text in a terminal: ANSI escape sequences. `import std/terminal`.
 ##
 ## Every function takes the text and gives it back wrapped in the escape and the reset that ends it, so styles can be nested (`bold(italic("x"))`) and a
-## style never leaks past its text. An empty text stays empty. Whether to use them at all (is the output a terminal, is `NO_COLOR` set, did the user
-## ask for `--color`) is the caller's choice: nothing in here looks at the environment.
+## style never leaks past its text. An empty text stays empty. Whether to use them at all is the caller's choice: `term.color_level(fd)` (in `std/term`)
+## answers it the way other tools do, by the stream and the environment, and `level_for` here is that rule on plain values. Nothing in this module reads the
+## environment, so a program that only styles text carries no terminal code.
 ##
 ## `width` and `strip` look at text that may already hold escapes, which a wrapper needs: the width of a coloured word is what the reader sees.
 ## A code point counts for one column: wide characters (CJK, emoji) are counted as one, and combining marks as one too.
@@ -48,6 +49,9 @@ fn dim(self: str): str = _wrap("2", "22", self)
 
 fn italic(self: str): str = _wrap("3", "23", self)
 
+## Foreground and background swapped: the "highlight" of a selection, a cursor, a status line.
+fn reverse(self: str): str = _wrap("7", "27", self)
+
 fn underline(self: str): str = _wrap("4", "24", self)
 
 fn strike(self: str): str = _wrap("9", "29", self)
@@ -60,6 +64,54 @@ fn bg(self: int, s: str): str = _wrap("#{self + 10}", "49", s)
 
 ## Text in a 24-bit colour; terminals that do not know it show the text unstyled.
 fn rgb(self: int, g: int, b: int, s: str): str = _wrap("38;2;#{self};#{g};#{b}", "39", s)
+
+## Text on a 24-bit background.
+fn bg_rgb(self: int, g: int, b: int, s: str): str = _wrap("48;2;#{self};#{g};#{b}", "49", s)
+
+## Text in colour `self` of the 256-colour palette: 0 to 15 are the 16 colours above, 16 to 231 a 6x6x6 cube, 232 to 255 greys.
+fn fg256(self: int, s: str): str = _wrap("38;5;#{self}", "39", s)
+
+## Text on a background of the 256-colour palette.
+fn bg256(self: int, s: str): str = _wrap("48;5;#{self}", "49", s)
+
+## How many colours a stream can show, from what is known about it: is it a terminal, `NO_COLOR`, `FORCE_COLOR` (none when not set), `TERM`, `COLORTERM`
+## and `WT_SESSION`. 0 is none, 1 the 16 colours, 2 the 256, 3 24-bit. `NO_COLOR` set to something gives 0 (https://no-color.org); `FORCE_COLOR` of 0 or
+## `false` gives 0 and of 1, 2 or 3 (any other value is 1) gives at least that, even on a pipe; otherwise a stream that is not a terminal, or `TERM=dumb`,
+## gives 0; `COLORTERM=truecolor` or `24bit` (or a Windows Terminal, `WT_SESSION`) gives 3, a `TERM` ending in `256color` 2, any other `TERM` 1; a terminal
+## that names none of them gives 0, because it may not know escapes. `term.color_level(fd)` gathers the values for you.
+##
+## ```texel
+## import std/terminal
+## fn main()
+##   print(terminal.level_for(true, "", none, "xterm-256color", "", ""))
+##   print(terminal.level_for(true, "1", none, "xterm-256color", "", ""))
+##   print(terminal.level_for(false, "", none, "xterm", "", ""))
+##   print(terminal.level_for(false, "", some("3"), "", "", ""))
+## # expect: 2
+## # expect: 0
+## # expect: 0
+## # expect: 3
+## ```
+fn level_for(tty: bool, no_color: str, force: Option[str], term: str, colorterm: str, wt_session: str): int
+  if no_color.len > 0
+    return 0
+  var forced = -1
+  match force
+    | some(f) =>
+      if f == "0" || f == "false"
+        return 0
+      forced = f == "2" ? 2 : (f == "3" ? 3 : 1)
+    | none => forced = -1
+  if forced < 0 && (!tty || term == "dumb")
+    return 0
+  var seen = 1
+  if colorterm == "truecolor" || colorterm == "24bit" || wt_session.len > 0
+    seen = 3
+  else if term.ends_with("256color")
+    seen = 2
+  else if term.len == 0 && forced < 0
+    return 0
+  return forced > seen ? forced : seen
 
 ## The text without its escape sequences.
 fn strip(self: str): str

@@ -1538,6 +1538,7 @@ TX_RT_VAR(DWORD tx_con_in);
 TX_RT_VAR(DWORD tx_con_out);
 TX_RT_VAR(int tx_con_raw);
 TX_UNUSED static inline int32_t tx_win_con_isatty(void) { return _isatty(0) && _isatty(1); }
+TX_UNUSED static inline int32_t tx_win_isatty_fd(int32_t fd) { return _isatty(fd); }
 TX_UNUSED static inline int32_t tx_win_con_width(void) {
   CONSOLE_SCREEN_BUFFER_INFO i;
   return GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &i) ? i.srWindow.Right - i.srWindow.Left + 1 : 80;

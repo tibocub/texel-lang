@@ -4,6 +4,8 @@
 # expect: <E>[1m<E>[3mx<E>[23m<E>[22m
 # expect: <E>[38;2;1;2;3mc<E>[39m <E>[44mb<E>[49m
 # expect: 3 5 1
+# expect: <E>[7mr<E>[27m <E>[38;5;196m256<E>[39m <E>[48;5;21mb<E>[49m <E>[48;2;1;2;3mc<E>[49m
+# expect: levels: ok
 import std/terminal
 
 # the escapes are shown as <E> so that they can be written here
@@ -17,3 +19,24 @@ fn main()
   print(show(terminal.bold(terminal.italic("x"))))
   print(show(terminal.rgb(1, 2, 3, "c")) + " " + show(terminal.bg(terminal.BLUE, "b")))
   print("#{terminal.width("abc")} #{terminal.width("héllo")} #{terminal.width(terminal.bold("x"))}")
+  print(show(terminal.reverse("r")) + " " + show(terminal.fg256(196, "256")) + " " + show(terminal.bg256(21, "b")) + " " + show(terminal.bg_rgb(1, 2, 3, "c")))
+  # level_for: tty, NO_COLOR, FORCE_COLOR, TERM, COLORTERM, WT_SESSION
+  var ok = true
+  ok = ok && terminal.level_for(true, "", none, "xterm", "", "") == 1
+  ok = ok && terminal.level_for(true, "", none, "xterm-256color", "", "") == 2
+  ok = ok && terminal.level_for(true, "", none, "xterm-256color", "truecolor", "") == 3
+  ok = ok && terminal.level_for(true, "", none, "screen", "24bit", "") == 3
+  ok = ok && terminal.level_for(true, "", none, "", "", "abc") == 3                 # the Windows Terminal
+  ok = ok && terminal.level_for(true, "", none, "", "", "") == 0                    # a terminal that names nothing
+  ok = ok && terminal.level_for(true, "", none, "dumb", "", "") == 0
+  ok = ok && terminal.level_for(false, "", none, "xterm-256color", "truecolor", "") == 0     # a pipe
+  ok = ok && terminal.level_for(true, "1", none, "xterm-256color", "truecolor", "") == 0     # NO_COLOR
+  ok = ok && terminal.level_for(false, "1", some("3"), "xterm", "", "") == 0                 # NO_COLOR beats FORCE_COLOR
+  ok = ok && terminal.level_for(false, "", some("1"), "", "", "") == 1                       # forced on a pipe
+  ok = ok && terminal.level_for(false, "", some(""), "dumb", "", "") == 1                    # set and empty: on
+  ok = ok && terminal.level_for(false, "", some("2"), "xterm", "", "") == 2
+  ok = ok && terminal.level_for(false, "", some("3"), "", "", "") == 3
+  ok = ok && terminal.level_for(true, "", some("0"), "xterm-256color", "truecolor", "") == 0
+  ok = ok && terminal.level_for(true, "", some("false"), "xterm", "", "") == 0
+  ok = ok && terminal.level_for(true, "", some("1"), "xterm-256color", "", "") == 2          # forced less than the terminal has: the terminal wins
+  print("levels: #{ok ? "ok" : "FAILED"}")
