@@ -773,7 +773,7 @@ class Checker
 
   @discardable
   fn ensure_resolved(self, name: str): Result[bool, TexelError]
-    if self.done.has(name)
+    if self.done.has(name) || !self.struct_nodes.has(name)     # an inline array or an instance of a generic has no declaration of its own
       return ok(true)
     let n = self.struct_nodes.at(name)
     if self.visiting.has(name)
@@ -924,6 +924,8 @@ class Checker
       if inner.kind != TyKind.Class
         return err(bad(n, "only classes can be nullable (`#{ty_name(inner)}?`)", "pointers can already be NULL; values cannot"))
       return ok(nullable_of(inner, true))
+    if n.kind == NodeKind.TyGeneric && n.text.starts_with("[")
+      return self.inline_type(n)
     if n.kind == NodeKind.TyGeneric
       if n.kids[0].kind == NodeKind.Name && self.generics.has(n.kids[0].text)
         var targs: array[Ty] = []
@@ -2059,6 +2061,8 @@ class Checker
     return err(unsupported(n, "the prefix operator `#{n.text}`"))
 
   fn array_literal(self, n: Node, hint: Ty?, l: Loc): Result[IExpr, TexelError]
+    if hint != NULL && (hint as Ty).inl > 0
+      return self.inline_literal(n, hint as Ty, l)
     var want: Ty? = NULL
     if hint != NULL && (hint as Ty).kind == TyKind.Array
       want = (hint as Ty).elem
@@ -2376,6 +2380,8 @@ class Checker
     else if e.kind == ExprKind.Field
       if ((e.args[0] as IExpr).ty as Ty).kind != TyKind.Class
         self.check_mutable(e.args[0] as IExpr, at)?
+    else if e.kind == ExprKind.Index && e.inl       # an element of an inline array: items <- address <- field <- the array
+      self.check_mutable((((e.args[0] as IExpr).args[0] as IExpr).args[0] as IExpr).args[0] as IExpr, at)?
     else if e.kind == ExprKind.Deref
       let p = e.args[0] as IExpr
       if (p.ty as Ty).kind == TyKind.Own
@@ -2446,6 +2452,8 @@ class Checker
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrPtr, ty: ptr_to(Ty.new(kind: TyKind.Int, bits: 8, signed: false)), args: [obj], loc: l))
     if t.kind == TyKind.Str && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.StrLen, ty: isize_ty(self.target), args: [obj], loc: l))
+    if t.kind == TyKind.Struct && t.inl > 0 && n.text == "len"
+      return ok(self.inline_len(obj, l))
     if t.kind == TyKind.Array && n.text == "len"
       return ok(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.ArrLen, ty: isize_ty(self.target), args: [obj], loc: l))
     if t.kind != TyKind.Struct && t.kind != TyKind.Class
@@ -2513,6 +2521,10 @@ class Checker
       if !is_int(pi.ty as Ty)
         return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(pi.ty as Ty)}"))
       return ok(index_ptr(base, pi, l))
+    if bt.kind == TyKind.Struct && bt.inl > 0
+      if n.kids[1].kind == NodeKind.Range
+        return err(unsupported(n, "a slice of an inline array"))
+      return self.inline_index(n, base)
     if n.kids[1].kind == NodeKind.Range && (bt.kind == TyKind.Str || bt.kind == TyKind.Array || is_slice(bt))
       return self.range_index(n, base, bt)
     if is_slice(bt)                   # s[i] is s.base[s.pos(i)]: the same element of the array, so it can be assigned and borrowed like one
@@ -3027,6 +3039,154 @@ class Checker
       x = obj
     return ok(true)
 
+  ## `T[N]` is a struct holding `T items[N]`; `T[..N]` also holds how many are in use. It is a value: assigning copies it all.
+  fn inline_type(self, n: Node): Result[Ty, TexelError]
+    let el = self.type_of(n.kids[0])?
+    let capped = n.text.starts_with("[..")
+    let count = n.text.slice(capped ? 3 : 1, n.text.len - 1).parse_int() ?? 0
+    if count < 1 || count > 16000000
+      return err(bad(n, "the size of an inline array is between 1 and 16000000"))
+    if el.kind == TyKind.Struct
+      self.ensure_resolved(el.sname)?          # its definition comes first in C; `A` holding `A[..2]` contains itself
+    let plain = el.kind == TyKind.Int || el.kind == TyKind.Float || el.kind == TyKind.Bool || el.kind == TyKind.Struct || is_plain_enum(el)
+    if !plain || needs_rc(el) || el.cname.len > 0 || el.opaque
+      return err(bad(n.kids[0], "an inline array holds plain values for now (numbers, bool, plain enums, structs of these), not #{ty_name(el)}", "use `array[#{ty_name(el)}]`"))
+    if !capped && el.kind == TyKind.Struct && el.inl == 0 && self.defaults.has(el.sname)
+      for d in self.defaults.at(el.sname).list
+        if d != NULL
+          return err(bad(n, "`#{ty_name(el)}[#{count}]` would start as all zeros, ignoring the field defaults of #{ty_name(el)}", "use `#{ty_name(el)}[..#{count}]` and push each one"))
+    let shown = "#{ty_name(el)}[#{capped ? ".." : ""}#{count}]"
+    var id = ty_cname(el)
+    for bad_char in [" ", "*", "[", "]", ".", ","]
+      id = id.replace(bad_char, "_")
+    let name = "tx_in#{capped ? "c" : ""}#{count}_#{id}"
+    if self.structs.has(name)
+      return ok(self.structs.at(name))
+    let ty = Ty.new(kind: TyKind.Struct, sname: name, shown: shown, inl: count as int, capped: capped, elem: el)
+    if capped
+      ty.fields.push(Field(name: "tx_len", ty: isize_ty(self.target)))
+    ty.fields.push(Field(name: "tx_items", ty: el, count: count as int))
+    self.structs.set(name, ty)
+    self.out_structs.push(ty)
+    return ok(ty)
+
+  fn inline_len(self, o: IExpr, l: Loc): IExpr
+    let t = o.ty as Ty
+    return t.capped ? field(o, "tx_len", isize_ty(self.target), l) : int_lit(isize_ty(self.target), t.inl as i64, l)
+
+  ## Element `i` of the inline array `o`, without a check: `i` is already known to be in range.
+  fn inline_slot(self, o: IExpr, i: IExpr, l: Loc): IExpr
+    let t = o.ty as Ty
+    let first = ptr_to(t.elem as Ty)
+    let e = index_ptr(IExpr.new(kind: ExprKind.Cast, ty: first, args: [addr_of(field(o, "tx_items", first, l), l)], loc: l), i, l)
+    e.inl = true
+    return e
+
+  ## May `e` be read twice, and does its address stay good while an index is worked out? No call, nothing that changes anything.
+  fn steady(self, e: IExpr): bool
+    if e.kind == ExprKind.Var || e.kind == ExprKind.Int
+      return true
+    if e.kind == ExprKind.Field || e.kind == ExprKind.Deref || e.kind == ExprKind.Cast || e.kind == ExprKind.Addr
+      return self.steady(e.args[0] as IExpr)
+    if e.kind == ExprKind.Index || e.kind == ExprKind.ArrAt || e.kind == ExprKind.Binary
+      return self.steady(e.args[0] as IExpr) && self.steady(e.args[1] as IExpr)
+    return false
+
+  ## `o` as something that can be named twice: a result of a call is kept in a variable first.
+  fn inline_base(self, o: IExpr, n: Node): Result[IExpr, TexelError]
+    if self.steady(o)
+      return ok(o)
+    if self.is_lvalue(o)
+      return err(bad(n, "the inline array is reached through a call", "keep that in a variable first"))
+    return self.expr(self.park_name(o, n.lo, n.hi), NULL)
+
+  fn inline_index(self, n: Node, base: IExpr): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let t = base.ty as Ty
+    var i = self.expr(n.kids[1], NULL)?
+    if !is_int(i.ty as Ty)
+      return err(bad(n.kids[1], "an index must be an integer, found #{ty_name(i.ty as Ty)}"))
+    if i.kind == ExprKind.Int && (i.ival < 0 || i.ival >= t.inl as i64)
+      return err(bad(n.kids[1], "index #{i.ival} is outside #{ty_name(t)}"))
+    if !self.steady(i)                       # the index first: working it out may move what holds the array
+      i = self.expr(self.park_name(i, n.kids[1].lo, n.kids[1].hi), NULL)?
+    let o = self.inline_base(base, n.kids[0])?
+    let inn = self.park_name(i, n.kids[1].lo, n.kids[1].hi)
+    var len_node = new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}")
+    if t.capped
+      len_node = new_node(NodeKind.Name, n.lo, n.hi, (self.park_name(self.inline_len(o, l), n.lo, n.hi)).text)
+    let at = self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", [new_node(NodeKind.Name, n.lo, n.hi, "_inl_at"), cast_node(inn, "int"), len_node]), NULL)?
+    return ok(self.inline_slot(o, self.expr(self.park_name(at, n.lo, n.hi), NULL)?, l))     # a variable, so `a[i][j]` sees no call
+
+  ## `[a, b]` where a `T[N]` or `T[..N]` is wanted.
+  fn inline_literal(self, n: Node, t: Ty, l: Loc): Result[IExpr, TexelError]
+    let got = n.kids.len as int
+    if t.capped ? got > t.inl : got != t.inl
+      return err(bad(n, "#{ty_name(t)} takes #{t.capped ? "at most " : ""}#{t.inl} values, found #{got}"))
+    var vals: array[IExpr] = []
+    for k in n.kids
+      let v0 = self.owned_expr(k, t.elem)?
+      let v = self.coerce(v0, t.elem as Ty)
+      if v == NULL
+        return err(mismatch(k, "array element", t.elem as Ty, v0.ty as Ty))
+      vals.push(v as IExpr)
+    self.sequenced(vals)
+    let zero = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: t, loc: l)
+    if got == 0
+      return ok(zero)
+    let tn = self.new_tmp()
+    self.emit(stmt(StmtKind.Var, l, name: tn, ty: t, a: zero))
+    self.scopes[(self.scopes.len as int) - 1].set(tn, VarInfo.new(ty: t, mut: true, loop_depth: self.loops))
+    let made = var_ref(tn, t, l)
+    for i in 0..got
+      self.emit(stmt(StmtKind.Assign, l, a: self.inline_slot(made, int_lit(isize_ty(self.target), i as i64, l), l), b: vals[i]))
+    if t.capped
+      self.emit(stmt(StmtKind.Assign, l, a: field(made, "tx_len", isize_ty(self.target), l), b: int_lit(isize_ty(self.target), got as i64, l)))
+    return ok(made)
+
+  ## `push`, `pop` and `clear` of a `T[..N]`.
+  fn inline_method(self, n: Node, obj: IExpr): Result[IExpr, TexelError]
+    let l = self.loc_of(n)
+    let name = n.kids[0].text
+    let t = obj.ty as Ty
+    let wanted = name == "push" ? 2 : 1
+    if !t.capped || (name != "push" && name != "pop" && name != "clear")
+      return err(bad(n.kids[0], "#{ty_name(t)} has no method `#{name}`", t.capped ? "it has push, pop, clear and len" : "a `T[N]` has a fixed length: `T[..N]` can push and pop"))
+    if (n.kids.len as int) != wanted
+      return err(bad(n, name == "push" ? "`push` takes one value" : "`#{name}` takes no values"))
+    var v: IExpr? = NULL
+    if name == "push"                        # the value first, as above
+      let v0 = self.owned_expr(n.kids[1], t.elem)?
+      let cv = self.coerce(v0, t.elem as Ty)
+      if cv == NULL
+        return err(mismatch(n.kids[1], "the value pushed", t.elem as Ty, v0.ty as Ty))
+      var pushed = cv as IExpr
+      if !self.steady(pushed)
+        pushed = self.expr(self.park_name(pushed, n.lo, n.hi), NULL)?
+      v = pushed
+    if !self.steady(obj) || !self.is_lvalue(obj)
+      return err(bad(n.kids[0], "`#{name}` changes the array, so it needs a variable or a field, not a computed value"))
+    self.check_mutable(obj, n.kids[0])?
+    self.guard_place(obj, n.kids[0])?
+    let size = isize_ty(self.target)
+    let count = field(obj, "tx_len", size, l)
+    if name == "clear"
+      self.emit(stmt(StmtKind.Assign, l, a: count, b: int_lit(size, 0, l)))
+      return ok(void_expr())
+    let held = self.park_name(count, n.lo, n.hi)
+    let check = name == "push" ? "_inl_room" : "_inl_last"
+    var args = [new_node(NodeKind.Name, n.lo, n.hi, check), held]
+    if name == "push"
+      args.push(new_node(NodeKind.Int, n.lo, n.hi, "#{t.inl}"))
+    let k = self.expr(self.park_name(self.expr(new_node(NodeKind.Call, n.lo, n.hi, "", args), NULL)?, n.lo, n.hi), NULL)?
+    if name == "push"
+      self.emit(stmt(StmtKind.Assign, l, a: self.inline_slot(obj, k, l), b: v as IExpr))
+      self.emit(stmt(StmtKind.Assign, l, a: count, b: binary(Op.Add, size, k, int_lit(size, 1, l), l)))
+      return ok(void_expr())
+    let last = self.expr(self.park_name(self.inline_slot(obj, k, l), n.lo, n.hi), NULL)?
+    self.emit(stmt(StmtKind.Assign, l, a: count, b: k))
+    return ok(last)
+
   fn struct_literal(self, n: Node, st: Ty): Result[IExpr, TexelError]
     let l = self.loc_of(n)
     if st.iface
@@ -3089,6 +3249,10 @@ class Checker
       if st.cname.len > 0
         continue                                  # a C struct: fields left out are zero, as in C
       let d = self.defaults.at(st.sname).list[f]
+      if d == NULL && fl[f].ty.inl > 0                 # an inline array starts empty, or all zeros
+        vals.push(IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: fl[f].ty, loc: self.loc_of(n)))
+        idx.push(f)
+        continue
       if d == NULL
         return err(bad(n, "missing field `#{fl[f].name}` of #{st.sname}"))
       let saved_tp = self.tp
@@ -3282,6 +3446,8 @@ class Checker
     if ot0.kind == TyKind.Own
       obj = deref(obj0, l)
     let ot = obj.ty as Ty
+    if ot.kind == TyKind.Struct && ot.inl > 0 && self.find_method(ot, callee.text).len == 0
+      return self.inline_method(n, obj)
     if ot.kind == TyKind.Array && callee.text == "push"
       if n.kids.len != 2
         return err(bad(n, "`push` takes one value"))
@@ -4472,6 +4638,25 @@ class Checker
     return ok(true)
 
   ## `for x in xs` / `for i, x in xs`: a loop over a position into a held reference to the array.
+  ## `for x in a` over an inline array is `for i in 0..a.len` with `let x = a[i]`; `for i, x in a` also names the index.
+  fn inline_for(self, n: Node, arr: IExpr): Result[bool, TexelError]
+    let it = n.kids[1]
+    let pat = n.kids[0]
+    let two = pat.kind == NodeKind.Tuple && pat.kids.len == 2
+    if pat.kind != NodeKind.Name && !two
+      return err(unsupported(pat, "this pattern over an inline array"))
+    var over = it
+    if it.kind != NodeKind.Name
+      over = self.park_name(arr, it.lo, it.hi)
+    let i = two ? pat.kids[0] : new_node(NodeKind.Name, pat.lo, pat.hi, "_at#{pat.lo}")
+    let x = two ? pat.kids[1] : pat
+    let range = new_node(NodeKind.Range, it.lo, it.hi, "..", [new_node(NodeKind.Int, it.lo, it.lo, "0"), new_node(NodeKind.Field, it.lo, it.hi, "len", [over])])
+    let take = new_node(NodeKind.Let, x.lo, x.hi, "", [x, new_node(NodeKind.Empty, x.hi, x.hi), new_node(NodeKind.Index, x.lo, x.hi, "", [over, i])])
+    let old = n.kids[2]
+    let body = new_node(old.kind, old.lo, old.hi, old.text, cons(take, old.kids))
+    self.stmt(new_node(n.kind, n.lo, n.hi, n.text, [i, range, body]))?
+    return ok(true)
+
   fn for_array(self, n: Node, l: Loc): Result[bool, TexelError]
     let it = n.kids[1]
     var arr = self.expr(it, NULL)?
@@ -4479,6 +4664,8 @@ class Checker
       let held = self.park_name(arr, it.lo, it.hi)       # over the nodes there are as the loop starts
       arr = self.expr_raw(method_node(held, "items", [], it), NULL)?
     let at_ty = arr.ty as Ty
+    if at_ty.kind == TyKind.Struct && at_ty.inl > 0
+      return self.inline_for(n, arr)
     if is_map(at_ty)
       return self.map_for(n, arr)
     if at_ty.kind == TyKind.Class && !at_ty.nullable && at_ty.gname == "Gen"
@@ -4785,7 +4972,7 @@ class Checker
       ann = self.type_of(n.kids[1])?
     var v = void_expr()
     if n.kids[2].kind == NodeKind.Empty
-      if ann == NULL || !is_c_struct(ann as Ty)
+      if ann == NULL || (!is_c_struct(ann as Ty) && (ann as Ty).inl == 0)
         return err(bad(n, "`#{name_node.text}` needs an initial value for now", "only a C struct can be declared without one: it starts as all zero bytes, as `T x = {0};` does in C"))
       v = IExpr.new(kind: ExprKind.Builtin, builtin: Builtin.Zeroed, ty: ann, loc: self.loc_of(n))
     else
@@ -6250,6 +6437,10 @@ fn to_type_node(n: Node): Node
     return new_node(NodeKind.TyNullable, n.lo, n.hi, "", [to_type_node(n.kids[0])])
   if n.kind != NodeKind.Index
     return n
+  if n.kids.len == 2 && n.kids[1].kind == NodeKind.Range && n.kids[1].kids[0].kind == NodeKind.Empty && n.kids[1].kids[1].kind == NodeKind.Int
+    return new_node(NodeKind.TyGeneric, n.lo, n.hi, "[..#{n.kids[1].kids[1].text}]", [to_type_node(n.kids[0])])
+  if n.kids.len == 2 && n.kids[1].kind == NodeKind.Int                       # `int[8]` read as an expression
+    return new_node(NodeKind.TyGeneric, n.lo, n.hi, "[#{n.kids[1].text}]", [to_type_node(n.kids[0])])
   var kids: array[Node] = []
   for k in n.kids
     kids.push(to_type_node(k))

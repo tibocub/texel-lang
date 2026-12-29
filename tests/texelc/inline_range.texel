@@ -1,0 +1,6 @@
+# expect-exit: 101
+# expect-stderr: index out of range of an inline array
+fn main()
+  var g: int[3]
+  var i = 3
+  print(g[i])

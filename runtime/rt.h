@@ -25,6 +25,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic ignored "-Wmissing-braces"      /* `{0}` for a zeroed struct that starts with a struct or an array is correct C */
+#endif
 
 /* Threads. A program that starts threads is built with -DTX_THREADS (the compiler adds it for `spawn_thread`). The runtime's own state
  * (the string-building stack, the deferred-free queue, the "panicking" flag) is then per thread, and the leak counter is atomic.

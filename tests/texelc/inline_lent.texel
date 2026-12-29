@@ -1,0 +1,38 @@
+# Lending an element of an inline array that lives in something the callee can grow or replace.
+# expect: 0
+# expect: 9 8
+struct P
+  g: int[2]
+  fn bump(var self)
+    self.g[0] += 1
+
+class Holder
+  ps: array[P] = []
+
+fn set(var x: int, h: Holder)
+  h.ps = []
+  x = 5
+
+fn grow(var x: int, a: array[P], b: array[int[2][2]])
+  for i in 0..1000
+    a.push(P())
+    b.push([[0, 0], [0, 0]])
+  x += 5
+
+fn whole(var g: int[2], a: array[P])
+  for i in 0..1000
+    a.push(P())
+  g[1] = 9
+
+fn main()
+  var h = Holder.new()
+  h.ps.push(P())
+  set(h.ps[0].g[1], h)
+  print(h.ps.len)
+  var a: array[P] = [P()]
+  var b: array[int[2][2]] = [[[1, 2], [3, 4]]]
+  var i = 1
+  grow(a[0].g[i], a, b)
+  grow(b[0][i][0], a, b)
+  whole(a[0].g, a)
+  print("#{a[0].g[1]} #{b[0][1][0]}")

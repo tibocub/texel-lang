@@ -1,0 +1,65 @@
+# `T[N]` and `T[..N]`: stored inline, copied by value.
+# expect: 0 7 3
+# expect: 0 1
+# expect: 101
+# expect: 2 5 5 1
+# expect: 0
+# expect: 10 1 7 3
+# expect: 30 3 37
+# expect: 0:7
+# expect: 1:8
+# expect: 2:9
+# expect: 9
+# expect: 2.5
+struct Item
+  id: int
+  w: int = 2
+
+struct Box
+  grid: int[4]
+  names: u8[..6]
+  items: Item[..3]
+
+fn total(b: Box): int
+  var t = 0
+  for x in b.grid
+    t += x
+  return t
+
+fn bump(var g: int[3])
+  g[0] += 100
+
+fn make(): int[3] = [7, 8, 9]
+
+fn main()
+  var g: int[3]
+  g[1] = 5
+  g[1] += 2
+  print("#{g[0]} #{g[1]} #{g.len}")
+  var h = g
+  h[0] = 1
+  print("#{g[0]} #{h[0]}")
+  bump(h)
+  print(h[0])
+  var v: int[..3] = []
+  v.push(4)
+  v.push(5)
+  print("#{v.len} #{v[1]} #{v.pop()} #{v.len}")
+  v.clear()
+  print(v.len)
+  var b = Box()
+  b.grid = [1, 2, 3, 4]
+  b.names.push('h')
+  b.items.push(Item(id: 7))
+  b.items[0].w += 1
+  print("#{total(b)} #{b.names.len} #{b.items[0].id} #{b.items[0].w}")
+  var many: array[Box] = []
+  many.push(b)
+  many[0].grid[2] = 30
+  print("#{many[0].grid[2]} #{b.grid[2]} #{total(many[0])}")
+  for i, x in make()
+    print("#{i}:#{x}")
+  print(make()[2])
+  var m: f64[2][2]
+  m[1][0] = 2.5
+  print(m[1][0])

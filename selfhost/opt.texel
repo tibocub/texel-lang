@@ -298,6 +298,10 @@ class Opt
       out.push(s)
     return out
 
+## The `tx_items` field of which `e`, an element of an inline array, is one: items <- address <- field.
+fn inline_field(e: IExpr): IExpr
+  return ((e.args[0] as IExpr).args[0] as IExpr).args[0] as IExpr
+
 ## A `ref` or `var` argument is an address. When it points into an array or a class object, the callee could free or move
 ## that memory (grow the array, overwrite the last reference). Such a call goes through a small function that holds the
 ## array or object, and, if the callee may resize an array of that type, passes a copy of the element and writes it back.
@@ -309,7 +313,10 @@ class Lent
   ## The array element or class field the place lives in: the innermost one, NULL if it is in neither.
   fn home(self, place: IExpr): IExpr?
     var x = place
-    while x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.VarField
+    while x.kind == ExprKind.Field || x.kind == ExprKind.ArrAt || x.kind == ExprKind.VarField || (x.kind == ExprKind.Index && x.inl)
+      if x.kind == ExprKind.Index                  # an element of an inline array: it lives wherever the array does
+        x = inline_field(x)
+        continue
       if x.args.len == 0 || x.args[0] == NULL
         return NULL
       let base = x.args[0] as IExpr
@@ -323,7 +330,7 @@ class Lent
 
   ## `place` again, reading its container (and index) from the wrapper's parameters.
   fn rebuild(self, place: IExpr, home: IExpr, cont: IExpr, at: IExpr?): IExpr
-    let out = IExpr.new(kind: place.kind, ty: place.ty, loc: place.loc, sval: place.sval, ival: place.ival, builtin: place.builtin)
+    let out = IExpr.new(kind: place.kind, ty: place.ty, loc: place.loc, sval: place.sval, ival: place.ival, builtin: place.builtin, inl: place.inl)
     for a in place.args
       out.args.push(a)
     if place == home
@@ -385,6 +392,21 @@ class Lent
       let cv = var_ref("tx_c#{i}", ct, l)
       head.push(stmt(StmtKind.Var, l, name: "tx_lhold#{i}", ty: ct, a: IExpr.new(kind: ExprKind.Retain, ty: ct, args: [cv], loc: l, owned: true)))
       let p = self.rebuild(place, home, var_ref("tx_lhold#{i}", ct, l), at)
+      var was = place                             # an inline array's index is the caller's: the wrapper takes it as a parameter
+      var now = p
+      var j = 0
+      while was != home
+        if was.kind == ExprKind.Index && was.inl
+          let ix = was.args[1] as IExpr
+          params.push(Param(name: "tx_j#{i}_#{j}", ty: ix.ty as Ty))
+          actual.push(ix)
+          now.args[1] = var_ref("tx_j#{i}_#{j}", ix.ty as Ty, l)
+          j += 1
+          was = inline_field(was)
+          now = inline_field(now)
+        else
+          was = was.args[0] as IExpr
+          now = now.args[0] as IExpr
       let pt = place.ty as Ty
       if home.kind == ExprKind.ArrAt && (w.top || w.hits(resize_key(home.ty as Ty)))
         var val = p

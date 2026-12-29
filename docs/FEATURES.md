@@ -94,6 +94,28 @@ A function is generic without writing `[T]` in several ways. The brackets appear
 All of it is settled by the checker, as generics are: one copy of the code per type, no type value at run time, so the C backend, the interpreter and the JIT run the same code (`tests/texelc/types_as_args.texel`).
 Not built yet: `T.name`, `T.size`, `T.fields` and `inline for` over fields (reflection), `has_method(T, "name")`, functions that return a type, a `where` clause. See docs/TYPE_STUDY.md.
 
+### Inline arrays
+`int[8]` is exactly eight `int`s stored where the value is; `int[..8]` is up to eight, with a length. They are values: assigning or
+passing one copies it, and a struct holding one is a single block of memory.
+
+```
+struct User
+  scores: int[8]                 # starts as all zeros
+  tags: u8[..4]                  # starts empty
+
+var u = User()
+u.scores[0] = 10
+u.tags.push('a')                 # also `pop()`, `clear()`; `len` on both kinds
+for i, x in u.scores
+  print("#{i}: #{x}")
+let grid: int[3] = [1, 2, 3]
+var cells: f64[4][4]             # an inline array of inline arrays
+```
+
+An index outside the array, a `push` onto a full one and a `pop` from an empty one stop the program, naming your line; a constant
+index outside is a compile error. Elements are plain values for now: numbers, `bool`, plain enums, and structs of these. No slices
+of them, no `==`, no printing of a whole one. The size is written as a number.
+
 ## Operators and conversions
 
 - Conditions must be bool-like (bool, integers, floats, pointers, nullable classes), as in C; a

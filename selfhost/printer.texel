@@ -246,6 +246,9 @@ fn p_expr(w: W, n: Node, _min_prec: int = 0)
       w.put("?")
     | NodeKind.TyGeneric =>
       p_expr(w, n.kids[0])
+      if n.text.starts_with("[")          # an inline array: `int[8]`, `int[..8]`
+        w.put(n.text)
+        return
       w.put("[")
       for i in 1..(n.kids.len as int)
         if i > 1

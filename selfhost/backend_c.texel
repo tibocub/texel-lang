@@ -1311,7 +1311,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       else
         struct_defs.add("  " + tag_of(st.super as Ty) + " tx_base;\n")
     for f in st.fields
-      struct_defs.add("  " + c_type(f.ty) + " " + c_name(f.name) + ";\n")
+      struct_defs.add("  " + c_type(f.ty) + " " + c_name(f.name) + (f.count > 0 ? "[#{f.count}]" : "") + ";\n")
     struct_defs.add("};\n")
   # retain/release helpers for structs that hold counted references, then the class machinery
   let rc_defs = StringBuilder.new()
