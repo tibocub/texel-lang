@@ -1,0 +1,15 @@
+# An index reached through a `let` that runs off the end still stops the program, after the reads that were in range.
+# expect: 9
+# expect-exit: 101
+# expect-stderr: index out of bounds
+fn main()
+  var a: array[int] = []
+  for i in 0..10
+    a.push(i)
+  var s = 0
+  for x in 0..5
+    let i = x + 7
+    if x == 2
+      print(a[i])
+    s += a[i]
+  print(s)

@@ -447,6 +447,7 @@ class NnScan
   seen: Map[str, bool] = Map[str, bool].new()
   changed: Map[str, bool] = Map[str, bool].new()   # assigned or declared here
   addressed: Map[str, bool] = Map[str, bool].new()
+  decls: Map[str, int] = Map[str, int].new()       # how often each name is declared here
 
   fn expr(self, e: IExpr?)
     if e == NULL
@@ -466,6 +467,7 @@ class NnScan
     if s.kind == StmtKind.Var || s.kind == StmtKind.ForRange
       self.changed.set(s.name, true)
       nn_locals.set(s.name, true)
+      self.decls.set(s.name, (self.decls.has(s.name) ? self.decls.at(s.name) : 0) + 1)
     if s.kind == StmtKind.Assign && s.a != NULL
       self.changed.set(nn_root(s.a as IExpr), true)
     self.expr(s.a)
@@ -482,9 +484,12 @@ fn nn_function(f: IFunc)
   for p in f.params
     nn_locals.set(p.name, true)
   let w = NnScan.new()
+  for p in f.params
+    w.decls.set(p.name, 1)
   for s in f.body
     w.stmt(s)
   nn_pinned = w.addressed
+  nn_decls = w.decls
 
 ## Write loop `s` in its two copies; false if it reads through nothing that can be tested once.
 fn split_loop(em: Em, s: IStmt): bool
@@ -526,6 +531,11 @@ fn split_loop(em: Em, s: IStmt): bool
 var rng_var: str = ""                                   # the loop variable, while the unchecked copy is written
 var rng_changed: Map[str, bool] = Map[str, bool].new()  # assigned or declared in that loop
 var rng_on: bool = false
+var rng_data: Map[str, str] = Map[str, str].new()       # array -> the local holding its data pointer, in the unchecked copy
+# `let i = row + x` in the loop is read as `row + x`: only names declared once in the function and never assigned
+var rng_lets: Map[str, IExpr] = Map[str, IExpr].new()
+var rng_used: Map[str, bool] = Map[str, bool].new()     # those an unchecked index goes through: their steps were tested
+var nn_decls: Map[str, int] = Map[str, int].new()       # how often each name is declared (parameters count)
 
 fn rng_invariant(name: str): bool = nn_locals.has(name) && !nn_globals.has(name) && !nn_pinned.has(name) && !rng_changed.has(name)
 
@@ -539,6 +549,8 @@ fn rng_shape(e: IExpr, loop_var: str): RngIdx
   if e.kind == ExprKind.Int
     return RngIdx.new()
   if e.kind == ExprKind.Var
+    if rng_lets.has(e.sval)
+      return rng_shape(rng_lets.at(e.sval), loop_var)
     return RngIdx.new(ok: e.sval == loop_var || rng_invariant(e.sval), uses: e.sval == loop_var)
   if e.kind == ExprKind.Cast && e.ival != 1 && ty_of(e).kind == TyKind.Int && ty_of(arg_of(e, 0)).kind == TyKind.Int
     return rng_shape(arg_of(e, 0), loop_var)                  # a widening the compiler added
@@ -556,6 +568,10 @@ fn rng_value(e: IExpr, loop_var: str, at: str, tests: array[str], collect: bool)
   if e.kind == ExprKind.Int
     return "(int64_t)" + int_literal(e)
   if e.kind == ExprKind.Var
+    if rng_lets.has(e.sval)
+      if collect
+        rng_used.set(e.sval, true)
+      return rng_value(rng_lets.at(e.sval), loop_var, at, tests, collect)
     return "(int64_t)" + (e.sval == loop_var ? at : c_name(e.sval))
   if e.kind == ExprKind.Cast
     return rng_value(arg_of(e, 0), loop_var, at, tests, collect)
@@ -580,6 +596,7 @@ fn rng_access(e: IExpr, loop_var: str): bool
 class RngScan
   accesses: array[IExpr] = []
   changed: Map[str, bool] = Map[str, bool].new()
+  assigned: Map[str, bool] = Map[str, bool].new()
 
   fn expr(self, e: IExpr?): bool
     if e == NULL
@@ -588,7 +605,7 @@ class RngScan
     match x.kind
       | ExprKind.Int, ExprKind.Float, ExprKind.Bool, ExprKind.Var, ExprKind.Unary, ExprKind.Binary, ExprKind.Cast, ExprKind.Field, ExprKind.Select, ExprKind.Addr =>
         ()
-      | ExprKind.Deref if x.sval == "set" =>
+      | ExprKind.Deref if x.sval == "set" || arg_of(x, 0).kind == ExprKind.Var =>    # (reading a `var` parameter calls nothing)
         ()
       | ExprKind.ArrAt =>
         self.accesses.push(x)
@@ -605,6 +622,7 @@ class RngScan
       | StmtKind.Assign =>
         if s.a != NULL
           self.changed.set(nn_root(s.a as IExpr), true)
+          self.assigned.set(nn_root(s.a as IExpr), true)
       | StmtKind.If, StmtKind.Break, StmtKind.Continue, StmtKind.Expr, StmtKind.Block =>
         ()
       | _ => return false
@@ -646,10 +664,24 @@ fn split_range(em: Em, s: IStmt): bool
   rng_changed = w.changed
   if rng_changed.has(s.name) || !rng_end(s.a as IExpr, !narrow) || !rng_end(s.b as IExpr, !narrow)
     return false
+  rng_lets = Map[str, IExpr].new()
+  rng_used = Map[str, bool].new()
+  for c in s.body
+    if c.kind != StmtKind.Var || c.a == NULL || nn_globals.has(c.name) || nn_pinned.has(c.name) || w.assigned.has(c.name)
+      continue
+    if nn_decls.has(c.name) && nn_decls.at(c.name) == 1
+      let ct = c.ty as Ty
+      if ct.kind == TyKind.Int && ct.signed && !ct.size_t && rng_shape(c.a as IExpr, s.name).ok
+        rng_lets.set(c.name, c.a as IExpr)
   var tests: array[str] = []
+  var arrays: array[IExpr] = []
+  var seen = Map[str, bool].new()
   for x in w.accesses
     if !rng_access(x, s.name)
       continue
+    if !seen.has(arg_of(x, 0).sval)
+      seen.set(arg_of(x, 0).sval, true)
+      arrays.push(x)
     for at in ["tx_first", "tx_last"]
       let idx = rng_value(arg_of(x, 1), s.name, at, tests, true)
       tests.push("(uint64_t)(#{idx}) < (uint64_t)(#{ex(arg_of(x, 0))})->len")
@@ -662,15 +694,25 @@ fn split_range(em: Em, s: IStmt): bool
   put(em, "bool tx_ok = true;")
   put(em, "if (tx_first >= tx_end || (" + tests.join(" && ") + " && tx_ok)) {")
   em.ind += 1
+  rng_data = Map[str, str].new()
+  for x in arrays
+    # in a local, so that C need not read it again after each store (a byte store could, for all it knows, change it)
+    let name = arg_of(x, 0).sval
+    let local = "tx_d_" + c_name(name)
+    put(em, "#{c_type(ty_of(x))} *#{local} = (#{ex(arg_of(x, 0))})->data;")
+    rng_data.set(name, local)
   rng_on = true
   rng_var = s.name
   stmt1(em, s)
   rng_var = ""
+  rng_data = Map[str, str].new()
+  rng_used = Map[str, bool].new()
   em.ind -= 1
   put(em, "} else {")
   em.ind += 1
   em.last_line = 0
   stmt1(em, s)                                  # `rng_on` still set: it is not split again
+  rng_lets = Map[str, IExpr].new()
   em.ind -= 1
   put(em, "}")
   rng_on = false
@@ -808,7 +850,9 @@ fn ex(e: IExpr): str
     return "((tx_env_" + env_id(e.ival) + " *)tx_env)->c" + e.sval
   if k == ExprKind.ArrAt
     if rng_var.len > 0 && rng_access(e, rng_var)
-      return "(" + ex(arg_of(e, 0)) + ")->data[" + rng_value(arg_of(e, 1), rng_var, c_name(rng_var), [], false) + "]"
+      let name = arg_of(e, 0).sval
+      let data = rng_data.has(name) ? rng_data.at(name) : "(" + ex(arg_of(e, 0)) + ")->data"
+      return data + "[" + rng_value(arg_of(e, 1), rng_var, c_name(rng_var), [], false) + "]"
     return "(*tx_arr_at_" + mangle(c_type(ty_of(e))) + "(" + ex(arg_of(e, 0)) + ", " + ex(arg_of(e, 1)) + ", " + loc_str(e.loc) + "))"
   if k == ExprKind.ArrayLit
     let m = mangle(c_type(ty_of(e).elem as Ty))
@@ -1114,7 +1158,8 @@ fn stmt1(em: Em, s: IStmt)
       else
         put(em, c_type(st) + " " + c_name(s.name) + ";")
     else
-      put(em, c_type(st) + " " + c_name(s.name) + " = " + ex(s.a as IExpr) + ";")
+      let value = rng_var.len > 0 && rng_used.has(s.name) ? rng_value(s.a as IExpr, rng_var, c_name(rng_var), [], false) : ex(s.a as IExpr)
+      put(em, c_type(st) + " " + c_name(s.name) + " = " + value + ";")
     return
   if k == StmtKind.Assign
     put(em, ex(s.a as IExpr) + " = " + ex(s.b as IExpr) + ";")

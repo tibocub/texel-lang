@@ -1,0 +1,12 @@
+# An index whose arithmetic overflows stops the program as it always did.
+# expect-exit: 101
+# expect-stderr: overflow
+fn run(a: array[int], k: int): int
+  var s = 0
+  for x in 2..4
+    let i = x * k
+    s += a[i]
+  return s
+
+fn main()
+  print(run([1, 2, 3], 9223372036854775807))

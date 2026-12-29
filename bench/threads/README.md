@@ -6,6 +6,16 @@ argument. Measured 2026-12-27 on an i5-3320M (2 cores, 4 threads), gcc.
 
 ## With `parallel for`, `parallel sum` and `move` (2026-12-29)
 
+Looking into the worst rows below the same day:
+
+| Test | Before | After | What it was |
+|---|---|---|---|
+| `loops short-par` | 320-350 | 72-80 | the core count was asked of the system on every loop (6 us); threads now also spin briefly before sleeping |
+| `blur one` with `--opt` | 1370-1500 | 630-750 | a reference count taken on every write through a `var` array (only `--opt` removes it), which also kept the bounds check from being done once; the check now sees through `let i = row + x` |
+| `blur one` without `--opt` | 1370-1500 | 1430-1570 | unchanged |
+| a fill of 500 MiB by `push` (not yet fixed) | 1185 | 140 by hand | `push` reloads length and data each time; there is no filled-array call |
+| a byte flip loop | 400 | 29 | the data pointer was read again after every byte stored |
+
 Same machine (2 cores, 4 threads), `texelc build -O 2` against `gcc -O2 -pthread -fopenmp`. It was not idle, so take these
 as good to about 20%. The older tables below are from before these features.
 

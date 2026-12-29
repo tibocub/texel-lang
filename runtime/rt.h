@@ -1633,6 +1633,14 @@ static void tx_par_work(void *p) {
     lo = atomic_load(&j->next);
   }
 }
+static inline ptrdiff_t tx_cores(void);
+/* `tx_cores` asks the system, which on Linux reads a file (about 6 us): once is enough. */
+TX_RT_VAR(atomic_long tx_ncores);
+static inline ptrdiff_t tx_cores_cached(void) {
+  long n = atomic_load_explicit(&tx_ncores, memory_order_relaxed);
+  if (!n) atomic_store(&tx_ncores, n = (long)tx_cores());
+  return n;
+}
 static inline ptrdiff_t tx_cores(void) {
 #ifdef _WIN32
   SYSTEM_INFO si; GetSystemInfo(&si); return (ptrdiff_t)si.dwNumberOfProcessors;
@@ -1668,16 +1676,35 @@ TX_RT_VAR(ptrdiff_t tx_pool_seats);
 TX_RT_VAR(ptrdiff_t tx_pool_active);                          /* workers inside the loop now */
 TX_RT_VAR(ptrdiff_t tx_pool_size);
 TX_RT_VAR(int tx_pool_busy);
+TX_RT_VAR(atomic_size_t tx_pool_offers);                      /* bumped for each loop offered */
+TX_RT_VAR(atomic_size_t tx_pool_running);                     /* `tx_pool_active`, readable without the lock */
+/* A short active wait before sleeping: waking a sleeping thread costs far more than a tiny loop. None when a loop wants more
+ * threads than there are cores, where spinning only takes a core from the thread being waited for. */
+#define TX_SPIN 2000
+#if defined(__x86_64__) || defined(__i386__)
+#  define TX_RELAX() __builtin_ia32_pause()
+#elif defined(__aarch64__) || defined(__arm__)
+#  define TX_RELAX() __asm__ volatile("yield")
+#else
+#  define TX_RELAX() ((void)0)
+#endif
 static void tx_pool_worker(void *unused) {
   (void)unused;
   TX_POOL_LOCK();
   for (;;) {
+    if ((!tx_pool_job || tx_pool_seats <= 0) && tx_pool_size < tx_cores_cached()) {
+      size_t seen = atomic_load(&tx_pool_offers);
+      TX_POOL_UNLOCK();
+      for (int k = 0; k < TX_SPIN && atomic_load_explicit(&tx_pool_offers, memory_order_relaxed) == seen; k++) TX_RELAX();
+      TX_POOL_LOCK();
+    }
     while (!tx_pool_job || tx_pool_seats <= 0) TX_POOL_WAIT(tx_pool_work);
     tx_par *j = tx_pool_job;
-    tx_pool_seats--; tx_pool_active++;
+    tx_pool_seats--; tx_pool_active++; atomic_fetch_add(&tx_pool_running, 1);
     TX_POOL_UNLOCK();
     tx_par_work(j);
     TX_POOL_LOCK();
+    atomic_fetch_sub(&tx_pool_running, 1);
     if (--tx_pool_active == 0) TX_POOL_WAKE_ONE(tx_pool_done);
   }
 }
@@ -1690,11 +1717,17 @@ static void tx_pool_run(tx_par *j, ptrdiff_t helpers) {
     tx_pool_size++;
   }
   tx_pool_job = j; tx_pool_seats = helpers;
+  atomic_fetch_add(&tx_pool_offers, 1);
   for (ptrdiff_t k = 0; k < helpers; k++) TX_POOL_WAKE_ONE(tx_pool_work);
   TX_POOL_UNLOCK();
   tx_par_work(j);
   TX_POOL_LOCK();
   tx_pool_job = NULL; tx_pool_seats = 0;                      /* `j` is on this stack: nobody may join from here on */
+  if (tx_pool_active > 0 && helpers < tx_cores_cached()) {
+    TX_POOL_UNLOCK();
+    for (int k = 0; k < TX_SPIN && atomic_load(&tx_pool_running) > 0; k++) TX_RELAX();
+    TX_POOL_LOCK();
+  }
   while (tx_pool_active > 0) TX_POOL_WAIT(tx_pool_done);
   tx_pool_busy = 0;
   TX_POOL_UNLOCK();
@@ -1703,7 +1736,7 @@ static inline void tx_parallel(ptrdiff_t lo, ptrdiff_t hi, ptrdiff_t threads, pt
   if (threads < 0 || chunk < 0) tx_panic("`parallel` needs `threads` and `chunk` of 0 or more", "parallel for");
   if (lo >= hi) return;
   size_t n = (size_t)hi - (size_t)lo;
-  if (!threads) threads = tx_cores();
+  if (!threads) threads = tx_cores_cached();
   if (threads > 256) threads = 256;
   if (!chunk) chunk = (ptrdiff_t)(n / ((size_t)threads * 8)) + 1;
   size_t pieces = (n - 1) / (size_t)chunk + 1;

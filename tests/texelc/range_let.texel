@@ -1,0 +1,67 @@
+# The bounds check of a loop is done up front through `let i = a * x + b`, and only then: every case here must give the
+# same answers as checking each access.
+# expect: 45 35 35
+# expect: 10 6 0
+# expect: 18
+var g = 3
+
+fn through_let(a: array[int], from: int): int
+  var s = 0
+  for x in 0..a.len - from
+    let i = x + from
+    let j = i * 1                              # a let that reads a let
+    s += a[j]
+  return s
+
+fn reassigned(a: array[int]): int
+  var s = 0
+  for x in 0..5
+    var i = x
+    i += 5                                     # not `x` any more
+    s += a[i]
+  return s
+
+fn shadowed(a: array[int]): int
+  var s = 0
+  if a.len > 0
+    let i = a.len - 1
+    s += a[i]
+  for x in 0..a.len - 1
+    let i = x                                  # the name is declared twice: left checked
+    s += a[i]
+  return s - 10
+
+fn moving_base(a: array[int]): int
+  var s = 0
+  var base = 0
+  for x in 0..4
+    let i = base + x                           # `base` changes in the loop
+    s += a[i]
+    base += 1
+  return s - 2
+
+fn skipped(a: array[int]): int
+  var s = 0
+  for x in 0..4
+    let i = x + 100                            # out of range, but never read
+    if x > 10
+      s += a[i]
+  return s
+
+fn stores(var a: array[int], n: int): int
+  for x in 0..n
+    let i = x * 2
+    a[i] = x
+  var s = 0
+  for x in 0..n * 2
+    s += a[x]
+  return s
+
+fn main()
+  var a: array[int] = []
+  for i in 0..10
+    a.push(i)
+  print("#{through_let(a, 0)} #{reassigned(a)} #{shadowed(a)}")
+  print("#{through_let([1, 2, 3, 4], 0)} #{moving_base(a) - 4} #{skipped(a)}")
+  var b: array[int] = [9, 1, 9, 1, 9, 1, 9, 1]
+  print(stores(b, 4) + g + 5)
