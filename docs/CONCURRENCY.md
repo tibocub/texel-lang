@@ -270,5 +270,7 @@ written `frozen T`. Frozen data needs thread-safe reference counts, a test on ev
 
 Spelled as agreed: a marked loop, with `threads` and `chunk` as options and `unsafe` to lift the write rules. It is
 `parallel_run__(lo, hi, threads, chunk, body)` (prelude) calling `tx_parallel` (runtime/rt.h), and `check_parallel`
-(selfhost/nogc.texel) checks the lowered body and what it calls. Later: a thread pool (threads are started per loop now),
-`parallel sum`, and allowing more reading of counted values.
+(selfhost/nogc.texel) checks the lowered body and what it calls. Its workers are
+started once and sleep between loops (40,000 short loops: 6.4 s with threads per loop, 0.38 s with the pool); one loop at a
+time uses them, a nested or concurrent one runs on its caller. Valgrind lists the sleeping workers' stacks as "possibly
+lost", as for any pool. Later: `parallel sum`.
