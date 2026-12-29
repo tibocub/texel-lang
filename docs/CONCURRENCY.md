@@ -290,3 +290,14 @@ lost", as for any pool. `parallel sum` (built) is written as texel around a `par
 - **`freeze` must cost nothing to programs that do not use it.** A test for "is this frozen, count atomically" in every
   retain and release added about 1% instructions to binary_trees and lexer, but 22-26% to hashmap. Compile it in only for
   programs that call `freeze` (as `TX_THREADS` is).
+
+## Pools cannot simply be handed over (found 2026-12-29)
+
+The agreed `move(pool)` renumbered the slots in place. That does not work as pools are built: their storage is per type and
+**per thread** (it lives in that thread's globals, released when the thread ends). A moved pool would use memory the sending
+thread owns and will free. Sending a pool is a compile error today. To allow it, either (a) copy the nodes into the
+receiver's storage and remove the originals, translating every handle in the message, or (b) keep pool storage for the
+whole process, never freed, so blocks can change owner. Neither is free of cost; not decided.
+
+`freeze`, as described above, also relied on checking that nothing else refers to the value. That check is not reliable (see
+"Objects themselves are not handed over"), so it has to copy once instead.

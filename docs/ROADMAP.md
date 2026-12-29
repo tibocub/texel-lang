@@ -6,6 +6,10 @@ Kept so nothing is forgotten; the order is not fixed.
 - **Resource measurement:** `--measure` is built. To add: the interpreter and JIT, generators, std functions on request.
 
 ## Later
+- **`freeze(x)`: data shared read-only between threads** (put off 2026-12-29; `CONCURRENCY.md`). It makes one copy, since a
+  check that nothing else refers to `x` cannot be trusted. Needs a `frozen` type through the checker and thread-safe counts
+  compiled into programs that use it. `parallel for` already shares for reading; this is for long-running threads.
+- **Handing a pool to another thread** (put off 2026-12-29; `CONCURRENCY.md`): pool storage belongs to one thread.
 - **Struct-side OOP** ("better than C"): interfaces for structs resolved at compile time, embedding, cleanup at scope end.
 - **Threads:** hand data over without copying, parallel loops (ideas in `GOOSE_IDEAS.md`).
 - **Texel's own REPL:** a server and client, so an editor can drive it.
