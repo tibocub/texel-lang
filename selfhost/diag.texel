@@ -76,14 +76,19 @@ fn paint(rendered: str): str
   let warn = rendered.starts_with("warning")
   let hot = warn ? terminal.YELLOW : terminal.RED
   var out: array[str] = []
-  var in_header = true
+  var has_arrow = false
+  for line in lines
+    let at = line.find("--> ")
+    if at >= 0 && line.slice(0, at).trim().len == 0
+      has_arrow = true
+  var in_header = has_arrow                        # without an arrow line (the REPL leaves it out) only the first line is the header
   for k in 0..lines.len
     let line = lines[k]
     let a = line.find("--> ")
     if a >= 0 && line.slice(0, a).trim().len == 0
       in_header = false
       out.push(line.slice(0, a) + terminal.bold(terminal.fg(terminal.BLUE, "-->")) + line.slice(a + 3, line.len))
-    else if in_header
+    else if in_header || k == 0
       let sev = warn ? "warning" : "error"
       var at = -1                                  # where the severity word starts: after `file:line:col: ` in the short form, at 0 in the long one
       if k == 0

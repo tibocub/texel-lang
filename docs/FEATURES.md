@@ -867,7 +867,8 @@ a closure through it; there is no helper for that yet.
   search in Python on 72,000 colours (`tests/texelc/std_terminal_convert.texel`). Styles nest and never leak past their text. Whether to use them
   is `term.color_level`'s answer, not this module's. texelc paints its own errors this way (`diag.paint`: severity bold and red or yellow, the arrow and the gutter
   blue, the carets in the severity's colour) when standard error is a terminal that shows colour, `NO_COLOR` is not set or `FORCE_COLOR` is; the text under the escapes
-  is the same, which `tests/color.sh` checks. Not done yet: themes, ascii-art styling, colour in the REPL.
+  is the same, which `tests/color.sh` checks. The REPL does the same: its errors are painted and its prompt `texel>` is bold green (`...>` dim) at a terminal, and the line editor still puts the cursor right because it measures the
+  prompt without its escapes. Not done yet: themes, ascii-art styling, the debugger's prompt.
 - `std/colors`: a `Color` is three bytes (`r`, `g`, `b`). `parse` reads `#rgb`, `#rrggbb` and the sixteen basic CSS names (an `Option`), `hex`, `name`, `to_int`/`from_int`, `rgb` (clamps), `mix(a, b, t)`, `luminance` and `contrast` (black or white). It knows nothing of terminals or stylesheets: `std/terminal` has the escape codes.
 - `std/str` (text helpers and `StringBuilder`) and `std/os` (`run`, `capture`, `getenv`, `process_id`, `exit`; files are `std/fs` and
   file names `std/path`: the old `read_file`, `write_file`, `file_exists`, `remove_file`, `join_path`, `base_name`, `dir_name`, `extension` and

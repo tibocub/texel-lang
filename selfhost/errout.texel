@@ -1,5 +1,28 @@
 ## Text on the error stream (appending, so it works when stderr is a file or shares a pipe with stdout).
 import c "stdio.h" as io
+import diag
+import std/term as tty
+import std/terminal
+
+var color_mode: str = "auto"       # `--color always|never|auto` of this run: what the user asked for on the command line
+
+## Sets what `--color` said.
+fn set_color_mode(mode: str)
+  color_mode = mode
+
+## `text` painted as a compiler error, when stream `fd` (1 output, 2 errors) shows colour: the stream and `NO_COLOR` / `FORCE_COLOR` decide, `--color` overrides.
+fn painted_for(fd: int, text: str): str
+  return tty.color_level_mode(fd, color_mode) > 0 ? diag.paint(text) : text
+
+## An error message, painted if standard error shows colour.
+fn painted(text: str): str = painted_for(2, text)
+
+## The REPL's prompt: its word in bold green when standard output shows colour. The editor measures the width of a prompt without its escapes.
+fn prompt(more: bool): str
+  let word = more ? "  ...>" : "texel>"
+  if tty.color_level_mode(1, color_mode) > 0
+    return (more ? terminal.dim(word) : terminal.bold(terminal.fg(terminal.GREEN, word))) + " "
+  return word + " "
 
 fn eprint_raw(s: str)
   unsafe

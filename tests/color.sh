@@ -50,6 +50,17 @@ $T check "$D/bad.texel" --color sometimes > "$D/odd" 2>&1 && bad "--color someti
 grep -q "always, never or auto" "$D/odd" || bad "--color sometimes: no explanation: $(cat "$D/odd")"
 # an empty NO_COLOR does not count (no-color.org: "present and not an empty string")
 NO_COLOR= FORCE_COLOR=1 $T check "$D/bad.texel" 2>&1 | grep -q "$esc\\[31m" || bad "an empty NO_COLOR switched colour off"
+# the REPL: errors painted the same way, the text under them unchanged; the prompt in colour at a terminal, with the cursor still after its 7 columns
+repl_in='let x: int = "t"
+foo(1)
+1 +
+1 + 1'
+printf '%s\n' "$repl_in" | env -u NO_COLOR -u FORCE_COLOR $T repl > "$D/rplain" 2>&1
+printf '%s\n' "$repl_in" | FORCE_COLOR=1 $T repl > "$D/rforced" 2>&1
+grep -q "$esc\\[31m" "$D/rforced" || bad "the REPL's errors got no colour with FORCE_COLOR"
+grep -q "$esc" "$D/rplain" && bad "the REPL painted a pipe"
+strip < "$D/rforced" | cmp -s - "$D/rplain" || bad "the REPL's coloured output is not the plain one plus escapes"
+printf '%s\n' "$repl_in" | NO_COLOR=1 FORCE_COLOR=1 $T repl 2>&1 | grep -q "$esc" && bad "the REPL ignored NO_COLOR"
 # std/term: the levels a program sees (stdout and stderr go to files here: not terminals)
 got=$(env -u NO_COLOR -u FORCE_COLOR $T run "$D/level.texel" 2>/dev/null)
 [ "$got" = "0 0" ] || bad "a program with no terminal sees levels '$got', not '0 0'"
@@ -65,7 +76,11 @@ if command -v script > /dev/null 2>&1 && script -qec true /dev/null > /dev/null 
   echo "$out" | grep -q "$esc" && bad "TERM=dumb got colour"
   out=$(env -u FORCE_COLOR NO_COLOR=1 TERM=xterm script -qec "$T check $D/bad.texel" /dev/null 2>&1)
   echo "$out" | grep -q "$esc" && bad "NO_COLOR on a terminal got colour"
-  echo "a" > /dev/null
+  out=$(printf '1 + 1\n:quit\n' | env -u NO_COLOR -u FORCE_COLOR TERM=xterm-256color script -qec "$T repl" /dev/null 2>&1)
+  echo "$out" | grep -q "$esc\\[1m$esc\\[32mtexel>$esc\\[39m$esc\\[22m " || bad "the REPL prompt is not bold green at a terminal"
+  echo "$out" | grep -q "$esc\\[7C" || bad "the cursor is not after the 7 columns of the prompt"
+  out=$(printf '1 + 1\n:quit\n' | env -u FORCE_COLOR NO_COLOR=1 TERM=xterm-256color script -qec "$T repl" /dev/null 2>&1)
+  echo "$out" | grep -q "$esc\\[3[0-9]m" && bad "NO_COLOR at a terminal still coloured the prompt"
 fi
 [ $fail = 0 ] && echo "color ok"
 exit $fail

@@ -9,7 +9,6 @@ import std/fs
 import std/path as paths
 import std/str
 import std/os
-import std/term as tty
 import std/json
 import std/xxhash
 import diag
@@ -88,16 +87,6 @@ var driver_what: str = ""                      # while a compile-time (macro) pr
 
 var g_short_errors: bool = false              # `texelc check`: one line per error, `file:line:col: error: message`
 
-var g_color: int = -1                          # whether errors are painted: decided once, from stderr and the environment (-1 not yet)
-var g_color_mode: str = "auto"                 # `--color always|never|auto`: what the user asked for on this command line
-
-## `text`, painted when standard error is a terminal that shows colour and `NO_COLOR` is not set (`FORCE_COLOR` forces it); `--color always` or `never` decides
-## by itself, as no-color.org asks of a command-line option.
-fn painted(text: str): str
-  if g_color < 0
-    g_color = tty.color_level_mode(2, g_color_mode) > 0 ? 1 : 0
-  return g_color == 1 ? diag.paint(text) : text
-
 fn fail_at(sm: SourceMap, e: TexelError)
   eprint(painted(g_short_errors ? sm.render_short(e) : sm.render_error(e)))
   if driver_what.len > 0
@@ -145,7 +134,7 @@ fn parse_opts(first: int): Opts
         | "--color" =>
           if v != "always" && v != "never" && v != "auto"
             die("--color is always, never or auto, not `#{v}`")
-          g_color_mode = v
+          set_color_mode(v)
         | "--runner" =>
           o.runner = v
         | "--wrap" =>
@@ -183,7 +172,7 @@ fn parse_opts(first: int): Opts
       let v = a.tail(8)
       if v != "always" && v != "never" && v != "auto"
         die("--color is always, never or auto, not `#{v}`")
-      g_color_mode = v
+      set_color_mode(v)
     else if a == "--deny-warnings"
       o.deny_warnings = true
     else if a == "--werror"
