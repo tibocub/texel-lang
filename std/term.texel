@@ -16,6 +16,8 @@
 ## # expect: Up
 ## # expect: Ctrl-c
 ## ```
+import std/os
+import std/terminal
 import c "stdio.h" as tio
 import c "stdlib.h" as tlib
 @posix
@@ -182,6 +184,38 @@ fn is_tty(): bool
 fn is_tty(): bool
   unsafe
     return rt_call(i32, "tx_win_con_isatty") != 0
+
+## Is file descriptor `fd` (0 input, 1 output, 2 errors) a terminal? Asked of one stream, so a program whose output goes to a file can still colour its errors.
+@posix
+fn fd_is_tty(fd: int): bool
+  unsafe
+    return tun.isatty(fd as c.int) != 0
+
+@windows
+fn fd_is_tty(fd: int): bool
+  unsafe
+    return rt_call(i32, "tx_win_isatty_fd", fd as i32) != 0
+
+## How many colours stream `fd` (1 output, 2 errors) can show: 0 none, 1 the 16 colours, 2 the 256, 3 24-bit. The stream and the environment (`NO_COLOR`,
+## `FORCE_COLOR`, `TERM`, `COLORTERM`, `WT_SESSION`) decide, by the rules of `terminal.level_for`.
+fn color_level(fd: int): int
+  return terminal.level_for(fd_is_tty(fd), os.getenv("NO_COLOR") ?? "", os.getenv("FORCE_COLOR"), os.getenv("TERM") ?? "", os.getenv("COLORTERM") ?? "", os.getenv("WT_SESSION") ?? "")
+
+## `color_level` with what the user asked for on the command line (`--color always|never|auto`): no-color.org wants `NO_COLOR` overridden by such an option, and only
+## by it. `"never"` is 0, `"always"` is at least 1 whatever `NO_COLOR` and the stream say (more when `COLORTERM` or `TERM` say so), anything else is `color_level`.
+##
+## ```texel
+## import std/term
+## fn main()
+##   print(term.color_level_mode(1, "never"))
+## # expect: 0
+## ```
+fn color_level_mode(fd: int, mode: str): int
+  if mode == "never"
+    return 0
+  if mode == "always"
+    return terminal.level_for(true, "", some("1"), os.getenv("TERM") ?? "", os.getenv("COLORTERM") ?? "", os.getenv("WT_SESSION") ?? "")
+  return color_level(fd)
 
 ## Writes `s` to standard output at once.
 fn write(s: str)

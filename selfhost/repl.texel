@@ -153,12 +153,12 @@ fn attempt(r: Repl, new_decls: array[Node], stmts: array[Node], quiet_errors: bo
               prog = p
   if failure.len > 0
     if !quiet_errors
-      eprint_raw(failure + "\n")
+      eprint_raw(painted(failure) + "\n")
     return Outcome.Error
   let cerr = load_c_sources(prog.includes, ["."], [], [], [], [])
   if cerr.len > 0
     if !quiet_errors
-      eprint_raw("error: #{cerr}\n")
+      eprint_raw(painted("error: #{cerr}") + "\n")
     return Outcome.Error
   if stmts.len > 0
     if r.in_debug
@@ -225,12 +225,12 @@ fn show_c(r: Repl, name: str)
               if !found
                 print("no function `#{name}` here (a generic function has C only once a function of the session calls it)")
   if failure.len > 0
-    eprint_raw(failure + "\n")
+    eprint_raw(painted(failure) + "\n")
 
 fn handle(r: Repl, src: str)
   match parse_module(src)
     | err(e) =>
-      eprint_raw(render("<repl>", src, e) + "\n")
+      eprint_raw(painted(render("<repl>", src, e)) + "\n")
     | ok(tree) =>
       var decls: array[Node] = []
       var stmts: array[Node] = []
@@ -407,7 +407,7 @@ fn repl_main()
   var buf = ""
   var running = true
   while running
-    match editor.read(buf.len == 0 ? "texel> " : "  ...> ")
+    match editor.read(prompt(buf.len > 0))
       | Eof =>
         running = false
       | Interrupt =>
