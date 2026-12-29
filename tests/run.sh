@@ -31,8 +31,9 @@ summary() {
   sort -rn "$TIMES" | awk '{ s = $1; c = $2; $1 = ""; $2 = ""; printf "  %5d  %5d  %s\n", s, c, substr($0, 3); cs += c } END { printf "  processor time of all steps: %d\n", cs }'
   echo "  total $(( $(date +%s) - T0 ))"
 }
-# the processor seconds (user + system) this shell and everything it has run and waited for has used so far
-cpu_now() { times | awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); t += a[1] * 60 + a[2] } printf "%d", t }'; }
+# CPU = the processor seconds (user + system) of everything this shell has run and waited for so far. `times` must run in the shell itself, not in a $( ), which
+# is a new shell with nothing run yet.
+cpu_mark() { times > "$TIMES.cpu"; CPU=$(awk 'NR == 2 { for (i = 1; i <= 2; i++) { split($i, a, /[ms]/); t += a[1] * 60 + a[2] } printf "%d", t }' "$TIMES.cpu"); }
 [ -n "$CHILD" ] || trap summary EXIT
 # step NAME COMMAND...: runs the command, records how long it took (a failed step is recorded as FAILED and stops the run)
 QUEUE=
@@ -51,9 +52,9 @@ step() {
       *) QUEUE="$QUEUE $(echo "$name" | tr ' ' '_')"; return 0;;
     esac
   fi
-  s=$(date +%s); c0=$(cpu_now)
-  "$@" || { echo "$(( $(date +%s) - s )) $(( $(cpu_now) - c0 )) $name FAILED" >> "$TIMES"; exit 1; }
-  echo "$(( $(date +%s) - s )) $(( $(cpu_now) - c0 )) $name" >> "$TIMES"
+  s=$(date +%s); cpu_mark; c0=$CPU
+  "$@" || { cpu_mark; echo "$(( $(date +%s) - s )) $(( CPU - c0 )) $name FAILED" >> "$TIMES"; exit 1; }
+  cpu_mark; echo "$(( $(date +%s) - s )) $(( CPU - c0 )) $name" >> "$TIMES"
 }
 # gcc takes 1.6 times as long at -O 2 as at -O 1 on the compiler, and the compiler it makes is no faster: -O 1. The test tools run briefly: -O 0.
 build_self() { ./build/texelc build --units -O 1 -l ffi selfhost/texelc.texel -o build/texelc.cur 2>/dev/null || { echo "FAIL: could not build build/texelc from the sources with the compiler from the seed"; return 1; }; mv build/texelc.cur build/texelc; }
