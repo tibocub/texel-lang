@@ -1,3 +1,4 @@
+# needs: files
 # expect: lines: ok
 # expect: chosen: ok
 # expect: describe: ok

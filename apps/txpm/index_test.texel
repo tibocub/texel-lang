@@ -1,3 +1,4 @@
+# needs: files
 # needs: libtcc
 # expect: names: ok
 # expect: canonical: ok
