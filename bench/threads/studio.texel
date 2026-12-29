@@ -1,0 +1,77 @@
+# A small image service using the features together: a camera thread makes frames and hands them over (`move`), the main
+# thread blurs each with `parallel for`, measures it with `parallel sum`, and keeps one record per frame in a pool, with
+# the name and histogram stored inline. `studio [frames] [width] [height]`; `studio.c` is the same program in C.
+import std/thread
+import std/str
+import std/time
+
+struct Frame
+  name: str[..16]
+  w: int = 0
+  h: int = 0
+  pixels: array[u8] = []
+
+struct Order
+  out: Mailbox[Frame]
+  frames: int
+  w: int
+  h: int
+
+pool struct Record
+  name: str[..16]
+  mean: int = 0
+  histogram: int[8]
+
+fn camera(o: Order): bool
+  for k in 0..o.frames
+    var f = Frame(w: o.w, h: o.h)
+    f.name = "frame #{k}"
+    for i in 0..o.w * o.h
+      f.pixels.push((((i + k * 7919) as% u32 *% 2654435761u32) >> 24) as% u8)
+    let _ = o.out.send(move(f))              # the pixels are handed over, the rest copied
+  o.out.close()
+  return true
+
+fn blur(src: array[u8], var dst: array[u8], w: int, h: int)
+  parallel for i in 0..src.len
+    let x = i % w
+    if i >= w && i < w * (h - 1) && x > 0 && x < w - 1
+      var s = 0
+      s += src[i - w - 1] as int + src[i - w] as int + src[i - w + 1] as int
+      s += src[i - 1] as int + src[i] as int + src[i + 1] as int
+      s += src[i + w - 1] as int + src[i + w] as int + src[i + w + 1] as int
+      dst[i] = (s / 9) as u8
+    else
+      dst[i] = src[i]
+
+fn main()
+  let frames = arg_count() > 1 ? (parse_int(arg(1)) ?? 100) as int : 100
+  let w = arg_count() > 2 ? (parse_int(arg(2)) ?? 1280) as int : 1280
+  let h = arg_count() > 3 ? (parse_int(arg(3)) ?? 720) as int : 720
+  let t0 = now_ms()
+  let inbox = Mailbox[Frame].new()
+  let cam = spawn_thread(camera, Order(out: inbox, frames: frames, w: w, h: h))
+  var records = Pool[Record].new()
+  var out: array[u8] = []
+  for i in 0..w * h
+    out.push(0)
+  while true
+    match inbox.recv()
+      | some(f) =>
+        blur(f.pixels, out, f.w, f.h)
+        let total = parallel sum for i in 0..out.len
+          out[i] as int
+        var histogram: int[8]
+        for i in 0..out.len
+          histogram[out[i] >> 5] += 1
+        let _ = records.add(name: f.name, mean: total / out.len, histogram: histogram)
+      | none => break
+  cam.wait()
+  var means = 0
+  var dark = 0
+  for r in records.items()
+    means += r.mean
+    let histogram = r.histogram                # a pool field is reached through a call, so copy it first
+    dark += histogram[0]
+  print("#{records.len} frames, mean #{means}, dark #{dark}")
+  print("#{now_ms() - t0} ms")

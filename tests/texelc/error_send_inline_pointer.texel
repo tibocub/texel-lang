@@ -1,0 +1,15 @@
+# A raw pointer inside an inline array is still refused.
+# expect-exit: 1
+# expect-stderr: cannot be sent to another thread
+import std/thread
+
+struct P
+  at: u8*
+
+struct S
+  items: P[..2]
+
+fn f(s: S): int = s.items.len
+
+fn main()
+  print(spawn_thread(f, S()).join())

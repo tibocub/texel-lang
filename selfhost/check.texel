@@ -4045,6 +4045,9 @@ class Checker
     let k = t.kind
     if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || (k == TyKind.Enum && is_plain_enum(t))
       return ok("")
+    if t.inl > 0                                   # an inline array is part of the value: copying the value copies it
+      let _ = self.send_key(t.elem as Ty, at, moving)?         # (and what it holds must still be sendable)
+      return ok("")
     let key = (moving ? "move__" : "send__") + mangle_ty(t)
     if self.funcs.has(key) || self.send_busy.has(key)
       return ok(key)
@@ -6009,7 +6012,7 @@ class Checker
   @discardable
   fn desugar_sum(self, n: Node, in_unsafe: bool): Result[bool, TexelError]
     let each = "sum_n__ / sum_count__ + (sum_k__ < sum_n__ % sum_count__ ? 1 : 0)"
-    let src = "match 0\n  | _ =>\n    let sum_lo__ = LO__\n    let sum_hi__ = HI__\n    let sum_n__ = sum_hi__ > sum_lo__ ? sum_hi__ - sum_lo__ : 0\n    let sum_count__ = parallel_pieces__(sum_n__, CHUNK__)\n    let sum_parts__ = parallel_zeros__(sum_count__ + 1, fn(sum_a__: int, _sum_b__: int)\n      let I__ = sum_a__\n      VALUE__)\n    parallel(threads: THREADS__, chunk: 1) for sum_k__ in 0..sum_count__\n      let sum_a__ = sum_lo__ + sum_k__ * (sum_n__ / sum_count__) + (sum_k__ < sum_n__ % sum_count__ ? sum_k__ : sum_n__ % sum_count__)\n      var sum_sum__ = match 0\n        | _ =>\n          let I__ = sum_a__\n          VALUE__\n      for I__ in sum_a__ + 1..sum_a__ + #{each}\n        sum_sum__ += VALUE__\n      sum_parts__[sum_k__] = sum_sum__\n    var sum_total__ = sum_parts__[sum_count__]\n    for sum_k__ in 0..sum_count__\n      sum_total__ += sum_parts__[sum_k__]\n    sum_total__"
+    let src = "match 0\n  | _ =>\n    let sum_lo__ = LO__\n    let sum_hi__ = HI__\n    let sum_n__ = sum_hi__ > sum_lo__ ? sum_hi__ - sum_lo__ : 0\n    let sum_count__ = parallel_pieces__(sum_n__, CHUNK__)\n    let sum_parts__ = parallel_zeros__(sum_count__ + 1, fn(sum_a__: int, _sum_b__: int)\n      let I__ = sum_a__\n      VALUE__)\n    parallel(threads: THREADS__, chunk: 1) for sum_k__ in 0..sum_count__\n      let sum_a__ = sum_lo__ + sum_k__ * (sum_n__ / sum_count__) + (sum_k__ < sum_n__ % sum_count__ ? sum_k__ : sum_n__ % sum_count__)\n      let sum_from__ = sum_a__ + 1\n      let sum_to__ = sum_a__ + #{each}\n      var sum_sum__ = match 0\n        | _ =>\n          let I__ = sum_a__\n          VALUE__\n      for I__ in sum_from__..sum_to__\n        sum_sum__ += VALUE__\n      sum_parts__[sum_k__] = sum_sum__\n    var sum_total__ = sum_parts__[sum_count__]\n    for sum_k__ in 0..sum_count__\n      sum_total__ += sum_parts__[sum_k__]\n    sum_total__"
     let made = self.synth(src, n)?
     let parts = Map[str, Node].new()
     let body = n.kids[2]

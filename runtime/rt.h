@@ -1591,6 +1591,11 @@ static inline uint64_t tx_hash_str(tx_str s) {
 }
 /* ---- arrays: the backend generates one struct and a few functions per element type
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
+#define TX_MOVED ((void *)(uintptr_t)1)     /* in place of the data of an array handed to another thread */
+/* A failed array index says why: a moved array is left with length 0. Kept out of line, so a read is one test. */
+static TX_COLD void tx_arr_bad(const void *data, const char *loc) {
+  tx_panic(data == TX_MOVED ? "use of moved data" : "index out of bounds", loc);
+}
 static inline void tx_arr_check(int64_t i, size_t len, const char *loc) {
   TX_STAT(TXS_BOUNDS);
   if (TX_UNLIKELY(i < 0 || (uint64_t)i >= len)) tx_panic("index out of bounds", loc);
@@ -1767,7 +1772,6 @@ typedef struct tx_bytes { tx_obj hdr; size_t len, cap; uint8_t *data; } tx_bytes
 typedef struct tx_strs { tx_obj hdr; size_t len, cap; tx_str *data; } tx_strs;
 /* An array whose elements were handed to a thread (`move`) is left empty, with this in place of its data: reading an element
  * or adding one stops the program. */
-#define TX_MOVED ((void *)(uintptr_t)1)
 /* `to`, a new empty array, takes what `from` holds. Every array has the same header, whatever its element type. */
 static inline void tx_arr_take(void *from, void *to) {
   unsigned char *f = (unsigned char *)from + sizeof(tx_obj), *t = (unsigned char *)to + sizeof(tx_obj);

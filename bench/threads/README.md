@@ -4,6 +4,31 @@
 producer -> worker -> consumer. Build the Texel ones with `texelc build -O 2`, the C ones with `gcc -O2 -pthread`; run with the mode as
 argument. Measured 2026-12-27 on an i5-3320M (2 cores, 4 threads), gcc.
 
+## With `parallel for`, `parallel sum` and `move` (2026-12-29)
+
+Same machine (2 cores, 4 threads), `texelc build -O 2` against `gcc -O2 -pthread -fopenmp`. It was not idle, so take these
+as good to about 20%. The older tables below are from before these features.
+
+| Test | Texel ms | C ms |
+|---|---|---|
+| `blur one` | 1370 | 540 |
+| `blur par` (checked `parallel for` over pixels) / `parrows` (`unsafe`, over rows) | 440 / 420 | `omp` 330 |
+| `loops uneven-par` / `uneven-chunk` | 82 / 79 | 119 / 78 |
+| `loops sum-par` | 158 | 111 |
+| `loops short-par` (20000 tiny loops; the plain loop takes 13 and 6) | 320-350 | 37 idle, 390 passive, 800-940 loaded |
+| `pipeline move` | 1200 | 98 |
+| `studio` (all the features together) | 1220-1310 | 1530-1680, or 1000 with `OMP_WAIT_POLICY=passive` |
+
+- **Waking the pool costs about 16 us a loop.** OpenMP's threads spin while waiting, which is far cheaper on an idle
+  machine and worse on a busy one.
+- **`move` itself is not the pipeline's cost:** filling the 500 arrays one `push` at a time takes about 1180 ms of it.
+- **Found and fixed by writing these:** `move` had added a second test to every checked array read (`blur one` went from
+  1.7 to 2.1 s; now 1.4); `parallel sum` did not check bounds once per piece; a constant named `T` broke `array[T]` in the
+  library; a struct holding an inline string or array could not be sent to a thread.
+- **Rough edges still there:** `Pool.add` wants inline array fields given; an inline array field of a pooled value must be
+  copied out before indexing; `parse_int` gives `i64`, which does not mix with `int` without `as`; there is no quick way to
+  make a filled array.
+
 ## Image filter
 
 | Version | ms |

@@ -1,0 +1,23 @@
+# Inline strings and arrays are part of a value, so it goes to a thread with them.
+# expect: camera 3 7
+# expect: camera 3 7
+import std/thread
+
+struct Pos
+  x: int
+
+struct Frame
+  name: str[..16]
+  at: Pos[2]
+  tags: int[..4]
+  pixels: array[u8] = []
+
+fn show(f: Frame): str = "#{f.name} #{f.at[1].x} #{f.tags[0]}"
+
+fn main()
+  var f = Frame()
+  f.name = "camera"
+  f.at[1].x = 3
+  f.tags.push(7)
+  print(spawn_thread(show, f).join())
+  print(spawn_thread(show, move(f)).join())

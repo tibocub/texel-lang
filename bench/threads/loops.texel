@@ -1,5 +1,5 @@
-# The cost of a parallel loop itself. `short`: 20000 loops of 1000 cheap elements. `sum`: 20 sums over 10 million.
-# `uneven`: work that grows with the index. Modes: <name> or <name>-par.
+# The cost of a parallel loop itself. `short`: 20000 loops of 1000 cheap elements. `sum`: 20 sums over 10 million, wrapping; `sum-checked`: with overflow checks, as `parallel sum` has.
+# `uneven`: work that grows with the index. Modes: short[-par], sum[-checked|-par], uneven[-par|-chunk].
 import std/time
 
 const SHORT = 1000
@@ -35,6 +35,10 @@ fn main()
     for round in 0..20
       for i in 0..BIG
         total +%= a[i] *% (i & 7)
+  else if mode == "sum-checked"
+    for round in 0..20
+      for i in 0..BIG
+        total += a[i] *% (i & 7)
   else if mode == "sum-par"
     for round in 0..20
       total +%= parallel sum for i in 0..BIG
