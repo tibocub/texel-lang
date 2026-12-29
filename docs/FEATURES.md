@@ -587,8 +587,8 @@ box.send(move(samples))                      # the same through a mailbox
 ```
 
 For arrays of plain values (numbers, bools, structs of them); anything else is a compile error, and is sent without `move`
-(copied). Afterwards the array is empty under every name it had, slices included: reading an element or adding one stops the
-program with "use of moved data".
+(copied). Using the variable again does not compile, until it is given a new value. Other names for the same array, slices
+included, find it empty: reading an element or adding one stops the program with "use of moved data".
 
 ### Mailboxes: talking to a running thread
 

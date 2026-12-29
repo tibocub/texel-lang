@@ -9,4 +9,4 @@ fn main()
   var data = [1, 2]
   let alias = data
   let _ = spawn_thread(first, move(data)).join()
-  data.push(3)
+  alias.push(3)

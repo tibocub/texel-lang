@@ -11,7 +11,19 @@ fn total(a: array[int]): int
 
 fn length(a: array[u8]): int = a.len
 
+## A branch that returns, and a loop left by `break`, do not come round to the moved name again.
+fn once(early: bool)
+  var data = [1, 2]
+  if early
+    let _ = spawn_thread(total, move(data))
+    return
+  while true
+    let _ = spawn_thread(total, move(data))
+    break
+
 fn main()
+  once(true)
+  once(false)
   var data: array[int] = []
   for i in 0..1000
     data.push(i)
@@ -19,4 +31,7 @@ fn main()
   let t = spawn_thread(total, move(data))
   print("#{t.join()} #{alias.len}")
   var bytes: array[u8] = [1, 2, 3]
-  print("#{spawn_thread(length, move(bytes)).join()} #{bytes.len}")
+  let same = bytes
+  print("#{spawn_thread(length, move(bytes)).join()} #{same.len}")
+  bytes = [4]                                   # a new value: the name can be used again
+  let _ = spawn_thread(length, move(bytes))

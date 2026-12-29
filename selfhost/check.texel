@@ -5884,7 +5884,8 @@ class Checker
     for n in tree.kids
       if n.kind == NodeKind.Fn && n.text == "move"
         return ok(true)
-    return rewrite_moves(tree)
+    rewrite_moves(tree)?
+    return check_moved_uses(tree)
 
   ## A small piece of syntax written as text, with the position of `at` (for error messages).
   fn synth(self, src: str, at: Node): Result[Node, TexelError]
@@ -6717,6 +6718,147 @@ fn rewrite_moves(n: Node): Result[bool, TexelError]
     return err(bad(n, "`move` hands an array to another thread, and is written there", "`spawn_thread(work, move(data))` or `box.send(move(data))`"))
   for k in n.kids
     rewrite_moves(k)?
+  return ok(true)
+
+## A variable given to `move` cannot be used again until it gets a new value. This follows the flow of each function: what
+## either branch may have moved counts after an `if` or a `match`, a branch that leaves the function does not, and a loop body
+## is gone through twice, so a move in one turn is seen by the next. (Other names for the same array are found when it runs.)
+class Moves
+  gone: array[str] = []        # moved on some way here
+  dead: bool = false           # nothing gets here: after `return`, `break` or `continue`
+  broke: array[str] = []       # moved where a `break` of the loop being walked left from: it reaches what follows the loop
+  again: array[str] = []       # moved where a `continue` left from: it reaches the next turn
+
+  @discardable
+  fn walk(self, n: Node): Result[bool, TexelError]
+    match n.kind
+      | NodeKind.Name =>
+        if in_list(n.text, self.gone)
+          return err(bad(n, "`#{n.text}` was moved to another thread, so it cannot be used here", "give it a new value first (`#{n.text} = ...`), or keep a copy before the `move`"))
+      | NodeKind.Let, NodeKind.Var, NodeKind.Const =>
+        self.walk(n.kids[n.kids.len - 1])?
+        self.fresh(n.kids[0])
+      | NodeKind.Assign =>
+        self.walk(n.kids[1])?
+        if n.text == "=" && (n.kids[0].kind == NodeKind.Name || n.kids[0].kind == NodeKind.Tuple)
+          self.fresh(n.kids[0])
+        else
+          let _ = self.walk(n.kids[0])?
+      | NodeKind.Call if n.kids.len == 2 && n.kids[0].kind == NodeKind.Name && n.kids[0].text == "movable__" =>
+        self.walk(n.kids[1])?
+        if n.kids[1].kind == NodeKind.Name
+          self.gone.push(n.kids[1].text)
+      | NodeKind.If =>
+        self.walk(n.kids[0])?
+        let other = self.copy()
+        self.walk(n.kids[1])?
+        if n.kids.len > 2
+          other.walk(n.kids[2])?
+        self.merge(other)
+      | NodeKind.Match =>
+        self.walk(n.kids[0])?
+        let start = self.copy()
+        self.dead = true                              # one of the arms runs
+        for i in 1..n.kids.len
+          let arm = start.copy()
+          for j in 0..n.kids[i].kids.len
+            if j == 0
+              arm.fresh(n.kids[i].kids[0])            # the pattern names new variables
+            else
+              arm.walk(n.kids[i].kids[j])?
+          self.merge(arm)
+      | NodeKind.While, NodeKind.For =>
+        if n.kind == NodeKind.For
+          self.walk(n.kids[1])?
+        let out_broke = self.broke
+        let out_again = self.again
+        var turns = self.copy()
+        var after: array[str] = []
+        for _ in 0..2
+          let body = turns.copy()
+          if n.kind == NodeKind.For
+            body.fresh(n.kids[0])
+          else
+            body.walk(n.kids[0])?
+          body.walk(n.kids[n.kids.len - 1])?
+          turns.merge(body)
+          for name in body.again
+            turns.add(name)
+          for name in body.broke
+            after.push(name)
+        self.gone = turns.gone
+        for name in after
+          self.add(name)
+        self.broke = out_broke
+        self.again = out_again
+      | NodeKind.Break =>
+        for name in self.gone
+          self.broke.push(name)
+        self.dead = true
+      | NodeKind.Continue =>
+        for name in self.gone
+          self.again.push(name)
+        self.dead = true
+      | NodeKind.Return =>
+        for k in n.kids
+          self.walk(k)?
+        self.dead = true
+      | NodeKind.Lambda =>
+        let inner = self.copy()
+        for p in n.kids[0].kids
+          inner.forget(p.text)
+        let _ = inner.walk(n.kids[1])?
+      | NodeKind.Is =>
+        self.walk(n.kids[0])?
+        self.fresh(n.kids[1])
+      | _ =>
+        for k in n.kids
+          self.walk(k)?
+    return ok(true)
+
+  fn copy(self): Moves = Moves.new(gone: [...self.gone], dead: self.dead)
+
+  fn add(self, name: str)
+    if !in_list(name, self.gone)
+      self.gone.push(name)
+
+  ## Either way may have been taken; one that never arrives adds nothing.
+  fn merge(self, other: Moves)
+    for name in other.broke
+      self.broke.push(name)
+    for name in other.again
+      self.again.push(name)
+    if other.dead
+      return
+    if self.dead
+      self.gone = other.gone
+      self.dead = false
+      return
+    for name in other.gone
+      self.add(name)
+
+  ## The names in `n` (a variable, a tuple or a pattern) get new values.
+  fn fresh(self, n: Node)
+    if n.kind == NodeKind.Name
+      self.forget(n.text)
+    for k in n.kids
+      self.fresh(k)
+
+  fn forget(self, name: str)
+    var still: array[str] = []
+    for g in self.gone
+      if g != name
+        still.push(g)
+    self.gone = still
+
+## Every function of the tree, each on its own.
+@discardable
+fn check_moved_uses(n: Node): Result[bool, TexelError]
+  if n.kind == NodeKind.Fn
+    Moves.new().walk(n.kids[n.kids.len - 1])?
+    return ok(true)
+  for k in n.kids
+    check_moved_uses(k)?
   return ok(true)
 
 fn to_type_node(n: Node): Node

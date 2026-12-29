@@ -22,6 +22,7 @@ fn main()
   let box = Mailbox[array[int]].new()
   let w = spawn_thread(drain, box)
   var some_data = [1, 2, 3]
+  let same = some_data
   let _ = box.send(move(some_data))
   box.close()
-  print("#{w.join()} #{some_data.len}")
+  print("#{w.join()} #{same.len}")

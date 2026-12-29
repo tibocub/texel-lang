@@ -1,0 +1,11 @@
+# Using a variable after `move` does not compile: here the move in one turn of a loop is met again in the next.
+# expect-exit: 1
+# expect-stderr: `data` was moved to another thread, so it cannot be used here
+import std/thread
+
+fn n(a: array[int]): int = a.len
+
+fn main()
+  var data = [1, 2]
+  for i in 0..2
+    let _ = spawn_thread(n, move(data))

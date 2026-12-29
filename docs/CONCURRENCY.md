@@ -242,8 +242,10 @@ processors or on Windows.
 array are left empty: reading an element or adding one stops the program with "use of moved data", `a.len` is 0. `move` is a
 word only in those two places, and not at all in a program that declares its own `move` function.
 
-**Not built yet:** moving objects, containers that hold them, pools, or an array inside a struct being sent; the compile
-error for using the variable again (today it is found when the program runs); `freeze`.
+Using the moved variable again does not compile, until it gets a new value. The check follows each function's flow
+(`check_moved_uses`); it knows names, not aliases, which are caught when the program runs.
+
+**Not built yet:** moving objects, containers that hold them, pools, or an array inside a struct being sent; `freeze`.
 
 Copying stays the default. To revisit once it has been used.
 
