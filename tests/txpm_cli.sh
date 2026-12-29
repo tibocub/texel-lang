@@ -164,7 +164,10 @@ printf 'fn up(s: str): str = s\n' > "$work/libpkg/strs.texel"
 export TXPM_BIN="$work/gbin" TXPM_TEXELC="$here/$T"
 $X install -g hello --from "$work/tool" > "$work/h1" 2>&1 || bad "install -g failed: $(cat "$work/h1")"
 grep -q "launcher: $work/gbin/hello" "$work/h1" || bad "no launcher reported: $(cat "$work/h1")"
-got=$(cd / && "$work/gbin/hello" 2>&1); [ "$got" = "hello world" ] || bad "the launcher printed: $got"
+# the launchers run `texelc run --jit`: they need libtcc, which a fresh checkout does not have
+printf 'fn main()\n  print(1)\n' > "$work/jit.texel"
+if "$here/$T" run --jit "$work/jit.texel" > /dev/null 2>&1; then jit=1; else jit=0; echo "txpm_cli: launchers not run (no libtcc)"; fi
+got=$(cd / && "$work/gbin/hello" 2>&1); [ $jit = 0 ] || [ "$got" = "hello world" ] || bad "the launcher printed: $got"
 $X world -g 2>&1 | grep -q '^hello  from .*  1.0.0  \[follow\]$' || bad "world -g: $($X world -g 2>&1)"
 $X install -g strs --from "$work/libpkg" > "$work/h2" 2>&1 && bad "a library was installed as a program"
 grep -q 'is a library' "$work/h2" || bad "no word about the library: $(cat "$work/h2")"
@@ -175,12 +178,13 @@ $X install -g other --from "$work/tool2" > "$work/h3" 2>&1 && bad "a foreign fil
 grep -q 'not a txpm launcher' "$work/h3" || bad "no word about the foreign file: $(cat "$work/h3")"
 [ "$(tail -1 "$work/gbin/other")" = "echo mine" ] || bad "the foreign file changed"
 $X install -g other --as other2 --from "$work/tool2" > "$work/h4" 2>&1 || bad "install under another name failed: $(cat "$work/h4")"
-[ "$("$work/gbin/other2" 2>&1)" = "1" ] || bad "the second launcher printed: $("$work/gbin/other2" 2>&1)"
+[ $jit = 0 ] || [ "$("$work/gbin/other2" 2>&1)" = "1" ] || bad "the second launcher printed: $("$work/gbin/other2" 2>&1)"
 $X remove -g hello > "$work/h5" 2>&1 || bad "remove -g failed: $(cat "$work/h5")"
 [ -e "$work/gbin/hello" ] && bad "the launcher stayed after remove -g"
 [ -e "$work/gbin/other2" ] || bad "removing one program took another's launcher"
 $X gc > "$work/h6" 2>&1 || bad "gc with a world: $(cat "$work/h6")"
-[ "$("$work/gbin/other2" 2>&1)" = "1" ] || bad "gc broke an installed program"
+[ $jit = 0 ] || [ "$("$work/gbin/other2" 2>&1)" = "1" ] || bad "gc broke an installed program"
+[ -d "$TXPM_HOME/store" ] && ls "$TXPM_HOME/store" | grep -q -- '-other-1.0.0$' || bad "gc removed an installed program from the store"
 unset TXPM_BIN TXPM_TEXELC
 unset TXPM_INDEX TXPM_INDEX_KEY
 [ $fail = 0 ] && echo "txpm_cli ok"
