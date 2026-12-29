@@ -1,0 +1,17 @@
+# slice, trim and case mapping, including the cases that hand back the same string or none at all.
+# expect: [abc] [abc] [abc] [abc] [] []
+# expect: [hello, world! é 123] [HELLO, WORLD! é 123] [] true
+# expect: 100 XYXY 100
+import std/str
+
+fn main()
+  let s = "abc"
+  print("[#{s.slice(0, 3)}] [#{s.trim()}] [#{"  abc".trim()}] [#{"abc \n".trim()}] [#{"   ".trim()}] [#{s.slice(1, 1)}]")
+  let m = "Hello, World! é 123"
+  print("[#{m.to_lower()}] [#{m.to_upper()}] [#{"".to_upper()}] #{m == "Hello, World! é 123"}")
+  var long = ""
+  for i in 0..50
+    long += "xy"
+  let all = long.slice(0, long.len)
+  long += "z"                                  # `all` shares the buffer and must not see this
+  print("#{all.len} #{all.slice(0, 4).to_upper()} #{all.trim().len}")

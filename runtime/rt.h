@@ -1809,6 +1809,12 @@ static inline int64_t tx_str_rfind(const void *s, size_t n, const void *p, size_
     if (h[i] == q[0] && !memcmp(h + i + 1, q + 1, m - 1)) return (int64_t)i;
   return -1;
 }
+static inline tx_str tx_str_case(const void *s, size_t n, int32_t upper) {
+  tx_str r = tx_str_new((const char *)s, n, upper ? "str.to_upper" : "str.to_lower");
+  unsigned char *d = (unsigned char *)r.p, lo = upper ? 'a' : 'A';
+  for (size_t i = 0; i < n; i++) if ((unsigned char)(d[i] - lo) < 26) d[i] ^= 32;
+  return r;
+}
 static inline tx_str tx_str_repeat(const void *s, size_t n, int64_t times) {
   if (times <= 0 || !n) return tx_str_new("", 0, "str.repeat");
   if ((uint64_t)times > (SIZE_MAX - sizeof(tx_obj) - 1) / n) tx_panic("out of memory", "str.repeat");
@@ -1962,6 +1968,8 @@ static inline int32_t tx_str_cmp(tx_str a, tx_str b) {
 }
 static inline tx_str tx_str_slice(tx_str s, int64_t lo, int64_t hi, const char *loc) {
   if (lo < 0 || hi < lo || (uint64_t)hi > s.n) tx_panic("string slice out of bounds", loc);
+  if ((uint64_t)(hi - lo) == s.n) return tx_retain_str(s);                  /* all of it: strings never change */
+  if (hi == lo) return TX_STR("");
   return tx_str_new(s.p + lo, (size_t)(hi - lo), loc);
 }
 /* a slice range lo..hi against a length: panics with the three numbers, and gives hi back so it can sit inside a call */

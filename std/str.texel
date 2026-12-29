@@ -134,7 +134,14 @@ fn trim_end(self: str): str
     j -= 1
   return slice(self, 0, j)
 
-fn trim(self: str): str = self.trim_start().trim_end()
+fn trim(self: str): str
+  var i = 0
+  var j = self.len
+  while j > 0 && is_space(self[j - 1])
+    j -= 1
+  while i < j && is_space(self[i])
+    i += 1
+  return slice(self, i, j)
 
 ## `s` written `n` times; empty when `n` is 0 or negative.
 fn repeat(self: str, n: int): str
@@ -143,16 +150,12 @@ fn repeat(self: str, n: int): str
 
 ## `s` with its ASCII letters in lower (or upper) case; other bytes, such as the bytes of `é`, are unchanged.
 fn to_lower(self: str): str
-  var b = StringBuilder.new()
-  for i in 0..self.len
-    b.add_byte(to_lower_char(self[i]))
-  return b.to_str()
+  unsafe
+    return rt_call(str, "tx_str_case", self.ptr as c.void*, self.len, 0 as i32)
 
 fn to_upper(self: str): str
-  var b = StringBuilder.new()
-  for i in 0..self.len
-    b.add_byte(to_upper_char(self[i]))
-  return b.to_str()
+  unsafe
+    return rt_call(str, "tx_str_case", self.ptr as c.void*, self.len, 1 as i32)
 
 ## The integer written in `s`: an optional `-`, then decimal digits and nothing else, or `none`.
 ## `+5`, an empty string, spaces and a value that does not fit an `i64` are `none`.

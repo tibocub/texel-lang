@@ -2649,6 +2649,8 @@ fn vm_str(f: Frame, e: IExpr, dst: u64)
   unsafe
     if e.sval == "tx_str_repeat"
       new_str(dst, rt_call(str, "tx_str_repeat", a[0] as c.void*, a[1] as% usize, a[2] as% i64), e.loc)
+    else if e.sval == "tx_str_case"
+      new_str(dst, rt_call(str, "tx_str_case", a[0] as c.void*, a[1] as% usize, a[2] as% i32), e.loc)
     else if e.sval == "tx_str_find"
       store_w(dst, ety(e), iw(rt_call(i64, "tx_str_find", a[0] as c.void*, a[1] as% usize, a[2] as c.void*, a[3] as% usize, a[4] as% i64)))
     else
