@@ -102,6 +102,8 @@ step fs_python tests/fs_python.sh
 step doc_model tests/doc_model.sh
 step lsp tests/lsp.sh
 step color tests/color.sh
+step deps tests/deps.sh
+step txpm_cli tests/txpm_cli.sh
 step xxsum tests/xxsum.sh
 step stable_names tests/stable_names.sh
 step units tests/units.sh

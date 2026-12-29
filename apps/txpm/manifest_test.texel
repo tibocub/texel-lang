@@ -27,7 +27,7 @@ fn dep(m: manifest.Manifest, key: str): manifest.Dep
   for d in m.requires
     if d.key == key
       return d
-  return manifest.Dep(key: "<none>", owner: "", name: "", constraint: version.Constraint(clauses: [], any: true), constraint_text: "", policy: "", link: "", line: 0)
+  return manifest.Dep(key: "<none>", owner: "", name: "", constraint: version.Constraint(clauses: [], any: true), constraint_text: "", policy: "", link: "", from: "", line: 0)
 
 fn main()
   let sample = "name: myapp\nversion: \"0.3.0\"             # quote versions: a plain 1.10 is a number to others\nkind: app\ndescription: inventory tracker\nlicense: MIT\ntargets: [linux, macos, windows, wasm]\n\nrequires:                    # the key is the name used in `import`\n  logger: sw4gm4n/logger >= 1.2        # import logger\n  json:   json >= 1.2 < 2              # import json\n  json2:  json >= 2.0                  # a second version of the same package: import json2\n  sqlite: sqlite >= 3.45 notify        # tell me when a newer one exists\n  tls:    tls >= 3 follow              # `txpm upgrade` may take newer ones\n\nnative:                      # C libraries, not texel packages\n  zlib: zlib >= 1.2.11\n"
@@ -62,7 +62,7 @@ fn main()
     [head + "requires:\n  a: a >=\n", "package.yaml: line 4: constraint: `>=` needs a version after it"],
     [head + "requires:\n  a:\n    version: \">= 1\"\n", "package.yaml: line 4: `a` needs a `package`"],
     [head + "requires:\n  a:\n    package: a\n    update: sometimes\n", "package.yaml: line 6: `update` is pin, notify or follow, not `sometimes`"],
-    [head + "requires:\n  a:\n    package: a\n    extra: 1\n", "package.yaml: line 6: unknown field `extra` in `a` (package, version, update, link)"],
+    [head + "requires:\n  a:\n    package: a\n    extra: 1\n", "package.yaml: line 6: unknown field `extra` in `a` (package, version, update, link, from)"],
     [head + "requires:\n  a:\n  - x\n", "package.yaml: line 4: `a` in `requires` must be `name constraint` or a map, not a list"],
     [head + "targets: [Linux]\n", "package.yaml: line 3: `Linux` is not a target name"],
     ["- a\n- b\n", "package.yaml: line 1: the file must be a list of `key: value` lines"],

@@ -1,0 +1,7 @@
+# what `import NAME` means in this project and in each package (the roots are relative to the folder that holds .txpm)
+logger	../pkgs/logger-1	logger.texel
+logger2	../pkgs/logger-2	logger.texel
+[../pkgs/logger-1]
+fmt	../pkgs/fmt-1	fmt.texel
+[../pkgs/logger-2]
+fmt	../pkgs/fmt-2	fmt.texel

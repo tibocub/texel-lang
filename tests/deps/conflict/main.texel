@@ -1,0 +1,4 @@
+import logger
+
+fn main()
+  print(logger.log("x"))

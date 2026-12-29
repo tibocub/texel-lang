@@ -1,0 +1,145 @@
+## Changing `package.yaml` the way txpm's commands do: one entry added to `requires:` or removed from it, and everything else (comments, order, spacing) left as it
+## was (`txpm/README.md` section 2: "the CLI edits text, it does not re-write the file"). These work on the text; the caller checks the result still parses.
+import std/str
+
+fn _indent(line: str): int
+  var n = 0
+  while n < line.len && line[n] == ' '
+    n += 1
+  return n
+
+## A line with nothing on it, or only a comment.
+fn _blank(line: str): bool
+  let t = line.trim()
+  return t.len == 0 || t.starts_with("#")
+
+## The index of the `requires:` line, or -1.
+fn _requires_line(lines: array[str]): int
+  for i in 0..lines.len
+    let l = lines[i]
+    if l.starts_with("requires:") && (l.len == 9 || l[9] == ' ' || l[9] == '#')
+      return i
+  return -1
+
+## The lines after `from` that belong to the `requires:` block: the first index past its last real line.
+fn _block_end(lines: array[str], from: int): int
+  var end = from
+  var i = from
+  while i < lines.len
+    if _blank(lines[i])
+      i += 1
+      continue
+    if _indent(lines[i]) == 0
+      break
+    end = i + 1
+    i += 1
+  return end
+
+## The indentation of the entries in the block, 2 when there are none yet.
+fn _entry_indent(lines: array[str], from: int, end: int): int
+  for i in from..end
+    if !_blank(lines[i])
+      return _indent(lines[i])
+  return 2
+
+## The line of the entry `key` in the block, or -1.
+fn _entry_line(lines: array[str], from: int, end: int, ind: int, key: str): int
+  for i in from..end
+    if _indent(lines[i]) == ind && lines[i].tail(ind).starts_with(key + ":")
+      return i
+  return -1
+
+## Adds the lines of one entry (the first is `key:`, the others indented relative to it) at the end of `requires:`, which is made at the end of the file when there is none.
+##
+## ```texel
+## import edit
+## fn main()
+##   match edit.add_entry("name: a\nrequires:\n  x: x\n", "y", ["y:", "  package: y"])
+##     | ok(t) => print(t)
+##     | err(e) => print(e)
+## # expect: name: a
+## # expect: requires:
+## # expect:   x: x
+## # expect:   y:
+## # expect:     package: y
+## # expect:
+## ```
+fn add_entry(text: str, key: str, entry: array[str]): Result[str, str]
+  var lines = text.split("\n")
+  if lines.len > 0 && lines[lines.len as int - 1].len == 0
+    lines.pop()
+  let at = _requires_line(lines)
+  var out: array[str] = []
+  if at < 0
+    out = lines
+    out.push("requires:")
+    for l in entry
+      out.push("  " + l)
+  else
+    let end = _block_end(lines, at + 1)
+    let ind = _entry_indent(lines, at + 1, end)
+    if _entry_line(lines, at + 1, end, ind, key) >= 0
+      return err("`#{key}` is already in `requires:`")
+    for i in 0..end
+      out.push(lines[i])
+    for l in entry
+      out.push(" ".repeat(ind) + l)
+    for i in end..lines.len
+      out.push(lines[i])
+  return ok(out.join("\n") + "\n")
+
+## Removes the entry `key` of `requires:` with the lines under it.
+##
+## ```texel
+## import edit
+## fn main()
+##   match edit.remove_entry("requires:\n  x: x\n  y:\n    package: y\n  z: z\n", "y")
+##     | ok(t) => print(t)
+##     | err(e) => print(e)
+## # expect: requires:
+## # expect:   x: x
+## # expect:   z: z
+## # expect:
+## ```
+fn remove_entry(text: str, key: str): Result[str, str]
+  var lines = text.split("\n")
+  if lines.len > 0 && lines[lines.len as int - 1].len == 0
+    lines.pop()
+  let at = _requires_line(lines)
+  if at < 0
+    return err("there is no `requires:` in package.yaml")
+  let end = _block_end(lines, at + 1)
+  let ind = _entry_indent(lines, at + 1, end)
+  let first = _entry_line(lines, at + 1, end, ind, key)
+  if first < 0
+    return err("`#{key}` is not in `requires:`")
+  var last = first
+  for i in first + 1..end
+    if _blank(lines[i])
+      continue
+    if _indent(lines[i]) <= ind
+      break
+    last = i
+  var out: array[str] = []
+  for i in 0..lines.len
+    if i < first || i > last
+      out.push(lines[i])
+  return ok(out.join("\n") + "\n")
+
+## `s` as a double-quoted scalar, for a value that may hold spaces or `#`.
+fn quoted(s: str): str
+  return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+## The lines of a new entry for `txpm install`: `key`, the package (`[owner/]name`), the version constraint written (`@1.2` means `>= 1.2`), the policy, and where it comes from.
+fn entry_lines(key: str, package: str, range: str, policy: str, from: str, link: str): array[str]
+  var out = ["#{key}:", "  package: #{package}"]
+  if range.len > 0
+    let op = range[0]
+    out.push("  version: " + quoted(op == '>' || op == '<' || op == '=' || op == '!' ? range : ">= " + range))
+  if policy.len > 0
+    out.push("  update: #{policy}")
+  if from.len > 0
+    out.push("  from: " + quoted(from))
+  if link.len > 0
+    out.push("  link: " + quoted(link))
+  return out

@@ -1,0 +1,37 @@
+# expect: add to existing: ok
+# expect: add to empty: ok
+# expect: add with comments: ok
+# expect: no requires: ok
+# expect: duplicate: ok
+# expect: remove: ok
+# expect: remove nested: ok
+# expect: remove last: ok
+# expect: missing: ok
+import edit
+
+fn verdict(good: bool): str
+  return good ? "ok" : "FAILED"
+
+fn added(text: str, key: str, entry: array[str]): str
+  match edit.add_entry(text, key, entry)
+    | ok(t) => return t
+    | err(e) => return "error: " + e
+
+fn removed(text: str, key: str): str
+  match edit.remove_entry(text, key)
+    | ok(t) => return t
+    | err(e) => return "error: " + e
+
+fn main()
+  let two = "name: a\nrequires:\n    x: x\n    y:\n      package: y\nkind: app\n"
+  print("add to existing: " + verdict(added(two, "z", ["z:", "  package: z"]) == "name: a\nrequires:\n    x: x\n    y:\n      package: y\n    z:\n      package: z\nkind: app\n"))
+  print("add to empty: " + verdict(added("name: a\nrequires:\n", "z", ["z: z"]) == "name: a\nrequires:\n  z: z\n"))
+  # a comment inside the block and a blank line after it stay where they are; the new entry goes after the last entry
+  let c = "requires:   # what I use\n  # the logger\n  x: x   # the first\n\nnative:\n  c: c\n"
+  print("add with comments: " + verdict(added(c, "y", ["y: y"]) == "requires:   # what I use\n  # the logger\n  x: x   # the first\n  y: y\n\nnative:\n  c: c\n"))
+  print("no requires: " + verdict(added("name: a\nversion: \"1\"", "z", ["z: z"]) == "name: a\nversion: \"1\"\nrequires:\n  z: z\n"))
+  print("duplicate: " + verdict(added(two, "x", ["x: x"]) == "error: `x` is already in `requires:`"))
+  print("remove: " + verdict(removed(two, "x") == "name: a\nrequires:\n    y:\n      package: y\nkind: app\n"))
+  print("remove nested: " + verdict(removed(two, "y") == "name: a\nrequires:\n    x: x\nkind: app\n"))
+  print("remove last: " + verdict(removed("requires:\n  x: x\n", "x") == "requires:\n"))
+  print("missing: " + verdict(removed(two, "q") == "error: `q` is not in `requires:`" && removed("name: a\n", "q") == "error: there is no `requires:` in package.yaml"))

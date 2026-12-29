@@ -1,0 +1,144 @@
+## Turning a project's `requires` into a lock and a name table (`txpm/README.md` sections 3 and 4).
+##
+## There is no package index yet, so every dependency says where it is: `from: DIR` copies that folder into the store (the package then lives at
+## `<tree hash>-<name>-<version>`, and later changes to DIR change nothing until you ask), `link: DIR` uses DIR as it is (development). A dependency's own
+## `requires` are read from its folder, with `from` and `link` relative to that folder. The same package reached twice is one entry.
+##
+## What comes out: the lock (`lock.texel`), and the text of `.txpm/deps.map`, the one flat file the compiler reads (`selfhost/modules.texel`): one line
+## `NAME<TAB>ROOT<TAB>ENTRY` for each name the project may `import`, and under `[ROOT]` the names that package's own files may import.
+import std/fs
+import std/path
+import std/str
+import std/version
+import manifest
+import lock
+import store
+
+## What `resolve` found.
+struct Resolved
+  lk: lock.Lock
+  deps_map: str
+  notes: array[str]
+
+class _Ctx
+  store_root: str
+  prev: lock.Lock
+  relock: bool
+  locked: array[lock.Locked] = []
+  done: Map[str, bool] = Map[str, bool].new()
+  active: Map[str, bool] = Map[str, bool].new()
+  links: Map[str, str] = Map[str, str].new()
+  root_of: Map[str, str] = Map[str, str].new()
+  entry_of: Map[str, str] = Map[str, str].new()
+  notes: array[str] = []
+
+## Reads and parses the `package.yaml` in `dir`; errors name the file.
+fn read_manifest(dir: str): Result[manifest.Manifest, str]
+  let file = path.join_path(dir, "package.yaml")
+  var text = ""
+  match fs.read_file(file)
+    | ok(t) => text = t
+    | err(e) => return err("cannot read #{file}: #{fs.message(e)}")
+  match manifest.parse(text)
+    | ok(m) => return ok(m)
+    | err(e) => return err(file + e.tail(12))
+
+fn _requires(ctx: _Ctx, dir: str, m: manifest.Manifest): Result[array[lock.Ref], str]
+  var refs: array[lock.Ref] = []
+  if m.native.len > 0
+    ctx.notes.push("#{path.join_path(dir, "package.yaml")}: `native` entries are not handled yet and were skipped")
+  for d in m.requires
+    let id = _add(ctx, dir, d)?
+    refs.push(lock.Ref(alias: d.key, id: id))
+  return ok(refs)
+
+## Brings in one dependency of the package in `dir`, and everything it needs; returns its id in the lock.
+fn _add(ctx: _Ctx, dir: str, d: manifest.Dep): Result[str, str]
+  let where = path.join_path(dir, "package.yaml") + ": line #{d.line}: "
+  if d.from.len == 0 && d.link.len == 0
+    return err(where + "`#{d.key}` has no `from:` or `link:` yet, and there is no package index to look `#{d.name}` up in")
+  let src = path.clean_path(path.join_path(dir, d.link.len > 0 ? d.link : d.from))
+  if !fs.is_dir(src)
+    return err(where + "`#{d.key}`: #{src} is not a folder")
+  let dm = read_manifest(src)?
+  if dm.name != d.name
+    return err(where + "`#{d.key}` asks for package `#{d.name}`, but #{src} holds `#{dm.name}`")
+  let ver = version.to_s(dm.version)
+  if !version.satisfies(dm.version, d.constraint)
+    return err(where + "`#{d.key}` needs #{d.name} #{version.constraint_s(d.constraint)}, and #{src} is version #{ver}")
+  let entry = dm.entry.len > 0 ? dm.entry : dm.name + ".texel"
+  var id = ""
+  var held = src                              # where the files are used from
+  if d.link.len > 0
+    id = "link-#{dm.name}-#{ver}"
+    if ctx.links.has(id) && ctx.links.at(id) != src
+      return err(where + "`#{d.key}`: #{dm.name} #{ver} is already linked from #{ctx.links.at(id)}")
+    ctx.links.set(id, src)
+  else
+    let e = store.add(ctx.store_root, src, dm.name, ver)?
+    if !ctx.relock
+      for p in ctx.prev.packages
+        if p.name == dm.name && p.version == ver && p.hash.len > 0 && p.hash != e.hash
+          return err(where + "#{src} is #{dm.name} #{ver} as before, but its files are not the ones in the lock (#{p.hash.slice(0, 12)}... then, #{e.hash.slice(0, 12)}... now): bump its version, or run `txpm install --relock`")
+    id = e.hash + "-" + dm.name + "-" + ver
+    held = e.dir
+  if ctx.done.has(id)
+    return ok(id)
+  if ctx.active.has(id) && ctx.active.at(id)
+    return err(where + "`#{d.key}` leads back to itself: #{dm.name} needs #{dm.name}, through the packages it requires")
+  ctx.active.set(id, true)
+  let refs = _requires(ctx, src, dm)?
+  ctx.active.set(id, false)
+  let root = path.clean_path(path.join_path(held, dm.source))
+  if !fs.exists(path.join_path(root, entry))
+    return err(where + "`#{dm.name}` has no entry module `#{entry}` (a package's `import` loads `#{dm.name}.texel`, or the file `entry:` names)")
+  ctx.done.set(id, true)
+  ctx.root_of.set(id, root)
+  ctx.entry_of.set(id, entry)
+  var p = lock.Locked(id: id, name: dm.name, version: ver, hash: "", link: "", requires: refs)
+  if d.link.len > 0
+    p.link = d.link
+  else
+    p.hash = id.slice(0, 64)
+  ctx.locked.push(p)
+  return ok(id)
+
+fn _lines_for(ctx: _Ctx, refs: array[lock.Ref]): str
+  var out = ""
+  for r in refs
+    out += r.alias + "\t" + ctx.root_of.at(r.id) + "\t" + ctx.entry_of.at(r.id) + "\n"
+  return out
+
+## Resolves the project in `project_dir` (made absolute first). `prev` is the lock to keep; a source whose content changed under it is refused unless `relock`.
+fn resolve(project_dir: str, store_root: str, prev: lock.Lock, relock: bool): Result[Resolved, str]
+  var dir = project_dir
+  if !path.is_absolute(dir)
+    match fs.current_dir()
+      | ok(cwd) => dir = path.join_path(cwd, dir)
+      | err(e) => return err("cannot tell the current folder: #{fs.message(e)}")
+  dir = path.clean_path(dir)
+  let m = read_manifest(dir)?
+  let ctx = _Ctx.new(store_root: store_root, prev: prev, relock: relock)
+  let refs = _requires(ctx, dir, m)?
+  var text = "# Written by txpm: what `import NAME` means here, and in each package. Not meant to be edited or committed.\n"
+  text += _lines_for(ctx, refs)
+  for p in ctx.locked
+    if p.requires.len > 0
+      text += "[" + ctx.root_of.at(p.id) + "]\n" + _lines_for(ctx, p.requires)
+  return ok(Resolved(lk: lock.Lock(roots: refs, packages: ctx.locked), deps_map: text, notes: ctx.notes))
+
+## Writes `package.lock` and `.txpm/deps.map` in `dir`, each in one piece so a crash leaves the old file or the new one.
+fn write_files(dir: str, r: Resolved): Result[bool, str]
+  match fs.make_dir_all(path.join_path(dir, ".txpm"))
+    | err(e) => return err("cannot make .txpm: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  match fs.write_file_atomic(path.join_path(dir, ".txpm/deps.map"), r.deps_map)
+    | err(e) => return err("cannot write .txpm/deps.map: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  match fs.write_file_atomic(path.join_path(dir, "package.lock"), lock.render(r.lk))
+    | err(e) => return err("cannot write package.lock: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  return ok(true)

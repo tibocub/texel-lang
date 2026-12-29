@@ -1,0 +1,176 @@
+## The lock: which package each name in a project means, exactly (`txpm/README.md` section 4, "the lock holds a graph").
+##
+## `package.lock` is restricted YAML, written by txpm and committed with the project:
+##
+## ```yaml
+## lock: "1"
+## roots:                                   # what package.yaml asked for: the name used in `import`, and the package it is
+##   logger: 3fa9...-logger-1.4.0
+## packages:                                # every package, by its store directory name (`<tree hash>-<name>-<version>`)
+##   3fa9...-logger-1.4.0:
+##     name: logger
+##     version: "1.4.0"
+##     hash: 3fa9...                        # the tree hash (`std/treehash`): what the content must be
+##     requires:                            # what this package's own `import`s mean
+##       fmt: 91cc...-fmt-2.0.0
+## ```
+##
+## A package used where it is (`link:`) has `link` (the folder as `package.yaml` wrote it) instead of `hash`, and an id that starts with `link-`.
+## Where a package was copied from is not in the lock: it is in `package.yaml`, and an absolute path on one machine does not belong in a file that is committed.
+## Every error says `package.lock: line N: what is wrong`.
+import std/str
+import std/yaml
+
+## A name and the package it means.
+struct Ref
+  alias: str
+  id: str
+
+## One package in the lock.
+struct Locked
+  id: str
+  name: str
+  version: str
+  hash: str
+  link: str
+  requires: array[Ref]
+
+## The whole lock.
+struct Lock
+  roots: array[Ref]
+  packages: array[Locked]
+
+fn _fail(line: int, what: str): str = "package.lock: line #{line}: #{what}"
+
+## A double-quoted scalar for `s`.
+fn _q(s: str): str
+  var out = "\""
+  for i in 0..s.len
+    let c = s[i]
+    if c == '"'
+      out += "\\\""
+    else if c == '\\'
+      out += "\\\\"
+    else if c < 32
+      let digits = "0123456789abcdef"
+      out += "\\x" + digits[(c >> 4) as int].char_str() + digits[(c & 15) as int].char_str()
+    else
+      out += c.char_str()
+  return out + "\""
+
+## The package with this id.
+fn find(lk: Lock, id: str): Option[Locked]
+  for p in lk.packages
+    if p.id == id
+      return some(p)
+  return none
+
+## The text of the lock: the packages sorted by id and the names in the order they were written, so the same resolution always writes the same file.
+fn render(lk: Lock): str
+  var out = "# Written by txpm. Commit it; do not edit it.\nlock: \"1\"\nroots:\n"
+  for r in lk.roots
+    out += "  " + r.alias + ": " + r.id + "\n"
+  out += "packages:\n"
+  var ids: array[str] = []
+  for p in lk.packages
+    ids.push(p.id)
+  ids.sort()
+  for id in ids
+    let p = find(lk, id) ?? Locked(id: "", name: "", version: "", hash: "", link: "", requires: [])
+    out += "  " + p.id + ":\n"
+    out += "    name: " + p.name + "\n"
+    out += "    version: " + _q(p.version) + "\n"
+    if p.link.len > 0
+      out += "    link: " + _q(p.link) + "\n"
+    else
+      out += "    hash: " + p.hash + "\n"
+    if p.requires.len > 0
+      out += "    requires:\n"
+      for r in p.requires
+        out += "      " + r.alias + ": " + r.id + "\n"
+  return out
+
+fn _is_map(y: yaml.Yaml): bool
+  match y
+    | Map(ks, vs, ls) => return true
+    | Str(s) => return false
+    | List(xs, ls) => return false
+
+fn _text(m: yaml.Yaml, key: str, what: str): Result[str, str]
+  match yaml.get(m, key)
+    | none => return err(_fail(1, "`#{what}` has no `#{key}`"))
+    | some(y) =>
+      match yaml.as_str(y)
+        | some(s) => return ok(s)
+        | none => return err(_fail(yaml.line_of(m, key), "`#{key}` must be a single value"))
+
+fn _opt(m: yaml.Yaml, key: str): str
+  match yaml.get(m, key)
+    | none => return ""
+    | some(y) => return yaml.as_str(y) ?? ""
+
+fn _refs(m: yaml.Yaml, key: str, what: str): Result[array[Ref], str]
+  var out: array[Ref] = []
+  match yaml.get(m, key)
+    | none => return ok(out)
+    | some(y) =>
+      if !_is_map(y)
+        if (yaml.as_str(y) ?? "x").len == 0
+          return ok(out)                         # `requires:` with nothing under it
+        return err(_fail(yaml.line_of(m, key), "`#{key}` of #{what} must be a list of `name: package` lines"))
+      for k in yaml.keys(y)
+        out.push(Ref(alias: k, id: yaml.as_str(yaml.get(y, k) ?? yaml.Yaml.Str("")) ?? ""))
+  return ok(out)
+
+## Reads a lock. Every id a name points at must be a package of the lock, and a package's id must agree with its `name`, `version` and `hash`.
+##
+## ```texel
+## import lock
+## fn main()
+##   match lock.parse("lock: \"1\"\nroots:\npackages:\n")
+##     | ok(l) => print("#{l.roots.len} #{l.packages.len}")
+##     | err(e) => print(e)
+## # expect: 0 0
+## ```
+fn parse(text: str): Result[Lock, str]
+  var doc = yaml.Yaml.Str("")
+  match yaml.parse(text)
+    | ok(y) => doc = y
+    | err(e) => return err("package.lock: " + e.tail(6))
+  if !_is_map(doc)
+    return err(_fail(1, "the file must be `key: value` lines"))
+  for k in yaml.keys(doc)
+    if !(k == "lock" || k == "roots" || k == "packages")
+      return err(_fail(yaml.line_of(doc, k), "unknown field `#{k}` (lock, roots, packages)"))
+  let ver = _text(doc, "lock", "the file")?
+  if ver != "1"
+    return err(_fail(yaml.line_of(doc, "lock"), "this lock is format `#{ver}`, and this txpm reads format 1: a newer txpm wrote it"))
+  var lk = Lock(roots: [], packages: [])
+  lk.roots = _refs(doc, "roots", "the file")?
+  match yaml.get(doc, "packages")
+    | none => lk.packages = []
+    | some(py) =>
+      if _is_map(py)
+        for id in yaml.keys(py)
+          let pm = yaml.get(py, id) ?? yaml.Yaml.Str("")
+          let line = yaml.line_of(py, id)
+          if !_is_map(pm)
+            return err(_fail(line, "`#{id}` must have `name` and `version`"))
+          for k in yaml.keys(pm)
+            if !(k == "name" || k == "version" || k == "hash" || k == "link" || k == "requires")
+              return err(_fail(yaml.line_of(pm, k), "unknown field `#{k}` in `#{id}` (name, version, hash, link, requires)"))
+          let p = Locked(id: id, name: _text(pm, "name", id)?, version: _text(pm, "version", id)?, hash: _opt(pm, "hash"), link: _opt(pm, "link"), requires: _refs(pm, "requires", id)?)
+          if p.link.len == 0
+            if p.hash.len != 64 || id != p.hash + "-" + p.name + "-" + p.version
+              return err(_fail(line, "`#{id}` is not `<hash>-<name>-<version>` of its own fields (a package used in place has `link` instead)"))
+          else if !id.starts_with("link-")
+            return err(_fail(line, "`#{id}` has `link`, so its id starts with `link-`"))
+          lk.packages.push(p)
+  for r in lk.roots
+    if find(lk, r.id).is_none()
+      return err(_fail(yaml.line_of(yaml.get(doc, "roots") ?? doc, r.alias), "`#{r.alias}` is `#{r.id}`, which is not in `packages`"))
+  for p in lk.packages
+    for r in p.requires
+      if find(lk, r.id).is_none()
+        return err(_fail(1, "`#{r.alias}` of `#{p.id}` is `#{r.id}`, which is not in `packages`"))
+  return ok(lk)

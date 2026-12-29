@@ -1,0 +1,267 @@
+## txpm: the package manager (`txpm/README.md`). This is its local half: the package file, the lock, the store and the name table the compiler reads; there is no
+## package index yet, so a dependency says where it is with `--from DIR` (copied into the store) or `--link DIR` (used where it is).
+import std/cli
+import std/fs
+import std/os as sys
+import std/path
+import std/str
+import edit
+import lock
+import manifest
+import resolve
+import store
+
+var exit_status: int = 0
+
+fn fail(what: str)
+  cli_error("txpm: #{what}")
+  exit_status = 1
+
+## The project folder as an absolute path.
+fn project_dir(dir: str): Result[str, str]
+  if path.is_absolute(dir)
+    return ok(path.clean_path(dir))
+  match fs.current_dir()
+    | ok(cwd) => return ok(path.clean_path(path.join_path(cwd, dir)))
+    | err(e) => return err("cannot tell the current folder: #{fs.message(e)}")
+
+## `package.lock` of the project, or an empty lock when there is none.
+fn read_lock(dir: str): Result[lock.Lock, str]
+  let file = path.join_path(dir, "package.lock")
+  if !fs.exists(file)
+    return ok(lock.Lock(roots: [], packages: []))
+  match fs.read_file(file)
+    | err(e) => return err("cannot read #{file}: #{fs.message(e)}")
+    | ok(text) =>
+      match lock.parse(text)
+        | ok(l) => return ok(l)
+        | err(e) => return err(e)
+
+fn show_plan(r: resolve.Resolved, prev: lock.Lock)
+  var names: array[str] = []
+  for p in r.lk.packages
+    names.push(p.id)
+  for p in prev.packages
+    if lock.find(r.lk, p.id).is_none()
+      names.push(p.id)
+  names.sort()
+  var changes = 0
+  for id in names
+    let now = lock.find(r.lk, id)
+    let before = lock.find(prev, id)
+    let p = now ?? (before ?? lock.Locked(id: id, name: "?", version: "?", hash: "", link: "", requires: []))
+    var mark = "="
+    if before.is_none()
+      mark = "+"
+      changes += 1
+    else if now.is_none()
+      mark = "-"
+      changes += 1
+    let where = p.link.len > 0 ? "link " + p.link : p.hash.slice(0, 12)
+    print("  #{mark} #{p.name} #{p.version}  (#{where})")
+  for n in r.notes
+    print("note: #{n}")
+  print(changes == 0 ? "nothing changed" : "#{changes} change#{changes == 1 ? "" : "s"}")
+
+## Resolves the project, shows what changed, and writes `package.lock` and `.txpm/deps.map`. `new_text`, when it is not empty, is a new `package.yaml`:
+## it is written first, and put back if resolving fails or `dry` is set.
+## shortcut: a dry run still copies new packages into the store (content-addressed, so harmless); `txpm gc` will remove what nothing uses.
+fn sync(dir: str, new_text: str, relock: bool, dry: bool): int
+  let file = path.join_path(dir, "package.yaml")
+  var old_text = ""
+  match fs.read_file(file)
+    | ok(t) => old_text = t
+    | err(e) =>
+      fail("cannot read #{file}: #{fs.message(e)}; is this a project? (`package.yaml` is the project file)")
+      return 1
+  var root = ""
+  match store.root()
+    | ok(r) => root = r
+    | err(e) =>
+      fail(e)
+      return 1
+  var prev = lock.Lock(roots: [], packages: [])
+  match read_lock(dir)
+    | ok(l) => prev = l
+    | err(e) =>
+      fail(e)
+      return 1
+  let changed = new_text.len > 0 && new_text != old_text
+  if changed
+    match manifest.parse(new_text)
+      | err(e) =>
+        fail(e)
+        return 1
+      | ok(_) =>
+        let _parsed = true
+    match fs.write_file_atomic(file, new_text)
+      | err(e) =>
+        fail("cannot write #{file}: #{fs.message(e)}")
+        return 1
+      | ok(_) =>
+        let _written = true
+  var code = 0
+  match resolve.resolve(dir, root, prev, relock)
+    | err(e) =>
+      fail(e)
+      code = 1
+    | ok(r) =>
+      show_plan(r, prev)
+      if !dry
+        match resolve.write_files(dir, r)
+          | err(e) =>
+            fail(e)
+            code = 1
+          | ok(_) =>
+            let _done = true
+  if changed && (dry || code != 0)
+    let _ = fs.write_file_atomic(file, old_text)
+  return code
+
+## `[owner/]name` and the version text of `name@1.2`.
+fn split_spec(spec: str): array[str]
+  let at = spec.find("@")
+  if at < 0
+    return [spec, ""]
+  return [spec.slice(0, at), spec.tail(at + 1)]
+
+fn install_one(dir: str, spec: str, alias: str, from: str, link: str, policy: str, relock: bool, dry: bool): int
+  if from.len == 0 && link.len == 0
+    fail("`#{spec}`: there is no package index yet, so say where it is: `--from DIR` (copy it into the store) or `--link DIR` (use it where it is)")
+    return 1
+  if from.len > 0 && link.len > 0
+    fail("`--from` and `--link` are two ways to say where it is: give one")
+    return 1
+  let parts = split_spec(spec)
+  let pkg = parts[0]
+  let slash = pkg.find("/")
+  let key = alias.len > 0 ? alias : (slash >= 0 ? pkg.tail(slash + 1) : pkg)
+  var text = ""
+  match fs.read_file(path.join_path(dir, "package.yaml"))
+    | ok(t) => text = t
+    | err(e) =>
+      fail("cannot read package.yaml: #{fs.message(e)}")
+      return 1
+  match edit.add_entry(text, key, edit.entry_lines(key, pkg, parts[1], policy, from, link))
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(t) => return sync(dir, t, relock, dry)
+
+fn main(args): int
+  cli("txpm")
+    desc("The texel package manager (local half: package.yaml, package.lock, the store, and the name table the compiler reads).")
+    opt(dir, str, "-C", "--dir", "The project folder (where package.yaml is)", ".")
+    command("install [spec...]")
+      alias("i")
+      desc("With no name: resolve package.yaml, fill the store, write package.lock and .txpm/deps.map. With NAME[@RANGE]: add it to package.yaml first. A source folder is given relative to the project folder.")
+      opt(from, str, "", "--from", "Copy the package out of this folder into the store")
+      opt(link, str, "", "--link", "Use the package in this folder where it is (development)")
+      opt(alias_name, str, "", "--as", "The name code imports it by (default: the package name)")
+      opt(pin, bool, "", "--pin", "Keep this version until told otherwise")
+      opt(notify, bool, "", "--notify", "Tell me when a newer one exists")
+      opt(follow, bool, "", "--follow", "`txpm upgrade` may take newer ones")
+      opt(relock, bool, "", "--relock", "Accept that a package of the same version now has other files")
+      opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          var policy = ""
+          if pin
+            policy = "pin"
+          else if notify
+            policy = "notify"
+          else if follow
+            policy = "follow"
+          if spec.len == 0
+            exit_status = sync(d, "", relock, dry)
+          else if spec.len > 1
+            fail("one package at a time: `txpm install NAME[@RANGE] --from DIR`")
+          else
+            exit_status = install_one(d, spec[0], alias_name, from, link, policy, relock, dry)
+
+    command("remove <name>")
+      alias("rm")
+      desc("Remove an entry of `requires:` from package.yaml and re-resolve.")
+      opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match fs.read_file(path.join_path(d, "package.yaml"))
+            | err(e) => fail("cannot read package.yaml: #{fs.message(e)}")
+            | ok(text) =>
+              match edit.remove_entry(text, name)
+                | err(e) => fail(e)
+                | ok(t) => exit_status = sync(d, t, true, dry)
+
+    command("list")
+      alias("ls")
+      desc("What the lock holds: the names code imports, and every package.")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          match read_lock(d)
+            | err(e) => fail(e)
+            | ok(l) =>
+              if l.packages.len == 0
+                print("no packages (run `txpm install`)")
+              for r in l.roots
+                let p = lock.find(l, r.id) ?? lock.Locked(id: "", name: "?", version: "?", hash: "", link: "", requires: [])
+                print("#{r.alias} = #{p.name} #{p.version}")
+              if l.packages.len > l.roots.len
+                print("also:")
+                for p in l.packages
+                  var direct = false
+                  for r in l.roots
+                    if r.id == p.id
+                      direct = true
+                  if !direct
+                    print("  #{p.name} #{p.version}")
+
+    command("check")
+      desc("Check that every package of the lock is in the store with the files it had. Linked folders are used where they are and not checked.")
+      action()
+        var d = "."
+        match project_dir(dir)
+          | ok(x) => d = x
+          | err(e) =>
+            fail(e)
+        if exit_status == 0
+          var root = ""
+          match store.root()
+            | ok(r) => root = r
+            | err(e) => fail(e)
+          match read_lock(d)
+            | err(e) => fail(e)
+            | ok(l) =>
+              var bad = 0
+              for p in l.packages
+                if p.link.len == 0
+                  match store.find(root, p.hash, p.name, p.version)
+                    | none =>
+                      print("#{p.name} #{p.version}: not in the store (run `txpm install`)")
+                      bad += 1
+                    | some(sd) =>
+                      match store.verify(sd)
+                        | err(e) =>
+                          print("#{p.name} #{p.version}: #{e}")
+                          bad += 1
+                        | ok(_) =>
+                          let _fine = true
+              if bad == 0
+                print("ok: #{l.packages.len} package#{l.packages.len == 1 ? "" : "s"}")
+              else
+                exit_status = 1
+  return exit_status

@@ -1,0 +1,7 @@
+## logger version 1: it formats through its own fmt, and has a module of its own that other versions also call `format`.
+import fmt
+import format
+
+fn log(s: str): str = fmt.style(s) + "/" + "#{format.helper()}"
+
+fn helper(): int = 100 * 1
