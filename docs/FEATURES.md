@@ -587,8 +587,10 @@ let t = spawn_thread(blur, move(pixels))     # the thread gets the elements them
 box.send(move(samples))                      # the same through a mailbox
 ```
 
-For arrays of plain values (numbers, bools, structs of them); anything else is a compile error, and is sent without `move`
-(copied). Using the variable again does not compile, until it is given a new value. Other names for the same array, slices
+What is handed over is arrays of plain values (numbers, bools, structs of them): `a` itself, or those inside a struct,
+object or array (`move(job)` with `job.pixels`). Everything around them is copied as usual, so millions of small objects
+are no faster to send. A value that holds no such array is a compile error. A moved `Map` reads as empty to another name
+for it; one array reached twice inside the value stops the program. Using the variable again does not compile, until it is given a new value. Other names for the same array, slices
 included, find it empty: reading an element or adding one stops the program with "use of moved data".
 
 ### `parallel for`: one loop over several cores

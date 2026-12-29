@@ -3991,11 +3991,11 @@ class Checker
   ## which then does the copying (a handle that wraps something shared on purpose, such as a channel end).
   ## Not sendable (yet): classes in an inheritance hierarchy or interfaces, enums with payloads, pointers, functions, `weak`, `own`,
   ## C structs; the error names the type.
-  fn send_key(self, t: Ty, at: Node): Result[str, TexelError]
+  fn send_key(self, t: Ty, at: Node, moving: bool = false): Result[str, TexelError]
     let k = t.kind
     if k == TyKind.Int || k == TyKind.Float || k == TyKind.Bool || (k == TyKind.Enum && is_plain_enum(t))
       return ok("")
-    let key = "send__" + mangle_ty(t)
+    let key = (moving ? "move__" : "send__") + mangle_ty(t)
     if self.funcs.has(key) || self.send_busy.has(key)
       return ok(key)
     let tn = ty_name(t)
@@ -4007,13 +4007,15 @@ class Checker
         src = "fn #{key}(x: str): str\n  var out = \"\"\n  unsafe\n    out = str_from(x.ptr, x.len as size_t)\n  return out\n"
       | TyKind.Array =>
         let el = elem_of(t)
-        let ek = self.send_key(el, at)?
+        let ek = self.send_key(el, at, moving)?
         let ea = ek.len > 0 ? ek + (self.send_memo(el) ? "(e, memo)" : "(e)") : "e"
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  var out: #{tn} = []\n  for e in x\n    out.push(#{ea})\n  return out\n"
+        if moving && !needs_rc(el) && el.kind != TyKind.Ptr        # plain elements: hand them over (see `rt.h`, `tx_arr_take`)
+          src = "fn #{key}(x: #{tn}): #{tn}\n  var out: #{tn} = []\n  unsafe\n    rt_call(c.void, \"tx_arr_take\", x, out)\n  return out\n"
       | TyKind.Struct if t.cname.len == 0 && !t.opaque =>
         var parts: array[str] = []
         for f in t.fields
-          let fk = self.send_key(f.ty, at)?
+          let fk = self.send_key(f.ty, at, moving)?
           let fa = fk.len > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
           parts.push("#{f.name}: #{fa}")
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return #{tn}(#{parts.join(", ")})\n"
@@ -4029,7 +4031,7 @@ class Checker
           var names: array[str] = []
           var args: array[str] = []
           for i in 0..(v.fields.len as int)
-            let fk = self.send_key(v.fields[i].ty, at)?
+            let fk = self.send_key(v.fields[i].ty, at, moving)?
             names.push("p#{i}")
             args.push(fk.len > 0 ? fk + (self.send_memo(v.fields[i].ty) ? "(p#{i}, memo)" : "(p#{i})") : "p#{i}")
           let ctor = alias ? v.name : "#{tn}.#{v.name}"
@@ -4039,7 +4041,7 @@ class Checker
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return match x\n#{arms}"
       | TyKind.Class if t.nullable =>
         let plain = plain_class(t)
-        let pk = self.send_key(plain, at)?
+        let pk = self.send_key(plain, at, moving)?
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  if x == NULL\n    return NULL\n  return #{pk}(x as #{ty_name(plain)}, memo)\n"
       | TyKind.Class if self.funcs.has(t.sname + "__thread_copy") =>
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n  return x.thread_copy()\n"
@@ -4049,7 +4051,7 @@ class Checker
         body += "  var n = x\n  unsafe\n    n = zeroed(#{tn})\n"
         body += "  var na: uint64_t = 0\n  unsafe\n    na = n as uint64_t\n  memo.set(a, na)\n"
         for f in t.fields
-          let fk = self.send_key(f.ty, at)?
+          let fk = self.send_key(f.ty, at, moving)?
           let fa = fk.len > 0 ? fk + (self.send_memo(f.ty) ? "(x." + f.name + ", memo)" : "(x." + f.name + ")") : "x." + f.name
           body += "  n.#{f.name} = #{fa}\n"
         src = "fn #{key}(x: #{tn}#{mp}): #{tn}\n#{body}  return n\n"
@@ -4080,6 +4082,27 @@ class Checker
     self.send_busy.remove(key)
     return ok(key)
 
+  ## Is there an array of plain values anywhere in a `t`, that `move` could hand over?
+  fn has_plain_array(self, t: Ty, seen: Map[str, bool]): bool
+    let k = t.kind
+    if k == TyKind.Array
+      let el = elem_of(t)
+      return (!needs_rc(el) && el.kind != TyKind.Ptr) || self.has_plain_array(el, seen)
+    if k == TyKind.Struct || k == TyKind.Class
+      let p = k == TyKind.Class ? plain_class(t) : t
+      if seen.has(mangle_ty(p)) || self.funcs.has(p.sname + "__thread_copy")
+        return false
+      seen.set(mangle_ty(p), true)
+      for f in p.fields
+        if self.has_plain_array(f.ty, seen)
+          return true
+    if k == TyKind.Enum
+      for v in t.variants
+        for f in v.fields
+          if self.has_plain_array(f.ty, seen)
+            return true
+    return false
+
   ## Is some other class derived from `t`? (a copy would then lose the extra fields of the objects that are really the subclass).
   fn has_subclass(self, t: Ty): bool
     for name, k in self.structs
@@ -4088,11 +4111,11 @@ class Checker
     return false
 
   ## The function `sendable_copy` calls: the copy function itself, or for a type that reaches a class a wrapper that makes the memo.
-  fn send_root(self, t: Ty, at: Node): Result[str, TexelError]
-    let k = self.send_key(t, at)?
+  fn send_root(self, t: Ty, at: Node, moving: bool = false): Result[str, TexelError]
+    let k = self.send_key(t, at, moving)?
     if k.len == 0 || !self.send_memo(t)
       return ok(k)
-    let rk = "sendroot__" + mangle_ty(t)
+    let rk = (moving ? "moveroot__" : "sendroot__") + mangle_ty(t)
     if !self.funcs.has(rk)
       let tn = ty_name(t)
       let src = "fn #{rk}(x: #{tn}): #{tn}\n  let memo = Map[uint64_t, uint64_t].new()\n  return #{k}(x, memo)\n"
@@ -4450,14 +4473,14 @@ class Checker
     if callee.text == "movable__" && n.kids.len == 2            # what `move(a)` hands over (see `rewrite_moves`)
       let from = self.expr(n.kids[1], hint)?
       let t = from.ty as Ty
-      if t.kind != TyKind.Array || needs_rc(t.elem as Ty) || (t.elem as Ty).kind == TyKind.Ptr
-        return err(bad(n.kids[1], "only an array of plain values (numbers, bools, structs of them) can be moved, not #{ty_name(t)}", "leave out `move`: the thread then gets a copy"))
+      if !self.has_plain_array(t, Map[str, bool].new())
+        return err(bad(n.kids[1], "`move` hands over arrays of plain values (numbers, bools, structs of them), and #{ty_name(t)} holds none", "leave out `move`: the thread then gets a copy"))
       return ok(from)
-    if callee.text == "sendable_copy" && !self.funcs.has("sendable_copy")
+    if (callee.text == "sendable_copy" || callee.text == "sendable_move") && !self.funcs.has(callee.text)
       if n.kids.len != 2
-        return err(bad(n, "`sendable_copy` takes one value"))
+        return err(bad(n, "`#{callee.text}` takes one value"))
       let sv = self.expr(n.kids[1], NULL)?
-      let skey = self.send_root(sv.ty as Ty, n.kids[1])?
+      let skey = self.send_root(sv.ty as Ty, n.kids[1], callee.text == "sendable_move")?
       if skey.len == 0
         return ok(sv)
       let ssig = self.funcs.at(skey)
@@ -6768,7 +6791,7 @@ fn rewrite_moves(n: Node): Result[bool, TexelError]
       moved.kids[0].text = "movable__"
       found = true
   if is_move_call(n)
-    return err(bad(n, "`move` hands an array to another thread, and is written there", "`spawn_thread(work, move(data))` or `box.send(move(data))`"))
+    return err(bad(n, "`move` hands data to another thread, and is written there", "`spawn_thread(work, move(data))` or `box.send(move(data))`"))
   for k in n.kids
     if rewrite_moves(k)?
       found = true
@@ -7590,7 +7613,7 @@ fn new_checker(sm: SourceMap, file: str): Checker
 fn type_names(): array[str]
   return ["int", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "size_t", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "isize", "ptrdiff_t", "noreturn", "f32", "f64", "bool", "double", "float", "void", "str", "array", "char", "rune"]
 fn builtin_names(): array[str]
-  return ["print", "typeof", "compile_error", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "array_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
+  return ["print", "typeof", "compile_error", "sizeof", "alloc", "box", "free", "c_str", "weak", "hash", "panic", "lift", "embed", "arg_count", "arg", "str_slice", "str_from", "array_from", "raw_thread_start", "raw_thread_join", "sendable_copy", "sendable_move", "zeroed", "rt_call", "rt_ptr", "thread_enter", "thread_leave"]
 
 ## Check one parsed program. For now: top-level functions and structs.
 fn in_pooled_node(place: IExpr): bool

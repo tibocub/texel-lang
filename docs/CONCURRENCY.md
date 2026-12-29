@@ -245,7 +245,15 @@ word only in those two places, and not at all in a program that declares its own
 Using the moved variable again does not compile, until it gets a new value. The check follows each function's flow
 (`check_moved_uses`); it knows names, not aliases, which are caught when the program runs.
 
-**Not built yet:** moving objects, containers that hold them, pools, or an array inside a struct being sent; `freeze`.
+`move` of a struct, object or container hands over the plain arrays inside it and copies the rest (the copy functions
+`sendable_copy` already generates, with arrays taken instead of duplicated).
+
+**Objects themselves are not handed over, on purpose** (2026-12-29). The plan was to check that nothing else refers to
+them and pass the same pointers on. That is not safe: many references are never counted (a function's parameters, short
+loans, pairs the optimizer removes), so a count of one does not mean one holder. Handing objects over would need the
+compiler to prove the borrowing, not the runtime to count it.
+
+**Not built yet:** pools; `freeze`.
 
 Copying stays the default. To revisit once it has been used.
 
@@ -277,9 +285,8 @@ lost", as for any pool. Later: `parallel sum`.
 
 ## Measured before building the rest (2026-12-29)
 
-- **`move` of objects is worth building.** `spawn_thread` copying 1,000,000 small objects took about 360 ms; walking them
-  once (what `move` needs, to see that nothing else refers to them) took 13 ms. Strings inside that are referred to from
-  elsewhere can simply be copied: they cannot change, so nobody can tell.
+- **Copying objects is where the time goes.** `spawn_thread` copying 1,000,000 small objects took about 360 ms against
+  13 ms for one pass over them. `move` cannot remove that (see above).
 - **`freeze` must cost nothing to programs that do not use it.** A test for "is this frozen, count atomically" in every
   retain and release added about 1% instructions to binary_trees and lexer, but 22-26% to hashmap. Compile it in only for
   programs that call `freeze` (as `TX_THREADS` is).

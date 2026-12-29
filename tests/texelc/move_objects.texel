@@ -1,0 +1,39 @@
+# `move` of a struct or object hands over the plain arrays inside it and copies the rest.
+# expect: 42
+# expect: 0
+# expect: 7
+# expect: 2 0
+# expect-exit: 101
+# expect-stderr: use of moved data
+import std/thread
+
+struct Job
+  pixels: array[u8]
+  w: int
+  name: str
+
+class Batch
+  rows: array[array[f64]] = []
+  tags: array[str] = []
+
+fn run(j: Job): int = j.pixels.len * j.w + j.name.len
+
+fn sum(b: Batch): int
+  var t = 0.0
+  for r in b.rows
+    for v in r
+      t += v
+  return (t as int) + b.tags.len
+
+fn main()
+  let pixels: array[u8] = [1, 2, 3, 4]
+  let job = Job(pixels: pixels, w: 10, name: "a" + "b")
+  print(spawn_thread(run, move(job)).join())
+  print(pixels.len)
+  var b = Batch.new()
+  b.rows = [[1.0, 2.0], [3.0]]
+  b.tags = ["x"]
+  let keep = b.rows
+  print(spawn_thread(sum, move(b)).join())
+  print("#{keep.len} #{keep[0].len}")
+  print(keep[0][0])
