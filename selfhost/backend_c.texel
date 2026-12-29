@@ -26,8 +26,13 @@ class Em
   lines: bool = true
 
 ## Variables keep their texel names unless C would misread them.
+var c_reserved_set: Map[str, bool] = Map[str, bool].new()          # C_RESERVED as a set: c_name asks about every name of the program
+
 fn c_name(name: str): str
-  if C_RESERVED.has(name)
+  if c_reserved_set.len == 0
+    for w in C_RESERVED
+      c_reserved_set.set(w, true)
+  if c_reserved_set.has(name)
     return name + "_"
   return name
 

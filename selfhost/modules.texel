@@ -490,6 +490,20 @@ class Loader
   ## Remove every declaration or statement whose tags do not hold, and the tag attributes of the rest.
   @discardable
   fn filter_tags(self, n: Node): Result[bool, TexelError]
+    var tagged = false
+    for k in n.kids
+      if k.kind == NodeKind.Annotated
+        tagged = true
+        break
+    if tagged
+      self.filter_kids(n)?
+    for k in n.kids
+      self.filter_tags(k)?
+    return ok(true)
+
+  ## `filter_tags` for the kids of one node that has an annotated one (most nodes have none, and are not rebuilt).
+  @discardable
+  fn filter_kids(self, n: Node): Result[bool, TexelError]
     var keep: array[Node] = []
     for k in n.kids
       if k.kind == NodeKind.Annotated
@@ -513,8 +527,6 @@ class Loader
       else
         keep.push(k)
     n.kids = keep
-    for k in n.kids
-      self.filter_tags(k)?
     return ok(true)
 
   # ---- loading

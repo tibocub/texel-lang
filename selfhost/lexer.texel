@@ -145,17 +145,29 @@ fn triple_end(s: str, from: int): int
       i += 1
   return -1
 
+const OPS3: array[str] = ["...", "..=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]
+const OPS2: array[str] = ["|>", "=>", "->", "??", "?:", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+%", "-%", "*%", "+|", "-|", "*|",
+                          "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".."]
+const OP_CHARS: str = "+-*/%&|^~!<>=?:.,()[]{}@$;"
+const OP_STARTS: str = ".<>+-*|=?!&/%^"            # the characters a two- or three-character operator can start with
+
+## The longest operator that starts at `i` (the longer ones first), or "". Only an operator that starts with the character at `i` is compared.
 fn operator_at(text: str, i: int): str
-  for o in ["...", "..=", "<<=", ">>=", "+%=", "-%=", "*%=", "+|=", "-|=", "*|="]
-    if text.has_at(o, i)
-      return o
-  for o in ["|>", "=>", "->", "??", "?:", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+%", "-%", "*%", "+|", "-|", "*|",
-            "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ".."]
-    if text.has_at(o, i)
-      return o
   let c = text[i]
-  if "+-*/%&|^~!<>=?:.,()[]{}@$;".contains(char_str(c))
-    return char_str(c)
+  var long = false
+  for j in 0..OP_STARTS.len
+    if OP_STARTS[j] == c
+      long = true
+  if long
+    for o in OPS3
+      if o[0] == c && text.has_at(o, i)
+        return o
+    for o in OPS2
+      if o[0] == c && text.has_at(o, i)
+        return o
+  for j in 0..OP_CHARS.len
+    if OP_CHARS[j] == c
+      return char_str(c)
   return ""
 
 class Lexer

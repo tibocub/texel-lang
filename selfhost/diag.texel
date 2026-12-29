@@ -139,13 +139,17 @@ class SourceMap
     self.files.push(SourceFile(name: name, shown: shown, src: src, base: base, starts: starts))
     return base
 
+  ## The last file that starts at or before `pos` (the files are added in order of their bases), 0 when `pos` is before them all.
   fn file_at(self, pos: int): int
-    var i = self.files.len as int - 1
-    while i >= 0
-      if pos >= self.files[i].base
-        return i
-      i -= 1
-    return 0
+    var lo = 0
+    var hi = self.files.len as int
+    while hi - lo > 1
+      let mid = (lo + hi) / 2
+      if self.files[mid].base <= pos
+        lo = mid
+      else
+        hi = mid
+    return lo
 
   ## The path of the file holding `pos`, as it was opened.
   fn shown_at(self, pos: int): str = self.files[self.file_at(pos)].shown

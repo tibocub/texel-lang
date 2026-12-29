@@ -125,16 +125,34 @@ class Found
 const A_VALUE = "a `fn await` value"
 
 ## Walks every function, then spreads the finding up the call graph.
-fn survey(w: NoGcWalk): Found
+fn survey(w: NoGcWalk): Found = survey_from(w, [], false)
+
+## `survey`, or with `only` the walk of just the functions the named ones call, directly or not: what is said about those is the same as in the whole survey (a
+## function's finding depends only on what it calls), and the others are not in the result. @nogc marks a few functions, and walking every other one is most of the cost.
+fn survey_from(w: NoGcWalk, roots: array[str], only: bool): Found
   let out = Found.new()
   let prog = w.prog
+  let by_name = Map[str, IFunc].new()
+  let reached = Map[str, bool].new()
   for f in prog.funcs
     w.names.set(f.name, true)
+    by_name.set(f.name, f)
   if w.waits
     out.why.set(A_VALUE, Why(loc: Loc(), msg: "waits"))
     for key, _on in w.declared
       out.why.set(key, Why(loc: Loc(), msg: "waits"))
+  var todo: array[str] = roots
+  var next = 0
   for f in prog.funcs
+    if !only
+      todo.push(f.name)
+  while next < todo.len
+    let name = todo[next]
+    next += 1
+    if reached.has(name) || !by_name.has(name)
+      continue
+    reached.set(name, true)
+    let f = by_name.at(name)
     w.found = false
     w.first = Why(loc: Loc(), msg: "")
     w.calls = []
@@ -142,11 +160,14 @@ fn survey(w: NoGcWalk): Found
     if w.found
       out.why.set(f.name, w.first)
     out.calls.set(f.name, w.calls)
+    if only
+      for cs in w.calls
+        todo.push(cs.callee)
   var changed = true
   while changed
     changed = false
     for f in prog.funcs
-      if out.why.has(f.name)
+      if out.why.has(f.name) || !reached.has(f.name)
         continue
       for cs in out.calls.at(f.name)
         if out.why.has(cs.callee) && !(w.waits && stops_wait(cs.callee))
@@ -451,7 +472,17 @@ class ParWalk
 ## Err at the first marked function that is not free of counted-reference traffic (or, with `waits`, of calls that may wait).
 @discardable
 fn check_nogc(prog: IProgram, marked: Map[str, bool], marked_generic: array[str], waits: bool = false): Result[bool, TexelError]
-  let found = survey(NoGcWalk.new(prog: prog, waits: waits))
+  var roots: array[str] = []
+  for f in prog.funcs
+    var is_marked = marked.has(f.name)
+    for g in marked_generic
+      if f.name.starts_with(g + "__")
+        is_marked = true
+    if is_marked
+      roots.push(f.name)
+  if roots.len == 0
+    return ok(true)                        # nothing is marked: there is nothing to report, and no need to walk the program
+  let found = survey_from(NoGcWalk.new(prog: prog, waits: waits), roots, !waits)
   let why = found.why
   for f in prog.funcs
     var is_marked = marked.has(f.name)

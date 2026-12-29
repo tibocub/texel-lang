@@ -292,6 +292,8 @@ class Checker
   awaited: Map[str, Loc] = Map[str, Loc].new()   # where `await` marks a call, for check_await
   spawned: Map[str, bool] = Map[str, bool].new() # and where `spawn` stands before one
   waiting: Map[str, bool] = Map[str, bool].new() # functions whose body waits: as a value, each is a `fn await(...)`
+  moved_n: int = 0                               # at least how many variables are moved right now (0: none, so a branch need not look); recounted by move_snap
+  calls_waiting: bool = false                    # a call of a `fn await(...)` value was lowered: check_await has work even if no function is known to wait
   task_blocks: array[TaskBlock] = []             # the `tasks` blocks written around the code being checked
   repl: ReplInfo? = NULL
   locals: array[VarInfo] = []                      # every local a user declared, looked over when checking is done
@@ -493,6 +495,8 @@ class Checker
             self.move_fail(e.loc, "an `own` value cannot be captured by a closure", "pass what the closure needs another way")
           if self.loops > info.loop_depth
             self.move_fail(e.loc, "`#{root.sval}` is moved inside a loop, so the next iteration would use a moved value", "create a new value in each iteration, or move it after the loop")
+          if !info.moved
+            self.moved_n += 1
           info.moved = true
           break
         i -= 1
@@ -501,15 +505,21 @@ class Checker
   ## Which `own` variables are moved right now, so the two arms of a branch can start from the same state.
   fn move_snap(self): array[MoveKey]
     var out: array[MoveKey] = []
+    if self.moved_n == 0
+      return out
     var i = 0
     while i < (self.scopes.len as int)
       for name, info in self.scopes[i]
         if info.moved
           out.push(MoveKey(scope: i, name: name))
       i += 1
+    self.moved_n = out.len as int
     return out
 
   fn set_moves(self, snap: array[MoveKey])
+    if snap.len == 0 && self.moved_n == 0
+      return
+    self.moved_n = snap.len as int
     var i = 0
     while i < (self.scopes.len as int)
       for name, info in self.scopes[i]
@@ -5992,6 +6002,8 @@ class Checker
     var as_opt: array[IExpr?] = []
     for a in args
       as_opt.push(a)
+    if ft.waits
+      self.calls_waiting = true
     let r = IExpr.new(kind: ExprKind.CallClosure, ty: ft.ret, args: as_opt, loc: self.loc_of(n), vname: ft.waits ? "await" : "")
     self.last_quiet = false
     r.owned = needs_rc(ft.ret as Ty)
@@ -8244,7 +8256,12 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
     prog.funcs.push(f)
   check_nogc(prog, nogc_fns, nogc_generic)?
   check_nogc(prog, nowait_fns, nowait_generic, true)?
-  check_await(prog, c.awaited, c.spawned, c.waiting)?
+  var can_wait = c.calls_waiting || c.waiting.len > 0 || c.awaited.len > 0 || c.spawned.len > 0
+  for f in prog.funcs
+    if f.name.starts_with("task_suspend__") || f.name.starts_with("task_step__")
+      can_wait = true
+  if can_wait                         # no task machinery, no `fn await` and no `await` written: nothing can wait, so there is nothing to check
+    check_await(prog, c.awaited, c.spawned, c.waiting)?
   guard_lent(prog)
   check_parallel(prog)?               # last: a reference count added anywhere above must be seen
   c.build_exports(prog, exported)?
