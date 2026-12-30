@@ -285,7 +285,7 @@ fn _read(var buf: str, ms: int): bool
 @windows
 fn width(): int
   unsafe
-    return rt_call(i32, "tx_win_con_width")
+    return rt_call(i32, "tx_win_con_width") as int
 
 @windows
 fn raw_on(): bool
