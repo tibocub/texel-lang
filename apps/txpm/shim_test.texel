@@ -1,4 +1,5 @@
 # needs: files
+# needs: libtcc
 # expect: launchers: ok
 # expect: foreign: ok
 # expect: stale: ok
