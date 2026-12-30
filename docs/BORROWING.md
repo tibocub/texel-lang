@@ -13,27 +13,27 @@ unsigned comparison, a missing `match` case, a variable without a value, `if a =
 
 All five are built (2: `c_str` stops on a NUL byte and `s.ptr` gives the raw bytes; 3: literal, checked formats and plain literals).
 
-| # | Today | From | Change | Checked |
-|---|---|---|---|---|
-| 1 | deep recursion in compiled code segfaults (the interpreter reports it) | CERT MEM05 | a stack overflow message, through a small platform layer | run time |
-| 2 | `c_str("ab\0cd")` silently gives C the text `ab` | CERT STR | abort, or make the loss explicit | run time |
-| 3 | `printf(c_str(user_text))` prints memory; `printf("%s", 5)` segfaults | CERT FIO30, EXP47 | for printf-like C functions, require a literal format and check the arguments | compile time |
-| 4 | a NULL from C read in `unsafe` segfaults with no message | CERT EXP34 | NULL check on raw pointer reads; C leaves it undefined, which we never rely on | run time |
-| 5 | a failed `remove()` is silently ignored (C calls are exempt from `ignored-result`) | CERT ERR33 | a warning for a list of functions whose result matters (`fclose`, `fwrite`, `remove`, ...) | compile time |
+| # | Today                                                                              | From              | Change                                                                                     | Checked      |
+|---|------------------------------------------------------------------------------------|-------------------|--------------------------------------------------------------------------------------------|--------------|
+| 1 | deep recursion in compiled code segfaults (the interpreter reports it)             | CERT MEM05        | a stack overflow message, through a small platform layer                                   | run time     |
+| 2 | `c_str("ab\0cd")` silently gives C the text `ab`                                   | CERT STR          | abort, or make the loss explicit                                                           | run time     |
+| 3 | `printf(c_str(user_text))` prints memory; `printf("%s", 5)` segfaults              | CERT FIO30, EXP47 | for printf-like C functions, require a literal format and check the arguments              | compile time |
+| 4 | a NULL from C read in `unsafe` segfaults with no message                           | CERT EXP34        | NULL check on raw pointer reads; C leaves it undefined, which we never rely on             | run time     |
+| 5 | a failed `remove()` is silently ignored (C calls are exempt from `ignored-result`) | CERT ERR33        | a warning for a list of functions whose result matters (`fclose`, `fwrite`, `remove`, ...) | compile time |
 
 2 to 5 are at the C boundary. All but 1 and 4 happen before or inside the call, so the three backends behave alike.
 
 ## 3. Features worth taking
 
-| # | Feature | From | What it prevents | Size |
-|---|---|---|---|---|
-| 6 | `distinct` types: `type UserId = distinct int` | Nim, Odin | passing one id or unit where another is meant | medium |
-| 7 | range types: `type Percent = int in 0..=100` | Nim, Ada | out-of-range values, checked where they are made | medium |
-| 8 | contracts: `require` and `ensure` on a function | C3, Ada | wrong arguments, reported at the caller; a constant violation is a compile error | medium |
-| 9 | bounds-safe C imports: declare that `(p, n)` is one array, then pass an `array` or `str` | Checked C | a length that disagrees with its buffer, with no `unsafe` pointer | medium |
-| 10 | warnings: shadowed variable, unused parameter, `==` on floats | C compilers, CERT | silent mistakes | small |
-| 11 | `errdefer` | Zig | leaking a manual allocation on the error path | small |
-| 12 | send an object to a thread without copying when nothing else refers to it | Pony, Nim | the copy cost that pushes people to shared memory | large |
+| #  | Feature                                                                                  | From              | What it prevents                                                                 | Size   |
+|----|------------------------------------------------------------------------------------------|-------------------|----------------------------------------------------------------------------------|--------|
+| 6  | `distinct` types: `type UserId = distinct int`                                           | Nim, Odin         | passing one id or unit where another is meant                                    | medium |
+| 7  | range types: `type Percent = int in 0..=100`                                             | Nim, Ada          | out-of-range values, checked where they are made                                 | medium |
+| 8  | contracts: `require` and `ensure` on a function                                          | C3, Ada           | wrong arguments, reported at the caller; a constant violation is a compile error | medium |
+| 9  | bounds-safe C imports: declare that `(p, n)` is one array, then pass an `array` or `str` | Checked C         | a length that disagrees with its buffer, with no `unsafe` pointer                | medium |
+| 10 | warnings: shadowed variable, unused parameter, `==` on floats                            | C compilers, CERT | silent mistakes                                                                  | small  |
+| 11 | `errdefer`                                                                               | Zig               | leaking a manual allocation on the error path                                    | small  |
+| 12 | send an object to a thread without copying when nothing else refers to it                | Pony, Nim         | the copy cost that pushes people to shared memory                                | large  |
 
 Contracts must be checked in every build. C3 checks them in safe mode only, and otherwise a violated one is undefined behaviour.
 

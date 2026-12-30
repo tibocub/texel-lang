@@ -10,12 +10,12 @@ Topics so far: 1 names and mutability, 2 scope, 3 visibility, 4 closures. Next: 
 
 ## 1. Names: `let`, `var`, `const`
 
-| Form | Meaning | In C |
-|---|---|---|
-| `let x = e` | a local that can never be assigned again | a local variable the compiler refuses to let you assign |
-| `var x = e` | a local that can be assigned | a local variable |
-| `const X = e` | a top-level constant; `e` must be known at compile time (`comp e` forces it) | `static const`, or a literal folded in |
-| `var g = e` (top level) | a global variable; `e` must be a constant expression | a global with a static initialiser |
+| Form                    | Meaning                                                                      | In C                                                    |
+|-------------------------|------------------------------------------------------------------------------|---------------------------------------------------------|
+| `let x = e`             | a local that can never be assigned again                                     | a local variable the compiler refuses to let you assign |
+| `var x = e`             | a local that can be assigned                                                 | a local variable                                        |
+| `const X = e`           | a top-level constant; `e` must be known at compile time (`comp e` forces it) | `static const`, or a literal folded in                  |
+| `var g = e` (top level) | a global variable; `e` must be a constant expression                         | a global with a static initialiser                      |
 
 - The type is written after a colon (`var n: int = 0`) or inferred from the initialiser. A `var` or `let` with neither is an error.
 - *Tested:* `let n = 1` then `n = 2` is the error "cannot assign to `n`, which is not mutable".

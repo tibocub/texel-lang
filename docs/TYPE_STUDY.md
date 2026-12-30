@@ -75,15 +75,15 @@ is a memory/threading model, not a way to name types, and it does not transfer t
 
 ## How they line up (this is what decides the syntax)
 
-| | name a type at the call | inferred from the arguments | compile-time test on a type | walk the fields | constraint | overloading |
-|---|---|---|---|---|---|---|
-| Zig (run) | `f(i32)`: an ordinary argument of type `type` | `anytype` | plain `if (T == i32)`; dead branch not checked (run) | `inline for (@typeInfo(T)...)` | none; error shows the call chain (run) | no |
-| Odin | `f(i32)` with `$T: typeid` | `x: $T` | `when` | runtime `reflect`, intrinsics | `where` | explicit groups |
-| D | `f!int()` | yes (IFTI) | `static if`, `is(...)` | `__traits`, `.tupleof`, `static foreach` | `if (cond)` after the parameters | yes, plus specialization |
-| C3 | `f{int}()` | assignment target | `$if`, `$switch` | `$foreach $f : $T::members` | `@require`, `$defined` | not mentioned |
-| Pony | `f[U64]()` | yes | `iftype X <: U64` | none | structural interface | no |
-| Nim | `f(int)` with `T: typedesc` | yes | `when T is int` | `fields`/`fieldPairs` | `typedesc[SomeInteger]`, concepts | yes |
-| Rust / Go | `f::<i32>()` / `f[int]()` | yes | traits (no test) / no | derive macros / run-time `reflect` | traits / interfaces | no |
+|           | name a type at the call                       | inferred from the arguments | compile-time test on a type                          | walk the fields                          | constraint                             | overloading              |
+|-----------|-----------------------------------------------|-----------------------------|------------------------------------------------------|------------------------------------------|----------------------------------------|--------------------------|
+| Zig (run) | `f(i32)`: an ordinary argument of type `type` | `anytype`                   | plain `if (T == i32)`; dead branch not checked (run) | `inline for (@typeInfo(T)...)`           | none; error shows the call chain (run) | no                       |
+| Odin      | `f(i32)` with `$T: typeid`                    | `x: $T`                     | `when`                                               | runtime `reflect`, intrinsics            | `where`                                | explicit groups          |
+| D         | `f!int()`                                     | yes (IFTI)                  | `static if`, `is(...)`                               | `__traits`, `.tupleof`, `static foreach` | `if (cond)` after the parameters       | yes, plus specialization |
+| C3        | `f{int}()`                                    | assignment target           | `$if`, `$switch`                                     | `$foreach $f : $T::members`              | `@require`, `$defined`                 | not mentioned            |
+| Pony      | `f[U64]()`                                    | yes                         | `iftype X <: U64`                                    | none                                     | structural interface                   | no                       |
+| Nim       | `f(int)` with `T: typedesc`                   | yes                         | `when T is int`                                      | `fields`/`fieldPairs`                    | `typedesc[SomeInteger]`, concepts      | yes                      |
+| Rust / Go | `f::<i32>()` / `f[int]()`                     | yes                         | traits (no test) / no                                | derive macros / run-time `reflect`       | traits / interfaces                    | no                       |
 
 Two families. **The type is an ordinary argument** (Zig, Odin, Nim): `zero(i32)`, one argument list, no second syntax at the call. **A separate list at the call** (D `!`, C3 `{}`, Pony and
 Rust and Go `[]`): `zero[i32]()`. texel's first idea (`f[T](x)` at the call) sits in the second family, and that is what the user found unclear: it adds a second list

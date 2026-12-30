@@ -12,16 +12,16 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 
 ## What the others do (what we take)
 
-| Tool | Keeps | We take |
-|---|---|---|
-| rustdoc | Markdown in `///`, links by name (`[Vec]`), code examples run as tests, a JSON output | Markdown; links by name; **examples are tests** |
-| Go (`go doc`, `go/doc`) | plain comments, a terminal command, the parser is a library | the terminal command; **the front end as a library** |
-| Nim `docgen` | `##` comments, `runnableExamples`, HTML + JSON + index | the `##` spelling; examples that run |
-| OCaml `odoc` | `(** *)`, cross references resolved by the compiler | references checked at doc time (a dead link is a warning) |
-| Swift DocC | Markdown, a symbol graph in JSON that tools read | a documented, versioned JSON model; one source, many outputs |
-| Zig autodoc | `///`, generated from the compiler's own data | the model comes from the compiler's parser, not a second parser |
-| JSDoc / TSDoc | `@param` tags | nothing: types are in the signature, Markdown headings are enough |
-| Python `help()`, Clojure `(doc f)`, Elixir `h f`, Julia `?f` | docs available at the prompt | `doc.gen(f)` in the REPL |
+| Tool                                                         | Keeps                                                                                 | We take                                                           |
+|--------------------------------------------------------------|---------------------------------------------------------------------------------------|-------------------------------------------------------------------|
+| rustdoc                                                      | Markdown in `///`, links by name (`[Vec]`), code examples run as tests, a JSON output | Markdown; links by name; **examples are tests**                   |
+| Go (`go doc`, `go/doc`)                                      | plain comments, a terminal command, the parser is a library                           | the terminal command; **the front end as a library**              |
+| Nim `docgen`                                                 | `##` comments, `runnableExamples`, HTML + JSON + index                                | the `##` spelling; examples that run                              |
+| OCaml `odoc`                                                 | `(** *)`, cross references resolved by the compiler                                   | references checked at doc time (a dead link is a warning)         |
+| Swift DocC                                                   | Markdown, a symbol graph in JSON that tools read                                      | a documented, versioned JSON model; one source, many outputs      |
+| Zig autodoc                                                  | `///`, generated from the compiler's own data                                         | the model comes from the compiler's parser, not a second parser   |
+| JSDoc / TSDoc                                                | `@param` tags                                                                         | nothing: types are in the signature, Markdown headings are enough |
+| Python `help()`, Clojure `(doc f)`, Elixir `h f`, Julia `?f` | docs available at the prompt                                                          | `doc.gen(f)` in the REPL                                          |
 
 ## The pieces
 
@@ -55,14 +55,14 @@ LaTeX, and the data an editor needs (hover text, parameters, go to definition). 
 `docs/doc_example/geometry.texel` is a real module (it compiles, and its examples print what the docs say) written with `##` comments. Next to it,
 `docs/doc_example/expected/` has what each output must be, written by hand before the generator exists; they become golden tests when it does:
 
-| File | What it is |
-|---|---|
-| `expected/repl.txt` | a REPL session: `doc.gen` of a module, a function, a type, a class (with and without `private`), a deprecated function, an error |
-| `expected/geometry.md` | Markdown, one page, links by anchor, a "source" link with the line |
-| `expected/geometry.html` | one self-contained page (works without scripts), sidebar, anchors, type names that link, a badge for `deprecated` and for a tag such as `posix` |
-| `expected/geometry.3texel` | a man page (section 3, "library"); renders cleanly with `groff -man` |
-| `expected/geometry.tex` | LaTeX (`hyperref`, `fancyvrb`, characters escaped); `--standalone` or only the body |
-| `expected/geometry.json` | the model itself (version 1): what editors, site builders and other tools read |
+| File                       | What it is                                                                                                                                      |
+|----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `expected/repl.txt`        | a REPL session: `doc.gen` of a module, a function, a type, a class (with and without `private`), a deprecated function, an error                |
+| `expected/geometry.md`     | Markdown, one page, links by anchor, a "source" link with the line                                                                              |
+| `expected/geometry.html`   | one self-contained page (works without scripts), sidebar, anchors, type names that link, a badge for `deprecated` and for a tag such as `posix` |
+| `expected/geometry.3texel` | a man page (section 3, "library"); renders cleanly with `groff -man`                                                                            |
+| `expected/geometry.tex`    | LaTeX (`hyperref`, `fancyvrb`, characters escaped); `--standalone` or only the body                                                             |
+| `expected/geometry.json`   | the model itself (version 1): what editors, site builders and other tools read                                                                  |
 
 ## Doc comment syntax (the rules the example shows)
 
@@ -105,18 +105,18 @@ The goal is that an editor learns everything from the same model, so nothing is 
 - **A language server written in texel** (`texelc lsp`), built on `std/syntax` (parser) and `std/doc` (model and Markdown), so it needs no other program. What it answers,
   and where each answer comes from:
 
-| Editor feature (LSP) | Comes from |
-|---|---|
-| hover | the item's doc, as Markdown (`MarkupContent` is CommonMark, which is why the doc markup is CommonMark) |
-| signature help (the parameters while you type a call) | `params`, with each parameter's text from the `Params` section |
-| go to definition, peek, find declaration | `at` (file, line, column) of the item the name resolves to |
-| document symbols, outline, breadcrumbs, workspace symbols | the model's tree (`kind`, `name`, `children`, `at`) |
-| completion, with the summary as its detail | the items in scope, `sig` and `doc.summary` |
-| diagnostics | parse and check errors as they are today; doc warnings (dead `[link]`, a `Params` name that is not a parameter, a public item without a doc when asked) |
-| semantic highlighting, deprecated strike-through | `kind`, `deprecated`, `vis` |
-| code lens "Run example" and "Run test" | the `texel` fenced blocks and, later, `test` blocks |
-| formatting | `texelc fmt` (it keeps `##` comments: it only touches whitespace) |
-| rename, find references | later: it needs the checker's name resolution, not only the parser |
+| Editor feature (LSP)                                      | Comes from                                                                                                                                              |
+|-----------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| hover                                                     | the item's doc, as Markdown (`MarkupContent` is CommonMark, which is why the doc markup is CommonMark)                                                  |
+| signature help (the parameters while you type a call)     | `params`, with each parameter's text from the `Params` section                                                                                          |
+| go to definition, peek, find declaration                  | `at` (file, line, column) of the item the name resolves to                                                                                              |
+| document symbols, outline, breadcrumbs, workspace symbols | the model's tree (`kind`, `name`, `children`, `at`)                                                                                                     |
+| completion, with the summary as its detail                | the items in scope, `sig` and `doc.summary`                                                                                                             |
+| diagnostics                                               | parse and check errors as they are today; doc warnings (dead `[link]`, a `Params` name that is not a parameter, a public item without a doc when asked) |
+| semantic highlighting, deprecated strike-through          | `kind`, `deprecated`, `vis`                                                                                                                             |
+| code lens "Run example" and "Run test"                    | the `texel` fenced blocks and, later, `test` blocks                                                                                                     |
+| formatting                                                | `texelc fmt` (it keeps `##` comments: it only touches whitespace)                                                                                       |
+| rename, find references                                   | later: it needs the checker's name resolution, not only the parser                                                                                      |
 
 - **Clients are thin.** `editors/vscode/` (a TextMate grammar and `language-configuration.json` today) gets a few lines that start `texelc lsp`; Neovim, Helix, Emacs (`eglot`),
   Zed and JetBrains (LSP4IJ) use the same server with a few lines of their own configuration. A tree-sitter grammar for highlighting and folding in editors that use it is a

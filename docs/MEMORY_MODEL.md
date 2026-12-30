@@ -27,24 +27,24 @@ the element, the program stops with "index out of bounds". Test: `tests/texelc/l
 
 **Portable, and independent of Goose's checker** (we can build these):
 
-| Feature | Note |
-|---|---|
-| arrays that grow without moving | a small shim over `mmap`/`VirtualAlloc`; see below |
-| fixed `T[k]` and bounded `T[..k]` arrays, stored inline | plain C |
-| building a returned value in place | a compiler optimisation |
-| removing bounds checks the compiler can prove | compile time only; Goose's pass is about 5,500 lines, a first version can be far smaller |
-| links as offsets; save and load as bytes, verified | plain C |
-| threads that share nothing; parallel loops | pthreads or Win32 |
-| reusable slots (pools) | plain C; Goose lets a stale reference read the new value |
+| Feature                                                 | Note                                                                                     |
+|---------------------------------------------------------|------------------------------------------------------------------------------------------|
+| arrays that grow without moving                         | a small shim over `mmap`/`VirtualAlloc`; see below                                       |
+| fixed `T[k]` and bounded `T[..k]` arrays, stored inline | plain C                                                                                  |
+| building a returned value in place                      | a compiler optimisation                                                                  |
+| removing bounds checks the compiler can prove           | compile time only; Goose's pass is about 5,500 lines, a first version can be far smaller |
+| links as offsets; save and load as bytes, verified      | plain C                                                                                  |
+| threads that share nothing; parallel loops              | pthreads or Win32                                                                        |
+| reusable slots (pools)                                  | plain C; Goose lets a stale reference read the new value                                 |
 
 **Immature, or not worth reimplementing:**
 
-| Feature | Why |
-|---|---|
-| the compile-time lifetime checker | about 27,700 lines of type checking; soundness fixes are still landing (project started 2026-08-27, 1,733 commits, 521 in the last month); **cannot be carried over to Texel**, which has escaping closures, function values and interfaces |
-| whole-program stack assignment, and its recursion restrictions | tied to the checker |
-| WebAssembly | a proposal, not implemented (`docs/design/wasm.md`) |
-| coroutines, child threads | research notes, partly built |
+| Feature                                                        | Why                                                                                                                                                                                                                                         |
+|----------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| the compile-time lifetime checker                              | about 27,700 lines of type checking; soundness fixes are still landing (project started 2026-08-27, 1,733 commits, 521 in the last month); **cannot be carried over to Texel**, which has escaping closures, function values and interfaces |
+| whole-program stack assignment, and its recursion restrictions | tied to the checker                                                                                                                                                                                                                         |
+| WebAssembly                                                    | a proposal, not implemented (`docs/design/wasm.md`)                                                                                                                                                                                         |
+| coroutines, child threads                                      | research notes, partly built                                                                                                                                                                                                                |
 
 On this machine 29 of 35 samples built. One failure was a link error in the C-calling sample, five were graphics samples whose
 libraries did not configure. Their output was not compared.
@@ -53,11 +53,11 @@ libraries did not configure. Their output was not compared.
 
 Measured: 20 million `u32`, `gcc -O3`, milliseconds.
 
-| | push | 5 indexed sums | 20 M random reads |
-|---|---|---|---|
-| `realloc` (moves) | 42-61 | 9-10 | 322-339 |
-| reserved addresses | 31-34 | 9-12 | 316-330 |
-| doubling chunks (ISO C) | 66-68 | 513-514 (31 if walked chunk by chunk) | 460 |
+|                         | push  | 5 indexed sums                        | 20 M random reads |
+|-------------------------|-------|---------------------------------------|-------------------|
+| `realloc` (moves)       | 42-61 | 9-10                                  | 322-339           |
+| reserved addresses      | 31-34 | 9-12                                  | 316-330           |
+| doubling chunks (ISO C) | 66-68 | 513-514 (31 if walked chunk by chunk) | 460               |
 
 Reserved addresses cost nothing. Where there are none (wasm, small machines), allocate the whole declared capacity at once. So the type
 needs a capacity, or a default per target. This corrects `GOOSE_IDEAS.md`, which said it needs more than ISO C.
@@ -66,13 +66,13 @@ needs a capacity, or a default per target. This corrects `GOOSE_IDEAS.md`, which
 
 Make the unsafe situation impossible to write, instead of analysing for it.
 
-| Level | What | Why it is safe | Speed |
-|---|---|---|---|
-| 1. counted (today) | `array`, classes, slices | counting and bounds checks | counting; checks |
-| 2. **grow-only array** | never moves, has a capacity, **no `pop` or `remove`** | an element reference holds the array (counted) and nothing can move or remove the element | direct pointer |
-| 3. inline values | structs, `T[k]`, `T[..k]` | copied, or passed as `ref`/`var`, which cannot be stored | C |
-| 4. `Pool[T]` handles | for data that is deleted | a stale handle stops the program | a check per use |
-| 5. `unsafe` | raw pointers | the programmer | C |
+| Level                  | What                                                  | Why it is safe                                                                            | Speed            |
+|------------------------|-------------------------------------------------------|-------------------------------------------------------------------------------------------|------------------|
+| 1. counted (today)     | `array`, classes, slices                              | counting and bounds checks                                                                | counting; checks |
+| 2. **grow-only array** | never moves, has a capacity, **no `pop` or `remove`** | an element reference holds the array (counted) and nothing can move or remove the element | direct pointer   |
+| 3. inline values       | structs, `T[k]`, `T[..k]`                             | copied, or passed as `ref`/`var`, which cannot be stored                                  | C                |
+| 4. `Pool[T]` handles   | for data that is deleted                              | a stale handle stops the program                                                          | a check per use  |
+| 5. `unsafe`            | raw pointers                                          | the programmer                                                                            | C                |
 
 Level 2 gives most of what Goose's users do with references (builders, trees, parsers, entity lists) with no lifetimes to learn.
 Emptying such an array for reuse is allowed when nothing else refers to it, checked when run. It is the same check as `move`.

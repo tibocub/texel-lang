@@ -8,11 +8,11 @@ Windows, macOS, the BSDs and wasm (and, later, bare metal), should do the same t
 
 Every public function or type of `std/` is in exactly one of three classes for each supported target.
 
-| Class | Meaning | What the user sees |
-|---|---|---|
-| **same** | Identical observable behaviour: the same results, the same `ErrorKind`, the same text. Tested on every target that has a test run. | nothing to know |
+| Class      | Meaning                                                                                                                                                                                               | What the user sees                                   |
+|------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------|
+| **same**   | Identical observable behaviour: the same results, the same `ErrorKind`, the same text. Tested on every target that has a test run.                                                                    | nothing to know                                      |
 | **tagged** | The behaviour differs in a way that is written down in the item's `##` comment (a `# Targets` paragraph), and the difference can be tested for (`@windows`, `@posix`, `@macos`, `@wasm`, `@threads`). | one sentence in the docs; code can branch on the tag |
-| **absent** | The target cannot do it. The program **does not compile** (or the function returns an error value that says so), with a message that names the target and the alternative. | an error at build time, never a silent no-op |
+| **absent** | The target cannot do it. The program **does not compile** (or the function returns an error value that says so), with a message that names the target and the alternative.                            | an error at build time, never a silent no-op         |
 
 Rules that follow:
 
@@ -32,27 +32,27 @@ Modules with **no** target tags (portable by construction, because they use only
 
 Modules with per-target bodies (count of tagged declarations):
 
-| Module | Windows | POSIX | macOS | wasm | threads | Note |
-|---|---:|---:|---:|---:|---:|---|
-| `fs` | 30 | 24 | 2 | | | files, directories, links, modes, atomic write; macOS differs for `mkdtemp` and modification times |
-| `term` | 5 | 14 | | | | raw mode and size of the console |
-| `net` | 2 | 2 | | 1 | | TCP |
-| `http` | | | | | | over `net`: whatever `net` runs on (no wasm); `https://` also needs `curl` on the machine |
-| `os`, `path`, `cli`, `lsp` | 2 to 3 each | 1 to 3 | | | | |
-| `time` | 1 | | | | | |
-| `thread` | | | | | 3 | real threads need `-pthread` on wasm and a cross-origin-isolated page |
+| Module                     | Windows     | POSIX  | macOS | wasm | threads | Note                                                                                               |
+|----------------------------|------------:|-------:|------:|-----:|--------:|----------------------------------------------------------------------------------------------------|
+| `fs`                       | 30          | 24     | 2     |      |         | files, directories, links, modes, atomic write; macOS differs for `mkdtemp` and modification times |
+| `term`                     | 5           | 14     |       |      |         | raw mode and size of the console                                                                   |
+| `net`                      | 2           | 2      |       | 1    |         | TCP                                                                                                |
+| `http`                     |             |        |       |      |         | over `net`: whatever `net` runs on (no wasm); `https://` also needs `curl` on the machine          |
+| `os`, `path`, `cli`, `lsp` | 2 to 3 each | 1 to 3 |       |      |         |                                                                                                    |
+| `time`                     | 1           |        |       |      |         |                                                                                                    |
+| `thread`                   |             |        |       |      | 3       | real threads need `-pthread` on wasm and a cross-origin-isolated page                              |
 
 What has actually been run (evidence, not promise):
 
-| Target | How | Result |
-|---|---|---|
-| Linux x86_64, gcc and clang, interpreter, JIT | `tests/run.sh` programs matrix (7 configurations) | all pass |
-| Windows (mingw-w64) | wine, whole program matrix | passed at the last Windows round (not repeated since the type-argument work); **native Windows never run** |
-| wasm (emscripten, node) | `TEXEL_WASM=1 ./build/programs --only=emcc` | 161 programs pass, apart from those needing real threads or sqlite; **no browser run** |
-| FreeBSD 15.2 | `tests/freebsd.sh`, a real VM | **209 of 209** programs pass (those that import a C header or only make sense on Windows are left out) |
-| aarch64, 32-bit arm, riscv64, big-endian ppc64, s390x, 32-bit x86 | `tests/cross.sh`, qemu-user | pass (programs that import C headers are skipped) |
-| macOS (x86_64, aarch64) | `zig cc`, build only | builds; **never run** |
-| Android, iOS, bare metal, WASI | | **not tried** |
+| Target                                                            | How                                               | Result                                                                                                     |
+|-------------------------------------------------------------------|---------------------------------------------------|------------------------------------------------------------------------------------------------------------|
+| Linux x86_64, gcc and clang, interpreter, JIT                     | `tests/run.sh` programs matrix (7 configurations) | all pass                                                                                                   |
+| Windows (mingw-w64)                                               | wine, whole program matrix                        | passed at the last Windows round (not repeated since the type-argument work); **native Windows never run** |
+| wasm (emscripten, node)                                           | `TEXEL_WASM=1 ./build/programs --only=emcc`       | 161 programs pass, apart from those needing real threads or sqlite; **no browser run**                     |
+| FreeBSD 15.2                                                      | `tests/freebsd.sh`, a real VM                     | **209 of 209** programs pass (those that import a C header or only make sense on Windows are left out)     |
+| aarch64, 32-bit arm, riscv64, big-endian ppc64, s390x, 32-bit x86 | `tests/cross.sh`, qemu-user                       | pass (programs that import C headers are skipped)                                                          |
+| macOS (x86_64, aarch64)                                           | `zig cc`, build only                              | builds; **never run**                                                                                      |
+| Android, iOS, bare metal, WASI                                    |                                                   | **not tried**                                                                                              |
 
 ## What is missing to make the contract real
 

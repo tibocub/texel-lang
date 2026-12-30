@@ -15,11 +15,11 @@ proposals: nothing in them is built. `SAFETY.md` is the earlier survey of other 
 A compiler cannot find every use-after-free in code with raw pointers, and no compiler knows that a cache which only grows is a leak.
 So the promise should be about where mistakes can be, not that there are none:
 
-|    | Promise                                                                                                    | Today                                                                              |
-|----|------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------|
-| P1 | Code with no `unsafe` of its own cannot corrupt memory                                                     | Holds if every `@trusted` is right (section 5); section 4 is from before          |
-| P2 | Every place that can corrupt memory is marked, and one command lists them                                  | Mostly (`check --unsafe-report`)                                                   |
-| P3 | A mistake in marked code is caught: at compile time where that is cheap, otherwise by `--safe` at run time | Partly, see section 4                                                              |
+|    | Promise                                                                                                    | Today                                                                    |
+|----|------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------|
+| P1 | Code with no `unsafe` of its own cannot corrupt memory                                                     | Holds if every `@trusted` is right (section 5); section 4 is from before |
+| P2 | Every place that can corrupt memory is marked, and one command lists them                                  | Mostly (`check --unsafe-report`)                                         |
+| P3 | A mistake in marked code is caught: at compile time where that is cheap, otherwise by `--safe` at run time | Partly, see section 4                                                    |
 
 Never promised: finding logic leaks (growing containers, an arena that is never reset), or errors inside C libraries at compile time.
 

@@ -9,14 +9,14 @@ search result and is a secondary source: the links are at the end. Everything ma
 
 ### What the six look like (measured)
 
-| Language | Shape | Size | Notes |
-|---|---|---|---|
-| **Go** | broad ("batteries"): `net`, `crypto`, `encoding`, `os`, `testing`, `regexp`, `time`, `html`, `image`, ... | about 545,000 lines, 48 top-level packages (not counting `cmd`, `runtime`, `syscall`, `internal`, `vendor`) | the library is also the toolchain: `go test`, `go vet`, `gofmt`, `go doc` read it |
-| **Python** | broadest | 135,000 lines in 189 top-level modules and packages | none of the 26 "dead battery" modules I looked for (`cgi`, `telnetlib`, `imp`, `asyncore`, `distutils`, `crypt`, `audioop`, ...) is still in 3.15: they were removed (*web*: PEP 594) |
-| **Rust** | thin on purpose: `core` (169k lines, no OS), `alloc` (61k), `std` (157k) | 387,000 lines in three layers | no regex, no random numbers, no async runtime, no serialization, no HTTP: crates provide them (*web*: the Rust blog calls the small std deliberate; the stability promise makes mistakes permanent) |
-| **Zig** | medium, and it is also the build system's library | 433,000 lines, 99 top-level entries | 0.16 moved all I/O and concurrency behind one `Io` interface (section 4) |
-| **Odin** | `base` (the runtime), `core` (the library), `vendor` (bindings to SDL, raylib, ...) | not measured (no local copy) | *web*: `core` may never import `vendor`; vendor inclusion needs "widely useable", "little maintenance" and the maintainer's taste |
-| **Nim** | `system`, `pure` (88 entries), `std` (52), `wrappers` | not measured | wrappers (pcre, openssl, linenoise, tinycc) are thin bindings to C, kept apart from the portable library |
+| Language   | Shape                                                                                                     | Size                                                                                                        | Notes                                                                                                                                                                                               |
+|------------|-----------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Go**     | broad ("batteries"): `net`, `crypto`, `encoding`, `os`, `testing`, `regexp`, `time`, `html`, `image`, ... | about 545,000 lines, 48 top-level packages (not counting `cmd`, `runtime`, `syscall`, `internal`, `vendor`) | the library is also the toolchain: `go test`, `go vet`, `gofmt`, `go doc` read it                                                                                                                   |
+| **Python** | broadest                                                                                                  | 135,000 lines in 189 top-level modules and packages                                                         | none of the 26 "dead battery" modules I looked for (`cgi`, `telnetlib`, `imp`, `asyncore`, `distutils`, `crypt`, `audioop`, ...) is still in 3.15: they were removed (*web*: PEP 594)               |
+| **Rust**   | thin on purpose: `core` (169k lines, no OS), `alloc` (61k), `std` (157k)                                  | 387,000 lines in three layers                                                                               | no regex, no random numbers, no async runtime, no serialization, no HTTP: crates provide them (*web*: the Rust blog calls the small std deliberate; the stability promise makes mistakes permanent) |
+| **Zig**    | medium, and it is also the build system's library                                                         | 433,000 lines, 99 top-level entries                                                                         | 0.16 moved all I/O and concurrency behind one `Io` interface (section 4)                                                                                                                            |
+| **Odin**   | `base` (the runtime), `core` (the library), `vendor` (bindings to SDL, raylib, ...)                       | not measured (no local copy)                                                                                | *web*: `core` may never import `vendor`; vendor inclusion needs "widely useable", "little maintenance" and the maintainer's taste                                                                   |
+| **Nim**    | `system`, `pure` (88 entries), `std` (52), `wrappers`                                                     | not measured                                                                                                | wrappers (pcre, openssl, linenoise, tinycc) are thin bindings to C, kept apart from the portable library                                                                                            |
 
 ### What people actually praise, and what they pay for it
 
@@ -48,18 +48,18 @@ separate from the portable library), and they do not hide the platform: `std::os
 texel's `std/` is **31 modules, 9,011 lines**, plus a prelude of 496 lines that is always imported. It exists because the self-hosted
 compiler needed it; that is also its bias.
 
-| Area | What there is | Where |
-|---|---|---|
-| language-level | `Result`, `Option`, `Map`, `Set`, `Slice`, `Gen`, tuples, array helpers (`map`, `filter`, `fold`, `sort`, ...) | `prelude` |
-| text | `str` methods, `StringBuilder`, UTF-8, float printing and parsing, ANSI colours, terminal and raw-mode input, line editing | `str`, `utf8`, `fmt`, `colors`, `terminal`, `term`, `readline` |
-| files and OS | files, directories, links, permissions, temp files, atomic write; paths; environment, `run`, `capture`; child processes with pipes | `fs` (1,168 lines), `path`, `os`, `process` |
-| time | wall clock, sleep, civil dates | `time`, `date` |
-| concurrency | tasks, channels, threads, mailboxes, `Stream` | `task`, `thread`, `stream` |
-| network | TCP client and server | `net` |
-| data formats | JSON, Markdown (to HTML, text, man page, Markdown) | `json`, `markdown` |
-| tooling | CLI parsing, test suite helper, build scripts, doc generator, LSP server, REPL, AST access | `cli`, `testing`, `build`, `doc`, `lsp`, `repl`, `ast` |
-| memory | arenas, GC control | `arena`, `gc` |
-| numbers | `sqrt pow sin cos floor ceil`, `min max abs`, PCG random numbers | `math`, `random` |
+| Area           | What there is                                                                                                                      | Where                                                          |
+|----------------|------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------|
+| language-level | `Result`, `Option`, `Map`, `Set`, `Slice`, `Gen`, tuples, array helpers (`map`, `filter`, `fold`, `sort`, ...)                     | `prelude`                                                      |
+| text           | `str` methods, `StringBuilder`, UTF-8, float printing and parsing, ANSI colours, terminal and raw-mode input, line editing         | `str`, `utf8`, `fmt`, `colors`, `terminal`, `term`, `readline` |
+| files and OS   | files, directories, links, permissions, temp files, atomic write; paths; environment, `run`, `capture`; child processes with pipes | `fs` (1,168 lines), `path`, `os`, `process`                    |
+| time           | wall clock, sleep, civil dates                                                                                                     | `time`, `date`                                                 |
+| concurrency    | tasks, channels, threads, mailboxes, `Stream`                                                                                      | `task`, `thread`, `stream`                                     |
+| network        | TCP client and server                                                                                                              | `net`                                                          |
+| data formats   | JSON, Markdown (to HTML, text, man page, Markdown)                                                                                 | `json`, `markdown`                                             |
+| tooling        | CLI parsing, test suite helper, build scripts, doc generator, LSP server, REPL, AST access                                         | `cli`, `testing`, `build`, `doc`, `lsp`, `repl`, `ast`         |
+| memory         | arenas, GC control                                                                                                                 | `arena`, `gc`                                                  |
+| numbers        | `sqrt pow sin cos floor ceil`, `min max abs`, PCG random numbers                                                                   | `math`, `random`                                               |
 
 Not there (I searched `std/` for each): base64 or hex, any hash or checksum (SHA, CRC), a secure random source, regular expressions,
 compression, HTTP or TLS, a log facility, time zones, a monotonic clock, memory mapping, dynamic loading, a mutex type
@@ -79,19 +79,19 @@ The first is the usual one: **what do programmers need that C's library does not
 
 ### 3.1 What C's library makes awkward, and what texel already does about it
 
-| In C | texel today | Left to do |
-|---|---|---|
-| strings are `char*` and a length you track | `str` (pointer + length, counted), `StringBuilder`, `c_str(s)` and `s.ptr` at the C boundary | Unicode-aware case mapping and width; `str` across `@export` (3.3) |
-| `printf` formats are checked by the compiler only with extensions | `c-format` check on imported `printf`-likes; `"#{x}"` interpolation | number formatting with width, precision, base: one small `fmt` function set |
-| no growable array, no map | `array[T]`, `Map`, `Set` in the prelude | `Deque`, `Heap`, ordered map, bit set |
-| `malloc` and `free` pairs | classes, arrays and strings free themselves; `arena`; `alloc`/`free` only in `unsafe` | nothing |
-| errors are `-1` and `errno` | `Result` and `IoError` with portable `ErrorKind` | keep the rule in every new module |
-| `FILE*` is blocking, text/binary differs on Windows | `std/fs` gives `read_file`, `open`, streams, 64-bit offsets (fixed this month) | none |
-| portable threads only in C11 `<threads.h>` (optional, absent for years on macOS and mingw) | `spawn_thread` over pthreads/Win32 | the wasm story (section 4) |
-| `time()` is seconds; `strftime` is locale-dependent | `now_ms`, `Date` | monotonic clock, time zones, formatting |
-| no path type; `/` versus `\` | `std/path` | none |
-| no `argv` parser | `std/cli` | none |
-| no test framework, no benchmark harness | `std/testing`, `texelc test`, `--doc` | a benchmark helper |
+| In C                                                                                       | texel today                                                                                  | Left to do                                                                  |
+|--------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------|
+| strings are `char*` and a length you track                                                 | `str` (pointer + length, counted), `StringBuilder`, `c_str(s)` and `s.ptr` at the C boundary | Unicode-aware case mapping and width; `str` across `@export` (3.3)          |
+| `printf` formats are checked by the compiler only with extensions                          | `c-format` check on imported `printf`-likes; `"#{x}"` interpolation                          | number formatting with width, precision, base: one small `fmt` function set |
+| no growable array, no map                                                                  | `array[T]`, `Map`, `Set` in the prelude                                                      | `Deque`, `Heap`, ordered map, bit set                                       |
+| `malloc` and `free` pairs                                                                  | classes, arrays and strings free themselves; `arena`; `alloc`/`free` only in `unsafe`        | nothing                                                                     |
+| errors are `-1` and `errno`                                                                | `Result` and `IoError` with portable `ErrorKind`                                             | keep the rule in every new module                                           |
+| `FILE*` is blocking, text/binary differs on Windows                                        | `std/fs` gives `read_file`, `open`, streams, 64-bit offsets (fixed this month)               | none                                                                        |
+| portable threads only in C11 `<threads.h>` (optional, absent for years on macOS and mingw) | `spawn_thread` over pthreads/Win32                                                           | the wasm story (section 4)                                                  |
+| `time()` is seconds; `strftime` is locale-dependent                                        | `now_ms`, `Date`                                                                             | monotonic clock, time zones, formatting                                     |
+| no path type; `/` versus `\`                                                               | `std/path`                                                                                   | none                                                                        |
+| no `argv` parser                                                                           | `std/cli`                                                                                    | none                                                                        |
+| no test framework, no benchmark harness                                                    | `std/testing`, `texelc test`, `--doc`                                                        | a benchmark helper                                                          |
 
 ### 3.2 What cross-platform code lacks that texel could supply
 
@@ -99,21 +99,21 @@ These are the things every C project re-invents or pulls a different library for
 **implements** it (portable, same results on every target), **binds** it (a thin `import c` of an established library), or
 **leaves it out**.
 
-| Need | Suggestion | Reason |
-|---|---|---|
-| base64, hex, URL escaping, UUID | implement, small | 100 to 200 lines each; no good single C answer |
-| SHA-256, CRC32, a fast non-crypto hash | implement | short, well specified, easy to test against known vectors |
-| secure random bytes | wrap the OS (`getrandom`, `arc4random_buf`, `BCryptGenRandom`) | the OS is the only right source; about 40 lines per OS |
-| compression (deflate/gzip) | bind zlib | large, subtle, and a C library every system has |
-| regular expressions | implement a small, linear-time engine or bind PCRE2/RE2; **decide, do not start** | big either way; the choice sets the semantics |
-| TLS | bind (OpenSSL/BearSSL/mbedTLS); never implement | security-critical |
-| HTTP client and server | implement on `net` for HTTP/1.1; TLS by binding | the common need, and texel already has the sockets and tasks |
-| SQLite | bind (`vendor`-like), keep it out of the portable layer | tests already import it |
-| JSON, Markdown | have; add TOML or CSV only on demand | |
-| logging | implement, ~100 lines: levels, a sink, structured fields | every program ends up with one |
-| time zones | bind the system's `tzdata` where it exists; otherwise UTC only | embedding tzdata is a maintenance trap |
-| async I/O backend (epoll, kqueue, IOCP) | already in `std/net` and `std/task`; keep it internal | libuv's job, without libuv |
-| GUI, audio, graphics | **not in std**: official `vendor`-style bindings (SDL, raylib) | Odin's rule: bindings are maintained, never imported by the core |
+| Need                                    | Suggestion                                                                        | Reason                                                           |
+|-----------------------------------------|-----------------------------------------------------------------------------------|------------------------------------------------------------------|
+| base64, hex, URL escaping, UUID         | implement, small                                                                  | 100 to 200 lines each; no good single C answer                   |
+| SHA-256, CRC32, a fast non-crypto hash  | implement                                                                         | short, well specified, easy to test against known vectors        |
+| secure random bytes                     | wrap the OS (`getrandom`, `arc4random_buf`, `BCryptGenRandom`)                    | the OS is the only right source; about 40 lines per OS           |
+| compression (deflate/gzip)              | bind zlib                                                                         | large, subtle, and a C library every system has                  |
+| regular expressions                     | implement a small, linear-time engine or bind PCRE2/RE2; **decide, do not start** | big either way; the choice sets the semantics                    |
+| TLS                                     | bind (OpenSSL/BearSSL/mbedTLS); never implement                                   | security-critical                                                |
+| HTTP client and server                  | implement on `net` for HTTP/1.1; TLS by binding                                   | the common need, and texel already has the sockets and tasks     |
+| SQLite                                  | bind (`vendor`-like), keep it out of the portable layer                           | tests already import it                                          |
+| JSON, Markdown                          | have; add TOML or CSV only on demand                                              |                                                                  |
+| logging                                 | implement, ~100 lines: levels, a sink, structured fields                          | every program ends up with one                                   |
+| time zones                              | bind the system's `tzdata` where it exists; otherwise UTC only                    | embedding tzdata is a maintenance trap                           |
+| async I/O backend (epoll, kqueue, IOCP) | already in `std/net` and `std/task`; keep it internal                             | libuv's job, without libuv                                       |
+| GUI, audio, graphics                    | **not in std**: official `vendor`-style bindings (SDL, raylib)                    | Odin's rule: bindings are maintained, never imported by the core |
 
 ### 3.3 The C boundary, tested (run)
 
@@ -135,14 +135,14 @@ left out is `rt.h`, the small runtime for counted strings, arrays and checks.
 
 Gaps this showed, none fatal, all about **coherence with the C world**:
 
-| # | Finding | Why it matters |
-|---|---|---|
-| G1 | `@export` on a `struct` fails with "attributes on this declaration is not supported by the compiler yet" (the docs say function or class) | a C caller cannot receive a plain value like `Pt{x,y}`; the message should say "export a class or pass the fields" |
-| G2 | an exported function cannot take or return `str` ("str is not a C type yet") | the most common type in the language cannot cross the boundary; a `(const char*, size_t)` pair or a `texel_str` struct in `geo.h` would fix it |
-| G3 | exported names are not prefixed: `norm`, `acc_new` go straight into the C symbol table | two texel libraries, or one texel library and any C library, can collide; a default prefix from the file name (`geo_norm`) with an opt-out is the usual answer |
-| G4 | `build --lib` writes a shared library only, named exactly by `-o` (`geo`, not `libgeo.so`); no static library, no `pkg-config` file, no CMake `find_package` or `add_custom_command` recipe | a C project has to know the steps; I used `ar` by hand |
-| G5 | there is no documented story for the runtime: two texel libraries in one C program each carry `rt.h` state (leak counter, string stack) | for a vendored build this is probably fine; for two `.so` files it needs a check |
-| G6 | the generated header has no texel version or ABI marker | a header and library from different texelc versions would fail in confusing ways |
+| #  | Finding                                                                                                                                                                                     | Why it matters                                                                                                                                                 |
+|----|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| G1 | `@export` on a `struct` fails with "attributes on this declaration is not supported by the compiler yet" (the docs say function or class)                                                   | a C caller cannot receive a plain value like `Pt{x,y}`; the message should say "export a class or pass the fields"                                             |
+| G2 | an exported function cannot take or return `str` ("str is not a C type yet")                                                                                                                | the most common type in the language cannot cross the boundary; a `(const char*, size_t)` pair or a `texel_str` struct in `geo.h` would fix it                 |
+| G3 | exported names are not prefixed: `norm`, `acc_new` go straight into the C symbol table                                                                                                      | two texel libraries, or one texel library and any C library, can collide; a default prefix from the file name (`geo_norm`) with an opt-out is the usual answer |
+| G4 | `build --lib` writes a shared library only, named exactly by `-o` (`geo`, not `libgeo.so`); no static library, no `pkg-config` file, no CMake `find_package` or `add_custom_command` recipe | a C project has to know the steps; I used `ar` by hand                                                                                                         |
+| G5 | there is no documented story for the runtime: two texel libraries in one C program each carry `rt.h` state (leak counter, string stack)                                                     | for a vendored build this is probably fine; for two `.so` files it needs a check                                                                               |
+| G6 | the generated header has no texel version or ABI marker                                                                                                                                     | a header and library from different texelc versions would fail in confusing ways                                                                               |
 
 ## 4. Async, threads and wasm: what Zig 0.16 teaches
 
@@ -225,13 +225,13 @@ PCRE2 (full syntax, one more C dependency, not in wasm)? *No recommendation with
 
 ### 7.1 Measured: what importing std costs today
 
-| program | generated C | functions | binary (`-O2`) | same C with `-ffunction-sections -Wl,--gc-sections` |
-|---|---:|---:|---:|---:|
-| `print("hi")` | 151 lines | 15 | 14,128 B | |
-| `import std/str`, one call | 644 | 52 | 28,776 B | |
-| `import std/json`, nothing used | 2,783 | 125 | 90,088 B | 12,696 B |
-| `import std/fs`, nothing used | 3,120 | 160 | 108,720 B | |
-| ten std modules imported, nothing used | 17,581 | 682 | 405,552 B | **34,024 B** (23,712 B with `-Os` and `strip`) |
+| program                                | generated C | functions | binary (`-O2`) | same C with `-ffunction-sections -Wl,--gc-sections` |
+|----------------------------------------|------------:|----------:|---------------:|----------------------------------------------------:|
+| `print("hi")`                          | 151 lines   | 15        | 14,128 B       |                                                     |
+| `import std/str`, one call             | 644         | 52        | 28,776 B       |                                                     |
+| `import std/json`, nothing used        | 2,783       | 125       | 90,088 B       | 12,696 B                                            |
+| `import std/fs`, nothing used          | 3,120       | 160       | 108,720 B      |                                                     |
+| ten std modules imported, nothing used | 17,581      | 682       | 405,552 B      | **34,024 B** (23,712 B with `-Os` and `strip`)      |
 
 - **texel has no dead-code removal today:** importing a module emits all of it, used or not. The C toolchain can remove it for the binary
   (about 12 times smaller), but `cc` still parses all 17,581 lines (build time 0.13 s for hello, 0.64 s with ten modules, with a warm cache), and a
@@ -263,15 +263,15 @@ optimizer feeding TinyCC); it is independent of where the std lives. Std size af
 
 ### 7.4 Three ways to ship the library, and how they relate to the priorities
 
-| | A. A broad std | B. Bare's way: a small core, one package per module | C. Rings (my suggestion to study) |
-|---|---|---|---|
-| shape | Go and Python | `bare-fs`, `bare-crypto`, ... each versioned and installed per project | a **core** (language, prelude, `rt.h`), an **official collection** shipped with the compiler but built as separate packages, **third-party** packages |
-| speed and size | same, once tree-shaking exists | same | same |
-| a project needs only what it uses | by tree-shaking | by installing | by tree-shaking and by naming the packages |
-| offline, no setup | yes | no (needs the manager first) | yes (the official collection ships with the compiler) |
-| two versions of one module in one build | no | yes (Bare's stated reason) | yes, for third-party; no for the collection |
-| who maintains | the language team, everything | the language team, plus separate release cadence | the language team for the collection; anyone else beyond |
-| fit with "bare-bone" | grows the repo | keeps the core smallest | keeps the core smallest, with a curated set |
+|                                         | A. A broad std                 | B. Bare's way: a small core, one package per module                    | C. Rings (my suggestion to study)                                                                                                                     |
+|-----------------------------------------|--------------------------------|------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------|
+| shape                                   | Go and Python                  | `bare-fs`, `bare-crypto`, ... each versioned and installed per project | a **core** (language, prelude, `rt.h`), an **official collection** shipped with the compiler but built as separate packages, **third-party** packages |
+| speed and size                          | same, once tree-shaking exists | same                                                                   | same                                                                                                                                                  |
+| a project needs only what it uses       | by tree-shaking                | by installing                                                          | by tree-shaking and by naming the packages                                                                                                            |
+| offline, no setup                       | yes                            | no (needs the manager first)                                           | yes (the official collection ships with the compiler)                                                                                                 |
+| two versions of one module in one build | no                             | yes (Bare's stated reason)                                             | yes, for third-party; no for the collection                                                                                                           |
+| who maintains                           | the language team, everything  | the language team, plus separate release cadence                       | the language team for the collection; anyone else beyond                                                                                              |
+| fit with "bare-bone"                    | grows the repo                 | keeps the core smallest                                                | keeps the core smallest, with a curated set                                                                                                           |
 
 What would be needed for B or C: a **package manager**. You have built one: `~/Code/vpm` (Lua; signed index, lockfile, sandboxed C builds, publish flow, as of
 2026-11-23). The shape of the problem is the same, so the design experience carries over even if the code does not. Keep three things separate
@@ -303,13 +303,13 @@ the 25 calls listed above.
 
 ### 7.6 Decisions recorded
 
-| | Decision |
-|---|---|
-| D1 | Written, as a contract across **targets** and not across versions: `docs/STD_TARGETS.md`. No version promise. |
+|    | Decision                                                                                                                                                                                                                                                                                                                      |
+|----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| D1 | Written, as a contract across **targets** and not across versions: `docs/STD_TARGETS.md`. No version promise.                                                                                                                                                                                                                 |
 | D2 | The build order is **agreed** as the list in D2 of section 6 (C-boundary fixes G1 to G4 first), with these additions from this section: tree-shaking in texelc (7.1), the `# Targets` paragraphs (STD_TARGETS.md), a package-manager design study (7.4) and the host table (7.5). Not yet in `README.md`; that file is yours. |
-| D3 | Measured (7.1): costs build time only, and tree-shaking removes it; user definitions win over std names. **Still open**, to be decided with the manual-memory check in mind. |
-| D4 | Explained in the reply to this section; **open**. |
-| D5 | Regex is on the list and gets its own study of the best-loved engines (RE2, PCRE2, Rust `regex`, Go `regexp`, Python `re`, Lua patterns, PEG-based ones such as LPeg and Raku grammars, JS) **before** any design. Not started. |
+| D3 | Measured (7.1): costs build time only, and tree-shaking removes it; user definitions win over std names. **Still open**, to be decided with the manual-memory check in mind.                                                                                                                                                  |
+| D4 | Explained in the reply to this section; **open**.                                                                                                                                                                                                                                                                             |
+| D5 | Regex is on the list and gets its own study of the best-loved engines (RE2, PCRE2, Rust `regex`, Go `regexp`, Python `re`, Lua patterns, PEG-based ones such as LPeg and Raku grammars, JS) **before** any design. Not started.                                                                                               |
 
 ## Sources
 

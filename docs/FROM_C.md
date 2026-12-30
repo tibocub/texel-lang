@@ -11,17 +11,17 @@ Operator spellings and precedence, `a ? b : c`, conditions on integers and point
 
 ## What differs, and why
 
-| In C | In texel | Today |
-|---|---|---|
-| `int x;` holds garbage | a variable needs a value | error: "`x` needs an initial value for now" |
-| `if (x = 5)` | assignment is not a value | error |
-| `int + long` converts silently | no implicit conversions | error: "mismatched types for `+`" |
-| `x & 1 == 0` surprises | mixed precedence needs parentheses | error |
-| signed overflow is undefined | aborts, in every build | `integer overflow at file:line`; `+%` wraps, `+\|` saturates |
-| out of bounds is undefined | aborts | file and line |
-| any pointer may be `NULL` | `T` is never null, `T?` may be | `null reference at file:line` |
-| `if (s)` on a string tests the pointer | a `str` is not a condition | error |
-| `malloc`/`free` for everything | `class`, `array`, `str` free themselves | `free` exists only for `alloc`, in `unsafe` |
+| In C                                   | In texel                                | Today                                            |
+|----------------------------------------|-----------------------------------------|--------------------------------------------------|
+| `int x;` holds garbage                 | a variable needs a value                | error: "`x` needs an initial value for now"      |
+| `if (x = 5)`                           | assignment is not a value               | error                                            |
+| `int + long` converts silently         | no implicit conversions                 | error: "mismatched types for `+`"                |
+| `x & 1 == 0` surprises                 | mixed precedence needs parentheses      | error                                            |
+| signed overflow is undefined           | aborts, in every build                  | `integer overflow at file:line`; `+%` wraps, `+\ | ` saturates |
+| out of bounds is undefined             | aborts                                  | file and line                                    |
+| any pointer may be `NULL`              | `T` is never null, `T?` may be          | `null reference at file:line`                    |
+| `if (s)` on a string tests the pointer | a `str` is not a condition              | error                                            |
+| `malloc`/`free` for everything         | `class`, `array`, `str` free themselves | `free` exists only for `alloc`, in `unsafe`      |
 
 ### What still behaves like C and may surprise
 
@@ -33,16 +33,16 @@ Operator spellings and precedence, `a ? b : c`, conditions on integers and point
 
 This is the full list to keep short. Each has a way to see it and a way out.
 
-| Behind your back | See it | Way out |
-|---|---|---|
-| retain and release of `class`, `array`, `str`, closures | `run --stats`, `emit-c` | `struct`, `ref`, `@nogc`, `--opt` |
-| cycle collection, for types that can reach themselves | `run --stats` | `weak[T]`, `--no-cycles` |
-| `drop` methods run when the last reference goes (in a cycle: at an unspecified time) | | close explicitly: `f.close()` |
-| allocation by `"#{x}"`, `+` on strings, `push`, `new`, closures | `run --stats` | `@nogc` rejects these in a function |
-| a `class` or `array` passed to a function or assigned is **shared**, a `struct` is **copied** | the declaration | |
-| a closure copies what it captures | error if it assigns one | |
-| values sent to another thread are deep-copied | | |
-| bounds, overflow and cast checks | `emit-c` | `+%` for arithmetic |
+| Behind your back                                                                              | See it                  | Way out                             |
+|-----------------------------------------------------------------------------------------------|-------------------------|-------------------------------------|
+| retain and release of `class`, `array`, `str`, closures                                       | `run --stats`, `emit-c` | `struct`, `ref`, `@nogc`, `--opt`   |
+| cycle collection, for types that can reach themselves                                         | `run --stats`           | `weak[T]`, `--no-cycles`            |
+| `drop` methods run when the last reference goes (in a cycle: at an unspecified time)          |                         | close explicitly: `f.close()`       |
+| allocation by `"#{x}"`, `+` on strings, `push`, `new`, closures                               | `run --stats`           | `@nogc` rejects these in a function |
+| a `class` or `array` passed to a function or assigned is **shared**, a `struct` is **copied** | the declaration         |                                     |
+| a closure copies what it captures                                                             | error if it assigns one |                                     |
+| values sent to another thread are deep-copied                                                 |                         |                                     |
+| bounds, overflow and cast checks                                                              | `emit-c`                | `+%` for arithmetic                 |
 
 ```
 struct S
@@ -64,12 +64,12 @@ fn main()
 
 ## Silent mistakes texel stops
 
-| Mistake | What happens |
-|---|---|
-| a bare call that drops a result, such as an `err("boom")` | error `ignored-result`; `let _ = f()` says you meant it, `@discardable` on functions called for their effect |
-| changing an array's length inside `for x in a` | abort |
-| an unused variable, code that can never run, `return &local` | warning; `--deny-warnings`, `@allow(unused_variable)` |
-| handing a helper a bad pointer from safe code | error `needs-unsafe`; `@trusted` on functions no argument can break |
+| Mistake                                                      | What happens                                                                                                 |
+|--------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| a bare call that drops a result, such as an `err("boom")`    | error `ignored-result`; `let _ = f()` says you meant it, `@discardable` on functions called for their effect |
+| changing an array's length inside `for x in a`               | abort                                                                                                        |
+| an unused variable, code that can never run, `return &local` | warning; `--deny-warnings`, `@allow(unused_variable)`                                                        |
+| handing a helper a bad pointer from safe code                | error `needs-unsafe`; `@trusted` on functions no argument can break                                          |
 
 ## Unsafe code
 

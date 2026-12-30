@@ -87,18 +87,18 @@ Fibers against compiling waiting functions to state machines, measured with toda
 costs about 150 ns (it allocates a frame) where on a fiber it is an ordinary call that gcc can inline; 100,000 idle tasks take 56 MB
 against 392 MB.
 
-| | Fibers (built) | State machines |
-|---|---|---|
-| Waiting call | ordinary call | allocates, unless folded into the caller |
-| Memory per idle task | about 4 KB | about 0.5 KB |
-| Waiting inside a C callback | works | impossible |
-| Function values, interfaces, generics | one version | the type must say whether it waits |
-| Debugger, stack traces | normal call chain | through a generated `switch` |
-| Generated C | reads like the source | hard to read |
-| WebAssembly | needs Asyncify (slower, bigger) | no extra cost |
-| New processors | needs switch code | wherever C goes |
-| Recursion in a task | limited (256 KB) | limited by memory |
-
+|                                       | Fibers (built)                  | State machines                           |
+|---------------------------------------|---------------------------------|------------------------------------------|
+| Waiting call                          | ordinary call                   | allocates, unless folded into the caller |
+| Memory per idle task                  | about 4 KB                      | about 0.5 KB                             |
+| Waiting inside a C callback           | works                           | impossible                               |
+| Function values, interfaces, generics | one version                     | the type must say whether it waits       |
+| Debugger, stack traces                | normal call chain               | through a generated `switch`             |
+| Generated C                           | reads like the source           | hard to read                             |
+| WebAssembly                           | needs Asyncify (slower, bigger) | no extra cost                            |
+| New processors                        | needs switch code               | wherever C goes                          |
+| Recursion in a task                   | limited (256 KB)                | limited by memory                        |
+|                                       |
 **Fibers are kept for now.** Look again if WASI or very small chips become real targets, or a program needs far more tasks than
 4 KB each allows. A rewrite is more work than steps 1 to 3 (not prototyped). To keep it possible: **no waiting inside a callback that
 C calls.**
@@ -119,14 +119,14 @@ heavy computation freezes its thread (use threads), and a blocking C call stalls
 
 ## The switch, per target
 
-| Target                                 | Switch                                  | Tasks | Tested (compiled)            |
-|----------------------------------------|-----------------------------------------|-------|------------------------------|
-| x86-64, x86, aarch64, ARM, riscv64 on Unix (Linux, macOS, BSD) | a few lines of assembly each | yes | Linux (QEMU for 32-bit ARM, RISC-V); 64-bit ARM Linux and Apple Silicon in CI |
-| Windows                                | the system's fiber functions            | yes   | Wine, x86-64 and x86         |
-| other Unix processors                  | `ucontext` (slower)                     | yes   | on x86-64 only               |
-| wasm, emscripten (page or node)        | emscripten fibers (Asyncify)            | yes   | node                         |
-| wasm, WASI                             | Asyncify through `wasm-opt`, not written | no   | -                            |
-| microcontrollers (Cortex-M, RP2040)    | assembly, not written                   | no    | -                            |
+| Target                                                         | Switch                                   | Tasks | Tested (compiled)                                                             |
+|----------------------------------------------------------------|------------------------------------------|-------|-------------------------------------------------------------------------------|
+| x86-64, x86, aarch64, ARM, riscv64 on Unix (Linux, macOS, BSD) | a few lines of assembly each             | yes   | Linux (QEMU for 32-bit ARM, RISC-V); 64-bit ARM Linux and Apple Silicon in CI |
+| Windows                                                        | the system's fiber functions             | yes   | Wine, x86-64 and x86                                                          |
+| other Unix processors                                          | `ucontext` (slower)                      | yes   | on x86-64 only                                                                |
+| wasm, emscripten (page or node)                                | emscripten fibers (Asyncify)             | yes   | node                                                                          |
+| wasm, WASI                                                     | Asyncify through `wasm-opt`, not written | no    | -                                                                             |
+| microcontrollers (Cortex-M, RP2040)                            | assembly, not written                    | no    | -                                                                             |
 
 Threads work wherever `std/thread` does; on wasm they need `-pthread` and a cross-origin isolated page. Where there is no switch,
 tasks are a compile error: a loss against today's `async`, whose state machines are plain C.

@@ -43,11 +43,11 @@ of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{`
 
 `runtime/rt.h` is written once and has three forms, chosen by what the including file defines first (the comment at its top says the same):
 
-| defined | what the file is |
-|---|---|
-| nothing | the default: the generated C and the whole runtime in one file, everything `static` |
+| defined       | what the file is                                                                                                               |
+|---------------|--------------------------------------------------------------------------------------------------------------------------------|
+| nothing       | the default: the generated C and the whole runtime in one file, everything `static`                                            |
 | `TX_RT_SPLIT` | a unit of a program built in pieces: types, macros, `static inline` functions and *declarations*; no state, no function bodies |
-| `TX_RT_IMPL` | the runtime's own unit (`#define TX_RT_IMPL 1`, `#include "rt.h"`): the state and the functions that are not `static inline` |
+| `TX_RT_IMPL`  | the runtime's own unit (`#define TX_RT_IMPL 1`, `#include "rt.h"`): the state and the functions that are not `static inline`   |
 
 Inside rt.h a function that is not `static inline` is a `TX_RT_API` declaration followed by its body under `#if TX_RT_BODIES`, and a variable is
 `TX_RT_VAR(decl)` or `TX_RT_VARI(decl, init)`. Hot helpers stay `static inline` in every unit; only state and slow paths are shared, so there is one cycle
@@ -67,12 +67,12 @@ takes 70 to 90 s cold (4 cores, noisy), 4.5 s when nothing changed (the front en
 after editing a function of its largest module, 13 s after adding a field to a type one module uses and 60 s after adding one to `Ty`, which half the compiler
 uses. `--time` prints how many units were compiled. The pieces of `build -o app` are kept in `app.units/`.
 
-| file | holds |
-|---|---|
+| file                                        | holds                                                                                                                                                                                   |
+|---------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | one per module (`check.c`, `std_prelude.c`) | the function bodies of that module; a module whose C is longer than `--unit-lines` (6000) is cut into `check_0.c`, `check_1.c`, ... and a function goes to the one its name's hash says |
-| `program.c` | the class drop functions (their address says what class an object is of, so each exists once), the top-level variables, `main`, and `__init_globals` |
-| `program.h` | only what every unit starts with (the feature defines, the imported C headers, `#include "rt.h"`), kept for reading and for the C compiler's dependency list |
-| `rt.h` and the runtime object | as with `--split-rt`: one runtime for every piece |
+| `program.c`                                 | the class drop functions (their address says what class an object is of, so each exists once), the top-level variables, `main`, and `__init_globals`                                    |
+| `program.h`                                 | only what every unit starts with (the feature defines, the imported C headers, `#include "rt.h"`), kept for reading and for the C compiler's dependency list                            |
+| `rt.h` and the runtime object               | as with `--split-rt`: one runtime for every piece                                                                                                                                       |
 
 **There is no shared header of types.** Everything a unit needs besides its own functions is a *snippet*: a function's prototype, a struct and its forward
 `typedef`, a `retain`/`release`/`drop` helper, an array's struct and its helpers, an `own`/`is` helper, a function-pointer typedef, a virtual-call dispatcher,
@@ -146,16 +146,16 @@ They stay reachable at the commit tagged `nim-last` (`git show nim-last:compiler
 `selfhost/` holds the front end, checker, C backend and driver written in texel (`texelc`), and the language server (`langserver.texel`, answering from the same front end and the doc model, on top of `std/lsp`); `docs/SELFHOST.md` has the plan and what is left.
 Each stage is checked by a test, so the stages cannot drift apart unnoticed:
 
-| Stage | Test | Checks |
-|---|---|---|
-| lexer, parser, printer, modules, checker (IR), C backend, REPL, debugger | `golden.py` | SHA-256 of each stage's output per file against `tests/golden/*.txt`, recorded while the Nim compiler agreed (`nim-last`); `--update` records new results after an intended change |
-| lexer, parser, printer | `roundtrip` and `syntax_cases` (`selfhost/*.texel`) | print then parse gives the same tree, on all of `std/`, `selfhost/` and the tests |
-| layout | `layout.sh` | the `_Static_assert`s of `layout-check` compile against `rt.h`, for texel's own structs and for every C struct or union an import brought in |
-| interpreter, jit | `programs.texel`, configs "interpreter" and "tcc jit" | every test program's output and exit status under `texelc run --interp` and `--jit` |
-| `--lib` | `export.sh` | the header, and that Python and a C program can call the library |
-| the seed | `seed.sh` | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources |
-| whole compiler | `bootstrap.sh` | stage 1 and stage 2 emit identical C, and stage 2 and stage 3 are the same binary |
-| every feature | `tests/texelc/*.texel` and `tests/programs/*.texel` through `programs.texel` | the same output compiled (sanitizers, portable, clang, mingw under wine), interpreted and jitted |
+| Stage                                                                    | Test                                                                         | Checks                                                                                                                                                                             |
+|--------------------------------------------------------------------------|------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| lexer, parser, printer, modules, checker (IR), C backend, REPL, debugger | `golden.py`                                                                  | SHA-256 of each stage's output per file against `tests/golden/*.txt`, recorded while the Nim compiler agreed (`nim-last`); `--update` records new results after an intended change |
+| lexer, parser, printer                                                   | `roundtrip` and `syntax_cases` (`selfhost/*.texel`)                          | print then parse gives the same tree, on all of `std/`, `selfhost/` and the tests                                                                                                  |
+| layout                                                                   | `layout.sh`                                                                  | the `_Static_assert`s of `layout-check` compile against `rt.h`, for texel's own structs and for every C struct or union an import brought in                                       |
+| interpreter, jit                                                         | `programs.texel`, configs "interpreter" and "tcc jit"                        | every test program's output and exit status under `texelc run --interp` and `--jit`                                                                                                |
+| `--lib`                                                                  | `export.sh`                                                                  | the header, and that Python and a C program can call the library                                                                                                                   |
+| the seed                                                                 | `seed.sh`                                                                    | `bootstrap/texelc.c` builds with a plain C compiler, and the compiler it makes reaches the same fixpoint as the current sources                                                    |
+| whole compiler                                                           | `bootstrap.sh`                                                               | stage 1 and stage 2 emit identical C, and stage 2 and stage 3 are the same binary                                                                                                  |
+| every feature                                                            | `tests/texelc/*.texel` and `tests/programs/*.texel` through `programs.texel` | the same output compiled (sanitizers, portable, clang, mingw under wine), interpreted and jitted                                                                                   |
 
 `selfhost/coro.texel` is such a feature's lowering pass: it turns a checked `gen fn` body into a frame class and a `resume`
 function over the ordinary IR (see "Built so far" under Concurrency in `docs/DESIGN.md`), so the backends, the interpreter, the

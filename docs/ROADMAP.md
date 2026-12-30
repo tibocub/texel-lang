@@ -24,10 +24,10 @@ nothing. Under `--jit` and `--interp` nothing inlines (TinyCC never does), so wh
 
 Measured 2026-12-28, std against the C call:
 
-| | compiled | jit | interp |
-|---|---|---|---|
-| `math.sqrt` (thin wrapper) | same | 1.15x | 2x |
-| `str.find` (loop in Texel) against `strstr` | 0.12 s against under 0.01 s | 24x | over 2000x |
+|                                             | compiled                    | jit   | interp     |
+|---------------------------------------------|-----------------------------|-------|------------|
+| `math.sqrt` (thin wrapper)                  | same                        | 1.15x | 2x         |
+| `str.find` (loop in Texel) against `strstr` | 0.12 s against under 0.01 s | 24x   | over 2000x |
 
 `str.find`, `str.rfind` and `str.repeat` have since moved into the runtime (C, `memchr`/`memcmp`/`memcpy`): `find` is now
 on par with `strstr` compiled, and the same code serves the interpreter. `join` (behind every `"#{...}"`) and `StringBuilder.add` copy in one go too, which brought

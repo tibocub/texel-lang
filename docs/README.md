@@ -67,33 +67,33 @@ cannot change a program (a file that does not parse gets the whitespace rules on
 
 ## Documents
 
-| File | What it is |
-|---|---|
-| `examples/` | fourteen programs, one per feature group, each with the output it must print; the tests run them |
-| `FEATURES.md` | everything that is not plain C, with the C it stands for |
-| `DESIGN.md` | decisions and their reasons: syntax, memory model, concurrency, macros, interop, JIT |
-| `ARCHITECTURE.md` | the pipeline, the typed IR, how backends stay equal, which test guards which stage |
-| `AST.md` | the syntax-tree conventions macros see |
-| `SAFETY.md` | what "memory safe" means for texel, what Zig, Odin, D, Pony, ARC, Checked C, Cyclone, Fil-C, V and Miri did, the `--safe` switch and the plan |
-| `MEMORY_SAFETY.md` | proposal: what safety can be promised, the steps from counted to manual memory, the holes measured today, warnings, the order of work |
-| `REGIONS.md` | deferred design: regions, memory checked at compile time without counts or a collector, after Goose |
-| `BORROWING.md` | holes found at the C boundary and in recursion, and features to take from other languages |
-| `MEMORY_MODEL.md` | how Goose manages memory, what of it is portable, and a proposal without a borrow checker |
-| `GOOSE_IDEAS.md` | array kinds and operations worth taking from Goose, and what slows Texel's C down |
-| `CONCURRENCY.md` | design (not built): tasks on fibers, threads, targets, and why |
-| `FROM_C.md` | what stays C, what differs, what happens without you writing it |
-| `APPS.md` | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it |
-| `SPEC.md` | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C |
-| `SYNTAX_NEXT.md` | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy) |
-| `DOCGEN_STUDY.md` | what rustdoc, Go, Nim, Julia, Elixir, Dart, Zig, JSDoc/TSDoc, odoc, Javadoc and Doxygen do for doc comments, from their own pages, and what we take |
-| `TYPE_STUDY.md` | types as values: what Zig, Nim, Odin, Jai, Rust, Go and Mojo do (Zig, Rust and Go run here), what texel has and lacks, and a staged proposal for `type` and compile-time type information |
-| `IDE.md` | editors: what `texelc lsp` does and how to set it up, what Clojure/CIDER, SLIME, Pharo and IntelliJ do that texel could take, and a plan, by value for cost |
-| `DOCGEN.md` | the doc generator: `##` comments, the model, the REPL's `doc.gen`, HTML / Markdown / LaTeX / man page / JSON output, editor support; with a worked example in `doc_example/` |
-| `SURVEY.md` | what Zig, Odin, D, Go, Pony, Objective-C/Swift and others did, what texel has and lacks (tested), and the checklist of syntax decisions to take before the parser changes again |
-| `CYCLES.md` | reference counting and cycles: what leaks, `weak[T]`, what other languages do |
-| `DEBUGGING.md` | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow |
-| `BENCHMARKS.md` | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, the scaling check, how to run them |
-| `SELFHOST.md` | how the compiler is written in texel and checked against the Nim one |
+| File               | What it is                                                                                                                                                                                |
+|--------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `examples/`        | fourteen programs, one per feature group, each with the output it must print; the tests run them                                                                                          |
+| `FEATURES.md`      | everything that is not plain C, with the C it stands for                                                                                                                                  |
+| `DESIGN.md`        | decisions and their reasons: syntax, memory model, concurrency, macros, interop, JIT                                                                                                      |
+| `ARCHITECTURE.md`  | the pipeline, the typed IR, how backends stay equal, which test guards which stage                                                                                                        |
+| `AST.md`           | the syntax-tree conventions macros see                                                                                                                                                    |
+| `SAFETY.md`        | what "memory safe" means for texel, what Zig, Odin, D, Pony, ARC, Checked C, Cyclone, Fil-C, V and Miri did, the `--safe` switch and the plan                                             |
+| `MEMORY_SAFETY.md` | proposal: what safety can be promised, the steps from counted to manual memory, the holes measured today, warnings, the order of work                                                     |
+| `REGIONS.md`       | deferred design: regions, memory checked at compile time without counts or a collector, after Goose                                                                                       |
+| `BORROWING.md`     | holes found at the C boundary and in recursion, and features to take from other languages                                                                                                 |
+| `MEMORY_MODEL.md`  | how Goose manages memory, what of it is portable, and a proposal without a borrow checker                                                                                                 |
+| `GOOSE_IDEAS.md`   | array kinds and operations worth taking from Goose, and what slows Texel's C down                                                                                                         |
+| `CONCURRENCY.md`   | design (not built): tasks on fibers, threads, targets, and why                                                                                                                            |
+| `FROM_C.md`        | what stays C, what differs, what happens without you writing it                                                                                                                           |
+| `APPS.md`          | the friction log: what got in the way while writing real programs (the standard library too), and what was done about it                                                                  |
+| `SPEC.md`          | the precise rules, one topic at a time (names and mutability, scope, visibility, closures), each tested; "as in C11 §x" where texel equals C                                              |
+| `SYNTAX_NEXT.md`   | the syntax we agreed on (built 2026-12-24), as the reviewable proposal file it started as (blocks, `;`, braces, match arms, strings, `if let`, slices, privacy)                           |
+| `DOCGEN_STUDY.md`  | what rustdoc, Go, Nim, Julia, Elixir, Dart, Zig, JSDoc/TSDoc, odoc, Javadoc and Doxygen do for doc comments, from their own pages, and what we take                                       |
+| `TYPE_STUDY.md`    | types as values: what Zig, Nim, Odin, Jai, Rust, Go and Mojo do (Zig, Rust and Go run here), what texel has and lacks, and a staged proposal for `type` and compile-time type information |
+| `IDE.md`           | editors: what `texelc lsp` does and how to set it up, what Clojure/CIDER, SLIME, Pharo and IntelliJ do that texel could take, and a plan, by value for cost                               |
+| `DOCGEN.md`        | the doc generator: `##` comments, the model, the REPL's `doc.gen`, HTML / Markdown / LaTeX / man page / JSON output, editor support; with a worked example in `doc_example/`              |
+| `SURVEY.md`        | what Zig, Odin, D, Go, Pony, Objective-C/Swift and others did, what texel has and lacks (tested), and the checklist of syntax decisions to take before the parser changes again           |
+| `CYCLES.md`        | reference counting and cycles: what leaks, `weak[T]`, what other languages do                                                                                                             |
+| `DEBUGGING.md`     | the debugger, the REPL's `:break`, gdb pretty-printers, sanitizers, and `--stats`, `prof` and `--time` for finding what is slow                                                           |
+| `BENCHMARKS.md`    | 13 programs in texel, C, Nim and Lua, the measured costs, what they found, the scaling check, how to run them                                                                             |
+| `SELFHOST.md`      | how the compiler is written in texel and checked against the Nim one                                                                                                                      |
 
 ## Known limits
 

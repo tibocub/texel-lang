@@ -56,12 +56,12 @@ fn main()
 ## Measured (throwaway C, 2026-12-28, best of 7, other programs running)
 Time against passing a pool and a plain index (1.00), gcc and clang at -O2:
 
-| | one pool per type | pointer + generation, 16 B | the same in 8 B | raw pointers |
-|---|---|---|---|---|
-| tree in cache | 0.88-1.02 | 0.84-0.92 | 0.81-0.83 | 0.73-0.83 |
-| 1M-node tree | 0.90-1.02 | 1.14-1.17 | 0.88-0.91 | 0.83-0.87 |
-| shuffled chain | 1.00 | 0.99-1.00 | 1.00-1.02 | 0.95-0.98 |
-| entities with removal | 0.96-1.00 | 1.14-1.39 | 0.82-0.97 | 0.70-0.76 |
+|                       | one pool per type | pointer + generation, 16 B | the same in 8 B | raw pointers |
+|-----------------------|-------------------|----------------------------|-----------------|--------------|
+| tree in cache         | 0.88-1.02         | 0.84-0.92                  | 0.81-0.83       | 0.73-0.83    |
+| 1M-node tree          | 0.90-1.02         | 1.14-1.17                  | 0.88-0.91       | 0.83-0.87    |
+| shuffled chain        | 1.00              | 0.99-1.00                  | 1.00-1.02       | 0.95-0.98    |
+| entities with removal | 0.96-1.00         | 1.14-1.39                  | 0.82-0.97       | 0.70-0.76    |
 
 A handle that carried a pointer to its pool cost up to 1.5 times the time and 1.5 times the memory, so it was dropped.
 Slot retirement was not in the test, and nothing was compared with today's classes or run under the JIT.
@@ -69,12 +69,12 @@ Slot retirement was not in the test, and nothing was compared with today's class
 ## Pools against classes (2026-12-28, best of 3, one machine with other programs running)
 `tree` builds and walks 32k-node trees; `ent` updates 10,000 entities and replaces 200 a round.
 
-| Seconds | compiled -O2 | `--jit` | `--interp` (1/20 the work) |
-|---|---|---|---|
-| tree, class | 0.50 | 1.14 | 4.5 |
-| tree, pool | 0.34 | 1.58 | 37.3 |
-| ent, class | 0.38 | 2.51 | 1.4 |
-| ent, pool | 0.28 | 3.51 | 7.3 |
+| Seconds     | compiled -O2 | `--jit` | `--interp` (1/20 the work) |
+|-------------|--------------|---------|----------------------------|
+| tree, class | 0.50         | 1.14    | 4.5                        |
+| tree, pool  | 0.34         | 1.58    | 37.3                       |
+| ent, class  | 0.38         | 2.51    | 1.4                        |
+| ent, pool   | 0.28         | 3.51    | 7.3                        |
 
 Memory was about the same. Compiled, pools are 1.4 times as fast; under TinyCC 1.4 times as slow, and in the interpreter 5 to
 8 times. Likely cause, not profiled: every field read through a handle calls `_at()`, which neither of those inlines.

@@ -6,17 +6,17 @@ replaces it, and in which order to do it. Nothing is deleted before the last lin
 
 ## What still needs Nim (checked 2026-12-24)
 
-| # | What | Why it needs Nim | Replacement | Size |
-|---|------|------------------|-------------|------|
-| 1 | `tests/run.sh` lines 6-8 | builds `build/programs`, `build/roundtrip`, `build/syntax_cases` and `build/texel` with `nim c` | build them with `texelc` (after 2) | 3 lines |
-| 2 | **The test runners** `tests/programs.nim` (155 lines), `tests/roundtrip.nim` (39), `tests/syntax_cases.nim` (112) | they are Nim programs | rewrite in texel on a small `std/testing` (below) | 3 programs |
-| 3 | `tests/bootstrap.sh` stage 0 | stage 1 is built by `build/texel`; `c0` (Nim's C for the compiler) is compared with `c1` | stage 1 = `make` from the seed; keep the stage 2 = stage 3 fixpoint check and `tests/seed.sh` | 1 script |
-| 4 | **The `*_same` comparisons**: `lexer_same`, `parser_same`, `printer_same`, `modules_same`, `check_same` (+ `.py`), `backend_same` (+ `.py`), `macros_same`, `repl_same`, `debug_same` | each compares texelc with the Nim compiler as the reference | frozen reference results (see decision D1) | 9 scripts, 2 py |
-| 5 | The helper programs of those comparisons: `selfhost/tokens.texel`, `selfhost/dump.texel` (astdump, printdump, modulesdump, checkdump and ccdump merged into one program, 2026-12-24) and `cimportdump.texel` | built by `build/texel` so the stages can be run alone | build with `texelc`; they stay useful to record the frozen results | 7 programs |
-| 6 | **Tests whose subject is the Nim binary**: `tests/repl.sh`, `tests/debug.sh`, `tests/export.sh` (first half), `tests/build_script.sh`, `tests/threads.sh:44` | they run `build/texel repl`, `build/texel dbg`, ... to test the Nim REPL and debugger | point them at `build/texelc` (`repl_same` and `debug_same` already prove it behaves the same on 6 sessions and 8 scripts) | 5 scripts |
-| 7 | `tests/layering.sh` | checks the layering rules by grepping `compiler/*.nim` | the same rules over `selfhost/*.texel` | 1 script |
-| 8 | `docs/` and `selfhost/*.texel` comments | say "port of compiler/x.nim", "frozen", "checked against the Nim compiler" | rewrite when the above is done; the comments about origin can stay as history | docs |
-| 9 | **`std/` and `selfhost/` must use the old syntax** where the Nim compiler reads them (`std/prelude.texel`, and everything the `*_same` tests parse) | the Nim parser cannot read the new syntax | disappears with 4: std may then use `|`-less arms, short type names, braces, slices | a rule |
+| # | What                                                                                                                                                                                                         | Why it needs Nim                                                                                | Replacement                                                                                                               | Size                                          |
+|---|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------|
+| 1 | `tests/run.sh` lines 6-8                                                                                                                                                                                     | builds `build/programs`, `build/roundtrip`, `build/syntax_cases` and `build/texel` with `nim c` | build them with `texelc` (after 2)                                                                                        | 3 lines                                       |
+| 2 | **The test runners** `tests/programs.nim` (155 lines), `tests/roundtrip.nim` (39), `tests/syntax_cases.nim` (112)                                                                                            | they are Nim programs                                                                           | rewrite in texel on a small `std/testing` (below)                                                                         | 3 programs                                    |
+| 3 | `tests/bootstrap.sh` stage 0                                                                                                                                                                                 | stage 1 is built by `build/texel`; `c0` (Nim's C for the compiler) is compared with `c1`        | stage 1 = `make` from the seed; keep the stage 2 = stage 3 fixpoint check and `tests/seed.sh`                             | 1 script                                      |
+| 4 | **The `*_same` comparisons**: `lexer_same`, `parser_same`, `printer_same`, `modules_same`, `check_same` (+ `.py`), `backend_same` (+ `.py`), `macros_same`, `repl_same`, `debug_same`                        | each compares texelc with the Nim compiler as the reference                                     | frozen reference results (see decision D1)                                                                                | 9 scripts, 2 py                               |
+| 5 | The helper programs of those comparisons: `selfhost/tokens.texel`, `selfhost/dump.texel` (astdump, printdump, modulesdump, checkdump and ccdump merged into one program, 2026-12-24) and `cimportdump.texel` | built by `build/texel` so the stages can be run alone                                           | build with `texelc`; they stay useful to record the frozen results                                                        | 7 programs                                    |
+| 6 | **Tests whose subject is the Nim binary**: `tests/repl.sh`, `tests/debug.sh`, `tests/export.sh` (first half), `tests/build_script.sh`, `tests/threads.sh:44`                                                 | they run `build/texel repl`, `build/texel dbg`, ... to test the Nim REPL and debugger           | point them at `build/texelc` (`repl_same` and `debug_same` already prove it behaves the same on 6 sessions and 8 scripts) | 5 scripts                                     |
+| 7 | `tests/layering.sh`                                                                                                                                                                                          | checks the layering rules by grepping `compiler/*.nim`                                          | the same rules over `selfhost/*.texel`                                                                                    | 1 script                                      |
+| 8 | `docs/` and `selfhost/*.texel` comments                                                                                                                                                                      | say "port of compiler/x.nim", "frozen", "checked against the Nim compiler"                      | rewrite when the above is done; the comments about origin can stay as history                                             | docs                                          |
+| 9 | **`std/` and `selfhost/` must use the old syntax** where the Nim compiler reads them (`std/prelude.texel`, and everything the `*_same` tests parse)                                                          | the Nim parser cannot read the new syntax                                                       | disappears with 4: std may then use `                                                                                     | `-less arms, short type names, braces, slices | a rule |
 
 ## What does NOT need Nim (do not count it)
 
@@ -30,14 +30,14 @@ replaces it, and in which order to do it. Nothing is deleted before the last lin
 
 `tests/programs.nim` is the only runner that does real work. What it uses, and what `std` has now:
 
-| needs | now |
-|-------|-----|
+| needs                                                                | now                                                                                                                                                                      |
+|----------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | run a command, get **stdout, stderr and the exit status separately** | `os.run` (status only) and `os.capture` (stdout only): add `proc.run(cmd) -> Output { out, err, code }` (the Nim runner does it with `2> file`; the same works in texel) |
-| environment for one command (`ASAN_OPTIONS=...`, `WINEDEBUG`) | `os.getenv`; setting is by prefixing the command: no new feature |
-| read the `# expect:` header lines of a file | `os.read_file`, `str` functions: fine |
-| temp directory, list files | `fs` has `list_dir`, `mkdir_all`, `remove_all`; add `temp_dir()` if missing |
-| a suite with counters, a failure report, an exit status | new, ~40 lines: `Suite.check(name, ok, detail)`, `Suite.finish()` |
-| compare against a recorded result, or record it | new: `golden(name, text)` with `--update` (D1) |
+| environment for one command (`ASAN_OPTIONS=...`, `WINEDEBUG`)        | `os.getenv`; setting is by prefixing the command: no new feature                                                                                                         |
+| read the `# expect:` header lines of a file                          | `os.read_file`, `str` functions: fine                                                                                                                                    |
+| temp directory, list files                                           | `fs` has `list_dir`, `mkdir_all`, `remove_all`; add `temp_dir()` if missing                                                                                              |
+| a suite with counters, a failure report, an exit status              | new, ~40 lines: `Suite.check(name, ok, detail)`, `Suite.finish()`                                                                                                        |
+| compare against a recorded result, or record it                      | new: `golden(name, text)` with `--update` (D1)                                                                                                                           |
 
 So `std/testing` is small: `Output`, `run`, `Suite`, `golden`. The runners then become ordinary texel programs in `tests/` (built by `texelc`, run by `run.sh`),
 and a program's own tests can use `Suite` too (`test "name" { ... }` stays a library macro, as decided).
@@ -58,17 +58,17 @@ The Nim compiler is only useful as a reference **for the corpus we have today** 
 
 ## Done so far (2026-12-24)
 
-| # | | state |
-|---|-|-------|
-| 1 | `tests/run.sh` builds with `nim c` | **done**: it runs `make` (the seed), builds the current sources with that compiler, then the runners with `texelc` |
-| 2 | the three Nim test runners | **done**: `tests/programs.texel` (on `std/testing`), `selfhost/roundtrip.texel`, `selfhost/syntax_cases.texel` (imports `selfhost/` modules, so they live there). The old ones are still in the tree, unused |
-| 3 | `tests/bootstrap.sh` stage 0 | **done**: stage 1 is `build/texelc`; stage 1 and 2 must write identical C, and stage 2 and 3 must be the same binary |
-| 4 | the nine `*_same` comparisons | **done**: replaced by `python3 tests/golden.py` (2,200+ SHA-256 results recorded at the tag `nim-last` while all nine passed). `macros_same` has no golden: its 7 programs carry `# expect:` lines. The scripts are still in the tree, unused |
-| 5 | the `*dump.texel` helpers | still used, built by `texelc` (`golden.py` builds them) |
-| 6 | tests whose subject was the Nim binary | **done**: `repl.sh`, `debug.sh`, `export.sh`, `build_script.sh`, `threads.sh` now run `texelc` |
-| 7 | `tests/layering.sh` | **done**: same rules over `selfhost/` |
-| 8 | docs | partly: `docs/README.md`, `ARCHITECTURE.md`, `FEATURES.md`, CI comment |
-| 9 | std and selfhost in the old syntax | **lifted** for new code: the rule is now "only what the committed seed has" |
+| # |                                        | state                                                                                                                                                                                                                                         |
+|---|----------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| 1 | `tests/run.sh` builds with `nim c`     | **done**: it runs `make` (the seed), builds the current sources with that compiler, then the runners with `texelc`                                                                                                                            |
+| 2 | the three Nim test runners             | **done**: `tests/programs.texel` (on `std/testing`), `selfhost/roundtrip.texel`, `selfhost/syntax_cases.texel` (imports `selfhost/` modules, so they live there). The old ones are still in the tree, unused                                  |
+| 3 | `tests/bootstrap.sh` stage 0           | **done**: stage 1 is `build/texelc`; stage 1 and 2 must write identical C, and stage 2 and 3 must be the same binary                                                                                                                          |
+| 4 | the nine `*_same` comparisons          | **done**: replaced by `python3 tests/golden.py` (2,200+ SHA-256 results recorded at the tag `nim-last` while all nine passed). `macros_same` has no golden: its 7 programs carry `# expect:` lines. The scripts are still in the tree, unused |
+| 5 | the `*dump.texel` helpers              | still used, built by `texelc` (`golden.py` builds them)                                                                                                                                                                                       |
+| 6 | tests whose subject was the Nim binary | **done**: `repl.sh`, `debug.sh`, `export.sh`, `build_script.sh`, `threads.sh` now run `texelc`                                                                                                                                                |
+| 7 | `tests/layering.sh`                    | **done**: same rules over `selfhost/`                                                                                                                                                                                                         |
+| 8 | docs                                   | partly: `docs/README.md`, `ARCHITECTURE.md`, `FEATURES.md`, CI comment                                                                                                                                                                        |
+| 9 | std and selfhost in the old syntax     | **lifted** for new code: the rule is now "only what the committed seed has"                                                                                                                                                                   |
 
 What porting found (real gaps, now fixed in `selfhost/`, none of them in the Nim code):
 

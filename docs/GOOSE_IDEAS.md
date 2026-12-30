@@ -5,26 +5,26 @@ Goose's side is from its tutorial (`~/Code/goose/docs/tutorial.md`, sections 3 t
 
 ## Goose's array family
 
-| Goose | Meaning | Texel today | Worth taking? |
-|---|---|---|---|
-| `T[k]` | fixed size, stored inline | none (only C imports have them) | **yes**: C has it; no allocation, plain data, can cross threads cheaply |
-| `T[..k]` | holds up to `k`, stored inline, has a length | none | **yes**: small names and lists inside structs; full aborts |
-| `T[]` | built once, then fixed length | `array[T]` | little: a promise not to grow would let checks be hoisted |
-| `T[>..]` | grows without moving, so references survive | `array[T]` moves when it grows | only with reserved memory (`REGIONS.md`), not ISO C |
-| `T[>..<]` | grows and shrinks | `array[T]` | no: that is what `array` does |
-| `T[:]` | view | `slice[T]` (counted) | already there |
+| Goose     | Meaning                                      | Texel today                     | Worth taking?                                                           |
+|-----------|----------------------------------------------|---------------------------------|-------------------------------------------------------------------------|
+| `T[k]`    | fixed size, stored inline                    | none (only C imports have them) | **yes**: C has it; no allocation, plain data, can cross threads cheaply |
+| `T[..k]`  | holds up to `k`, stored inline, has a length | none                            | **yes**: small names and lists inside structs; full aborts              |
+| `T[]`     | built once, then fixed length                | `array[T]`                      | little: a promise not to grow would let checks be hoisted               |
+| `T[>..]`  | grows without moving, so references survive  | `array[T]` moves when it grows  | only with reserved memory (`REGIONS.md`), not ISO C                     |
+| `T[>..<]` | grows and shrinks                            | `array[T]`                      | no: that is what `array` does                                           |
+| `T[:]`    | view                                         | `slice[T]` (counted)            | already there                                                           |
 
 ## Operations
 
-| Idea | From | Texel today | Note |
-|---|---|---|---|
-| `a.append(other)`, `text.append("..")` | Goose, LuaJIT `buf:put` | `extend(a, b)`; `StringBuilder.add` pushes byte by byte | one copy of the whole block; cheap to do |
-| `a.reserve(n)`, then fill | LuaJIT `reserve`/`commit` | none | avoids regrowth; lets C read straight into an array |
-| `format(out, ...)` into a buffer | Goose, LuaJIT `buf:putf` | interpolation makes a new `str` | no temporary per piece |
-| `push` returns a reference to the new element | Goose `.=` | returns nothing | unsafe while arrays move; returning the index is safe |
-| build a returned value in place | Goose | a counted array is already returned without copying | nothing to do |
-| `split` gives views into the text | Goose | check what `std/str` allocates | measure first |
-| save and load as bytes, verified | Goose `to_bytes`, LuaJIT `string.buffer` encode | JSON | a later library; also a way to send between threads |
+| Idea                                          | From                                            | Texel today                                             | Note                                                  |
+|-----------------------------------------------|-------------------------------------------------|---------------------------------------------------------|-------------------------------------------------------|
+| `a.append(other)`, `text.append("..")`        | Goose, LuaJIT `buf:put`                         | `extend(a, b)`; `StringBuilder.add` pushes byte by byte | one copy of the whole block; cheap to do              |
+| `a.reserve(n)`, then fill                     | LuaJIT `reserve`/`commit`                       | none                                                    | avoids regrowth; lets C read straight into an array   |
+| `format(out, ...)` into a buffer              | Goose, LuaJIT `buf:putf`                        | interpolation makes a new `str`                         | no temporary per piece                                |
+| `push` returns a reference to the new element | Goose `.=`                                      | returns nothing                                         | unsafe while arrays move; returning the index is safe |
+| build a returned value in place               | Goose                                           | a counted array is already returned without copying     | nothing to do                                         |
+| `split` gives views into the text             | Goose                                           | check what `std/str` allocates                          | measure first                                         |
+| save and load as bytes, verified              | Goose `to_bytes`, LuaJIT `string.buffer` encode | JSON                                                    | a later library; also a way to send between threads   |
 
 ## What matters most for speed
 

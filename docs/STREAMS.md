@@ -4,15 +4,15 @@
 
 From blog posts, forum threads and `streamx`'s README (not surveys), plus where noted my own knowledge.
 
-| Where | Disliked | What we do about it |
-|---|---|---|
-| Node | `.pipe()` loses errors and leaks the other streams | errors are results that travel down the pipeline; every stage is closed |
-| Node | backpressure by hand (`write` returns false, `drain`) | pull only: nothing is read until asked for, `write` waits |
-| Node | two modes (bytes, objects), many events and states | one generic stream; no events |
-| Web streams | reader locks, a promise per step, speed | no locks; bytes travel in chunks |
-| Rust | pinning, a dropped `next()` future loses data | a fiber waits in place; no future is dropped |
-| Go | `bufio.Scanner` stops at 64 KiB and looks like a normal end | a line over the limit is an error |
-| Java | pipelines hard to debug | a `for` loop stays first class; a stage is an ordinary function |
+| Where       | Disliked                                                    | What we do about it                                                     |
+|-------------|-------------------------------------------------------------|-------------------------------------------------------------------------|
+| Node        | `.pipe()` loses errors and leaks the other streams          | errors are results that travel down the pipeline; every stage is closed |
+| Node        | backpressure by hand (`write` returns false, `drain`)       | pull only: nothing is read until asked for, `write` waits               |
+| Node        | two modes (bytes, objects), many events and states          | one generic stream; no events                                           |
+| Web streams | reader locks, a promise per step, speed                     | no locks; bytes travel in chunks                                        |
+| Rust        | pinning, a dropped `next()` future loses data               | a fiber waits in place; no future is dropped                            |
+| Go          | `bufio.Scanner` stops at 64 KiB and looks like a normal end | a line over the limit is an error                                       |
+| Java        | pipelines hard to debug                                     | a `for` loop stays first class; a stage is an ordinary function         |
 
 Kept: Go's tiny read/write contract; `streamx`'s guaranteed open-once, close-once lifecycle and one `pipeline` that
 cleans up everything; explicit chunk batching for speed (James Snell's critique of web streams).

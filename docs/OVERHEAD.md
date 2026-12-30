@@ -5,28 +5,28 @@ binary size spent beyond what the program needs to do its job.
 
 ## Already close to C
 
-| | Texel | C |
-|---|---|---|
-| hello world, stripped | 10.9 KB | 10.9 KB |
-| hello world, resident memory | 1.9 MB | 1.4 MB |
-| `array[int]`, `array[struct]` | 8 and 16 bytes per element | the same |
-| `Option`, `Result`, tuples, enums | no allocation | |
-| `push` in a loop, 512 MiB | 0.7 s | 0.8 s for the same `push` written in C |
-| float formatting (`%g`) | no overhead seen | |
+|                                   | Texel                      | C                                      |
+|-----------------------------------|----------------------------|----------------------------------------|
+| hello world, stripped             | 10.9 KB                    | 10.9 KB                                |
+| hello world, resident memory      | 1.9 MB                     | 1.4 MB                                 |
+| `array[int]`, `array[struct]`     | 8 and 16 bytes per element | the same                               |
+| `Option`, `Result`, tuples, enums | no allocation              |                                        |
+| `push` in a loop, 512 MiB         | 0.7 s                      | 0.8 s for the same `push` written in C |
+| float formatting (`%g`)           | no overhead seen           |                                        |
 
 Strings and other values that cannot form a cycle never reach the cycle collector.
 
 ## Fixed
 
-| Flaw | Effect |
-|---|---|
-| `s += x` copied the whole string each time | 200,000 appends: 2.9 s to 3 ms |
-| every allocation and free in a threaded program updated one shared atomic | 4 allocating threads: 0.87 s to 0.28 s |
-| `Map` lookups read the `alive` array | about 8% on `bench/programs/hashmap` |
-| `Map` index entries were 8 bytes | 122 MB to 79 MB on the same benchmark |
-| `slice` of a whole string, and `trim` with nothing to trim, made copies | no allocation |
-| `to_lower`/`to_upper` went through a `StringBuilder` | 3 allocations to 1 |
-| `-O 2` did not run the IR optimizer | one-thread blur: more than twice as fast |
+| Flaw                                                                      | Effect                                   |
+|---------------------------------------------------------------------------|------------------------------------------|
+| `s += x` copied the whole string each time                                | 200,000 appends: 2.9 s to 3 ms           |
+| every allocation and free in a threaded program updated one shared atomic | 4 allocating threads: 0.87 s to 0.28 s   |
+| `Map` lookups read the `alive` array                                      | about 8% on `bench/programs/hashmap`     |
+| `Map` index entries were 8 bytes                                          | 122 MB to 79 MB on the same benchmark    |
+| `slice` of a whole string, and `trim` with nothing to trim, made copies   | no allocation                            |
+| `to_lower`/`to_upper` went through a `StringBuilder`                      | 3 allocations to 1                       |
+| `-O 2` did not run the IR optimizer                                       | one-thread blur: more than twice as fast |
 
 ## Costs that are deliberate
 
@@ -55,14 +55,14 @@ Strings and other values that cannot form a cycle never reach the cycle collecto
 
 Summing the line lengths of a 36 MB file of a million lines:
 
-| Version | Peak memory | Instructions |
-|---|---|---|
-| C, `fgets` into one buffer | 1.6 MB | 245 M |
-| Texel, `read_into` one buffer, no strings | 1.9 MB | 60 M |
-| Texel, one buffer, a `str` per line | 1.8 MB | 231 M |
-| C, whole file and a copy per line, freed | 139 MB | 455 M |
-| Texel, `read_file().lines()` before | 147 MB | 667 M |
-| Texel, `read_file().lines()` after | 139 MB | 526 M |
+| Version                                   | Peak memory | Instructions |
+|-------------------------------------------|-------------|--------------|
+| C, `fgets` into one buffer                | 1.6 MB      | 245 M        |
+| Texel, `read_into` one buffer, no strings | 1.9 MB      | 60 M         |
+| Texel, one buffer, a `str` per line       | 1.8 MB      | 231 M        |
+| C, whole file and a copy per line, freed  | 139 MB      | 455 M        |
+| Texel, `read_file().lines()` before       | 147 MB      | 667 M        |
+| Texel, `read_file().lines()` after        | 139 MB      | 526 M        |
 
 The memory is the program's: C asked to do the same needs the same. The extra instructions were ours:
 

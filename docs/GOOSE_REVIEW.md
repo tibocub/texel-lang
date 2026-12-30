@@ -13,11 +13,11 @@ Only 3 is hard to port. Much of 1 and part of 2 work without it.
 ## Measured
 4,000,000 records built and summed, each with a short name made at run time. Best of 5, `-O2`, x86-64, a loaded machine.
 
-| | seconds | peak memory |
-|---|---|---|
-| Goose, name inline (`u8[..16]`) | 0.12 | 8 MB |
-| Texel today, name is a `str` | 0.52 | 27 MB |
-| Texel, name is a literal (no allocation) | 0.08 | 9 MB |
+|                                          | seconds | peak memory |
+|------------------------------------------|---------|-------------|
+| Goose, name inline (`u8[..16]`)          | 0.12    | 8 MB        |
+| Texel today, name is a `str`             | 0.52    | 27 MB       |
+| Texel, name is a literal (no allocation) | 0.08    | 9 MB        |
 
 One program, chosen to show allocation cost. The literal row suggests the gap is the allocations, not the generated code.
 
@@ -28,17 +28,17 @@ One program, chosen to show allocation cost. The literal row suggests the gap is
 arrays (200,000 short-lived arrays of 200: `array[int]` 0.17 s, `int[..256]` 0.13 s, C 0.06 s).
 
 ## Take
-| Idea | What you write (sketch) | Needs the checker | Size | Verdict |
-|---|---|---|---|---|
-| Inline arrays of fixed length and of fixed capacity, inline strings | `grid: int[64]`, `name: str[..16]` | no: they are plain values | medium | **first** |
-| Drop bounds checks proven by a loop or an `assert(a.len == W)` | nothing new | no | medium | yes |
-| `append`, `reserve`, formatting into a buffer | methods | no | small | yes |
-| Inline a lambda that does not escape | nothing new | no | medium | later |
-| Flat data to bytes and back, verified | a library | no | medium | after inline arrays |
-| Local growable arrays that never move, freed with the scope | `local out: int[..]` | a small local rule, below | large | measure first |
-| Growable or variable-size values packed inside arrays | `Order[>..]` | mostly | large | no: they cannot be indexed |
-| Parallel loops | | | | with the threads design |
-| The lifetime checker itself, `return from` | | | very large | no |
+| Idea                                                                | What you write (sketch)            | Needs the checker         | Size       | Verdict                    |
+|---------------------------------------------------------------------|------------------------------------|---------------------------|------------|----------------------------|
+| Inline arrays of fixed length and of fixed capacity, inline strings | `grid: int[64]`, `name: str[..16]` | no: they are plain values | medium     | **first**                  |
+| Drop bounds checks proven by a loop or an `assert(a.len == W)`      | nothing new                        | no                        | medium     | yes                        |
+| `append`, `reserve`, formatting into a buffer                       | methods                            | no                        | small      | yes                        |
+| Inline a lambda that does not escape                                | nothing new                        | no                        | medium     | later                      |
+| Flat data to bytes and back, verified                               | a library                          | no                        | medium     | after inline arrays        |
+| Local growable arrays that never move, freed with the scope         | `local out: int[..]`               | a small local rule, below | large      | measure first              |
+| Growable or variable-size values packed inside arrays               | `Order[>..]`                       | mostly                    | large      | no: they cannot be indexed |
+| Parallel loops                                                      |                                    |                           |            | with the threads design    |
+| The lifetime checker itself, `return from`                          |                                    |                           | very large | no                         |
 
 ### The small local rule (a proposal, not designed)
 A `local` array cannot be stored or returned, and is lent only as `ref` or `var`, which Texel already forbids storing. Each
@@ -48,14 +48,14 @@ returning it. Whether it beats a counted array by enough is unknown: an array al
 ## What blocks the full model
 Seen by running it:
 
-| Texel does this | Goose |
-|---|---|
-| store a function or closure in a field | "function value types are compile-time only and cannot be stored" |
-| an array of structs that each own a growable array | "array elements may not be resizable" |
-| two growable fields in one struct | only as a `root struct`, which cannot be passed by value or put in an array |
-| a recursive function with a growable local alive across the call | rejected |
-| index an array of variable-size records | rejected; only iteration |
-| detect a freed pool slot | no: the old reference reads the new value (Texel's pools stop the program) |
+| Texel does this                                                  | Goose                                                                       |
+|------------------------------------------------------------------|-----------------------------------------------------------------------------|
+| store a function or closure in a field                           | "function value types are compile-time only and cannot be stored"           |
+| an array of structs that each own a growable array               | "array elements may not be resizable"                                       |
+| two growable fields in one struct                                | only as a `root struct`, which cannot be passed by value or put in an array |
+| a recursive function with a growable local alive across the call | rejected                                                                    |
+| index an array of variable-size records                          | rejected; only iteration                                                    |
+| detect a freed pool slot                                         | no: the old reference reads the new value (Texel's pools stop the program)  |
 
 Behind them:
 - **The checker needs the whole program.** A function is re-checked and re-compiled for each combination of where its
