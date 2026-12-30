@@ -124,7 +124,7 @@ fn op_map_churn(n: int): i64
     m.set(i, i)
     if m.remove(i)
       t += 1
-  return t + m.count as i64
+  return t + m.len as i64
 
 fn op_map_iter(n: int): i64
   let m = Map[int, int].new()
