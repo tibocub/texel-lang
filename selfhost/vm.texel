@@ -2177,6 +2177,13 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
       sti64(pa(from, ARR_LEN), 0)
       sti64(pa(from, ARR_CAP), 0)
       st64(pa(from, ARR_DATA), 1)
+    | Builtin.RtCall if e.sval == "tx_bytes_rotate" =>
+      let at = eval_w(f, ea(e, 0))
+      let n = eval_w(f, ea(e, 1))
+      let size = eval_w(f, ea(e, 2))
+      let left = eval_w(f, ea(e, 3))
+      unsafe
+        rt_call(c.void, "tx_bytes_rotate", at as% usize as c.void*, n as% usize, size as% usize, left as% i32)
     | Builtin.RtCall if e.sval == "tx_bytes_add" =>
       let to = eval_w(f, ea(e, 0))
       let from = eval_w(f, ea(e, 1))

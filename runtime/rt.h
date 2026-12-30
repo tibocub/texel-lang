@@ -1850,6 +1850,17 @@ typedef struct tx_strs { tx_obj hdr; size_t len, cap; tx_str *data; } tx_strs;
 /* An array whose elements were handed to a thread (`move`) is left empty, with this in place of its data: reading an element
  * or adding one stops the program. */
 /* `to`, a new empty array, takes what `from` holds. Every array has the same header, whatever its element type. */
+/* std insert_at and remove_at: in the n elements at p, moves the last to the front (left == 0), or the first to the back. What an
+ * element refers to moves with its bytes, so no counts change. */
+static inline void tx_bytes_rotate(void *p, size_t n, size_t size, int32_t left) {
+  unsigned char small[128], *d = (unsigned char *)p, *t = small;
+  if (n < 2) return;
+  if (size > sizeof small && !(t = (unsigned char *)malloc(size))) tx_panic("out of memory", "insert_at");
+  size_t rest = (n - 1) * size;
+  if (left) { memcpy(t, d, size); memmove(d, d + size, rest); memcpy(d + rest, t, size); }
+  else      { memcpy(t, d + rest, size); memmove(d + size, d, rest); memcpy(d, t, size); }
+  if (t != small) free(t);
+}
 static inline void tx_arr_take(void *from, void *to) {
   unsigned char *f = (unsigned char *)from + sizeof(tx_obj), *t = (unsigned char *)to + sizeof(tx_obj);
   void *mark = TX_MOVED, *data;

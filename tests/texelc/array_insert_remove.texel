@@ -1,0 +1,48 @@
+# insert_at and remove_at move elements as raw memory: text, objects and structs must come through whole, at both ends.
+# expect: [a, b, c, d] a d [b, c]
+# expect: 0 1 2 3 4 | 0 4 | 1 2 3
+# expect: (9, z) (1, x) (2, y) | 1 x
+# expect: 4950 0
+
+class P
+  v: int = 0
+
+struct S
+  n: int
+  s: str
+
+fn show(a: array[P]): str
+  var t = ""
+  for p in a
+    t = t + (t.len > 0 ? " " : "") + "#{p.v}"
+  return t
+
+fn main()
+  var s: array[str] = ["b", "d"]
+  s.insert_at(0, "a")
+  s.insert_at(2, "c")
+  let all = "#{s}"
+  let first = s.remove_at(0)
+  let last = s.remove_at(s.len - 1)
+  print("#{all} #{first} #{last} #{s}")
+  var o: array[P] = []
+  for i in 0..5
+    o.insert_at(o.len, P.new(v: i))
+  let before = show(o)
+  let x = o.remove_at(0)
+  let y = o.remove_at(o.len - 1)
+  print("#{before} | #{x.v} #{y.v} | #{show(o)}")
+  var st: array[S] = [S(n: 1, s: "x"), S(n: 2, s: "y")]
+  st.insert_at(0, S(n: 9, s: "z"))
+  var line = ""
+  for e in st
+    line = line + "(#{e.n}, #{e.s}) "
+  let gone = st.remove_at(1)
+  print("#{line}| #{gone.n} #{gone.s}")
+  var q: array[int] = []
+  for i in 0..100
+    q.insert_at(0, i)
+  var sum = 0
+  while q.len > 0
+    sum += q.remove_at(0)
+  print("#{sum} #{q.len}")

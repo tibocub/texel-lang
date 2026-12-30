@@ -399,29 +399,27 @@ fn sub[T](self: array[T], lo: int, hi: int): array[T]
     out.push(self[i])
   return out
 
+## The last element of a[from..] goes to the front of it, or (`left`) the first one to the back: one move of memory in C.
+fn _rotate[T](a: array[T], from: int, left: bool)
+  unsafe
+    let p = a.ptr
+    let size = (&p[1]) as usize - p as usize                  # the distance between two elements is the size of one
+    rt_call(c.void, "tx_bytes_rotate", &p[from] as c.void*, (a.len - from) as usize, size, (left ? 1 : 0) as i32)
+
 ## Puts x at position i, moving the later elements up.
 fn insert_at[T](self: array[T], i: int, x: T)
   if i < 0 || i > self.len as int
     panic("insert_at: position out of bounds")
   self.push(x)
-  var j = self.len as int - 1
-  while j > i
-    self[j] = self[j - 1]
-    j -= 1
-  self[i] = x
+  _rotate(self, i, false)
 
 ## Removes and returns the element at position i, moving the later elements down.
 @discardable
 fn remove_at[T](self: array[T], i: int): T
   if i < 0 || i >= self.len as int
     panic("remove_at: position out of bounds")
-  let x = self[i]
-  var j = i
-  while j + 1 < self.len as int
-    self[j] = self[j + 1]
-    j += 1
-  self.pop()
-  return x
+  _rotate(self, i, true)
+  return self.pop()
 
 fn _merge_sort[T](a: array[T], tmp: array[T], lo: int, hi: int, less: fn(T, T): bool)
   if hi - lo < 2
