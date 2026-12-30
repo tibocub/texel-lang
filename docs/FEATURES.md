@@ -799,7 +799,7 @@ a closure through it; there is no helper for that yet.
   name works when only one imported module has it, and is an error saying how to qualify it when several do. A variable of the same name as an imported module
   (a parameter, a local, a loop variable, a name a match binds) hides the module in its own function only; a variable at the top of the file hides it everywhere.
   (The compiler renames the clashing definitions to `module__name`; that is what C and a debugger see.)
-- **Dependencies (`.txpm/deps.map`).** When a `.txpm/deps.map` is found in the folder of the program's main file or above it, `import NAME` and `import NAME/a/b` can name a
+- **Dependencies (`.txpm/deps.map`).** When a `.txpm/deps.map` is found in the folder of the program's main file or above it, `import NAME` and `import NAME/a/b` can name a `TEXEL_DEPS_MAP=FILE` names the map to read instead of searching for one (its roots count from the folder that holds its `.txpm` folder): a program installed with `txpm install -g` lives in the store, away from the map, and its launcher sets this.
   package: `NAME` alone loads the package's entry module (`<name>.texel`, or the file its `entry:` names), `NAME/a/b` loads `a/b.texel` under the package's import root
   (`source:`). The file is read by the compiler and written by `txpm`, never by hand (`apps/txpm`); it holds one line `NAME<TAB>ROOT<TAB>ENTRY` per name the project may
   import, and below a line `[ROOT]` the names that package's own files may import, so **the table is per package**: package A can mean `logger@1` by `logger` while package B means

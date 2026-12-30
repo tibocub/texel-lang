@@ -14,6 +14,7 @@ import lock
 import manifest
 import resolve
 import graph
+import shim
 import prune
 import update
 import client
@@ -26,7 +27,29 @@ fn fail(what: str)
   exit_status = 1
 
 ## The project folder as an absolute path.
-fn project_dir(dir: str): Result[str, str]
+## The folder where the global programs live: a project like any other (package.yaml, package.lock, .txpm/deps.map) that nobody works in.
+fn world_dir(): Result[str, str]
+  let root = store.root()?
+  return ok(path.join_path(root, "world"))
+
+## Makes the world project if it is not there yet (an empty `requires`).
+fn ensure_world(dir: str): Result[bool, str]
+  let file = path.join_path(dir, "package.yaml")
+  if fs.exists(file)
+    return ok(false)
+  match fs.make_dir_all(dir)
+    | err(e) => return err("cannot make #{dir}: #{fs.message(e)}")
+    | ok(_) =>
+      let _made = true
+  match fs.write_file_atomic(file, "name: world\nversion: \"0.0.0\"\nkind: app\n\n# the programs installed with `txpm install -g`\nrequires:\n")
+    | err(e) => return err("cannot write #{file}: #{fs.message(e)}")
+    | ok(_) => return ok(true)
+
+fn project_dir(dir: str, global: bool = false): Result[str, str]
+  if global
+    let w = world_dir()?
+    let _ = ensure_world(w)?
+    return ok(w)
   if path.is_absolute(dir)
     return ok(path.clean_path(dir))
   match fs.current_dir()
@@ -44,6 +67,22 @@ fn read_lock(dir: str): Result[lock.Lock, str]
       match lock.parse(text)
         | ok(l) => return ok(l)
         | err(e) => return err(e)
+
+## After the world has been resolved: a launcher for each program, and the removal of those it no longer has.
+fn make_launchers(w: str, r: resolve.Resolved): int
+  match shim.bin_dir()
+    | err(e) =>
+      fail(e)
+      return 1
+    | ok(bin) =>
+      match shim.refresh(w, bin, r)
+        | err(e) =>
+          fail(e)
+          return 1
+        | ok(names) =>
+          for n in names
+            print("launcher: #{path.join_path(bin, n)}")
+          return 0
 
 fn show_plan(r: resolve.Resolved, prev: lock.Lock)
   var names: array[str] = []
@@ -122,7 +161,24 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.
       code = 1
     | ok(r) =>
       show_plan(r, prev)
-      if !dry
+      var in_world = false
+      match world_dir()
+        | ok(w) => in_world = w == dir
+        | err(e) =>
+          let _no_world = true
+      if in_world && !dry
+        match shim.bin_dir()
+          | err(e) =>
+            fail(e)
+            code = 1
+          | ok(bin) =>
+            match shim.check(bin, r)
+              | err(e) =>
+                fail(e)
+                code = 1
+              | ok(_) =>
+                let _fine = true
+      if !dry && code == 0
         match resolve.write_files(dir, r)
           | err(e) =>
             fail(e)
@@ -133,6 +189,8 @@ fn sync(dir: str, new_text: str, relock: bool, dry: bool, source: Option[client.
                 print("note: #{e}")
               | ok(_) =>
                 let _recorded = true
+            if in_world
+              code = make_launchers(dir, r)
   if changed && (dry || code != 0)
     let _ = fs.write_file_atomic(file, old_text)
   return code
@@ -192,9 +250,9 @@ fn gc_cmd(dry: bool): int
           print("removed #{n} package#{n == 1 ? "" : "s"}")
           return 0
 
-fn outdated_cmd(dir: str, source: Option[client.Source]): int
+fn outdated_cmd(dir: str, global: bool, source: Option[client.Source]): int
   var d = "."
-  match project_dir(dir)
+  match project_dir(dir, global)
     | ok(x) => d = x
     | err(e) =>
       fail(e)
@@ -229,9 +287,9 @@ fn outdated_cmd(dir: str, source: Option[client.Source]): int
                     print("everything is up to date (or pinned)")
                   return 0
 
-fn upgrade_cmd(dir: str, names: array[str], dry: bool, source: Option[client.Source]): int
+fn upgrade_cmd(dir: str, global: bool, names: array[str], dry: bool, source: Option[client.Source]): int
   var d = "."
-  match project_dir(dir)
+  match project_dir(dir, global)
     | ok(x) => d = x
     | err(e) =>
       fail(e)
@@ -438,6 +496,7 @@ fn main(args): int
   cli("txpm")
     desc("The texel package manager (local half: package.yaml, package.lock, the store, and the name table the compiler reads).")
     opt(dir, str, "-C", "--dir", "The project folder (where package.yaml is)", ".")
+    opt(global, bool, "-g", "--global", "Work on the programs installed for you (the world) instead of a project")
     command("install [spec...]")
       alias("i")
       desc("With no name: resolve package.yaml, fill the store, write package.lock and .txpm/deps.map. With NAME[@RANGE]: add it to package.yaml first. A source folder is given relative to the project folder.")
@@ -453,12 +512,12 @@ fn main(args): int
       opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
         if exit_status == 0
-          var policy = ""
+          var policy = global ? "follow" : ""
           if pin
             policy = "pin"
           else if notify
@@ -478,7 +537,7 @@ fn main(args): int
       opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -495,7 +554,7 @@ fn main(args): int
       desc("What the lock holds: the names code imports, and every package.")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -522,7 +581,7 @@ fn main(args): int
       desc("Check that every package of the lock is in the store with the files it had. Linked folders are used where they are and not checked.")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -557,7 +616,7 @@ fn main(args): int
       desc("Why a package is in the lock: every chain from package.yaml down to it. PACKAGE is an import name, a package name or owner/name.")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -578,7 +637,7 @@ fn main(args): int
       desc("What the project asked for: the entries of package.yaml, with the version the lock holds and each one's policy. Everything else in the lock is there because one of these needs it.")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -607,7 +666,7 @@ fn main(args): int
       opt(index, str, "", "--index", "The package index (an address); default TXPM_INDEX")
       opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
       action()
-        exit_status = await outdated_cmd(dir, source_of(index, key))
+        exit_status = await outdated_cmd(dir, global, source_of(index, key))
 
     command("upgrade [name...]")
       alias("u")
@@ -616,7 +675,7 @@ fn main(args): int
       opt(key, str, "", "--key", "The public key the index is signed with, 64 hex digits; default TXPM_INDEX_KEY")
       opt(dry, bool, "-n", "--dry-run", "Show the plan and stop")
       action()
-        exit_status = await upgrade_cmd(dir, name, dry, source_of(index, key))
+        exit_status = await upgrade_cmd(dir, global, name, dry, source_of(index, key))
 
     command("info <package>")
       desc("What the index says about owner/name: its versions, and the newest one's dependencies and targets.")
@@ -637,7 +696,7 @@ fn main(args): int
       opt(owner, str, "", "--owner", "Who publishes it (the first part of `owner/name`)", "owner")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
@@ -653,7 +712,7 @@ fn main(args): int
       opt(secret_file, str, "", "--secret-file", "The signing key written by `txpm keygen`")
       action()
         var d = "."
-        match project_dir(dir)
+        match project_dir(dir, global)
           | ok(x) => d = x
           | err(e) =>
             fail(e)
