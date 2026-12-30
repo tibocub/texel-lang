@@ -999,7 +999,7 @@ _Static_assert(sizeof(int) == 4 && sizeof(short) == 2, "texel: int must be 32 bi
  * Reference cycles are found by a cycle collector (synchronous trial deletion, Bacon and Rajan 2001; docs/CYCLES.md). The flags it needs
  * live in the high bits of `weak`; the weak count is the low bits, and `weak == 0` still means "no weak reference
  * and no flag", which is when the memory may be freed. */
-typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); int32_t ci; int32_t cls; } tx_obj;   /* ci: where the object is in the candidate list; cls: class number, for method dispatch */
+typedef struct tx_obj { int32_t rc; int32_t weak; void (*drop)(void *); unsigned ci : 28; unsigned sc : 4; int32_t cls; } tx_obj;   /* ci: where the object is in the candidate list; sc: which free list its memory goes back to (0: free()); cls: class number, for method dispatch */
 #define TX_F_BUF   0x40000000   /* is in the candidate list */
 #define TX_F_DEAD  0x20000000   /* its count reached 0 while in the list: dropped already, the collector frees the memory */
 #define TX_F_DYING 0x10000000   /* garbage found by the collector, being dropped */
@@ -1054,7 +1054,14 @@ TX_RT_DEF int tx_cand_remove(void *o) {
 
 /* Per-thread buffers are freed when their thread ends. C has no thread-local destructors, so the first time a thread grows one it
  * registers with the platform (a pthread key on POSIX, a fiber-local-storage callback on Windows), which calls tx_thread_free. */
+/* Whether small objects have an allocator of their own (see `tx_new_raw`). */
+#if !defined(TX_NO_SMALL_ALLOC) && !defined(TX_HAS_ASAN) && !defined(__SANITIZE_ADDRESS__)
+#  define TX_SM_MAX 128
+#endif
 #ifdef TX_THREADS
+#  ifdef TX_SM_MAX
+TX_RT_API void tx_sm_thread_end(void);
+#  endif
 TX_RT_API void tx_thread_free(void);
 #if TX_RT_BODIES
 TX_RT_DEF void tx_thread_free(void) {
@@ -1063,6 +1070,9 @@ TX_RT_DEF void tx_thread_free(void) {
   free(tx_pending); tx_pending = NULL; tx_npending = tx_cappending = 0;
   free(tx_cand); tx_cand = NULL; tx_ncand = tx_capcand = 0;
   free(tx_gs); free(tx_gb); free(tx_gw); tx_gs = tx_gb = tx_gw = NULL; tx_gsn = tx_gscap = tx_gbn = tx_gbcap = tx_gwn = tx_gwcap = 0;
+#ifdef TX_SM_MAX
+  tx_sm_thread_end();
+#endif
 }
 #endif
 TX_RT_VAR(TX_TLS int tx_thread_registered);
@@ -1298,10 +1308,127 @@ TX_RT_DEF void tx_lk_del(void *p) {
 #endif
 
 /* A counted block whose header is set and whose rest is whatever malloc gave: for what is filled at once (a str). */
+/* Small objects (128 bytes or less, header included) are cut from 64 KiB blocks and, once freed, kept on a list per 16-byte size for
+ * the next one of that size: a few instructions where malloc takes dozens. The memory stays with the program: it is not given back to
+ * the system, nor used for another size. Off under AddressSanitizer, and with -D TX_NO_SMALL_ALLOC (for Valgrind and the like), which cannot
+ * see into the blocks. */
+#ifdef TX_SM_MAX
+#  define TX_SM_CLASSES (TX_SM_MAX / 16)
+#  define TX_SM_BLOCK 65536
+typedef struct tx_free { struct tx_free *next, *batch; } tx_free;
+TX_RT_VAR(TX_TLS tx_free *tx_sm_list[TX_SM_CLASSES + 1]);
+TX_RT_VAR(TX_TLS char *tx_sm_at);
+TX_RT_VAR(TX_TLS size_t tx_sm_left);
+#  ifdef TX_THREADS
+/* An object freed by another thread than the one that made it joins that thread's list. So that a thread which only receives does not
+ * hoard what the sender keeps asking for, a thread holding two batches of a size hands one to all, and a thread that ends hands over
+ * everything it holds. */
+#    define TX_SM_BATCH 256
+TX_RT_VAR(TX_TLS unsigned tx_sm_count[TX_SM_CLASSES + 1]);
+TX_RT_VARI(atomic_flag tx_sm_lock, ATOMIC_FLAG_INIT);
+TX_RT_VAR(tx_free *tx_sm_shared[TX_SM_CLASSES + 1]);      /* batches, linked through `batch` */
+TX_RT_VAR(tx_free *tx_sm_tails);                            /* unused ends of blocks: `batch` is where each one stops */
+static inline void tx_sm_locked(void) { while (atomic_flag_test_and_set_explicit(&tx_sm_lock, memory_order_acquire)) {} }
+static inline void tx_sm_unlock(void) { atomic_flag_clear_explicit(&tx_sm_lock, memory_order_release); }
+static inline void tx_sm_give(tx_free *batch, unsigned sc) {
+  tx_sm_locked();
+  batch->batch = tx_sm_shared[sc];
+  tx_sm_shared[sc] = batch;
+  tx_sm_unlock();
+}
+TX_RT_API TX_NOINLINE void tx_sm_share(unsigned sc);
+#    if TX_RT_BODIES
+TX_RT_DEF TX_NOINLINE void tx_sm_share(unsigned sc) {
+  tx_free *first = tx_sm_list[sc], *last = first;
+  for (int i = 1; i < TX_SM_BATCH; i++) last = last->next;
+  tx_sm_list[sc] = last->next;
+  last->next = NULL;
+  tx_sm_count[sc] -= TX_SM_BATCH;
+  tx_sm_give(first, sc);
+}
+TX_RT_DEF void tx_sm_thread_end(void) {
+  for (unsigned sc = 1; sc <= TX_SM_CLASSES; sc++) {
+    if (tx_sm_list[sc]) tx_sm_give(tx_sm_list[sc], sc);
+    tx_sm_list[sc] = NULL;
+    tx_sm_count[sc] = 0;
+  }
+  if (tx_sm_left >= TX_SM_MAX) {
+    tx_free *t = (tx_free *)tx_sm_at;
+    t->batch = (tx_free *)(tx_sm_at + tx_sm_left);
+    tx_sm_locked();
+    t->next = tx_sm_tails;
+    tx_sm_tails = t;
+    tx_sm_unlock();
+  }
+  tx_sm_left = 0;
+}
+#    endif
+#  endif
+/* The list for size class sc is empty: a batch from another thread, or a new piece of a block. NULL when there is no memory. */
+TX_RT_API TX_NOINLINE void *tx_sm_refill(unsigned sc);
+#  if TX_RT_BODIES
+TX_RT_DEF TX_NOINLINE void *tx_sm_refill(unsigned sc) {
+  size_t n = (size_t)sc * 16;
+#    ifdef TX_THREADS
+  tx_thread_register();
+  tx_sm_locked();
+  tx_free *f = tx_sm_shared[sc];
+  if (f) tx_sm_shared[sc] = f->batch;
+  tx_free *t = NULL;
+  if (!f && tx_sm_left < n && (t = tx_sm_tails) != NULL) tx_sm_tails = t->next;
+  tx_sm_unlock();
+  if (f) {
+    unsigned k = 0;
+    for (tx_free *q = f->next; q; q = q->next) k++;
+    tx_sm_list[sc] = f->next;
+    tx_sm_count[sc] = k;
+    return f;
+  }
+  if (t) { tx_sm_left = (size_t)((char *)t->batch - (char *)t); tx_sm_at = (char *)t; }
+#    endif
+  if (tx_sm_left < n) {
+    char *block = (char *)malloc(TX_SM_BLOCK);
+    if (!block) return NULL;
+    tx_sm_at = block;
+    tx_sm_left = TX_SM_BLOCK;
+  }
+  void *p = tx_sm_at;
+  tx_sm_at += n;
+  tx_sm_left -= n;
+  return p;
+}
+#  endif
+static inline void *tx_sm_get(unsigned sc) {
+  tx_free *f = tx_sm_list[sc];
+  if (TX_UNLIKELY(!f)) return tx_sm_refill(sc);
+  tx_sm_list[sc] = f->next;
+#  ifdef TX_THREADS
+  tx_sm_count[sc]--;
+#  endif
+  return f;
+}
+static inline void tx_sm_put(void *p, unsigned sc) {
+  tx_free *f = (tx_free *)p;
+  f->next = tx_sm_list[sc];
+#  ifdef TX_THREADS
+  if (!f->next) tx_thread_register();
+  tx_sm_list[sc] = f;
+  if (TX_UNLIKELY(++tx_sm_count[sc] >= 2 * TX_SM_BATCH)) tx_sm_share(sc);
+#  else
+  tx_sm_list[sc] = f;
+#  endif
+}
+#endif
 static inline void *tx_new_raw(size_t size, void (*drop)(void *), const char *loc) {
+#ifdef TX_SM_MAX
+  unsigned sc = size <= TX_SM_MAX ? (unsigned)((size + 15) / 16) : 0;
+  tx_obj *o = (tx_obj *)(sc ? tx_sm_get(sc) : malloc(size));
+#else
+  unsigned sc = 0;
   tx_obj *o = (tx_obj *)malloc(size);
+#endif
   if (TX_UNLIKELY(!o)) tx_panic("out of memory", loc);
-  o->rc = 1; o->weak = 0; o->drop = drop; o->ci = 0; o->cls = 0;
+  o->rc = 1; o->weak = 0; o->drop = drop; o->ci = 0; o->sc = sc; o->cls = 0;
   tx_live++;
   tx_lk_add(o, loc);
   TX_STAT(TXS_OBJ);
@@ -1321,7 +1448,15 @@ static inline void *tx_new_cls(size_t size, void (*drop)(void *), int32_t cls, c
   o->cls = cls;
   return o;
 }
-static inline void tx_free_mem(tx_obj *o) { tx_live--; tx_lk_del(o); TX_STAT(TXS_FREE); free(o); }
+static inline void tx_free_mem(tx_obj *o) {
+  tx_live--;
+  tx_lk_del(o);
+  TX_STAT(TXS_FREE);
+#ifdef TX_SM_MAX
+  if (o->sc) { tx_sm_put(o, o->sc); return; }
+#endif
+  free(o);
+}
 static inline void tx_run_drop(void *p) {
   tx_obj *o = (tx_obj *)p;
   o->weak++;
@@ -1509,7 +1644,7 @@ TX_RT_DEF TX_NOINLINE void tx_gc_buffer(tx_obj *o) {
     tx_cand = (tx_obj **)realloc(tx_cand, tx_capcand * sizeof(tx_obj *));
     if (!tx_cand) { fputs("texel: out of memory\n", stderr); exit(101); }
   }
-  o->ci = (int32_t)tx_ncand;
+  o->ci = (unsigned)tx_ncand;
   tx_cand[tx_ncand++] = o;
   if (tx_ncand >= tx_cand_limit) tx_collect();
 }

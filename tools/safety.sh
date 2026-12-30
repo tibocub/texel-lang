@@ -37,7 +37,7 @@ valgrind_() {   # reads of uninitialised memory, which ASan and UBSan do not see
   local f n=0 bad=0 want got
   for f in tests/texelc/*.texel; do
     grep -q '^# expect-error' "$f" && continue
-    "$T" build "$f" -o "$OUT/vg" > /dev/null 2>&1 || continue
+    "$T" build "$f" -D TX_NO_SMALL_ALLOC -o "$OUT/vg" > /dev/null 2>&1 || continue
     want=$(sed -n 's/^# expect-exit: *//p' "$f")
     (cd "$OUT" && timeout 120 valgrind -q --error-exitcode=99 --leak-check=no ./vg < /dev/null > /dev/null 2> vg.log)
     got=$?

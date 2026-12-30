@@ -1,0 +1,56 @@
+# Small objects are reused from per-thread lists. Threads that hand objects to each other, and many threads that each
+# allocate and end, must neither crash nor keep growing.
+# needs: threads
+# expect: received 200000 sum 19999900000
+# expect: short 400 sum 1980000
+# expect: kept 3000 ok
+
+import std/str
+import std/thread
+
+class Item
+  n: int = 0
+  s: str = ""
+
+fn consume(box: Mailbox[str]): int
+  var sum = 0
+  while true
+    let got = box.recv()
+    if let some(text) = got
+      let it = Item.new(n: text.len, s: text + "!")      # frees what the sender made, allocates its own
+      sum += (parse_int(text) ?? 0) as int
+      if it.n + 1 != it.s.len
+        print("bad")
+    else
+      return sum
+  return sum
+
+fn brief(k: int): int
+  var a: array[Item] = []
+  for i in 0..100
+    a.push(Item.new(n: i, s: "#{i + k}"))
+  var sum = 0
+  for x in a
+    sum += (parse_int(x.s) ?? 0) as int
+  return sum - k * 100
+
+fn main()
+  let box = Mailbox[str].new()
+  let t = spawn_thread(consume, box)
+  for i in 0..200000
+    let _ = box.send("#{i}")
+  box.close()
+  let sum = t.join()
+  print("received 200000 sum #{sum}")
+  var total = 0
+  for k in 0..400
+    total += spawn_thread(brief, k).join()
+  print("short 400 sum #{total}")
+  var keep: array[Item] = []
+  for i in 0..3000
+    keep.push(Item.new(n: i, s: "v#{i}"))
+  var ok = true
+  for i in 0..3000
+    if keep[i].n != i || keep[i].s != "v#{i}"
+      ok = false
+  print("kept #{keep.len} #{ok ? "ok" : "BROKEN"}")

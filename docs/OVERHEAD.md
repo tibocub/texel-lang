@@ -94,6 +94,21 @@ only when it can see that the part is never kept, and copy as today otherwise, s
 - **Traps to handle:** `c_str` and `.ptr` expect a NUL byte a view lacks; `slice`/`trim`/`+=` can hand on the same buffer; the
   source must be held for the loop, since the body may reassign it.
 
+## Small objects have their own allocator (2026-12-30)
+
+`binary_trees` was twice as fast in Nim as in C with `malloc`. The difference was entirely Nim's allocator (Nim on `malloc` was
+slower than C). `runtime/rt.h` now does the same for objects of 128 bytes or less, header included: cut from 64 KiB blocks, and kept
+on a per-thread list by 16-byte size once freed. With it, and the optimizer looking through `x.f as T`, `binary_trees` went from
+0.55 to 0.15 s (Nim 0.19, C 0.39).
+
+- **Cost:** the memory is not returned to the system or reused for another size, so a program that makes many objects of one size,
+  frees them and then makes many of another keeps both.
+- **Threads:** an object freed by another thread joins that thread's list; a list longer than 512 gives half to a shared one, and a
+  thread that ends hands over everything.
+- **Memory checkers** cannot see into the blocks: it is off under AddressSanitizer, and `-D TX_NO_SMALL_ALLOC` turns it off for
+  Valgrind (`tools/safety.sh` does).
+- **Not covered:** the data of arrays (it grows with `realloc`) and the interpreter, which allocates its objects itself.
+
 ## Not looked at
 
 Compile time (another line of work), the interpreter and the JIT (to be redesigned), macOS and Windows timings.
