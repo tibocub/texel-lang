@@ -62,15 +62,21 @@ Summing the line lengths of a 36 MB file of a million lines:
 | Texel, one buffer, a `str` per line | 1.8 MB | 231 M |
 | C, whole file and a copy per line, freed | 139 MB | 455 M |
 | Texel, `read_file().lines()` before | 147 MB | 667 M |
-| Texel, `read_file().lines()` after | 139 MB | 526 M |
+| Texel, `read_file().lines()` after | 139 MB | 592 M |
+| the same with `static` functions (not applied, below) | 139 MB | 526 M |
 
 The memory is the program's: C asked to do the same needs the same. The extra instructions were ours:
 
 - GCC merges `malloc` + `memset` back into `calloc`, so every string and object paid for `calloc`, and strings were zeroed before
   being overwritten.
 - Freeing a string went through the general path for objects.
-- Functions were emitted without `static`, so GCC kept them out of line in case something else called them.
 - `read_all` read a file over 1 MB in 64 KB strings and joined them into a second copy.
+
+**Found and not applied: functions are emitted without `static`,** so GCC keeps them out of line in case something else calls them.
+`static inline` in one-file builds gave 11% fewer instructions here, 14% on `strings`, 9% on `std_json` and 8% on `hashmap`. It was
+taken back because the extra inlining makes GCC report `-Wmaybe-uninitialized` on tagged unions (a false alarm in the case read),
+which fails `--werror` builds. To apply it one must either turn that warning off for the generated C, losing it as a check on the
+compiler's own output, or zero the unions, which costs run time.
 
 What is left of the difference is `split` and `find` as general functions (bounds checks, a 24-byte `str` returned by value) and one
 copy of the whole file, from the read buffer into the `str`.
