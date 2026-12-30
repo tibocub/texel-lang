@@ -36,10 +36,8 @@ Strings and other values that cannot form a cycle never reach the cycle collecto
 
 ## Design costs still there (each needs a decision)
 
-1. **No line-by-line reader.** `read_file(path).lines()` on a 36 MB file of a million lines used 147 MB and 0.31 s; C with
-   `fgets` used 1.6 MB and 0.04 s. `for` already accepts a class with `next(): Option[T]`, so a reader is little code. Open: what
-   happens when a read fails halfway. Ending the loop quietly loses data; a plain `f.read_line(): Result[Option[str], IoError]`
-   is explicit but verbose in a loop.
+1. **No line-by-line reader.** `read_file(path).lines()` holds the whole file and every line at once; see the breakdown below.
+   `for` already accepts a class with `next(): Option[T]`. Open: how a read error reaches the loop.
 2. **`split` and `slice` copy.** Splitting a 26-byte line in 6 makes 7 objects. A `str` already carries its owner, so a part
    could point into the original with no copy, as in Go. The price: a small part keeps the whole text alive.
 3. **The object header is 24 bytes** (count, weak count, drop function, collector index, class number). 16 bytes would save
@@ -52,6 +50,33 @@ Strings and other values that cannot form a cycle never reach the cycle collecto
 6. **The `hashmap` benchmark is still well behind C.** A hit reads the index, `keys` and `vals`, and the benchmark looks each
    key up twice (`get`, then store). An in-place update (`m.update(k, ...)` or similar) would halve that, and is a choice about
    the language's surface.
+
+## Transpiler or program? (2026-12-30)
+
+Summing the line lengths of a 36 MB file of a million lines:
+
+| Version | Peak memory | Instructions |
+|---|---|---|
+| C, `fgets` into one buffer | 1.6 MB | 245 M |
+| Texel, `read_into` one buffer, no strings | 1.9 MB | 60 M |
+| Texel, one buffer, a `str` per line | 1.8 MB | 231 M |
+| C, whole file and a copy per line, freed | 139 MB | 455 M |
+| Texel, `read_file().lines()` before | 147 MB | 667 M |
+| Texel, `read_file().lines()` after | 139 MB | 526 M |
+
+The memory is the program's: C asked to do the same needs the same. The extra instructions were ours:
+
+- GCC merges `malloc` + `memset` back into `calloc`, so every string and object paid for `calloc`, and strings were zeroed before
+  being overwritten.
+- Freeing a string went through the general path for objects.
+- Functions were emitted without `static`, so GCC kept them out of line in case something else called them.
+- `read_all` read a file over 1 MB in 64 KB strings and joined them into a second copy.
+
+What is left of the difference is `split` and `find` as general functions (bounds checks, a 24-byte `str` returned by value) and one
+copy of the whole file, from the read buffer into the `str`.
+
+**Method, for the next case:** write the same algorithm in Texel and in C; if Texel still differs, `perf stat -e instructions:u` for
+the size of the gap, `valgrind --tool=callgrind` for the function, `gdb` for the caller.
 
 ## Not looked at
 

@@ -235,7 +235,7 @@ class File
     let known = _sys_size(self.fd, self.path)
     match known
       | ok(n) =>
-        if n >= 0 && n < 1048576
+        if n >= 0 && n < 1073741824
           chunk = (n as int) + 1          # a regular file: one read gets it all, the next one sees the end
       | err(e) =>
         chunk = 65536

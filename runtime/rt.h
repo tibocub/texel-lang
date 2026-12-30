@@ -1297,17 +1297,23 @@ TX_RT_DEF void tx_lk_del(void *p) {
 #  define tx_lk_del(p) ((void)0)
 #endif
 
-static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
-  tx_obj *o = (tx_obj *)malloc(size);          /* malloc and clear: calloc is slower for small objects */
+/* A counted block whose header is set and whose rest is whatever malloc gave: for what is filled at once (a str). */
+static inline void *tx_new_raw(size_t size, void (*drop)(void *), const char *loc) {
+  tx_obj *o = (tx_obj *)malloc(size);
   if (TX_UNLIKELY(!o)) tx_panic("out of memory", loc);
-  memset(o, 0, size);
-  o->rc = 1;
-  o->drop = drop;
+  o->rc = 1; o->weak = 0; o->drop = drop; o->ci = 0; o->cls = 0;
   tx_live++;
   tx_lk_add(o, loc);
   TX_STAT(TXS_OBJ);
   TX_M_ALLOC(size);
   TX_STAT_ADD(TXS_BYTES, size);
+  return o;
+}
+/* Clears only what follows the header: the C compiler turns malloc + memset of a whole block back into calloc, which is slower
+ * for small ones. */
+static inline void *tx_new_obj(size_t size, void (*drop)(void *), const char *loc) {
+  char *o = (char *)tx_new_raw(size, drop, loc);
+  memset(o + sizeof(tx_obj), 0, size - sizeof(tx_obj));
   return o;
 }
 static inline void *tx_new_cls(size_t size, void (*drop)(void *), int32_t cls, const char *loc) {
@@ -1753,7 +1759,13 @@ TX_RT_API void tx_drop_plain(void *p);
 TX_RT_DEF void tx_drop_plain(void *p) { (void)p; }
 #endif
 static inline tx_str tx_retain_str(tx_str s) { tx_retain_(s.own); return s; }
-static inline void tx_release_str(tx_str s) { tx_release_(s.own); }
+/* A str holds no references and nothing weak can point at it: its buffer is freed at once, without the general drop path. */
+static inline void tx_release_str(tx_str s) {
+  tx_obj *o = s.own;
+  if (!o) return;
+  TX_STAT(TXS_RELEASE);
+  if (--o->rc == 0) { if (TX_UNLIKELY(o->drop != tx_drop_plain)) tx_release_slow(o); else tx_free_mem(o); }
+}
 /* A string that is being extended lives in a buffer with room to spare, so that `s += x` in a loop is not quadratic. Strings
  * never change, so writing past the longest one in the buffer is seen by no other; it only takes their NUL byte, which `c_str`
  * gives back with a copy that lasts as long as the buffer. */
@@ -1781,7 +1793,7 @@ static inline char *tx_c_str(tx_str s, const char *loc) {
   return (char *)s.p;
 }
 static inline tx_str tx_str_new(const char *p, size_t n, const char *loc) {
-  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
+  tx_obj *o = (tx_obj *)tx_new_raw(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
   TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   if (n) memcpy(d, p, n);
@@ -1819,7 +1831,7 @@ static inline tx_str tx_str_repeat(const void *s, size_t n, int64_t times) {
   if (times <= 0 || !n) return tx_str_new("", 0, "str.repeat");
   if ((uint64_t)times > (SIZE_MAX - sizeof(tx_obj) - 1) / n) tx_panic("out of memory", "str.repeat");
   size_t all = n * (size_t)times;
-  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + all + 1, tx_drop_plain, "str.repeat");
+  tx_obj *o = (tx_obj *)tx_new_raw(sizeof(tx_obj) + all + 1, tx_drop_plain, "str.repeat");
   TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   memcpy(d, s, n);
@@ -1866,10 +1878,11 @@ static inline void tx_bytes_add(void *to, const void *p, size_t n) {
 }
 static inline tx_str tx_str_join(const void *parts, const void *sep, size_t m) {
   const tx_strs *a = (const tx_strs *)parts;
+  if (a->len == 1) return tx_retain_str(a->data[0]);                      /* nothing to join: strings never change */
   size_t all = a->len ? (a->len - 1) * m : 0;
   for (size_t i = 0; i < a->len; i++) all += a->data[i].n;
   if (!all) return tx_str_new("", 0, "join");
-  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + all + 1, tx_drop_plain, "join");
+  tx_obj *o = (tx_obj *)tx_new_raw(sizeof(tx_obj) + all + 1, tx_drop_plain, "join");
   TX_STAT(TXS_STR);
   char *d = (char *)(o + 1), *at = d;
   for (size_t i = 0; i < a->len; i++) {
@@ -1952,7 +1965,7 @@ static inline tx_str tx_str_cat(tx_str a, tx_str b, const char *loc) {
     d[n] = 0;
     return (tx_str){ d, n, &s->hdr };
   }
-  tx_obj *o = (tx_obj *)tx_new_obj(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
+  tx_obj *o = (tx_obj *)tx_new_raw(sizeof(tx_obj) + n + 1, tx_drop_plain, loc);
   TX_STAT(TXS_STR);
   char *d = (char *)(o + 1);
   if (a.n) memcpy(d, a.p, a.n);
