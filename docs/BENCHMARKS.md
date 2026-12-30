@@ -41,31 +41,31 @@ texel is `texelc build -O 2`; `texel-manual` is the same program with manual mem
 
 ## Results
 
-Measured 2026-12-30 at commit `a47378c`. Every run made with `--write` is added to `bench/results.md` with its date and commit; that
+Measured 2026-12-30: the native tables at commit `394d793`, the interpreter tables at `a47378c`. Every run made with `--write` is added to `bench/results.md` with its date and commit; that
 file is not tracked by git.
 
 ### Compiled and jitted code (native sizes: C takes 0.2 to 0.4 s)
 
 | program | c s | nim s | texel s | texel-manual s | texel-jit s | luajit s | lua s | nim/c | texel/c | texel-manual/c | texel-jit/c | luajit/c | lua/c |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| fib (n=40) | 0.27 | 0.55 | 0.32 | - | 3.83 | 3.15 | 18.89 | 2.0x | 1.2x | - | 14.1x | 11.6x | 69.5x |
-| collatz (n=1000000) | 0.18 | 0.34 | 0.33 | - | 4.82 | 0.69 | 8.05 | 1.9x | 1.8x | - | 26.7x | 3.8x | 44.6x |
-| sieve (n=20000000) | 0.40 | 0.44 | 0.44 | - | 1.01 | 0.95 | 2.91 | 1.1x | 1.1x | - | 2.5x | 2.4x | 7.2x |
-| matmul (n=500) | 0.21 | 0.39 | 0.22 | 0.21 | 0.75 | 0.70 | 5.48 | 1.9x | 1.1x | 1.0x | 3.6x | 3.4x | 26.6x |
-| nbody (n=3000000) | 0.33 | 0.34 | 0.39 | 0.33 | 3.27 | 0.97 | 15.89 | 1.0x | 1.2x | 1.0x | 10.0x | 3.0x | 48.6x |
-| mandelbrot (n=2000) | 0.40 | 0.41 | 0.41 | - | 0.91 | 0.45 | 12.67 | 1.0x | 1.0x | - | 2.2x | 1.1x | 31.3x |
-| fannkuch (n=10) | 0.22 | 0.33 | 0.28 | - | 2.16 | 0.65 | 4.97 | 1.5x | 1.3x | - | 9.7x | 2.9x | 22.3x |
-| sort (n=3000000) | 0.29 | 0.35 | 0.36 | - | 1.57 | 0.73 | 3.24 | 1.2x | 1.2x | - | 5.5x | 2.5x | 11.3x |
-| binary_trees (n=16) | 0.39 | 0.20 | 0.44 | 0.44 | 1.21 | 0.68 | 2.29 | 0.5x | 1.1x | 1.1x | 3.1x | 1.7x | 5.8x |
-| hashmap (n=3000000) | 0.28 | 0.61 | 0.52 | 0.34 | 1.83 | 0.51 | 1.14 | 2.2x | 1.9x | 1.2x | 6.6x | 1.8x | 4.1x |
-| strings (n=3000000) | 0.27 | 0.22 | 0.15 | 0.26 | 1.14 | 0.36 | 4.41 | 0.8x | 0.6x | 1.0x | 4.2x | 1.3x | 16.1x |
-| lexer (n=1000000) | 0.31 | 0.38 | 0.35 | 0.32 | 5.15 | 1.38 | 20.00 | 1.2x | 1.1x | 1.0x | 16.5x | 4.4x | 63.9x |
-| dispatch (n=50000) | 0.15 | 0.31 | 0.15 | - | 1.23 | 1.04 | 3.64 | 2.1x | 1.0x | - | 8.4x | 7.1x | 24.9x |
-| std_print (n=1000000) | 0.12 | - | 0.08 | - | 0.27 | - | - | - | 0.7x | - | 2.1x | - | - |
-| std_sqrt (n=20000000) | 0.09 | - | 0.09 | - | 0.32 | - | - | - | 1.0x | - | 3.5x | - | - |
-| std_find (n=20000) | 0.01 | - | 0.01 | - | 0.05 | - | - | - | 0.6x | - | 4.1x | - | - |
-| std_file (n=20000) | 0.09 | - | 0.10 | - | 0.36 | - | - | - | 1.1x | - | 4.1x | - | - |
-| std_json (n=100000) | 0.18 | - | 0.17 | - | 0.80 | - | - | - | 0.9x | - | 4.4x | - | - |
+| fib (n=40) | 0.27 | 0.55 | 0.33 | - | 3.64 | 3.26 | 19.17 | 2.0x | 1.2x | - | 13.3x | 11.9x | 70.2x |
+| collatz (n=1000000) | 0.20 | 0.35 | 0.35 | - | 4.84 | 0.69 | 8.07 | 1.8x | 1.8x | - | 24.7x | 3.5x | 41.1x |
+| sieve (n=20000000) | 0.40 | 0.42 | 0.42 | - | 1.01 | 0.87 | 2.74 | 1.0x | 1.0x | - | 2.5x | 2.2x | 6.8x |
+| matmul (n=500) | 0.22 | 0.54 | 0.23 | 0.23 | 0.86 | 0.78 | 5.58 | 2.5x | 1.1x | 1.1x | 3.9x | 3.6x | 25.5x |
+| nbody (n=3000000) | 0.33 | 0.33 | 0.40 | 0.34 | 3.30 | 0.97 | 16.71 | 1.0x | 1.2x | 1.0x | 10.0x | 2.9x | 50.4x |
+| mandelbrot (n=2000) | 0.40 | 0.41 | 0.40 | - | 0.91 | 0.45 | 12.71 | 1.0x | 1.0x | - | 2.3x | 1.1x | 31.8x |
+| fannkuch (n=10) | 0.23 | 0.34 | 0.28 | - | 2.19 | 0.66 | 5.01 | 1.5x | 1.2x | - | 9.7x | 2.9x | 22.1x |
+| sort (n=3000000) | 0.29 | 0.35 | 0.35 | - | 1.54 | 0.77 | 3.12 | 1.2x | 1.2x | - | 5.2x | 2.6x | 10.6x |
+| binary_trees (n=16) | 0.40 | 0.20 | 0.16 | 0.45 | 1.00 | 0.69 | 2.31 | 0.5x | 0.4x | 1.1x | 2.5x | 1.7x | 5.7x |
+| hashmap (n=3000000) | 0.33 | 0.61 | 0.52 | 0.35 | 1.82 | 0.52 | 1.13 | 1.9x | 1.6x | 1.1x | 5.5x | 1.6x | 3.5x |
+| strings (n=3000000) | 0.26 | 0.22 | 0.14 | 0.26 | 1.16 | 0.34 | 4.36 | 0.8x | 0.5x | 1.0x | 4.4x | 1.3x | 16.7x |
+| lexer (n=1000000) | 0.30 | 0.37 | 0.34 | 0.31 | 5.14 | 1.40 | 19.54 | 1.2x | 1.1x | 1.0x | 17.0x | 4.6x | 64.5x |
+| dispatch (n=50000) | 0.15 | 0.32 | 0.15 | - | 1.17 | 1.05 | 3.43 | 2.1x | 1.0x | - | 7.7x | 6.8x | 22.4x |
+| std_print (n=1000000) | 0.13 | - | 0.09 | - | 0.27 | - | - | - | 0.7x | - | 2.1x | - | - |
+| std_sqrt (n=20000000) | 0.09 | - | 0.09 | - | 0.33 | - | - | - | 1.0x | - | 3.6x | - | - |
+| std_find (n=20000) | 0.01 | - | 0.01 | - | 0.05 | - | - | - | 0.6x | - | 3.5x | - | - |
+| std_file (n=20000) | 0.12 | - | 0.07 | - | 0.36 | - | - | - | 0.6x | - | 2.9x | - | - |
+| std_json (n=100000) | 0.18 | - | 0.14 | - | 0.80 | - | - | - | 0.8x | - | 4.4x | - | - |
 
 Peak memory in MB:
 
@@ -73,22 +73,22 @@ Peak memory in MB:
 |---|---:|---:|---:|---:|---:|---:|---:|
 | fib | 2 | 2 | 2 | - | 11 | 3 | 3 |
 | collatz | 2 | 2 | 2 | - | 11 | 3 | 3 |
-| sieve | 21 | 21 | 21 | - | 31 | 259 | 515 |
+| sieve | 21 | 21 | 21 | - | 30 | 259 | 515 |
 | matmul | 8 | 8 | 8 | 8 | 17 | 9 | 15 |
-| nbody | 2 | 2 | 2 | 2 | 68 | 3 | 3 |
+| nbody | 2 | 2 | 2 | 2 | 67 | 3 | 3 |
 | mandelbrot | 2 | 2 | 2 | - | 11 | 3 | 3 |
-| fannkuch | 2 | 2 | 2 | - | 12 | 3 | 3 |
-| sort | 13 | 25 | 25 | - | 35 | 35 | 67 |
-| binary_trees | 6 | 6 | 8 | 6 | 18 | 38 | 23 |
+| fannkuch | 2 | 2 | 2 | - | 11 | 3 | 3 |
+| sort | 14 | 25 | 25 | - | 34 | 35 | 67 |
+| binary_trees | 6 | 6 | 8 | 6 | 18 | 40 | 23 |
 | hashmap | 66 | 194 | 77 | 130 | 87 | 59 | 75 |
 | strings | 24 | 79 | 46 | 24 | 55 | 111 | 344 |
-| lexer | 95 | 96 | 95 | 95 | 105 | 190 | 190 |
-| dispatch | 2 | 2 | 2 | - | 12 | 3 | 3 |
+| lexer | 96 | 96 | 95 | 95 | 105 | 190 | 190 |
+| dispatch | 2 | 2 | 2 | - | 11 | 3 | 3 |
 | std_print | 2 | - | 2 | - | 11 | - | - |
 | std_sqrt | 2 | - | 2 | - | 67 | - | - |
-| std_find | 2 | - | 2 | - | 12 | - | - |
-| std_file | 3 | - | 3 | - | 82 | - | - |
-| std_json | 53 | - | 77 | - | 143 | - | - |
+| std_find | 2 | - | 2 | - | 11 | - | - |
+| std_file | 2 | - | 3 | - | 81 | - | - |
+| std_json | 53 | - | 69 | - | 135 | - | - |
 
 ### The interpreter (small sizes, so it finishes)
 
@@ -141,14 +141,14 @@ same process; the compiled program does not carry it.)
 
 ## What this says
 
-**Compiled texel** is within 1.3x of C on 11 of the 13 programs, at 1.8x to 1.9x on the other two (collatz, hashmap), and at or ahead of
-Nim on all but binary_trees. What is left:
+**Compiled texel** is within 1.3x of C, or ahead of it, on 11 of the 13 programs, at 1.6x to 1.8x on the other two (hashmap, collatz), and
+at or ahead of Nim on all 13. `binary_trees` is at 0.4x because small objects have their own allocator, which the C program does not
+(`docs/OVERHEAD.md`). What is left:
 
 | cost | where it shows | what it is |
 |---|---|---|
-| `malloc`/`free` for small objects | binary_trees: 1.1x C, but 2.2x Nim | Nim's allocator keeps freed objects on per-thread lists. A throwaway free list in the runtime took the program from 0.61 to 0.29 s, and with the optimizer fix below to 0.16 s. Not built |
-| checked arithmetic | collatz 1.8x (Nim 1.9x) | every `+ - *` has a branch. It rose from 1.6x, not yet profiled |
-| `Map` written in texel | hashmap 1.9x (Nim 2.2x); 1.2x with manual memory | keys, values and flags are separate arrays, so a lookup touches several places |
+| checked arithmetic | collatz 1.8x (Nim 1.8x) | every `+ - *` has a branch. It rose from 1.6x, not yet profiled |
+| `Map` written in texel | hashmap 1.6x (Nim 1.9x); 1.1x with manual memory | keys, values and flags are separate arrays, so a lookup touches several places |
 
 **The jit (TinyCC)** is 2.2x to 27x slower than `gcc -O2`, because TinyCC does not optimise. Against Lua 5.4 it is 1.7x to 14x faster on
 twelve programs and 1.6x slower on hashmap. **LuaJIT is faster than texel's jit on every program**, by 1.1x (sieve, matmul) to 7x (collatz).
@@ -182,7 +182,7 @@ The rule is still: understand first, optimize late. Two things were done, both m
 Since 2026-12-30 the optimizer also looks through the null check of `x.f as T`; before, it kept a count around every such read
 (binary_trees: 0.61 to 0.49 s).
 
-Not done, waiting until the language settles: a bytecode interpreter, a faster allocator, a native `Map`.
+Not done, waiting until the language settles: a bytecode interpreter, a native `Map`.
 
 How the optimizer decides: a temporary made by `var tx_t1 = retain(self.bytes)` keeps the array alive while the next lines use it. It can
 be a plain alias (no count, no release) when the value cannot change in between: a string literal has no count; a local is only changed
