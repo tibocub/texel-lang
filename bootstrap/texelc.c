@@ -64432,7 +64432,7 @@ TX_UNUSED static inline bool u_Opt__stable(s_Opt* self, s_IExpr* e, s_Eff* w) {
     tx_release_c_(x);
     return tx_t40;
   }
-  if (k == s_ExprKind_Deref) {
+  if ((k == s_ExprKind_Deref) || (k == s_ExprKind_NullCheck)) {
     s_arr_s_IExprP* tx_t41 = ((s_arr_s_IExprP*)tx_retain_(x->args));
     s_IExpr* tx_t42 = ((s_IExpr*)tx_retain_((*tx_arr_at_s_IExprP(tx_t41, ((ptrdiff_t)INT64_C(0)), "opt.texel:246"))));
     bool tx_t43 = u_Opt__stable(((s_Opt *)self), tx_t42, w);
