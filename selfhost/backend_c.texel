@@ -1253,7 +1253,7 @@ fn fn_sig(f: IFunc): str
   var ps: array[str] = []
   for p in f.params
     ps.push(c_type(p.ty) + " " + c_name(p.name))
-  return (f.cname.len > 0 ? "TX_EXPORT " : (static_fns ? "static inline " : "")) + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.len > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
+  return (f.cname.len > 0 ? "TX_EXPORT " : (static_fns ? "TX_UNUSED static inline " : "")) + (f.never ? "_Noreturn " : "") + c_type(f.ret) + " " + (f.cname.len > 0 ? f.cname : c_fn(f.name)) + "(" + (ps.len == 0 ? "void" : ps.join(", ")) + ")"
 
 ## The call of method implementation `impl` (named `owner__m`) with the object seen as the class that defines it.
 fn vc_call_of(impl: str, m: str, rest: array[str]): str
@@ -1272,7 +1272,7 @@ fn find_func(prog: IProgram, name: str): IFunc?
 
 ## In a program of one file nothing else can call a function that is not `@export`ed, and the C compiler must be told so: it
 ## then inlines and drops freely. A library and a program built in pieces need the names. (`inline`, so that one nobody calls
-## is not warned about.)
+## is not warned about by GCC; `TX_UNUSED` says so to Clang.)
 var static_fns: bool = false
 
 var uses_net: bool = false          # ... std/net: the runtime then includes the socket functions
@@ -1586,7 +1586,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
       ps.push("const char *tx_loc")               # not `loc` or `o`: a field may have that name
       rc_defs.add((units_on ? "void" : "TX_UNUSED static inline void") + " tx_drop_" + tag + "(void *p);\n")
       if func_names.has(st.sname + "__drop")
-        rc_defs.add((static_fns ? "static inline void " : "void ") + c_fn(st.sname + "__drop") + "(" + tag + " *self);\n")
+        rc_defs.add((static_fns ? "TX_UNUSED static inline void " : "void ") + c_fn(st.sname + "__drop") + "(" + tag + " *self);\n")
       rc_defs.add("TX_UNUSED static inline " + tag + " *tx_new_" + tag + "(" + ps.join(", ") + ") {\n")
       rc_defs.add("  " + tag + " *tx_o = (" + tag + " *)tx_new_cls(sizeof(" + tag + "), tx_drop_" + tag + ", #{class_no(st)}, tx_loc);\n")
       for f in field_list(st)

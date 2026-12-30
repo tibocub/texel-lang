@@ -14,7 +14,7 @@ s' '20
 hi!'
 check ":c prints the C of a function" 'fn twice(n: int): int = n *% 2
 :c twice
-:c nothing' 'static inline ptrdiff_t u_twice(ptrdiff_t n) {
+:c nothing' 'TX_UNUSED static inline ptrdiff_t u_twice(ptrdiff_t n) {
   return ((ptrdiff_t)((uint64_t)n * (uint64_t)((ptrdiff_t)INT64_C(2))));
 }
 no function `nothing` here (a generic function has C only once a function of the session calls it)'
