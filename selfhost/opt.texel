@@ -242,7 +242,7 @@ class Opt
       return !w.hits("[]") && self.stable(x.args[0], w)
     if k == ExprKind.VarField
       return !w.hits("VF") && self.stable(x.args[0], w)
-    if k == ExprKind.Deref
+    if k == ExprKind.Deref || k == ExprKind.NullCheck          # a null check reads the same value
       return self.stable(x.args[0], w)
     return false
 

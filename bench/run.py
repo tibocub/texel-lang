@@ -205,7 +205,7 @@ def main():
     if a.write:
         cpu = next((l.split(":")[1].strip() for l in open("/proc/cpuinfo") if l.startswith("model name")), platform.processor())
         ver = lambda c: subprocess.run(c, shell=True, capture_output=True, text=True).stdout.strip().split("\n")[0]
-        head = f"{'Small sizes' if a.small else 'Native sizes'}, best of {a.repeat}, {time.strftime('%Y-%m-%d')}, {cpu}\n" \
+        head = f"{'Small sizes' if a.small else 'Native sizes'}, best of {a.repeat}, {time.strftime('%Y-%m-%d')}, {cpu}, commit {ver(f'git -C {ROOT} describe --always --dirty')}\n" \
                f"gcc: {ver('gcc --version')}; nim: {ver('nim --version')}; {ver('lua -v')}; {ver('luajit -v')}\n"
         with open(os.path.join(ROOT, "bench", "results.md"), "a") as f:
             f.write("\n### " + head.split("\n")[0] + "\n\n" + head.split("\n")[1] + "\n\n" + table + "\n")

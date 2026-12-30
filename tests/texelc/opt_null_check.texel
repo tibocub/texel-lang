@@ -1,0 +1,25 @@
+# The optimizer may drop the count around `x.f as T` only when nothing can replace the field while the value is used.
+# flags: -O 2
+# expect: 7 1
+# expect: 7
+
+class Leaf
+  v: int = 0
+
+class Box
+  leaf: Leaf?
+
+## Replaces the field its argument came from, then reads the argument.
+fn swap_and_read(b: Box, l: Leaf): int
+  b.leaf = Leaf.new(v: 1)
+  return l.v
+
+fn read(l: Leaf): int
+  return l.v
+
+fn main()
+  let b = Box.new(leaf: Leaf.new(v: 7))
+  let old = swap_and_read(b, b.leaf as Leaf)
+  print("#{old} #{read(b.leaf as Leaf)}")
+  let c = Box.new(leaf: Leaf.new(v: 7))
+  print(read(c.leaf as Leaf))
