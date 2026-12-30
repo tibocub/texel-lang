@@ -5,20 +5,20 @@ import std/fs
 import std/os as sys
 import std/path
 import std/str
-import edit
-import index
+import src/edit
+import src/index
 import vendor/monocypher as mono
 import std/sha256
 import std/time
-import lock
-import manifest
-import resolve
-import graph
-import shim
-import prune
-import update
-import client
-import store
+import src/lock
+import src/manifest
+import src/resolve
+import src/graph
+import src/shim
+import src/prune
+import src/update
+import src/client
+import src/store
 
 var exit_status: int = 0
 

@@ -46,7 +46,7 @@ more kindly than the reference reads it; and on big-endian CPUs every hash was w
 
 ## Building blocks for `txpm` (December 2026)
 
-`apps/txpm/` holds what a package manager needs before it can exist, each piece with its own test (`tests/txpm.sh`, every configuration of
+`apps/txpm/` (its README says what is built; the entry point is `txpm.texel`, the modules and their tests are in `src/`) holds what a package manager needs before it can exist, each piece with its own test (`tests/txpm.sh`, every configuration of
 `./build/programs`): `manifest.texel` (reads `package.yaml` over `std/yaml`, exact errors with line numbers) and `fetch.texel` (`file://` from disk, everything
 else through `std/http`). The general parts were first written here and then moved to where other programs can use them: `std/sha256`, `std/yaml`, `std/http` (client
 and server), `std/version`, `std/treehash` and `vendor/monocypher` (signatures, hashes, key exchange, encryption). `store.texel` keeps each package once under `<root>/store/<tree hash>-<name>-<version>/`, copied in through a temporary directory and
