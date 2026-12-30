@@ -62,8 +62,7 @@ Summing the line lengths of a 36 MB file of a million lines:
 | Texel, one buffer, a `str` per line | 1.8 MB | 231 M |
 | C, whole file and a copy per line, freed | 139 MB | 455 M |
 | Texel, `read_file().lines()` before | 147 MB | 667 M |
-| Texel, `read_file().lines()` after | 139 MB | 592 M |
-| the same with `static` functions (not applied, below) | 139 MB | 526 M |
+| Texel, `read_file().lines()` after | 139 MB | 526 M |
 
 The memory is the program's: C asked to do the same needs the same. The extra instructions were ours:
 
@@ -72,17 +71,28 @@ The memory is the program's: C asked to do the same needs the same. The extra in
 - Freeing a string went through the general path for objects.
 - `read_all` read a file over 1 MB in 64 KB strings and joined them into a second copy.
 
-**Found and not applied: functions are emitted without `static`,** so GCC keeps them out of line in case something else calls them.
-`static inline` in one-file builds gave 11% fewer instructions here, 14% on `strings`, 9% on `std_json` and 8% on `hashmap`. It was
-taken back because the extra inlining makes GCC report `-Wmaybe-uninitialized` on tagged unions (a false alarm in the case read),
-which fails `--werror` builds. To apply it one must either turn that warning off for the generated C, losing it as a check on the
-compiler's own output, or zero the unions, which costs run time.
+**Static functions** (applied 2026-12-30): one-file programs declare functions `static inline`, 11% fewer instructions here. The
+extra inlining made GCC report `-Wmaybe-uninitialized` on tagged unions; declaring such a variable as `{0}` and then assigning
+removes the false report without muting anything.
 
 What is left of the difference is `split` and `find` as general functions (bounds checks, a 24-byte `str` returned by value) and one
 copy of the whole file, from the read buffer into the `str`.
 
 **Method, for the next case:** write the same algorithm in Texel and in C; if Texel still differs, `perf stat -e instructions:u` for
 the size of the gap, `valgrind --tool=callgrind` for the function, `gdb` for the caller.
+
+## Views for `split` and `lines` (prototype, not built)
+
+`for part in s.split(sep)` could hand out parts that point into `s`: no allocation, no copy, no list. The compiler would do so
+only when it can see that the part is never kept, and copy as today otherwise, so behaviour does not change.
+
+- **Gain:** summing line lengths, written by hand as the loop would compile: 526 M to 79 M instructions, 139 MB to 74 MB.
+- **Can the compiler tell:** yes, from the IR: a part is kept if it is retained, returned, sliced, appended to, has its pointer
+  taken, or is passed to a function that does one of these (followed until nothing changes).
+- **How often it would apply here:** 4 of 25 direct `for` loops in this repository; 14 keep the part (rightly), 4 pass it to the
+  JSON parser, the rest take its pointer or keep it in a callee. Programs that only count, sum or parse fields would gain most.
+- **Traps to handle:** `c_str` and `.ptr` expect a NUL byte a view lacks; `slice`/`trim`/`+=` can hand on the same buffer; the
+  source must be held for the loop, since the body may reassign it.
 
 ## Not looked at
 
