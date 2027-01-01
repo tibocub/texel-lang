@@ -553,9 +553,11 @@ fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
     # -fno-builtin-*: or the C compiler removes a malloc/free pair nobody reads, and a double free with it
     cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-free"
     lf += " -fsanitize=undefined,address"
+  if o.cc.contains("emcc")
+    lf += " -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=5242880"      # as natively: memory grows, and recursion gets megabytes (emscripten: 64 KB)
   if csrc.contains("#define TX_TASKS")
     if o.cc.contains("emcc")
-      lf += " -sASYNCIFY -sASYNCIFY_STACK_SIZE=32768 -sALLOW_MEMORY_GROWTH"     # each task takes 96 KB of it
+      lf += " -sASYNCIFY -sASYNCIFY_STACK_SIZE=32768"
     else
       cf += " -fcf-protection=none"     # the task switch does not exchange x86 shadow stacks: do not claim to fit them
   if o.measure && o.cc.contains("emcc")
