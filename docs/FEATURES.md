@@ -702,6 +702,9 @@ parameter names, so they take positional arguments only. An unknown or doubled n
   `@export { parse, render }`, or one name a line, indented.
 - `@export` on a function or class makes it part of a C library (`texelc build --lib` writes
   `libx.so` and `x.h`); Python's `ctypes` and plain C have been tested.
+  A library may be called from any number of threads (it is built with `-D TX_THREADS`), and unloaded. Each calling thread has its own
+  globals, set up by its first call, as texel's own threads have; share data by passing it in. Not yet: a thread's globals are not released
+  when it ends, and a callback that C calls on a thread which never called an exported function does not set them up.
 - `c_str(s)` is a `c.char*` for a `str`, and stops the program if the text holds a NUL byte, where C would see only part of it. `s.ptr` is the
   `str`'s bytes as a `u8*`, for C functions that take a length (do not write through it). A plain literal can be passed where C takes a `const char *`.
 - The format of `printf`, `fprintf`, `sprintf`, `snprintf`, `dprintf` and `syslog` is a literal, and each argument is checked against its

@@ -1094,6 +1094,11 @@ TX_RT_API BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c);
 #if TX_RT_BODIES
 TX_RT_DEF BOOL CALLBACK tx_fls_init(PINIT_ONCE o, PVOID a, PVOID *c) { (void)o; (void)a; (void)c; tx_fls = FlsAlloc(tx_fls_callback); return TRUE; }
 #endif
+#    if defined(TX_LIB) && defined(__GNUC__)
+/* A host may unload a library (FreeLibrary, dlclose) while a thread that called it lives on: when that thread ends, nothing here must be
+ * called. */
+__attribute__((destructor)) static void tx_lib_unload(void) { if (tx_fls != FLS_OUT_OF_INDEXES) FlsFree(tx_fls); }
+#    endif
 static inline void tx_thread_register(void) {
   if (tx_thread_registered) return;
   InitOnceExecuteOnce(&tx_fls_once, tx_fls_init, NULL, NULL);
@@ -1104,14 +1109,19 @@ static inline void tx_thread_register(void) {
 #    include <pthread.h>
 TX_RT_VAR(pthread_key_t tx_tkey);
 TX_RT_VARI(pthread_once_t tx_tonce, PTHREAD_ONCE_INIT);
+TX_RT_VAR(int tx_tkey_made);
 TX_RT_API void tx_tkey_destroy(void *p);
 #if TX_RT_BODIES
 TX_RT_DEF void tx_tkey_destroy(void *p) { (void)p; tx_thread_free(); }
 #endif
 TX_RT_API void tx_tkey_init(void);
 #if TX_RT_BODIES
-TX_RT_DEF void tx_tkey_init(void) { pthread_key_create(&tx_tkey, tx_tkey_destroy); }
+TX_RT_DEF void tx_tkey_init(void) { tx_tkey_made = pthread_key_create(&tx_tkey, tx_tkey_destroy) == 0; }
 #endif
+#    if defined(TX_LIB) && defined(__GNUC__)
+/* A host may unload a library (dlclose) while a thread that called it lives on: when that thread ends, nothing here must be called. */
+__attribute__((destructor)) static void tx_lib_unload(void) { if (tx_tkey_made) pthread_key_delete(tx_tkey); }
+#    endif
 static inline void tx_thread_register(void) {
   if (tx_thread_registered) return;
   pthread_once(&tx_tonce, tx_tkey_init);

@@ -46,3 +46,16 @@ class Accumulator
   fn add(self, x: f64)
     self.sum += x
   fn total(self): f64 = self.sum
+
+# Globals are set up by a thread's first call, and each calling thread has its own.
+var calls: int = 100
+var seen: array[str] = ["start"]
+
+@export
+fn remember(n: i32): i32
+  calls += 1
+  for i in 0..n as int
+    let s = "v#{i}"                   # many small objects, from several threads at once
+    if i == 0
+      seen.push(s)
+  return (calls - 100 + seen.len - 1) as i32

@@ -1662,6 +1662,13 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     for g in prog.globals
       nn_globals.set(g.name, true)
     nn_function(f)
+    if lib && prog.globals.len > 0
+      # nothing runs before a library's first call, so that call sets up the globals: each thread its own, as texel's threads have.
+      # shortcut: they are not released when a C thread ends, and a callback C calls on a new thread does not set them up.
+      if f.name == "__init_globals"
+        em.o.add("  tx_lib_ready = 1;\n")
+      else if f.cname.len > 0
+        em.o.add("  if (!tx_lib_ready) " + c_fn("__init_globals") + "();\n")
     stmts(em, f.body)
     if units_on
       unit_fns.push(UnitFn.new(f: f, text: fn_sig(f) + " {\n" + em.o.to_str() + "}\n\n"))
@@ -1727,8 +1734,10 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add("#define TX_TASKS 1\n")
   if uses_net
     result.add("#define TX_NET 1\n#if !defined(_WIN32) && !defined(__FreeBSD__) && !defined(_DEFAULT_SOURCE)\n#define _DEFAULT_SOURCE 1\n#endif\n")
-  if uses_threads
+  if uses_threads || lib           # a library's caller may have threads
     result.add("#define TX_THREADS 1\n")             # the runtime then keeps its state per thread, and has tx_thread_start/join
+  if lib
+    result.add("#define TX_LIB 1\n")
   if prog.includes.len > 0          # an imported header may include stdio.h before rt.h can say this
     result.add("#if defined(__MINGW32__) && !defined(__USE_MINGW_ANSI_STDIO)\n#define __USE_MINGW_ANSI_STDIO 1\n#endif\n")
   for inc in prog.includes
@@ -1830,6 +1839,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         unit_globals += "TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n"
       else
         gl.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
+    if lib
+      gl.add("static TX_TLS int tx_lib_ready;\n")
     section(result, SEC_GLOBALS, gl.to_str() + "\n")
   if !units_on
     result.add(protos.to_str() + "\n")          # (in pieces the prototypes are snippets already)
