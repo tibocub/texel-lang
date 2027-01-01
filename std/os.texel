@@ -61,19 +61,21 @@ fn process_id(): int
   return p
 
 ## Runs a shell command and returns what it printed on standard output (not standard error). The exit status is not reported: the text
-## comes back as `ok` whether the command succeeded or not. (shortcut: it goes through a file named texel_capture_PID.tmp in the temporary
-## directory, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on. The process number is in the
-## name because several processes may capture at once, as the test runners do. The temporary directory and not the current one, so that a
-## program run from a folder it cannot write to still works.)
+## comes back as `ok` whether the command succeeded or not. (shortcut: it goes through a file in a temporary
+## directory of its own, because popen is not in C11; use a real pipe once the headers are read with POSIX switched on. The temporary
+## directory and not the current one, so that a program run from a folder it cannot write to still works.)
 fn capture(cmd: str): Result[str, str]
-  let tmp = fs.temp_dir() + "/texel_capture_#{process_id()}.tmp"
-  let _ = run("(" + cmd + ") > \"" + tmp + "\"")          # the parentheses: `a; b > f` would send only `b` to the file
-  var out = ""
-  match fs.read_file(tmp)
-    | ok(text) => out = text
+  var dir = ""                                                      # a new one, nobody else's: no two captures and no planted link can meet
+  match fs.make_temp_dir("texel-capture-")
     | err(e) => return err(fs.message(e))
-  let _ = fs.remove_file(tmp)
-  return ok(out)
+    | ok(made) => dir = made
+  let tmp = dir + "/out"
+  let _ = run("(" + cmd + ") > \"" + tmp + "\"")          # the parentheses: `a; b > f` would send only `b` to the file
+  let read = fs.read_file(tmp)
+  let _ = fs.remove_all(dir)
+  match read
+    | ok(text) => return ok(text)
+    | err(e) => return err(fs.message(e))
 
 ## The value of the environment variable, or `none` when it is not set.
 fn getenv(name: str): Option[str]

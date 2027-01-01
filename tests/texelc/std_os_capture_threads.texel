@@ -1,0 +1,22 @@
+# needs: threads
+# needs: posix
+# expect: own output: 100 of 100
+# Threads of one process capture at the same time: each gets what its own command printed.
+import std/os
+import std/str
+import std/thread
+
+fn work(name: str): int
+  var right = 0
+  for i in 0..50
+    match os.capture("echo #{name}#{i}")
+      | ok(text) =>
+        if text.trim() == "#{name}#{i}"
+          right += 1
+      | err(why) => print(why)
+  return right
+
+fn main()
+  let a = spawn_thread(work, "a")
+  let b = spawn_thread(work, "b")
+  print("own output: #{a.join() + b.join()} of 100")
