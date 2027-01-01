@@ -254,11 +254,17 @@ class Listener
 
   ## Gives every connection to `handler`, each in a task of its own, until the listener is closed or the task is cancelled.
   ## A handler that fails is reported on the error output and the others go on.
-  fn serve(self, handler: fn await(Conn): Result[Unit, str]): Result[Unit, str]
+  ## With `max_open` above 0, no more connections than that are handled at once: the next ones wait in the system's queue.
+  fn serve(self, handler: fn await(Conn): Result[Unit, str], max_open: int = 0): Result[Unit, str]
+    let open = _Open.new()
     while true
+      if max_open > 0 && open.n >= max_open
+        let _ = await task.sleep(5)?               # shortcut: looks again every 5 ms; wake on the close when a full server's latency matters
+        continue
       match await self.accept()
         | ok(conn) =>
-          _start(conn, handler)
+          open.n += 1
+          _start(conn, handler, open)
         | err(why) =>
           if self.fd < 0 || task.cancelled()
             return err(why)
@@ -266,10 +272,17 @@ class Listener
           let _ = await task.sleep(100)?
     return ok(Unit())
 
-fn _start(conn: Conn, handler: fn await(Conn): Result[Unit, str])
-  spawn _handle(conn, handler)
+class _Open
+  n: int = 0              # connections being handled
 
-fn _handle(conn: Conn, handler: fn await(Conn): Result[Unit, str])
+  fn done(self)
+    self.n -= 1
+
+fn _start(conn: Conn, handler: fn await(Conn): Result[Unit, str], open: _Open)
+  spawn _handle(conn, handler, open)
+
+fn _handle(conn: Conn, handler: fn await(Conn): Result[Unit, str], open: _Open)
+  defer open.done()
   defer conn.close()
   match await handler(conn)
     | err(why) => _complain("connection failed: #{why}")

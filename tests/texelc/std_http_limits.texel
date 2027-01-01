@@ -1,0 +1,65 @@
+# needs: tasks
+# expect: stopped reading: cut off
+# expect: over the cap: waited, then served
+# A server drops a client that stops reading its answer, and handles at most `max_open` connections at once.
+import std/http
+import std/net
+import std/str
+import std/task
+import std/time
+
+const SIZE: int = 16000000
+
+fn big(req: http.Request): http.Response
+  if req.path == "/big"
+    return http.text("x".repeat(SIZE))
+  return http.text("small")
+
+## Asks for /big, reads nothing for a while, then counts what is left: less than all of it, if the server gave up.
+fn stalled(port: int): Result[str, str]
+  let conn = await net.connect("127.0.0.1", port)?
+  await conn.write("GET /big HTTP/1.1\r\nHost: a\r\n\r\n")?
+  let first = await conn.read(16)?                        # the answer is on its way; now stop reading it
+  await task.sleep(1500)?
+  var got = first.len as int
+  while true
+    match await conn.read(65536)
+      | err(_) => break
+      | ok(piece) =>
+        if piece.len == 0
+          break
+        got += piece.len as int
+  return ok(got < SIZE ? "cut off" : "sent whole")
+
+## One client that sends nothing fills a server of one: the next is served only once the first is dropped.
+fn capped(port: int): Result[str, str]
+  let silent = await net.connect("127.0.0.1", port)?
+  await task.sleep(50)?                                   # let the server take it
+  let t0 = time.now_ms()
+  let r = await http.get("http://127.0.0.1:#{port}/small")?
+  let waited = time.now_ms() - t0
+  silent.close()
+  return ok(r.body == "small" && waited >= 200 ? "waited, then served" : "status #{r.status} after #{waited} ms")
+
+fn main()
+  match http.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      server.write_ms = 300
+      let serving = spawn server.serve(big)
+      match await stalled(server.port())
+        | err(why) => print(why)
+        | ok(said) => print("stopped reading: #{said}")
+      server.close()
+      let _ = await serving.wait()
+  match http.listen(0, "127.0.0.1")
+    | err(why) => print(why)
+    | ok(server) =>
+      server.max_open = 1
+      server.read_ms = 500
+      let serving = spawn server.serve(big)
+      match await capped(server.port())
+        | err(why) => print(why)
+        | ok(said) => print("over the cap: #{said}")
+      server.close()
+      let _ = await serving.wait()

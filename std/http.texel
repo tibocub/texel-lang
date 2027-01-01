@@ -12,7 +12,7 @@
 ## **Server.** `listen(port)` gives a `Server`; `server.serve(handler)` calls `handler(request)` for every request, each connection in a task of its own
 ## (`std/task`), and returns when the server is closed. A handler returns a `Response` and must not panic. A request that is not well formed
 ## gets the right error status (400, 413, 414, 431, 501, 505) without reaching the handler; a client that is too slow to send its request
-## (10 s by default) is dropped. Nothing here checks who is asking: put a real server in front of it for anything public.
+## (10 s by default) is dropped, as is one that stops reading the answer; at most 512 are served at once. Nothing here checks who is asking: put a real server in front of it for anything public.
 ##
 ## # Examples
 ## ```texel
@@ -696,7 +696,37 @@ fn _expire(conn: net.Conn, ms: int)
     | err(_) =>
       return
 
-fn _connection(conn: net.Conn, handler: fn await(Request): Response, max_body: int, read_ms: int): Result[Unit, str]
+## How much of an answer has gone out, for the task that watches it.
+class _Sent
+  bytes: int = 0
+
+## Closes `conn` once nothing more has gone out for `ms` milliseconds.
+fn _stall(conn: net.Conn, sent: _Sent, ms: int)
+  var seen = 0
+  while true
+    match await task.sleep(ms)
+      | err(_) =>
+        return
+      | ok(_) =>
+        if sent.bytes == seen
+          conn.close()
+          return
+        seen = sent.bytes
+
+## Sends an answer piece by piece, giving up on a client that stops reading. A slow one may take as long as it likes.
+fn _send(conn: net.Conn, data: str, ms: int)
+  let sent = _Sent.new()
+  let guard = spawn _stall(conn, sent, ms)
+  defer guard.cancel()
+  while sent.bytes < (data.len as int)
+    let end = sent.bytes + 65536 < (data.len as int) ? sent.bytes + 65536 : data.len as int
+    match await conn.write(data.slice(sent.bytes, end))
+      | err(_) =>
+        return
+      | ok(_) =>
+        sent.bytes = end
+
+fn _connection(conn: net.Conn, handler: fn await(Request): Response, max_body: int, read_ms: int, write_ms: int): Result[Unit, str]
   let guard = spawn _expire(conn, read_ms)
   let rd = _Reader.new(conn: conn)
   let got = await _read_request(rd, max_body, conn)
@@ -705,11 +735,11 @@ fn _connection(conn: net.Conn, handler: fn await(Request): Response, max_body: i
     | err(f) =>
       if f.status > 0
         let r = reply(f.status, f.why + "\n")
-        let _ = await conn.write(_wire(r, false))
+        await _send(conn, _wire(r, false), write_ms)
       return ok(Unit())
     | ok(req) =>
       let res = await handler(req)
-      let _ = await conn.write(_wire(res, req.method == "HEAD"))
+      await _send(conn, _wire(res, req.method == "HEAD"), write_ms)
       return ok(Unit())
 
 ## A port waiting for requests.
@@ -717,6 +747,8 @@ class Server
   listener: net.Listener
   max_body: int = 16777216        # the largest request body accepted: 16 MiB (413 above)
   read_ms: int = 10000            # how long a client has to send its whole request
+  write_ms: int = 10000           # how long it may go without taking any more of the answer
+  max_open: int = 512             # connections handled at once (0: no limit); the next ones wait
 
   fn port(self): int
     return self.listener.port()
@@ -729,7 +761,8 @@ class Server
   fn serve(self, handler: fn await(Request): Response): Result[Unit, str]
     let max = self.max_body
     let ms = self.read_ms
-    await self.listener.serve(fn(conn: net.Conn) await _connection(conn, handler, max, ms))?
+    let wms = self.write_ms
+    await self.listener.serve(fn(conn: net.Conn) await _connection(conn, handler, max, ms, wms), self.max_open)?
     return ok(Unit())
 
 ## Listens on `port` (0: any free one). `host` "" means every interface, "127.0.0.1" this machine only.
