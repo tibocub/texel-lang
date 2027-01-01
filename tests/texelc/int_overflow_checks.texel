@@ -1,0 +1,16 @@
+# `int` is 32 bits on some targets (wasm, 32-bit ARM): it must stop on overflow there too, not wrap.
+# expect: 2147483647
+# expect: saturated at the top: true
+# expect-exit: 101
+fn main(args: array[str])
+  var big = 2147483647 - (args.len as int)
+  big += 1
+  print(big)
+  var top = big
+  for _i in 0..70
+    top = top +| top
+  print("saturated at the top: #{top == top +| 1}")
+  var p = 100000
+  for _i in 0..8
+    p *= 100000 + (args.len as int)
+  print("not reached #{p}")

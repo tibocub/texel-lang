@@ -290,7 +290,13 @@ fn c_str_bytes(s: str): str
 fn loc_str(l: Loc): str = "\"" + c_str_bytes(l.file + ":#{l.line}") + "\""
 
 ## Suffix of the runtime helper family for an integer type: i32, u8, ...
-fn key(t: Ty): str = (t.signed ? "i" : "u") + "#{t.bits}"
+## The suffix of the runtime's helpers. `int` and `usize` have their own: their width is the target's.
+fn key(t: Ty): str
+  if t.size_t
+    return "usize"
+  if t.isize
+    return "isize"
+  return (t.signed ? "i" : "u") + "#{t.bits}"
 
 ## The smallest and largest value of an integer type, as the C macros.
 fn int_limits(t: Ty): (str, str)
@@ -335,8 +341,6 @@ fn float_literal(e: IExpr): str
 ## Runtime helper call; size_t goes through the same-width unsigned helper.
 fn via_fn(name: str, t: Ty, a: str, b: str, loc: str): str
   let k = key(t)
-  if t.size_t
-    return "((size_t)tx_" + name + "_" + k + "((uint64_t)(" + a + "), (uint64_t)(" + b + "), " + loc + "))"
   return "tx_" + name + "_" + k + "(" + a + ", " + b + ", " + loc + ")"
 
 fn arith(e: IExpr): str
@@ -399,8 +403,6 @@ fn arith(e: IExpr): str
     let nm = op == Op.Shl ? "shl" : "shr"
     let cnt = "(int64_t)(" + b + ")"
     let k = key(t)
-    if t.size_t
-      return "((size_t)tx_" + nm + "_" + k + "((uint64_t)(" + a + "), " + cnt + ", " + loc + "))"
     return "tx_" + nm + "_" + k + "(" + a + ", " + cnt + ", " + loc + ")"
   return "/* bad op */"
 
@@ -580,7 +582,9 @@ fn rng_value(e: IExpr, loop_var: str, at: str, tests: array[str], collect: bool)
   let fun = e.op == Op.Add ? "tx_rng_add" : (e.op == Op.Sub ? "tx_rng_sub" : "tx_rng_mul")
   # in the loop the steps are known to fit; before it they are what is being asked
   let v = collect ? "#{fun}(#{a}, #{b}, &tx_ok)" : "((" + a + ") " + (e.op == Op.Add ? "+" : (e.op == Op.Sub ? "-" : "*")) + " (" + b + "))"
-  if collect && ty_of(e).bits < 64
+  if collect && ty_of(e).isize
+    tests.push("tx_rng_isize(#{v})")
+  else if collect && ty_of(e).bits < 64
     let (lo, hi) = int_limits(ty_of(e))
     tests.push("#{v} >= #{lo} && #{v} <= #{hi}")
   return v
@@ -772,7 +776,7 @@ fn ex(e: IExpr): str
     if ty_of(a).kind == TyKind.Float && ty_of(e).kind == TyKind.Int
       let inner = ty_of(a).bits == 32 ? "(double)" + ex(a) : ex(a)
       let call = "tx_f2i_" + key(ty_of(e)) + "(" + inner + ", " + loc_str(e.loc) + ")"
-      return ty_of(e).size_t ? "((size_t)" + call + ")" : (ty_of(e).isize ? "((ptrdiff_t)" + call + ")" : call)
+      return call
     let dst = ty_of(e)
     var inner = ex(a)
     if e.ival == 1              # a checked `as`

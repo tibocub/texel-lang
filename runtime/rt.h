@@ -939,6 +939,31 @@ static inline uint64_t tx_f2i_u64(double x, const char *loc) {
   if (!(x > -1.0 && x < 18446744073709551616.0)) tx_panic("float does not fit the integer type", loc);
   return (uint64_t)x; }
 
+/* ---- `int` (ptrdiff_t) and `usize` (size_t): 64 bits on desktops, 32 on wasm, 32-bit ARM and microcontrollers ---- */
+#if PTRDIFF_MAX == INT64_MAX
+#define TX_ISIZE_FWD(F, R, ARGS, CALL) static inline R F ARGS { return CALL; }
+TX_ISIZE_FWD(tx_add_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, const char *loc), (ptrdiff_t)tx_add_i64(a, b, loc))
+TX_ISIZE_FWD(tx_sub_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, const char *loc), (ptrdiff_t)tx_sub_i64(a, b, loc))
+TX_ISIZE_FWD(tx_mul_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, const char *loc), (ptrdiff_t)tx_mul_i64(a, b, loc))
+TX_ISIZE_FWD(tx_sadd_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, TX_UNUSED_LOC), (ptrdiff_t)tx_sadd_i64(a, b, loc_unused))
+TX_ISIZE_FWD(tx_ssub_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, TX_UNUSED_LOC), (ptrdiff_t)tx_ssub_i64(a, b, loc_unused))
+TX_ISIZE_FWD(tx_smul_isize, ptrdiff_t, (ptrdiff_t a, ptrdiff_t b, TX_UNUSED_LOC), (ptrdiff_t)tx_smul_i64(a, b, loc_unused))
+TX_ISIZE_FWD(tx_f2i_isize, ptrdiff_t, (double x, const char *loc), (ptrdiff_t)tx_f2i_i64(x, loc))
+#else
+TX_SIGNED_NARROW(isize, ptrdiff_t, PTRDIFF_MIN, PTRDIFF_MAX, 32)
+TX_SAT_SIGNED(isize, ptrdiff_t, PTRDIFF_MIN, PTRDIFF_MAX)
+TX_F2I_SMALL(isize, ptrdiff_t, PTRDIFF_MIN, PTRDIFF_MAX)
+#endif
+TX_SIGNED_COMMON(isize, ptrdiff_t, PTRDIFF_MIN, PTRDIFF_MAX, (int)(sizeof(ptrdiff_t) * 8))
+TX_UNSIGNED(usize, size_t, (int)(sizeof(size_t) * 8))
+TX_SAT_UNSIGNED(usize, size_t, SIZE_MAX)
+static inline size_t tx_f2i_usize(double x, const char *loc) {
+  uint64_t v = tx_f2i_u64(x, loc);
+  if (v > SIZE_MAX) tx_panic("float does not fit the integer type", loc);
+  return (size_t)v; }
+/* does an int64 sum of a range test fit `int`? */
+static inline bool tx_rng_isize(int64_t v) { return sizeof(ptrdiff_t) >= 8 || (v >= PTRDIFF_MIN && v <= PTRDIFF_MAX); }
+
 /* ---- output ---- */
 /* Output goes to stdout, or into the innermost string being built by an interpolation. */
 typedef struct { char *p; size_t n, cap; } tx_buf;
