@@ -16,7 +16,8 @@
 # Usage: programs [--quick] [--only=gcc|interp|jit|clang|mingw|emcc|cross] FILE...   (built by tests/run.sh)
 # Configurations: gcc -O0 with the sanitizers (and again with the IR optimizer), gcc -O2 portable, the interpreter (and with the optimizer), the TinyCC JIT
 # when libtcc is there, clang; TEXEL_WINDOWS=1 adds mingw under wine, TEXEL_WASM=1 emscripten under node, TEXEL_CROSS=1 `zig cc` for other CPUs and systems:
-# run under qemu-user (aarch64, arm, riscv64, big-endian ppc64 and s390x, 32-bit x86) and only built for macOS and FreeBSD. --quick runs the first one only.
+# run under qemu-user (aarch64, arm, riscv64, big-endian ppc64 and s390x, 32-bit x86) and only built for macOS and FreeBSD. --quick runs the first one, the
+# `-O 2` one, and the mingw and emscripten ones when those are asked for.
 import std/fs
 import std/path as paths
 import std/os
@@ -193,8 +194,15 @@ fn main()
       if c.kind == only || (only == "cross" && c.kind == "crossbuild")
         keep.push(c)
     configs = keep
-  if quick
-    configs = [configs[0]]
+  if quick && configs.len > 0
+    # what every push runs: the checked build; an optimized one without the checkers, which is where the optimizer and the small-object
+    # allocator work; and Windows and WebAssembly when asked for (their CI jobs would otherwise run nothing of their own)
+    var keep: array[Config] = [configs[0]]
+    for i in 1..(configs.len as int)
+      let c = configs[i]
+      if c.name == "gcc -O2 portable +leakcheck" || c.kind == "mingw" || c.kind == "emcc"
+        keep.push(c)
+    configs = keep
 
   let t = Suite.new(name: "checks")
   for path in files
