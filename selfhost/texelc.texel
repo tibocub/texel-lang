@@ -980,7 +980,10 @@ fn main()
   host_interp = o.interp
   host_jit = o.jit
   host_cc = o.cc
-  target_llp64 = o.cc.contains("mingw")
+  target_llp64 = o.cc.contains("mingw")                     # is C's `long` 32 bits there? (Windows, and 32-bit targets)
+  for tag in host_tags(false)
+    if tag == "bits32"
+      target_llp64 = true
   measure_on = o.measure
   if o.measure && (o.interp || o.jit)
     die("error: --measure works on compiled programs: drop --#{o.interp ? "interp" : "jit"}")
