@@ -1,3 +1,4 @@
+# needs: files
 # needs: tasks
 # a `cli` action may `await`, and `preRun` and `postRun` still run around it, in order
 # expect: before

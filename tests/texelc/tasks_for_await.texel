@@ -1,3 +1,4 @@
+# needs: files
 # needs: tasks
 # `for await`: over a channel (cannot fail) and over a connection (`?`: a read that fails leaves the function); break and continue
 # expect: channel 1 3 done

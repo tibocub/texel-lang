@@ -1,3 +1,4 @@
+# needs: files
 # A module that has a variable named like one of its imports (std/fs has parameters called `path` and imports std/path) must still find the functions it
 # imports when another module of the program defines a function of the same name (here lib/joiner and std/path both have `join_path`).
 #

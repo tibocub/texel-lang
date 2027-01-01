@@ -1,3 +1,4 @@
+# needs: files
 # expect: 10172400987821369196
 # expect: 3963391202
 # expect: same as hashing the whole file at once: true

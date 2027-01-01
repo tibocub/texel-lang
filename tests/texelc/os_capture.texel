@@ -1,3 +1,4 @@
+# needs: files
 # expect: true true
 # A command made of two commands is captured whole (the redirection must cover both).
 import std/os

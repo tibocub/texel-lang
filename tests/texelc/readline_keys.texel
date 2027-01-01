@@ -1,3 +1,4 @@
+# needs: files
 # std/readline: the editing keys, history and completion, fed as the bytes a terminal sends.
 # expect: [hello] line hello
 # expect: [>hélo!] editing

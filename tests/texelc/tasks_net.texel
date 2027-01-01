@@ -1,3 +1,4 @@
+# needs: files
 # needs: tasks
 # std/net on this machine: many clients at once, a message far larger than the socket buffers, a refused connection, cancellation of a
 # waiting read, and a closed listener ending `serve`

@@ -1,3 +1,4 @@
+# needs: files
 # expect: hi there
 # expect: 0 3
 # expect: PATH set: true

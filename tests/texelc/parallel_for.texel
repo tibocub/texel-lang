@@ -31,9 +31,9 @@ fn main()
     ps[i].y += 2
   parallel(threads: 1) for i in 5..5
     out[i] = 0
-  var total = 0
+  var total: i64 = 0                  # more than a 32-bit `int` holds
   for v in out
-    total += v
+    total += v as i64
   print("#{total} #{out[0]} #{out[99999]} #{ps[99999].x} #{ps[99999].y}")
   unsafe
     var p = out.ptr

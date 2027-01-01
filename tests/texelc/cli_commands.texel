@@ -1,3 +1,4 @@
+# needs: files
 # std/cli: the `cli` block's commands, arguments, options of every type, bundled and attached short flags, hooks and nesting.
 # expect: root . false
 # expect: add milk [] 1 false 0.5

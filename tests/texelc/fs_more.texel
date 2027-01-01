@@ -1,3 +1,4 @@
+# needs: files
 # expect: binary 256 ok
 # expect: empty 0 |  | 0
 # expect: seek 5 3 10 xxcYYfghij

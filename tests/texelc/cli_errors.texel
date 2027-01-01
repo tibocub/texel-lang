@@ -1,3 +1,4 @@
+# needs: files
 # std/cli by hand, without the `cli` macro: what the parser says about mistakes (`cli_run` would print it and exit with status 2).
 # expect: --count takes a whole number, not 'three'
 # expect: -c needs a value

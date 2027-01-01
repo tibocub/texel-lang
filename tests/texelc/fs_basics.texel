@@ -1,3 +1,4 @@
+# needs: files
 # expect: file 5 readable writable
 # expect: hello|world
 # expect: a.txt:Regular b.txt:Regular sub:Directory

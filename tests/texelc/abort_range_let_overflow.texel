@@ -1,3 +1,4 @@
+# needs: lp64
 # An index whose arithmetic overflows stops the program as it always did.
 # expect-exit: 101
 # expect-stderr: overflow
