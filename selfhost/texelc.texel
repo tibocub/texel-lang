@@ -554,14 +554,13 @@ fn c_flags(csrc: str, o: Opts, inc: str, cached: bool): CFlags
     cf += " -fsanitize=undefined,address -fno-sanitize-recover=undefined -fno-builtin-malloc -fno-builtin-calloc -fno-builtin-free"
     lf += " -fsanitize=undefined,address"
   if o.cc.contains("emcc")
-    lf += " -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=5242880"      # as natively: memory grows, and recursion gets megabytes (emscripten: 64 KB)
+    # as natively: memory grows, recursion gets megabytes (emscripten: 64 KB), and ending runs the exit handlers and gives the exit status
+    lf += " -sALLOW_MEMORY_GROWTH -sSTACK_SIZE=5242880 -sEXIT_RUNTIME=1"
   if csrc.contains("#define TX_TASKS")
     if o.cc.contains("emcc")
       lf += " -sASYNCIFY -sASYNCIFY_STACK_SIZE=32768"
     else
       cf += " -fcf-protection=none"     # the task switch does not exchange x86 shadow stacks: do not claim to fit them
-  if o.measure && o.cc.contains("emcc")
-    lf += " -sEXIT_RUNTIME=1"                  # or the report, printed at exit, never runs
   if csrc.contains("#define TX_NET") && (o.cc.contains("mingw") || o.cc.ends_with(".exe"))
     lf += " -lws2_32"
   if csrc.contains("#define TX_THREADS")
@@ -986,6 +985,7 @@ fn main()
   for tag in host_tags(false)
     if tag == "bits32"
       target_llp64 = true
+      target_bits32 = true
   measure_on = o.measure
   if o.measure && (o.interp || o.jit)
     die("error: --measure works on compiled programs: drop --#{o.interp ? "interp" : "jit"}")

@@ -234,7 +234,7 @@ fn main()
         continue
       if sp.needs_le && cross && (cfg.name.contains("powerpc64") || cfg.name.contains("s390x"))
         continue
-      if sp.needs_lp64 && cross && (cfg.name.contains("arm-") || cfg.name.contains("x86-linux"))
+      if sp.needs_lp64 && (cfg.kind == "emcc" || (cross && (cfg.name.contains("arm-") || cfg.name.contains("x86-linux"))))
         continue
       if sp.needs_posix && host_c_less
         continue

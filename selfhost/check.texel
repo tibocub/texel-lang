@@ -224,14 +224,15 @@ fn parse_int_text(text: str): IntText
   return IntText(val: v, suffix: text.slice(i, text.len), ok: seen)
 
 fn fits(val: u64, neg: bool, t: Ty): bool
+  let bits = target_bits32 && (t.isize || t.size_t) ? 32 : t.bits     # `int` and `usize` are as wide as the target's pointers
   if t.signed
-    let max_pos = (1ull << (t.bits - 1)) - 1ull
+    let max_pos = (1ull << (bits - 1)) - 1ull
     if neg
       return val <= max_pos + 1ull
     return val <= max_pos
   if neg && val != 0ull
     return false
-  return t.bits == 64 || val < (1ull << t.bits)
+  return bits == 64 || val < (1ull << bits)
 
 # ------------------------------------------------------------------ the checker
 
@@ -7686,6 +7687,7 @@ fn method_node(obj: Node, meth: str, args: array[Node], at: Node): Node
 fn map_fld(nm: Node, it: Node, f: str): Node = new_node(NodeKind.Field, it.lo, it.hi, f, [nm])
 
 var target_llp64: bool = false        # set by the driver when the C compiler is a Windows one: C's `long` is 32 bits there (so `c.long` is too)
+var target_bits32: bool = false      # set by the driver for a 32-bit target (wasm, 32-bit ARM): `int` and `usize` are 32 bits there
 var measure_on: bool = false        # set by the driver for `--measure`: functions and marks open and close frames
 var measure_places: int = 0
 var measure_cwd: str = ""           # where texelc runs, to make a relative path whole

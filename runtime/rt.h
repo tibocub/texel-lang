@@ -25,6 +25,18 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#ifdef __EMSCRIPTEN__
+/* Node stays alive for work still pending (tasks), and `exit` then loses the status: a failed program would seem to have succeeded. So
+ * the status is told to Node too. */
+void emscripten_run_script(const char *script);
+static inline _Noreturn void tx_wasm_exit(int status) {
+  char js[128];
+  snprintf(js, sizeof js, "if(typeof process==='object')process.on('exit',function(){process.exitCode=%d})", status);
+  emscripten_run_script(js);
+  exit(status);
+}
+#define exit(status) tx_wasm_exit(status)
+#endif
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic ignored "-Wmissing-braces"      /* `{0}` for a zeroed struct that starts with a struct or an array is correct C */
 #endif
