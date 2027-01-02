@@ -36,6 +36,7 @@ of the statements of the block it is in), `nest` (above 0 inside `(`, `[` or `{`
 - `parse_match`/`parse_arm`: arms are lines at the arm column, or `;`-separated in braces; a leading `|` is skipped; `a, b => ...` becomes one `Arm` per pattern with a copy of
   the body (`clone_node` in `ast.texel`); `if cond` fills the arm's guard slot; patterns go through `parse_pattern`, where a bare `|` is an error.
 - `if let p = e` is desugared here, in the parser, to a `match` (a `_` arm holds the `else`), so the checker never sees it.
+- The warnings (`selfhost/lint.texel`) read the syntax tree, not the IR; the checker collects what only it knows and calls `collect_warnings`.
 - The checker lowers a `match` with guards in two phases (`match_select`, then the usual chain on the arm number held in a temporary): see `match_expr` in `check.texel`.
 - Names and field privacy are one pass over the merged tree (`modules.texel`, `walk_names`): the same rule for a `_name` and a `_field`.
 

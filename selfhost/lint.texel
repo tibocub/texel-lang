@@ -1,0 +1,424 @@
+## The warnings: things that are almost surely mistakes but do not make the program unsound to accept. They read the syntax tree
+## (and `find_allows` silences them); selfhost/check.texel runs them.
+import std/str
+import diag
+import ast
+import ir
+
+fn divergent(n: Node): bool
+  if n.kind == NodeKind.Return
+    return true
+  if n.kind == NodeKind.Call && n.kids[0].kind == NodeKind.Name && (n.kids[0].text == "panic" || n.kids[0].text == "compile_error" || never_fns.has(n.kids[0].text))
+    return true
+  if n.kind == NodeKind.Block
+    return n.kids.len > 0 && divergent(n.kids[(n.kids.len as int) - 1])
+  if n.kind == NodeKind.Unsafe
+    return divergent(n.kids[0])
+  if n.kind == NodeKind.If
+    return n.kids[2].kind != NodeKind.Empty && divergent(n.kids[1]) && divergent(n.kids[2])
+  if n.kind == NodeKind.Match
+    for i in 1..(n.kids.len as int)
+      if !divergent(n.kids[i].kids[2])
+        return false
+    return n.kids.len > 1               # every arm ends in `return`: nothing follows the match
+  return false
+
+# ---- warnings: things that are almost surely mistakes but do not make the program unsound to accept ----
+
+## `@allow(unused_variable)` silences that warning inside the declaration it is written on.
+struct Allowed
+  lo: int
+  hi: int
+  code: str
+
+fn find_allows(n: Node, out: array[Allowed])
+  if n.kind == NodeKind.Annotated
+    let d = n.kids[(n.kids.len as int) - 1]
+    for i in 0..(n.kids.len as int) - 1
+      let a = n.kids[i]
+      if a.text == "allow"
+        for arg in a.kids
+          out.push(Allowed(lo: n.lo, hi: d.hi, code: arg.text.replace("_", "-")))
+  for k in n.kids
+    find_allows(k, out)
+
+fn warning(n: Node, code: str, msg: str, hint: str): TexelError
+  var e = new_err(msg, n.lo, n.hi, hint)
+  e.code = code
+  e.warning = true
+  return e
+
+## The name a place is rooted at when it is one of `locals`: `x` for `&x` and `c_str(x)`.
+fn escaping_name(v: Node, locals: Map[str, bool]): str
+  if v.kind == NodeKind.Unary && v.text == "&" && v.kids[0].kind == NodeKind.Name && locals.has(v.kids[0].text)
+    return v.kids[0].text
+  if v.kind == NodeKind.Unsafe
+    return escaping_name(v.kids[0], locals)
+  return ""
+
+## The checks that need only the syntax: code after a jump, and the address of a local leaving its function.
+fn lint(n: Node, locals: Map[str, bool], out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  var here = locals
+  if n.kind == NodeKind.Fn
+    here = Map[str, bool].new()
+  else if (n.kind == NodeKind.Let || n.kind == NodeKind.Var) && n.kids[0].kind == NodeKind.Name
+    here.set(n.kids[0].text, true)
+  else if n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int) - 1
+      let s = n.kids[i]
+      if divergent(s) || s.kind == NodeKind.Break || s.kind == NodeKind.Continue
+        out.push(warning(n.kids[i + 1], "unreachable-code", "this can never run", "the line before it always leaves"))
+        break
+  else if n.kind == NodeKind.Return && n.kids.len > 0
+    let name = escaping_name(n.kids[0], here)
+    if name.len > 0
+      out.push(warning(n.kids[0], "escaping-local", "the address of `#{name}` is returned, but `#{name}` is gone once the function returns", "return the value, or allocate it with `alloc`"))
+  for k in n.kids
+    lint(k, here, out)
+
+fn is_literal(e: IExpr): bool
+  if e.kind == ExprKind.Float || e.kind == ExprKind.Int
+    return true
+  return (e.kind == ExprKind.Unary || e.kind == ExprKind.Cast) && e.args.len == 1 && is_literal(e.args[0] as IExpr)
+
+fn same_name(a: Node, b: Node): bool = a.kind == NodeKind.Name && b.kind == NodeKind.Name && a.text == b.text
+
+fn mentions(n: Node, name: str): bool
+  if n.kind == NodeKind.Name && n.text == name
+    return true
+  for k in n.kids
+    if mentions(k, name)
+      return true
+  return false
+
+## The names that stand for a function itself, not a call of it: such a function has its signature imposed by whoever receives it.
+fn used_as_value(n: Node, out: Map[str, bool])
+  if n.kind == NodeKind.Name || n.kind == NodeKind.Field
+    out.set(n.text, true)
+  for i in 0..(n.kids.len as int)
+    let k = n.kids[i]
+    if i == 0 && n.kind == NodeKind.Call && (k.kind == NodeKind.Name || k.kind == NodeKind.Field)
+      for inner in k.kids
+        used_as_value(inner, out)
+    else if !(n.kind == NodeKind.Fn && k.kind == NodeKind.Name)
+      used_as_value(k, out)
+
+## The names a pattern binds: those inside `some(x)` or `(a, b)`. A bare name at the top of a pattern is a variant.
+fn pattern_names(p: Node, inside: bool, out: array[Node])
+  if p.kind == NodeKind.Name && inside
+    out.push(p)
+  else if p.kind == NodeKind.Call
+    for i in 1..(p.kids.len as int)
+      pattern_names(p.kids[i], true, out)
+  else if p.kind == NodeKind.Tuple
+    for k in p.kids
+      pattern_names(k, true, out)
+
+## Adds `d` to the innermost scope, with a warning when it hides a variable of the function. `from` is what the new variable is made of:
+## `let x = x + 1` hides on purpose.
+fn declare_name(d: Node, from: array[Node], scopes: array[Map[str, bool]], out: array[TexelError])
+  let name = d.text
+  if scopes.len == 0 || name.starts_with("_") || name.contains("#") || name.starts_with("tx_") || name == "self"
+    return
+  var derived = false
+  for f in from
+    if mentions(f, name)
+      derived = true
+  if !derived
+    for s in scopes
+      if s.has(name)
+        var w = warning(d, "shadowed-variable", "`#{name}` hides an outer variable of the same name", "give one of them another name")
+        out.push(w)
+        break
+  scopes[(scopes.len as int) - 1].set(name, true)
+
+## What C functions give back that must be returned to another one: from libc by name, from other libraries by `closed by`.
+class Closers
+  by: Map[str, str] = Map[str, str].new()       # "alias.function" -> the function that takes its result back
+  aliases: Map[str, bool] = Map[str, bool].new()
+
+fn find_closers(n: Node, out: Closers)
+  if n.kind == NodeKind.ImportC
+    var alias = ""
+    if n.kids[0].kind == NodeKind.Name
+      alias = n.kids[0].text
+    else
+      let parts = n.text.split("/")
+      alias = parts[(parts.len as int) - 1].split(".")[0]
+    out.aliases.set(alias, true)
+    for i in 1..(n.kids.len as int)
+      if n.kids[i].kind == NodeKind.Binary
+        out.by.set("#{alias}.#{n.kids[i].kids[0].text}", n.kids[i].kids[1].text)
+  for k in n.kids
+    find_closers(k, out)
+
+fn closer_of(v: Node, c: Closers): str
+  if v.kind != NodeKind.Call
+    return ""
+  if same_name_as(v.kids[0], "alloc")
+    return "free"
+  let f = v.kids[0]
+  if f.kind != NodeKind.Field || f.kids[0].kind != NodeKind.Name || !c.aliases.has(f.kids[0].text)
+    return ""
+  if c.by.has("#{f.kids[0].text}.#{f.text}")
+    return c.by.at("#{f.kids[0].text}.#{f.text}")
+  match f.text
+    | "malloc", "calloc", "strdup", "strndup" => return "free"
+    | "fopen", "tmpfile" => return "fclose"
+    | "popen" => return "pclose"
+    | "opendir" => return "closedir"
+    | _ => return ""
+
+## Does the code do anything with the pointer `name` besides using what it points at or comparing it? `closer`, returning, storing and
+## passing it to a texel function all count; passing it to some other C function is a use of it.
+fn lets_go(n: Node, name: str, closer: str, c: Closers): bool
+  if n.kind == NodeKind.Name
+    return n.text == name
+  let callee = n.kind == NodeKind.Call ? n.kids[0] : n
+  let into_c = n.kind == NodeKind.Call && callee.kind == NodeKind.Field && callee.kids[0].kind == NodeKind.Name && c.aliases.has(callee.kids[0].text)
+  if (n.kind == NodeKind.Unary && n.text == "&") || (n.kind == NodeKind.Call && callee.kind == NodeKind.Field && !into_c)
+    return mentions(n, name)                  # an address inside it is kept, or it is the `self` of a method
+  let uses = into_c && callee.text != closer && callee.text != "realloc" && callee.text != "freopen"
+  var from = 0
+  if (n.kind == NodeKind.Field || (n.kind == NodeKind.Index && n.kids[1].kind != NodeKind.Range) || (n.kind == NodeKind.Unary && n.text == "*")) && same_name_as(n.kids[0], name)
+    from = 1
+  let compares = n.kind == NodeKind.Binary && (n.text == "==" || n.text == "!=")
+  for i in from..(n.kids.len as int)
+    if !((compares || uses) && same_name_as(n.kids[i], name)) && lets_go(n.kids[i], name, closer, c)
+      return true
+  return false
+
+fn same_name_as(n: Node, name: str): bool = n.kind == NodeKind.Name && n.text == name
+
+## `open(path, "w")` and its like, as std/fs writes it (`stem__open` when another module has an `open` too).
+fn opens_to_write(n: Node): bool
+  if n.kind != NodeKind.Call || n.kids.len != 3 || n.kids[2].kind != NodeKind.Str
+    return false
+  let f = n.kids[0]
+  if (f.kind != NodeKind.Name && f.kind != NodeKind.Field) || (f.text != "open" && !f.text.ends_with("__open"))
+    return false
+  let mode = n.kids[2].text
+  return mode == "w" || mode == "a" || mode == "x" || mode == "r+"
+
+## Whether `name.write` appears, and whether anything may close it: `name.close`, or `name` going somewhere else.
+fn written_not_closed(n: Node, name: str, written: array[bool]): bool
+  if n.kind == NodeKind.Field && same_name_as(n.kids[0], name)
+    if n.text == "write"
+      written[0] = true
+    return n.text != "close"
+  if same_name_as(n, name)
+    return false
+  for k in n.kids
+    if !written_not_closed(k, name, written)
+      return false
+  return true
+
+fn lost_write(name: Node, rest: array[Node], out: array[TexelError])
+  var written = [false]
+  for n in rest
+    if !written_not_closed(n, name.text, written)
+      return
+  if written[0]
+    out.push(warning(name, "close-unchecked", "`#{name.text}` is written to and never closed here, so a failure at the last step goes unreported",
+                     "call `#{name.text}.close()?` when done"))
+
+## The files written to whose closing nobody checks. It closes anyway, when the last reference goes.
+fn lint_writes(n: Node, out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  if n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int)
+      let s = n.kids[i]
+      if (s.kind == NodeKind.Let || s.kind == NodeKind.Var) && s.kids[0].kind == NodeKind.Name
+        let v = s.kids[(s.kids.len as int) - 1]
+        if v.kind == NodeKind.Propagate && opens_to_write(v.kids[0])
+          var rest: array[Node] = []
+          for j in i + 1..(n.kids.len as int)
+            rest.push(n.kids[j])
+          lost_write(s.kids[0], rest, out)
+  else if n.kind == NodeKind.Match && opens_to_write(n.kids[0])
+    for i in 1..(n.kids.len as int)
+      let pat = n.kids[i].kids[0]
+      if pat.kind == NodeKind.Call && same_name_as(pat.kids[0], "ok") && pat.kids.len == 2 && pat.kids[1].kind == NodeKind.Name
+        lost_write(pat.kids[1], [n.kids[i].kids[2]], out)
+  for k in n.kids
+    lint_writes(k, out)
+
+## `alloc` memory or a C resource that a function keeps to itself and never gives back.
+## shortcut: by the syntax, not by the paths: a `return` between the `alloc` and the `free` is not seen.
+fn lint_freed(n: Node, inside: bool, c: Closers, out: array[TexelError])
+  if n.kind == NodeKind.Quote
+    return
+  if inside && n.kind == NodeKind.Block
+    for i in 0..(n.kids.len as int)
+      let s = n.kids[i]
+      if (s.kind != NodeKind.Let && s.kind != NodeKind.Var) || s.kids[0].kind != NodeKind.Name || s.kids[0].text.starts_with("_")
+        continue
+      var v = s.kids[(s.kids.len as int) - 1]
+      while v.kind == NodeKind.Unsafe || v.kind == NodeKind.Cast
+        v = v.kids[0]
+      let closer = closer_of(v, c)
+      if closer.len == 0
+        continue
+      let name = s.kids[0].text
+      var gone = false
+      for j in i + 1..(n.kids.len as int)
+        if lets_go(n.kids[j], name, closer, c)
+          gone = true
+      if !gone
+        let alloced = same_name_as(v.kids[0], "alloc")
+        let what = alloced ? "`#{name}` is never freed" : "`#{name}` is never given to `#{closer}`"
+        out.push(warning(s.kids[0], "not-freed", what, "add `defer #{alloced ? "" : v.kids[0].kids[0].text + "."}#{closer}(#{name})`, or return or store it"))
+  for k in n.kids
+    lint_freed(k, inside || n.kind == NodeKind.Fn || n.kind == NodeKind.Lambda, c, out)
+
+## Shadowed variables and unused parameters. `imposed`: inside a type or an `@export`, where the signature is not the author's to shorten.
+fn lint_names(n: Node, scopes: array[Map[str, bool]], values: Map[str, bool], imposed: bool, out: array[TexelError])
+  let k = n.kind
+  if k == NodeKind.Quote
+    return
+  if (k == NodeKind.Fn || k == NodeKind.Lambda) && n.kids.len > 1
+    scopes.push(Map[str, bool].new())
+    let params = n.kids[0]
+    for p in params.kids
+      declare_name(p, [], scopes, out)
+    for i in 1..(n.kids.len as int)
+      lint_names(n.kids[i], scopes, values, imposed, out)
+    let _ = scopes.pop()
+    let body = n.kids[(n.kids.len as int) - 1]
+    let plain = k == NodeKind.Fn && !imposed && n.text != "main" && body.kind != NodeKind.Empty && !values.has(n.text) && n.text.len > 0
+    if plain && (n.text.slice(0, 1) == "_" || n.text.slice(0, 1) >= "A")      # not an operator, whose operands are given
+      for i in 0..(params.kids.len as int)
+        let p = params.kids[i]
+        if p.text == "self" || p.text.starts_with("_") || p.text.contains("#")
+          continue
+        var read = mentions(body, p.text) || mentions(n.kids[1], p.text)
+        for other in params.kids
+          if mentions(other, p.text)
+            read = true
+        if !read
+          var w = warning(p, "unused-parameter", "the parameter `#{p.text}` is never used", "remove it, or name it `_#{p.text}` to keep it")
+          out.push(w)
+    return
+  if (k == NodeKind.Let || k == NodeKind.Var || k == NodeKind.Const) && n.kids.len > 1
+    var from: array[Node] = []
+    for i in 1..(n.kids.len as int)
+      lint_names(n.kids[i], scopes, values, imposed, out)
+      from.push(n.kids[i])
+    if n.kids[0].kind == NodeKind.Name
+      declare_name(n.kids[0], from, scopes, out)
+    else
+      var names: array[Node] = []
+      pattern_names(n.kids[0], false, names)
+      for d in names
+        declare_name(d, from, scopes, out)
+    return
+  if k == NodeKind.For && n.kids.len == 3
+    lint_names(n.kids[1], scopes, values, imposed, out)
+    scopes.push(Map[str, bool].new())
+    var names: array[Node] = []
+    pattern_names(n.kids[0], true, names)
+    for d in names
+      declare_name(d, [n.kids[1]], scopes, out)
+    lint_names(n.kids[2], scopes, values, imposed, out)
+    let _ = scopes.pop()
+    return
+  if k == NodeKind.Match && n.kids.len > 0
+    lint_names(n.kids[0], scopes, values, imposed, out)
+    for i in 1..(n.kids.len as int)
+      let arm = n.kids[i]
+      scopes.push(Map[str, bool].new())
+      var names: array[Node] = []
+      if arm.kids.len > 0
+        pattern_names(arm.kids[0], false, names)
+      for d in names
+        declare_name(d, [n.kids[0]], scopes, out)
+      for j in 1..(arm.kids.len as int)
+        lint_names(arm.kids[j], scopes, values, imposed, out)
+      let _ = scopes.pop()
+    return
+  var inside = imposed || k == NodeKind.Class || k == NodeKind.Struct || k == NodeKind.Interface
+  if k == NodeKind.Annotated
+    for a in n.kids
+      if a.kind == NodeKind.Attr && a.text == "export"
+        inside = true
+  let scoped = k == NodeKind.Block && scopes.len > 0      # the file's own top level is not a scope: a local may reuse a global's name
+  if scoped
+    scopes.push(Map[str, bool].new())
+  for kid in n.kids
+    lint_names(kid, scopes, values, inside, out)
+  if scoped
+    let _ = scopes.pop()
+
+## Every warning of the program, in source order: not those of std/, and not the `@allow`ed ones.
+fn collect_warnings(sm: SourceMap, tree: Node, locals: array[VarInfo], allowed: array[Allowed], c_dropped: array[Node], float_eq: array[Node], distinct_math: array[Node]): array[TexelError]
+  var found: array[TexelError] = []
+  lint(tree, Map[str, bool].new(), found)
+  lint_writes(tree, found)
+  var own_alloc = false
+  for d in tree.kids
+    if d.kind == NodeKind.Fn && d.text == "alloc"
+      own_alloc = true
+  if !own_alloc
+    let closers = Closers.new()
+    find_closers(tree, closers)
+    lint_freed(tree, false, closers, found)
+  let values = Map[str, bool].new()
+  used_as_value(tree, values)
+  var scopes: array[Map[str, bool]] = []
+  var named: array[TexelError] = []
+  lint_names(tree, scopes, values, false, named)
+  for n in float_eq
+    named.push(warning(n, "float-equality", "two computed floats are rarely exactly equal", "compare with a tolerance, such as `abs(a - b) < 1e-9`"))
+  for n in distinct_math
+    let word = n.text.starts_with("/") ? "divided by" : "times"
+    named.push(warning(n, "distinct-math", "one distinct value #{word} another gives the same type, which is often not what the result means", "convert with `as` first, or mark the function `@allow(distinct_math)`"))
+  let once = Map[str, bool].new()     # an arm with several patterns, or a generic body, is seen more than once
+  for w in named
+    if !once.has("#{w.code} #{w.lo}")
+      once.set("#{w.code} #{w.lo}", true)
+      found.push(w)
+  let seen = Map[str, bool].new()     # a generic body is checked once per instance
+  for n in c_dropped
+    if seen.has("#{n.lo}")
+      continue
+    seen.set("#{n.lo}", true)
+    var w = warning(n, "c-result-ignored", "what `#{n.kids[0].text}` returns says whether it failed, and nothing reads it", "check it, or write `let _ = ...`")
+    w.fixes.push(Fix(label: "discard it with `let _ =`", lo: n.lo, hi: n.lo, text: "let _ = "))
+    found.push(w)
+  # a generic body is checked once per instance: a name any of them uses is used
+  let used = Map[str, bool].new()
+  for v in locals
+    if v.used
+      used.set("#{(v.decl as Node).lo}", true)
+  for v in locals
+    let d = v.decl as Node
+    if used.has("#{d.lo}") || d.text.starts_with("_") || d.text.contains("#") || d.text.starts_with("tx_")
+      continue
+    used.set("#{d.lo}", true)
+    var e = warning(d, "unused-variable", "`#{d.text}` is never used", "remove it, or name it `_#{d.text}` to keep it")
+    e.fixes.push(Fix(label: "rename to `_#{d.text}`", lo: d.lo, hi: d.lo, text: "_"))
+    found.push(e)
+  var out: array[TexelError] = []
+  for e in found
+    let shown = sm.files[sm.file_at(e.lo)].shown
+    if shown.starts_with("std/") || shown.ends_with("macro_driver.texel")     # written by the compiler, not by the user
+      continue
+    var silenced = false
+    for a in allowed
+      if a.code == e.code && e.lo >= a.lo && e.lo <= a.hi
+        silenced = true
+    if silenced
+      continue
+    var at = 0
+    while at < (out.len as int) && out[at].lo <= e.lo
+      at += 1
+    out.push(e)
+    var j = (out.len as int) - 1
+    while j > at
+      out[j] = out[j - 1]
+      j -= 1
+    out[at] = e
+  return out
