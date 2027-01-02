@@ -7,8 +7,6 @@
 #   macos, freebsd  every push: the seed builds on those systems and a program runs compiled and interpreted (macOS: tasks too)
 #   linux-arm     every push: the seed builds on 64-bit ARM and tasks run
 #   full          every night (and by hand): the whole suite, which is what runs before a release
-# The jobs marked `# experimental` are new and have not run on GitHub yet (nothing here can be run before it is pushed): they may not pass the
-# first time, and do not fail the workflow. Once one is green, delete its `continue-on-error` line.
 name: ci
 on:
   push:
@@ -46,7 +44,6 @@ jobs:
   windows-cross:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make python3 libffi-dev libclang-dev libsqlite3-dev gcc-mingw-w64-x86-64 wine64
@@ -58,7 +55,6 @@ jobs:
   wasm:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -73,7 +69,6 @@ jobs:
 
   macos:
     runs-on: macos-latest
-    continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
       - run: brew install libffi llvm
@@ -92,7 +87,6 @@ jobs:
 
   linux-arm:
     runs-on: ubuntu-24.04-arm
-    continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y gcc make libffi-dev libclang-dev libsqlite3-dev
@@ -106,7 +100,6 @@ jobs:
 
   freebsd:
     runs-on: ubuntu-latest
-    continue-on-error: true      # experimental
     steps:
       - uses: actions/checkout@v4
       - uses: vmactions/freebsd-vm@v1

@@ -126,9 +126,6 @@ struct Branch                   # one arm of a conditional: its statements, its 
 fn bad(n: Node, msg: str, hint: str = ""): TexelError
   return new_err(msg, n.lo, n.hi, hint)
 
-fn bad_at(loc: Loc, msg: str, hint: str = ""): TexelError
-  return new_err(msg, loc.lo, loc.hi, hint)
-
 fn unsupported(n: Node, what: str): TexelError
   return bad(n, what + " is not supported by the compiler yet")
 

@@ -24,8 +24,6 @@ enum TyKind
   Weak
   Own
 
-var tykind_names: array[str] = ["tyVoid", "tyBool", "tyInt", "tyFloat", "tyStr", "tyStruct", "tyPtr", "tyFn", "tyClass", "tyArray", "tyEnum", "tyClosure", "tyWeak", "tyOwn"]
-fn tykind_name(k: TyKind): str = tykind_names[k as int]
 
 enum Op
   Add
@@ -162,8 +160,6 @@ enum StmtKind
   Release
   Block
 
-var stmtkind_names: array[str] = ["isVar", "isAssign", "isIf", "isWhile", "isForRange", "isBreak", "isContinue", "isReturn", "isExpr", "isRelease", "isBlock"]
-fn stmtkind_name(k: StmtKind): str = stmtkind_names[k as int]
 
 struct Field
   name: str

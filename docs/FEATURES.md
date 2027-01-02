@@ -947,7 +947,7 @@ a closure through it; there is no helper for that yet.
 - **Windows:** `--target windows` (mingw-w64, run under wine in the tests). Native Windows and the other platforms are untested.
 - **Continuous integration** (`.github/workflows/ci.yml`): every push builds the compiler from the seed and runs the quick suite on Ubuntu (gcc and clang),
   the programs under mingw/wine and under emscripten/node, and builds the seed and runs a program, compiled and interpreted, on macOS and FreeBSD; a nightly
-  job runs the whole suite. The Windows, wasm, macOS and FreeBSD jobs are new: written, never run (`continue-on-error` until they pass once).
+  job runs the whole suite. A failure of any of these jobs fails the run.
 
 ## Memory tools
 
