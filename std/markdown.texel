@@ -65,6 +65,7 @@ class Node
   line: int = 0
   kids: array[Node] = []
   _id: int = 0
+  _depth: int = 0          # how deeply emphasis, links and images are nested below (see `_MAX_DEPTH`)
 
 ## The name of a kind, as written in the source (`"Paragraph"`).
 fn name(k: Kind): str
@@ -106,6 +107,18 @@ fn plain(n: Node): str
 
 # ---------------------------------------------------------------------------------------------------------------------------------
 # characters
+
+## How deeply blocks, emphasis and images may nest. Text that would go deeper stays as it was written: the tree is walked by
+## recursion, here and in every renderer, and unbounded nesting crashed that walk or made the parser take the square of the input.
+const _MAX_DEPTH = 100
+
+## The depth of a node that holds `kids`.
+fn _depth_over(kids: array[Node]): int
+  var deepest = 0
+  for k in kids
+    if k._depth > deepest
+      deepest = k._depth
+  return deepest + 1
 
 const _SP = 32
 const _TAB = 9
@@ -560,6 +573,7 @@ class _Br
   image: bool = false
   active: bool = true
   bracket_after: bool = false
+  inner: int = 0           # how deeply links and images are nested inside, so far
 
 class _Delim
   cc: int = 0
@@ -888,6 +902,12 @@ class _I
     else
       self.add_text("!")
 
+  fn pop_bracket(self, made_node: bool)
+    let done = self.brs.pop()
+    let inner = done.inner + (made_node ? 1 : 0)
+    if self.brs.len > 0 && inner > self.brs[(self.brs.len as int) - 1].inner
+      self.brs[(self.brs.len as int) - 1].inner = inner
+
   fn parse_close_bracket(self)
     self.pos += 1
     let start = self.pos
@@ -898,7 +918,7 @@ class _I
     let opener = self.brs[top]
     if !opener.active
       self.add_text("]")
-      self.brs.pop()
+      self.pop_bracket(false)
       return
     let is_image = opener.image
     var dest = ""
@@ -951,6 +971,8 @@ class _I
             if self.want_refs && n == 0 && !opener.image
               unresolved = self.s.slice(opener.index + 1, start - 1)
               matched = true
+    if matched && opener.inner >= _MAX_DEPTH
+      matched = false
     if matched
       let node = self.new_node(is_image ? Kind.Image : Kind.Link, "")
       node.dest = dest
@@ -963,16 +985,17 @@ class _I
       while k < (self.items.len as int)
         node.kids.push(self.items[k])
         k += 1
+      node._depth = _depth_over(node.kids)
       while (self.items.len as int) > oi
         self.items.pop()
       self.items.push(node)
-      self.brs.pop()
+      self.pop_bracket(true)
       if !is_image
         for b in self.brs
           if !b.image
             b.active = false
     else
-      self.brs.pop()
+      self.pop_bracket(false)
       self.pos = start
       self.add_text("]")
 
@@ -1014,6 +1037,9 @@ class _I
         use = c.num
       let oi = self.index_of(o.node_id)
       let ci = self.index_of(c.node_id)
+      let depth = _depth_over(self.items.sub(oi + 1, ci))
+      if depth > _MAX_DEPTH
+        break
       o.num -= use
       c.num -= use
       let onode = self.items[oi]
@@ -1021,6 +1047,7 @@ class _I
       onode.text = onode.text.slice(0, onode.text.len - use)
       cnode.text = cnode.text.slice(0, cnode.text.len - use)
       let em = self.new_node(c.cc == _TILDE ? Kind.Strike : (use == 1 ? Kind.Emph : Kind.Strong), "")
+      em._depth = depth
       var k = oi + 1
       while k < ci
         em.kids.push(self.items[k])
@@ -1625,7 +1652,8 @@ class _P
   ## Try to open a new block at the first non-space; 0 nothing, 1 a container (go on), 2 a leaf (the line is done).
   fn try_start(self, container: _Block): int
     # block quote
-    if !self.indented && self.ch(self.nns) == _GT
+    let deeper = self.chain.len < _MAX_DEPTH
+    if !self.indented && deeper && self.ch(self.nns) == _GT
       self.advance_next_nonspace()
       self.advance_offset(1, false)
       if _is_sp(self.ch(self.offset))
@@ -1718,7 +1746,7 @@ class _P
       self.advance_offset(self.line.len - self.offset, false)
       return 2
     # list item
-    if !self.indented || container.kind == Kind.List
+    if deeper && (!self.indented || container.kind == Kind.List)
       if self.parse_list_marker(container)
         self.close_unmatched()
         if self.tip().kind != Kind.List || !self.lists_match(container, self.ld)

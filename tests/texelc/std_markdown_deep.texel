@@ -1,0 +1,33 @@
+# Nesting is limited (100 levels): input made to nest deeply stays text past that, instead of crashing the tree walk or taking for ever.
+# expect: quotes 99 deep
+# expect: lists 100 deep
+# expect: emphasis ok
+# expect: images ok
+# expect: shallow nesting is untouched
+import std/markdown
+import std/markdown/html
+import std/str
+
+const N: int = 40000
+
+## How many nodes of this kind lie inside one another, along the first children.
+fn depth(n: markdown.Node, kind: markdown.Kind): int
+  var at = n
+  var seen = 0
+  while at.kids.len > 0
+    at = at.kids[0]
+    if at.kind == kind
+      seen += 1
+  return seen
+
+fn html_of(text: str): str = html.to_html(markdown.parse(text))
+
+fn main()
+  print("quotes #{depth(markdown.parse(">".repeat(N) + "x"), markdown.Kind.Quote)} deep")
+  print("lists #{depth(markdown.parse("- ".repeat(N) + "x"), markdown.Kind.Item) * 2} deep")
+  let emph = html_of("_a ".repeat(N) + "b" + " c_".repeat(N))
+  print(emph.count("<em>") == 100 && emph.contains("_a ") ? "emphasis ok" : "emphasis: #{emph.count("<em>")}")
+  let images = html_of("![".repeat(N) + "a" + "](u)".repeat(N))
+  print(images.contains("](u)") ? "images ok" : "images: #{images.len}")
+  let few = html_of("> - *a [b ![c](d)](e) f*")
+  print(few.contains("<blockquote>") && few.contains("<em>") && few.contains("<img") && few.contains("<a ") ? "shallow nesting is untouched" : few)
