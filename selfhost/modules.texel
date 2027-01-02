@@ -596,6 +596,8 @@ class Loader
             dir2 = d
       else if n.text.starts_with("std/")
         let m = n.text.tail(4)
+        if m == "fs" && self.tags.has("wasm")
+          return err(new_err("`std/fs` does not work on WebAssembly yet", n.lo, n.hi, "put what uses files in a declaration tagged `@!wasm`"))
         if !std_names().has(m)
           var all: array[str] = []
           for s in std_names()

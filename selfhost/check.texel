@@ -3642,7 +3642,7 @@ class Checker
       if hint.len == 0 && ot.kind == TyKind.Str
         hint = "the text methods (length, split, trim, ...) come from `import std/str`"
       if hint.len == 0
-        return err(unsupported(callee, "a method call on a #{ty_name(ot)}"))
+        return err(unsupported(callee, "a method call on a value of type `#{ty_name(ot)}`"))
       return err(bad(callee, "`#{callee.text}` is not a method of a #{ty_name(ot)} here", hint))
     if ot.kind == TyKind.Class
       if ot.nullable
@@ -3929,6 +3929,9 @@ class Checker
         continue
       let e = self.expr(a, NULL)?
       pre[i] = e
+      if p.kids[0].kind == NodeKind.TyFn && p.kids[0].text == "fnptr" && (e.ty as Ty).waits
+        return err(bad(a, "this function waits (it has an `await`), and #{decl.text} takes a plain `fn`",
+                       "put a plain function around it: `fn plain(x: int): int = task.run(fn() await work(x))`"))
       self.unify(p.kids[0], e.ty as Ty, binding, decl.tparams)
     if hint != NULL && decl.kids[1].kind != NodeKind.Empty
       self.unify(decl.kids[1], hint as Ty, binding, decl.tparams)
