@@ -98,6 +98,7 @@ step syntax_cases ./build/syntax_cases
 # every file that has to parse must survive print + parse unchanged (the error samples are not in the list)
 step roundtrip roundtrip
 step export tests/export.sh
+step hash_seed tests/hash_seed.sh
 step repl tests/repl.sh
 step debug tests/debug.sh
 step tools tests/tools.sh

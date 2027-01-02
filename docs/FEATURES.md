@@ -52,6 +52,10 @@ Three rings of types, from everyday to raw:
 | `type Name = distinct T`       | a new number type that does not mix with `T` or other types                                                                                                                                                                            |
 | generics `[T]`                 | one copy of the code per concrete type                                                                                                                                                                                                 | what C macros or templates would produce                                                                                                                                  |
 
+`Map` hashes are keyed by a number picked once per run, so that whoever supplies the keys cannot choose colliding ones (which would
+make a map crawl). So `hash(x)` gives a different value in each run: do not store it; for that use `std/xxhash` or `std/sha256`. Iteration
+order is the order of insertion, as before.
+
 ### Slices
 
 - `a[i..j]` (also `a[i..=j]`, `a[i..]`, `a[..j]`, `a[..]`) is a `slice[T]`: **a view of the same elements, not a copy**. It holds the array, so the array stays alive as long as

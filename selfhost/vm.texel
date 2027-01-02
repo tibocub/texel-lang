@@ -417,23 +417,6 @@ fn cmp_ints(op: Op, a: i64, b: i64, t: Ty): bool
 
 fn fl(x: f64, t: Ty): f64 = t.bits == 32 ? ((x as f32) as f64) : x
 
-fn hash_u64(x0: u64): u64
-  var x = x0
-  x = x ^ (x >> 30)
-  x = x *% 0xbf58476d1ce4e5b9ull
-  x = x ^ (x >> 27)
-  x = x *% 0x94d049bb133111ebull
-  return x ^ (x >> 31)
-
-fn hash_str(s: str): u64
-  var h: u64 = 1469598103934665603ull
-  var i = 0
-  while i < s.len
-    h = h ^ (s[i] as u64)
-    h = h *% 1099511628211ull
-    i += 1
-  return h
-
 # ---------------------------------------------------------------- frames and the session
 
 struct Slot
@@ -2104,9 +2087,17 @@ fn eval_builtin(f: Frame, e: IExpr, dst: u64)
     | Builtin.Hash =>
       let a = ea(e, 0)
       if ety(a).kind == TyKind.Str
-        store_w(dst, ety(e), hash_str(str_bytes(addr_of_expr(f, a))))
+        let text = str_bytes(addr_of_expr(f, a))
+        var h: u64 = 0
+        unsafe
+          h = rt_call(u64, "tx_hash_str", text)             # the runtime's own: keyed as compiled programs are
+        store_w(dst, ety(e), h)
       else
-        store_w(dst, ety(e), hash_u64(eval_w(f, a)))
+        let word = eval_w(f, a)
+        var h: u64 = 0
+        unsafe
+          h = rt_call(u64, "tx_hash_u64", word)
+        store_w(dst, ety(e), h)
     | Builtin.Panic =>
       if e.args.len > 0
         vpanic(str_bytes(addr_of_expr(f, ea(e, 0))), e.loc)

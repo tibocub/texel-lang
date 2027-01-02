@@ -986,6 +986,7 @@ fn ex_builtin(e: IExpr): str
   if b == Builtin.Arg
     return "tx_arg(" + ex(arg_of(e, 0)) + ", " + loc_str(e.loc) + ")"
   if b == Builtin.Hash
+    uses_hash = true
     if ty_of(arg_of(e, 0)).kind == TyKind.Str
       return "tx_hash_str(" + ex(arg_of(e, 0)) + ")"
     return "tx_hash_u64((uint64_t)(" + ex(arg_of(e, 0)) + "))"
@@ -1282,6 +1283,7 @@ var static_fns: bool = false
 var uses_net: bool = false          # ... std/net: the runtime then includes the socket functions
 var uses_console: bool = false      # ... std/term on Windows: the runtime then includes windows.h for the console
 var uses_tasks: bool = false        # ... and one that runs tasks defines TX_TASKS (the fiber switch in rt.h)
+var uses_hash: bool = false         # set while emitting a program that hashes (a map, `hash`): the runtime then picks its seed at start
 var uses_threads: bool = false      # set while emitting a program that starts threads: the generated C then defines TX_THREADS
 
 ## The C11 source text of the whole program. `line_directives` keeps `#line` lines so errors and a debugger name the texel source; `lib` builds a
@@ -1423,6 +1425,7 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
   static_fns = !lib && !units_on
   cycles_setup(prog, cycles)
   uses_threads = false
+  uses_hash = false
   uses_tasks = false
   uses_console = false
   uses_net = false
@@ -1740,6 +1743,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     result.add("#define TX_TASKS 1\n")
   if uses_net
     result.add("#define TX_NET 1\n#if !defined(_WIN32) && !defined(__FreeBSD__) && !defined(_DEFAULT_SOURCE)\n#define _DEFAULT_SOURCE 1\n#endif\n")
+  if uses_hash
+    result.add("#define TX_USES_HASH 1\n")
   if uses_threads || lib           # a library's caller may have threads
     result.add("#define TX_THREADS 1\n")             # the runtime then keeps its state per thread, and has tx_thread_start/join
   if lib

@@ -1,0 +1,17 @@
+# A map handed to a thread is copied with its table: the thread must hash the keys as the sender did.
+# expect: found 2000 of 2000
+import std/thread
+
+fn count(m: Map[str, int]): int
+  var found = 0
+  for i in 0..2000
+    if (m.get("key #{i}") ?? -1) == i
+      found += 1
+  return found
+
+fn main()
+  let m = Map[str, int].new()
+  for i in 0..2000
+    m.set("key #{i}", i)
+  let t = spawn_thread(count, m)
+  print("found #{t.join()} of 2000")

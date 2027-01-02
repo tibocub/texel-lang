@@ -1766,16 +1766,104 @@ TX_UNUSED static inline int32_t tx_collect_now(void) {
   tx_collect();
   return (int32_t)(before - (long)tx_live);
 }
-/* ---- hashing (std Map): splitmix64 finalizer for integers, FNV-1a for strings */
+/* ---- hashing (std Map): splitmix64's finalizer for integers, SipHash-1-3 for strings, both keyed by a number picked once per process.
+ * Without it, whoever supplies the keys (a request's JSON, say) can choose ones that all land in one place, and a map then takes the
+ * square of their count. The number is one for all threads: a map copied to a thread keeps its slot table. */
+#include <time.h>
+#if defined(_WIN32)
+__declspec(dllimport) int __cdecl rand_s(unsigned int *out);
+#endif
+#ifdef TX_THREADS
+TX_RT_VAR(_Atomic uint64_t tx_seed_);
+#else
+TX_RT_VAR(uint64_t tx_seed_);
+#endif
+TX_RT_API TX_COLD uint64_t tx_seed_make(void);                   /* once: kept out of the maps' inner loops */
+#if TX_RT_BODIES
+TX_RT_DEF TX_COLD uint64_t tx_seed_make(void) {
+  uint64_t seed = 0;
+#if defined(_WIN32)
+  unsigned int lo = 0, hi = 0;
+  if (rand_s(&lo) == 0 && rand_s(&hi) == 0) seed = ((uint64_t)hi << 32) | lo;
+#else
+  FILE *f = fopen("/dev/urandom", "rb");
+  if (f) {
+    setvbuf(f, NULL, _IONBF, 0);
+    if (fread(&seed, sizeof seed, 1, f) != 1) seed = 0;
+    fclose(f);
+  }
+#endif
+  /* a system with no source of random numbers: where the program and its stack were put, and the time, are still not known outside */
+  if (!seed) seed = (uint64_t)(uintptr_t)&seed ^ ((uint64_t)(uintptr_t)&tx_seed_ << 20) ^ (uint64_t)time(NULL);
+  seed |= 1;                                                    /* 0 means "not picked yet" */
+#ifdef TX_THREADS
+  uint64_t none = 0;
+  if (!atomic_compare_exchange_strong(&tx_seed_, &none, seed)) seed = none;      /* another thread was first: its number */
+#else
+  tx_seed_ = seed;
+#endif
+  return seed;
+}
+#endif
+/* A program that hashes picks the number before `main` (or when its library is loaded), and reading it is then a plain load: a test
+ * and a possible call in the maps' loops kept C from reusing a key's hash, which cost a fifth of their speed. Other compilers, TinyCC
+ * among them (the JIT runs no constructors), pick it at the first hash. */
+#if defined(TX_USES_HASH) && (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
+TX_RT_API void tx_seed_at_start(void);
+#if TX_RT_BODIES
+__attribute__((constructor)) TX_RT_DEF void tx_seed_at_start(void) { (void)tx_seed_make(); }
+#endif
+static inline uint64_t tx_seed(void) {
+#ifdef TX_THREADS
+  return atomic_load_explicit(&tx_seed_, memory_order_relaxed);
+#else
+  return tx_seed_;
+#endif
+}
+#else
+static inline uint64_t tx_seed(void) {
+#ifdef TX_THREADS
+  uint64_t seed = atomic_load_explicit(&tx_seed_, memory_order_relaxed);
+#else
+  uint64_t seed = tx_seed_;
+#endif
+  if (TX_UNLIKELY(!seed)) seed = tx_seed_make();
+  return seed;
+}
+#endif
 static inline uint64_t tx_hash_u64(uint64_t x) {
+  x ^= tx_seed();
   x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ULL;
   x ^= x >> 27; x *= 0x94d049bb133111ebULL;
   return x ^ (x >> 31);
 }
+#define TX_SIPROUND                                                                              \
+  do {                                                                                           \
+    v0 += v1; v1 = (v1 << 13) | (v1 >> 51); v1 ^= v0; v0 = (v0 << 32) | (v0 >> 32);              \
+    v2 += v3; v3 = (v3 << 16) | (v3 >> 48); v3 ^= v2;                                            \
+    v0 += v3; v3 = (v3 << 21) | (v3 >> 43); v3 ^= v0;                                            \
+    v2 += v1; v1 = (v1 << 17) | (v1 >> 47); v1 ^= v2; v2 = (v2 << 32) | (v2 >> 32);              \
+  } while (0)
+static inline uint64_t tx_siphash13(const void *data, size_t n, uint64_t k0, uint64_t k1) {
+  const unsigned char *p = (const unsigned char *)data;
+  uint64_t v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL;
+  uint64_t v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
+  uint64_t m;
+  size_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    memcpy(&m, p + i, 8);                      /* in the machine's byte order: the values are not kept between runs anyway */
+    v3 ^= m; TX_SIPROUND; v0 ^= m;
+  }
+  m = (uint64_t)n << 56;
+  for (size_t j = 0; j < n - i; j++) m |= (uint64_t)p[i + j] << (8 * j);
+  v3 ^= m; TX_SIPROUND; v0 ^= m;
+  v2 ^= 0xff;
+  TX_SIPROUND; TX_SIPROUND; TX_SIPROUND;
+  return v0 ^ v1 ^ v2 ^ v3;
+}
 static inline uint64_t tx_hash_str(tx_str s) {
-  uint64_t h = 1469598103934665603ULL;
-  for (size_t i = 0; i < s.n; i++) { h ^= (unsigned char)s.p[i]; h *= 1099511628211ULL; }
-  return h;
+  uint64_t seed = tx_seed();
+  return tx_siphash13(s.p, s.n, seed, seed * 0x9E3779B97F4A7C15ULL);
 }
 /* ---- arrays: the backend generates one struct and a few functions per element type
  * (see TX_ARRAY_DECL users in the generated code); these are the shared checks. */
