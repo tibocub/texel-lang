@@ -962,7 +962,7 @@ fn first_spawn(n: Node): Node?
       return found
   return NULL
 
-## `defer task_finish__()` first in `main`: every task has run to its end when the program ends.
+## `defer task_finish__()` first in `main` (and in what a worker thread runs last): every task has run to its end when it ends.
 fn wait_for_tasks(f: Node)
   for k in f.kids
     if k.kind == NodeKind.Block
@@ -997,6 +997,6 @@ fn load_program(sm: SourceMap, path: str, text: str = "", tags: array[str] = [])
   l.resolve_names()?
   if l.spawns
     for d in l.decls
-      if d.kind == NodeKind.Fn && decl_name(d) == "main"
+      if d.kind == NodeKind.Fn && (decl_name(d) == "main" || decl_name(d) == "thread_done__")
         wait_for_tasks(d)
   return ok(new_node(NodeKind.Block, 0, 0, "", l.decls))

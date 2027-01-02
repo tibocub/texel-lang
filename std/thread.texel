@@ -23,12 +23,18 @@ class Pack[A, T]
   out: array[T]
 
 ## Runs on the new thread; takes over the reference `pack_raw` gave to the pointer.
+## After a worker's function: in a program that spawns, the compiler fills this with the wait for the thread's tasks, as at the
+## end of `main`.
+fn thread_done__()
+  return
+
 fn thread_entry[A, T](p: c.void*)
   thread_enter()                      # this thread's own copy of the top-level variables
   unsafe
     let pk = p as Pack[A, T]
     let f = pk.f
     pk.out.push(f(pk.arg))
+  thread_done__()
   thread_leave()
 
 ## Without threads a worker runs on the starter, and must still find the top-level variables a new thread would find: fresh ones.
@@ -36,6 +42,7 @@ fn thread_entry[A, T](p: c.void*)
 @!threads
 fn thread_isolated__(body: fn())
   body()
+  thread_done__()
 
 ## A worker started by `spawn_thread`: `join()` waits for it and gives its result. Not joining waits for it anyway when the handle goes.
 class Thread[T]

@@ -1,0 +1,22 @@
+# A thread started from a task, whose worker spawns too.
+# needs: threads, tasks
+# expect: nested worker task
+# expect: done
+import std/task
+import std/thread
+
+fn inner()
+  print("nested worker task")
+
+fn nested(x: int): int
+  spawn inner()
+  return x
+
+fn starter()
+  let t = spawn_thread(nested, 0)
+  let _ = t.join()
+
+fn main()
+  let h = spawn starter()
+  await h.wait()
+  print("done")

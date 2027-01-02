@@ -176,13 +176,14 @@ fn survey_from(w: NoGcWalk, roots: array[str], only: bool): Found
           break
   return out
 
-## These wait without making their caller a waiting function: std/cli and std/repl run tasks from plain code with them.
-fn stops_wait(callee: str): bool = callee == "task_drive__" || callee == "task_pump__" || callee == "task_leave__"
+## These wait without making their caller a waiting function: std/cli and std/repl run tasks from plain code with them, and a worker
+## thread finishes its tasks with the last.
+fn stops_wait(callee: str): bool = callee == "task_drive__" || callee == "task_pump__" || callee == "task_leave__" || callee == "thread_done__"
 
 ## std/task's own machinery, and what the compiler writes itself (`tasks` blocks, the end of `main`, the wrapper around `main`):
 ## nobody writes `await` there.
 fn hidden_wait(callee: str): bool
-  for own in ["tx_user_main", "task_main__", "task_turn__", "task_step__", "task_suspend__", "task_wait__", "task_run_body__", "task_join__", "task_close__", "task_result__", "task_finish__", "task_drive__", "task_pump__", "task_leave__"]
+  for own in ["tx_user_main", "task_main__", "task_turn__", "task_step__", "task_suspend__", "task_wait__", "task_run_body__", "task_join__", "task_close__", "task_result__", "task_finish__", "task_drive__", "task_pump__", "task_leave__", "thread_done__"]
     if callee.starts_with(own)                                    # a generic one carries its types after the name
       return true
   return false

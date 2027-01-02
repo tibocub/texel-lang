@@ -226,6 +226,8 @@ processors fall back to `ucontext` (tried on x86-64 with `-DTX_FIB_UCONTEXT`). V
 
 - In wasm, text that a C `printf` left without a newline is lost when tasks switch. Texel's `print` writes whole lines.
 - `spawn_thread` takes a plain `fn`: a thread that waits goes through `task.run`.
+- A worker may `spawn`: its thread waits for those tasks, as `main` does. Without threads (interpreter, `--jit`, WebAssembly) such a
+  worker cannot be started from inside a task, and the program stops saying so.
 - The REPL refuses `spawn`: a session has no end at which to wait for the tasks.
 - In the interpreter, overflowing the main stack of a program that imports C may still end in a bare crash (libclang replaces the
   crash handler; it is put back once a task exists).

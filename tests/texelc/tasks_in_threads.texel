@@ -1,0 +1,22 @@
+# Tasks a worker thread spawns run, and the thread waits for them, as `main` does.
+# needs: tasks
+# expect: worker task 1
+# expect: worker task 2
+# expect: joined 2
+import std/task
+import std/thread
+
+var seen: int = 0
+
+fn child(n: int)
+  print("worker task #{n}")
+  seen += 1
+
+fn worker(n: int): int
+  for i in 1..=n
+    spawn child(i)
+  return n
+
+fn main()
+  let t = spawn_thread(worker, 2)
+  print("joined #{t.join()}")

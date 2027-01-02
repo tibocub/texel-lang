@@ -216,7 +216,14 @@ typedef struct tx_fib {
   unsigned valgrind;
   void *measured;                          /* -DTX_MEASURE: this task's open functions */
 } tx_fib;
-TX_RT_VAR(TX_TLS tx_fib *tx_fib_cur);
+TX_RT_VAR(TX_TLS tx_fib *tx_fib_cur);     /* the task running, NULL on the thread's own stack */
+/* One scheduler per thread, run from its own stack. Only a build without threads can ask for a second inside a task: a worker thread
+ * that spawns, started by a task. */
+static inline void tx_fib_enter(uint64_t h) {
+  if (TX_UNLIKELY(tx_fib_cur != NULL))
+    tx_panic("without threads, a task cannot start a thread whose worker spawns tasks", "std/thread");
+  tx_fib_cur = (tx_fib *)(uintptr_t)h;
+}
 static inline void tx_fib_forget(tx_fib *f) {           /* -DTX_MEASURE keeps a task's open frames beside its stack */
   if (f->measured) { free(*(void **)f->measured); free(f->measured); f->measured = NULL; }
 }
@@ -247,7 +254,7 @@ static inline void tx_fib_make(tx_fib *f) {
   if (!tx_hub || !f->os) tx_panic("out of memory for a task's stack", "spawn");
 }
 static inline void tx_fib_destroy(tx_fib *f) { DeleteFiber(f->os); }
-static inline void tx_fib_resume(uint64_t h) { tx_fib_cur = (tx_fib *)(uintptr_t)h; SwitchToFiber(tx_fib_cur->os); }
+static inline void tx_fib_resume(uint64_t h) { tx_fib_enter(h); SwitchToFiber(tx_fib_cur->os); tx_fib_cur = NULL; }
 static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; SwitchToFiber(tx_hub); }
 
 #elif defined(__EMSCRIPTEN__)
@@ -268,7 +275,7 @@ static inline void tx_fib_make(tx_fib *f) {
   emscripten_fiber_init((emscripten_fiber_t *)f->os, tx_fib_start, NULL, f->mem, TX_FIB_C, f->aux, TX_FIB_A);
 }
 static inline void tx_fib_destroy(tx_fib *f) { free(f->mem); free(f->aux); free(f->os); }
-static inline void tx_fib_resume(uint64_t h) { tx_fib_cur = (tx_fib *)(uintptr_t)h; emscripten_fiber_swap(&tx_hub, (emscripten_fiber_t *)tx_fib_cur->os); }
+static inline void tx_fib_resume(uint64_t h) { tx_fib_enter(h); emscripten_fiber_swap(&tx_hub, (emscripten_fiber_t *)tx_fib_cur->os); tx_fib_cur = NULL; }
 static inline void tx_fib_suspend(int32_t dead) { tx_fib_cur->dead = dead; emscripten_fiber_swap((emscripten_fiber_t *)tx_fib_cur->os, &tx_hub); }
 
 #else
@@ -437,7 +444,7 @@ static inline void tx_fib_destroy(tx_fib *f) {
   munmap(f->mem, f->len + TX_FIB_GUARD);
 }
 static inline void tx_fib_resume(uint64_t h) {
-  tx_fib_cur = (tx_fib *)(uintptr_t)h;
+  tx_fib_enter(h);
 #  ifdef SA_ONSTACK
   tx_fib_guard = (uintptr_t)tx_fib_cur->mem;
 #  endif
@@ -459,6 +466,7 @@ static inline void tx_fib_resume(uint64_t h) {
 #  ifdef SA_ONSTACK
   tx_fib_guard = 0;
 #  endif
+  tx_fib_cur = NULL;
 }
 static inline void tx_fib_suspend(int32_t dead) {
   tx_fib *f = tx_fib_cur;
