@@ -6,11 +6,15 @@ T=$PWD/build/texelc
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 printf 'fn main()\n  print("#{hash("texel")} #{hash(7)}")\n' > "$W/h.texel"
-(cd "$W" && "$T" build h.texel -o h 2>/dev/null)
-a=$("$W/h"); b=$("$W/h")
-for i in 1 2; do
-  x=$(echo "$a" | cut -d' ' -f$i); y=$(echo "$b" | cut -d' ' -f$i)
-  [ "$x" != "$y" ] || { echo "FAIL hash seed: the same hash in two runs: $x"; exit 1; }
+for how in "" --units; do
+  (cd "$W" && "$T" build $how h.texel -o h 2>/dev/null)
+  a=$("$W/h"); b=$("$W/h")
+  for i in 1 2; do
+    x=$(echo "$a" | cut -d' ' -f$i); y=$(echo "$b" | cut -d' ' -f$i)
+    [ "$x" != "$y" ] || { echo "FAIL hash seed: the same hash in two runs, build $how: $x"; exit 1; }
+  done
 done
-[ "$("$T" run --interp "$W/h.texel")" != "$("$T" run --interp "$W/h.texel")" ] || { echo "FAIL hash seed: the interpreter"; exit 1; }
+for how in --interp --jit; do
+  [ "$("$T" run $how "$W/h.texel" 2>/dev/null)" != "$("$T" run $how "$W/h.texel" 2>/dev/null)" ] || { echo "FAIL hash seed: run $how"; exit 1; }
+done
 echo "ok   hash seed"

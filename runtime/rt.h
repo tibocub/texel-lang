@@ -1809,10 +1809,6 @@ TX_RT_DEF TX_COLD uint64_t tx_seed_make(void) {
  * and a possible call in the maps' loops kept C from reusing a key's hash, which cost a fifth of their speed. Other compilers, TinyCC
  * among them (the JIT runs no constructors), pick it at the first hash. */
 #if defined(TX_USES_HASH) && (defined(__GNUC__) || defined(__clang__)) && !defined(__TINYC__)
-TX_RT_API void tx_seed_at_start(void);
-#if TX_RT_BODIES
-__attribute__((constructor)) TX_RT_DEF void tx_seed_at_start(void) { (void)tx_seed_make(); }
-#endif
 static inline uint64_t tx_seed(void) {
 #ifdef TX_THREADS
   return atomic_load_explicit(&tx_seed_, memory_order_relaxed);
@@ -1820,6 +1816,8 @@ static inline uint64_t tx_seed(void) {
   return tx_seed_;
 #endif
 }
+/* In every unit that reads it, not in the runtime's own: a split build's runtime object does not know that the program hashes. */
+__attribute__((constructor)) static void tx_seed_at_start(void) { if (!tx_seed()) (void)tx_seed_make(); }
 #else
 static inline uint64_t tx_seed(void) {
 #ifdef TX_THREADS
