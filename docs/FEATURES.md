@@ -575,8 +575,9 @@ fn main()
 - **`f[A, B]` as a value:** a generic function with its type arguments written out is a function pointer, so `thread_entry[A, T]` can be
   passed where a `fnptr` is wanted.
 - **Top-level variables are per thread:** every thread has its own copy, built from the initial values when the thread starts (so each
-  thread has its own scheduler too). A worker that changes a global does not change the starter's. *Not in the interpreter and the JIT:*
-  there the worker runs inside the starter's thread and shares its globals.
+  thread has its own scheduler too). A worker does not see what the starter changed, and what it changes the starter does not see: give it
+  what it needs as its argument. This is the same where there are no threads (the interpreter, the JIT, WebAssembly), where the worker runs
+  inside `spawn_thread` on fresh copies. The pool threads of a `parallel for` are not such threads: they see the loop starter's values.
 - **Not there yet:** a worker pool, copying `weak` fields and class hierarchies.
 
 ### Handing over without a copy: `move`

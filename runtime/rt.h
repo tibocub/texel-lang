@@ -1810,7 +1810,12 @@ typedef struct tx_clo { tx_obj tx_hdr; void (*fn)(void); } tx_clo;
 #include <unistd.h>                 /* sysconf, for the number of cores */
 #endif
 /* `parallel for`: threads take the next `chunk` indexes until none are left. The caller is one of them. */
-typedef struct { ptrdiff_t hi, chunk; _Atomic ptrdiff_t next; tx_clo *body; } tx_par;
+/* A pool thread has its own, still empty, copy of the program's top-level variables. A parallel loop may read them and may not write
+ * them or count references, so each helper borrows the caller's values for the loop. The program supplies `tx_globals_lend`: with NULL
+ * it gives the addresses of the calling thread's variables; with those of another thread it copies their values into its own. */
+typedef const void *const *(*tx_lend_fn)(const void *const *from);
+TX_RT_VARI(TX_TLS tx_lend_fn tx_globals_lend, NULL);
+typedef struct { ptrdiff_t hi, chunk; _Atomic ptrdiff_t next; tx_clo *body; tx_lend_fn lend; const void *const *globals; } tx_par;
 static void tx_par_work(void *p) {
   tx_par *j = (tx_par *)p;
   ptrdiff_t lo = atomic_load(&j->next), end;
@@ -1890,6 +1895,7 @@ static void tx_pool_worker(void *unused) {
     tx_par *j = tx_pool_job;
     tx_pool_seats--; tx_pool_active++; atomic_fetch_add(&tx_pool_running, 1);
     TX_POOL_UNLOCK();
+    if (j->lend) j->lend(j->globals);
     tx_par_work(j);
     TX_POOL_LOCK();
     atomic_fetch_sub(&tx_pool_running, 1);
@@ -1930,6 +1936,7 @@ static inline void tx_parallel(ptrdiff_t lo, ptrdiff_t hi, ptrdiff_t threads, pt
   size_t pieces = (n - 1) / (size_t)chunk + 1;
   if ((size_t)threads > pieces) threads = (ptrdiff_t)pieces;
   tx_par j; j.hi = hi; j.chunk = chunk; j.body = body; atomic_init(&j.next, lo);
+  j.lend = tx_globals_lend; j.globals = j.lend ? j.lend(NULL) : NULL;
   if (threads > 1) tx_pool_run(&j, threads - 1);
   else tx_par_work(&j);
 }

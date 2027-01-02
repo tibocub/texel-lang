@@ -31,6 +31,12 @@ fn thread_entry[A, T](p: c.void*)
     pk.out.push(f(pk.arg))
   thread_leave()
 
+## Without threads a worker runs on the starter, and must still find the top-level variables a new thread would find: fresh ones.
+## The compiler puts that around `body()` when the program has any: it keeps theirs, sets them up anew, and puts theirs back.
+@!threads
+fn thread_isolated__(body: fn())
+  body()
+
 ## A worker started by `spawn_thread`: `join()` waits for it and gives its result. Not joining waits for it anyway when the handle goes.
 class Thread[T]
   slot: array[T] = []                 # the result, once the worker has finished
@@ -85,7 +91,8 @@ fn spawn_thread_moved[A, T](f: fnptr(A): T, arg: A): Thread[T]
 @!threads
 fn spawn_thread_moved[A, T](f: fnptr(A): T, arg: A): Thread[T]
   let t = Thread[T].new()
-  t.slot.push(f(sendable_move(arg)))
+  let given = sendable_move(arg)
+  thread_isolated__(fn() t.slot.push(f(given)))
   t.joined = true
   return t
 
@@ -100,7 +107,8 @@ fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
 @!threads
 fn spawn_thread[A, T](f: fnptr(A): T, arg: A): Thread[T]
   let t = Thread[T].new()
-  t.slot.push(f(sendable_copy(arg)))
+  let given = sendable_copy(arg)
+  thread_isolated__(fn() t.slot.push(f(given)))
   t.joined = true
   return t
 

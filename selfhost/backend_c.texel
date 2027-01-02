@@ -1666,6 +1666,8 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
     for g in prog.globals
       nn_globals.set(g.name, true)
     nn_function(f)
+    if f.name == "__init_globals"
+      em.o.add("  tx_lend_setup();\n")        # for this thread's parallel loops
     if lib && prog.globals.len > 0
       # nothing runs before a library's first call, so that call sets up the globals: each thread its own, as texel's threads have.
       # shortcut: they are not released when a C thread ends, and a callback C calls on a new thread does not set them up.
@@ -1845,6 +1847,20 @@ fn emit_c(prog: IProgram, line_directives: bool = true, lib: bool = false, layou
         gl.add("TX_UNUSED static TX_TLS " + c_type(g.ty) + " " + c_name(g.name) + ";\n")
     if lib
       gl.add("static TX_TLS int tx_lib_ready;\n")
+    var setup = ""
+    if uses_threads || lib          # a parallel loop's helpers borrow the caller's globals (see `tx_par` in rt.h)
+      let copies = StringBuilder.new()
+      let mine = StringBuilder.new()
+      var n = 0
+      for g in prog.globals
+        let name = c_name(g.name)
+        copies.add("    memcpy(&" + name + ", from[#{n}], sizeof " + name + ");\n")
+        mine.add("  mine[#{n}] = &" + name + ";\n")
+        n += 1
+      gl.add("TX_UNUSED static const void *const *tx_lend_globals(const void *const *from) {\n  static TX_TLS const void *mine[#{n}];\n" +
+             "  if (from) {\n" + copies.to_str() + "    return from;\n  }\n" + mine.to_str() + "  return mine;\n}\n")
+      setup = " tx_globals_lend = tx_lend_globals; "
+    gl.add("TX_UNUSED static void tx_lend_setup(void) {" + setup + "}\n")
     section(result, SEC_GLOBALS, gl.to_str() + "\n")
   if !units_on
     result.add(protos.to_str() + "\n")          # (in pieces the prototypes are snippets already)

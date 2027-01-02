@@ -5970,6 +5970,26 @@ class Checker
     tree.kids = res
     return ok(true)
 
+  ## `thread_isolated__(body)` for a program with top-level variables (`inits` assigns them): what a new thread would do around its
+  ## work, done and undone on this one.
+  fn isolated_fn(self, f: Node, inits: array[Node]): Node
+    let lo = f.lo
+    let hi = f.hi
+    var keep: array[Node] = []
+    var back: array[Node] = []
+    var i = 0
+    for g in self.globals
+      let kept = "kept_global__#{i}"      # (no name of the program's, short of trying)
+      keep.push(new_node(NodeKind.Let, lo, hi, "",
+                         [new_node(NodeKind.Name, lo, hi, kept), new_node(NodeKind.Empty, lo, lo), new_node(NodeKind.Name, lo, hi, g.name)]))
+      back.push(new_node(NodeKind.Assign, lo, hi, "=", [new_node(NodeKind.Name, lo, hi, g.name), new_node(NodeKind.Name, lo, hi, kept)]))
+      i += 1
+    var body = keep
+    body.push(new_node(NodeKind.Call, lo, hi, "", [new_node(NodeKind.Name, lo, hi, "__init_globals")]))
+    body.extend(f.kids[2].kids)
+    body.extend(back)
+    return new_node(NodeKind.Fn, lo, hi, f.text, [f.kids[0], f.kids[1], new_node(NodeKind.Block, lo, hi, "", body)])
+
   ## `parallel for i in lo..hi` + body becomes `parallel_run__(lo, hi, threads, chunk, fn(a, b) for i in a..b: body)`.
   ## What the body may do is checked once it is lowered (`check_parallel`); here, only what would leave the loop.
   @discardable
@@ -8271,6 +8291,9 @@ fn check_module(sm: SourceMap, file: str, source_tree: Node, include_dirs: array
     let init_fn = new_node(NodeKind.Fn, at.lo, at.hi, "__init_globals",
                            [new_node(NodeKind.Params, at.lo, at.lo), new_node(NodeKind.Empty, at.lo, at.lo), new_node(NodeKind.Block, at.lo, at.hi, "", init_body)])
     c.register_fn(init_fn, "__init_globals", NULL)?
+    for k in 0..(tree.kids.len as int)
+      if tree.kids[k].kind == NodeKind.Fn && tree.kids[k].text == "thread_isolated__"
+        tree.kids[k] = c.isolated_fn(tree.kids[k], init_body)
   # 3. function and method signatures
   for n in tree.kids
     let ch0 = n.kind == NodeKind.Fn && n.text.len > 0 ? n.text[0] : 'a'

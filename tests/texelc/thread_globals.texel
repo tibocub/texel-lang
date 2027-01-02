@@ -1,50 +1,56 @@
-# needs: threads
-# expect: worker 6 8 2
-# expect: main 100 9 2
-# expect: workers 3
-# Every thread has its own copy of the top-level variables, set by their initial values when the thread starts: what the worker changes
-# the starter never sees, and what the starter changed before the spawn is not seen by the worker.
+# Top-level variables are each thread's own, set up from their initial values: the same with real threads and where there are none
+# (the interpreter, the JIT, WebAssembly). The pool threads of a `parallel for` are different: they work for the loop's starter.
+# expect: worker sees 1 [0] initial
+# expect: nested sees 1 [0] initial
+# expect: starter still has 1000 [0, 1, 2] changed
+# expect: parallel sum 4995000
+import std/str
 import std/thread
 
-class Box
-  n: int = 7
+var count: int = 1
+var table: array[int] = [0]
+var name: str = "initial"
 
-var COUNTER: int = 5
-var BOX: Box = Box.new()
-var NAME: str = "x"
+fn describe(): str = "#{count} #{table} #{name}"
 
-struct Seen
-  counter: int
-  box: int
-  name_len: int
+fn inner(x: int): str
+  let seen = describe()
+  name = "inner"
+  return seen
 
-fn work(x: int): Seen
-  COUNTER += x
-  BOX.n += 1
-  NAME = NAME + "y"
-  return Seen(counter: COUNTER, box: BOX.n, name_len: NAME.len as int)
+fn worker(x: int): str
+  let seen = describe()
+  count = 7
+  table.push(99)
+  name = "worker"
+  let t = spawn_thread(inner, 0)
+  return seen + "|" + t.join()
 
-fn many(i: int): int
-  var total = 0
-  for j in 0..100
-    COUNTER += 1
-    BOX.n += 1
-    total += 1
-  return COUNTER + BOX.n - 107 - i * 0
+fn item(i: int): int
+  var x = 0
+  for k in 0..20000                       # slow enough that the pool's threads take part
+    x = (x + k * i) % 1000003
+  return table[i] * count / 100 + (x - x)
 
 fn main()
-  COUNTER = 100
-  BOX.n = 8
-  let s = spawn_thread(work, 1).join()
-  print("worker #{s.counter} #{s.box} #{s.name_len}")
-  BOX.n += 1
-  NAME = NAME + "z"
-  print("main #{COUNTER} #{BOX.n} #{NAME.len}")
-  var ts: array[Thread[int]] = []
-  for i in 0..3
-    ts.push(spawn_thread(many, i))
-  var ok = 0
-  for t in ts
-    if t.join() == 100 + 100 + 5 + 7 - 107
-      ok += 1
-  print("workers #{ok}")
+  count = 1000
+  table.push(1)
+  table.push(2)
+  name = "changed"
+  let t = spawn_thread(worker, 0)
+  let said = t.join()
+  let parts = said.split("|")
+  print("worker sees #{parts[0]}")
+  print("nested sees #{parts[1]}")
+  print("starter still has #{describe()}")
+  for i in 3..1000
+    table.push(i)
+  var out = [0]
+  for _i in 1..1000
+    out.push(0)
+  parallel(threads: 4, chunk: 10) for i in 0..1000
+    out[i] = item(i)
+  var total = 0
+  for v in out
+    total += v
+  print("parallel sum #{total}")
