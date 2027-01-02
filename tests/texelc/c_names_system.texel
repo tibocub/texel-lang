@@ -1,0 +1,10 @@
+# Functions named like `u_short` and `u_long` of the system's headers, which `std/net` makes visible.
+# needs: files
+# expect: 3
+import std/net
+
+fn short(): int = 1
+fn long(x: int): int = x
+
+fn main()
+  print(short() + long(2))

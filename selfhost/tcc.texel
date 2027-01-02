@@ -110,7 +110,10 @@ fn jit_run(csrc: str, rt_dir: str, inc_dirs: array[str], lib_dirs: array[str], l
   var incs: array[str] = [rt_dir]
   for d in inc_dirs
     incs.push(d)
-  let s = new_state(unsafe report, incs, lib_dirs, defines)
+  var defs: array[str] = ["_ISOC11_SOURCE"]      # or glibc's headers hide `timespec_get` from TinyCC
+  for d in defines
+    defs.push(d)
+  let s = new_state(unsafe report, incs, lib_dirs, defs)
   if s == 0
     eput("texel: tcc_new failed\n")
     return 3

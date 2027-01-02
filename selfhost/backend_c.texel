@@ -36,7 +36,10 @@ fn c_name(name: str): str
     return name + "_"
   return name
 
-fn c_fn(name: str): str = "u_" + name
+## `u_short`, `u_long` and their like are types of the system's headers: a texel function of such a name takes a name no source can
+## write (`tx_` is reserved).
+const _SYSTEM_U_NAMES = ",char,short,int,long,quad_t,int8_t,int16_t,int32_t,int64_t,"
+fn c_fn(name: str): str = _SYSTEM_U_NAMES.contains(",#{name},") ? "u_tx_" + name : "u_" + name
 
 ## Above this many classes a dispatcher switches on the class number. Below it the chain of drop-function tests is faster
 ## (measured with gcc and clang: 2 to 3 times at 8 to 20 classes, even at about 64, slower at 100).

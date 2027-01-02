@@ -1049,6 +1049,8 @@ fn main()
       die("error: --lib builds a library; use `build --lib`")
     if exports == 0
       die("error: #{path} exports nothing: mark functions or classes with `@export`")
+    if o.output.ends_with(".a") || o.output.ends_with(".lib")
+      die("error: --lib builds a shared library, not a static one: name it .so, .dylib or .dll")
   if cmd == "dbg"
     # the interpreter under a debugger prompt (see docs/DEBUGGING.md)
     load_libs(o.libs, o.lib_dirs)
